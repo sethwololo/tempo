@@ -1660,6 +1660,14 @@ fn create() -> windows::core::Result<Host> {
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
+        // NVIDIA's graphics stages read user data at rows the driver cannot know
+        // (`tempo_shader::emit::USER_ZERO`), whichever way the device was chosen.
+        tempo_shader::emit::set_host_nvidia(
+            adapter
+                .as_ref()
+                .and_then(|a| a.GetDesc1().ok())
+                .is_some_and(|d| d.VendorId == 0x10de),
+        );
         tracing::info!("host device: D3D12 device made");
         Ok(Host {
             device,

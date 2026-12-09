@@ -21,7 +21,7 @@ use crate::gfx10::{self, Fields, Flow, Instruction, Operand};
 /// One register dword. Scalar codes as in [`Operand::Scalar`]: 0-105 SGPRs,
 /// 106/107 VCC, 108-123 trap temporaries, 124 M0, 126/127 EXEC. Codes from
 /// [`PARKED`] up are scalars the compiler parked in VGPR lanes (`unspill`):
-/// no machine instruction names them.
+/// they name no machine register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Reg {
     S(u8),
@@ -32,7 +32,10 @@ pub enum Reg {
 pub const VCC: u8 = 106;
 pub const M0: u8 = 124;
 pub const EXEC: u8 = 126;
-/// The first scalar code past the machine's (0-127): see [`Reg`].
+/// The first scalar code past the machine's (0-127): see [`Reg`]. Only
+/// scalar ALU instructions (`Fields::Sop`, where `build` writes parked codes
+/// into moves) may carry it and the codes above it; elsewhere the IR refuses
+/// them.
 pub const PARKED: u8 = 128;
 
 /// An SSA value: the content of one register dword (SCC: one bit).
@@ -238,7 +241,7 @@ pub fn build(code: &[u8], wave64: bool, vgprs: u16) -> Result<Program, ShaderErr
 /// of those two forms with a constant lane is such a store: lane K of it is a
 /// scalar register by another name. Each (VGPR, lane) gets a register code
 /// the program does not use (the trap temporaries first, then SGPRs it never
-/// names, then codes from [`PARKED`] up, which no machine word can hold), and
+/// names, then codes from [`PARKED`] up, which name no machine register), and
 /// the save and the restore become `s_mov_b32` to and from it. Returns those
 /// moves (index in `list`, destination code, source code) in order, for
 /// `build` to put the codes into the decoded fields. They are then copies for
@@ -710,6 +713,147 @@ pub(crate) fn without_early_outs(p: &Program) -> Option<Program> {
         })
         .collect();
     strip(p, which)
+}
+
+/// Route both sides of a forward entry EXECZ through a single barrier. The nonempty
+/// side must reach it once, without changing EXEC. Retest the same EXEC after the
+/// meeting: neither side speculates the other side's memory accesses.
+pub(crate) fn reconverge_entry_barrier(program: &Program) -> Option<Program> {
+    let entry = program.blocks.first()?;
+    let Exit::Branch { taken, not_taken } = entry.exit else {
+        return None;
+    };
+    let guard = entry.insts.last()?;
+    if guard.name() != "s_cbranch_execz" || !entry.preds.is_empty() {
+        return None;
+    }
+    let mut barriers = program.blocks.iter().enumerate().flat_map(|(block, code)| {
+        code.insts
+            .iter()
+            .enumerate()
+            .filter(|(_, inst)| inst.name() == "s_barrier")
+            .map(move |(index, _)| (block, index))
+    });
+    let (site, index) = barriers.next()?;
+    if barriers.next().is_some() || site == 0 || site == taken {
+        return None;
+    }
+    let mut prefix = vec![not_taken];
+    let mut visited = std::collections::HashSet::new();
+    while let Some(block) = prefix.pop() {
+        if block == taken {
+            return None;
+        }
+        if !visited.insert(block) {
+            continue;
+        }
+        let code = &program.blocks[block];
+        let instructions = if block == site {
+            &code.insts[..index]
+        } else {
+            &code.insts
+        };
+        if instructions.iter().any(|inst| {
+            inst.writes
+                .iter()
+                .any(|(reg, _)| matches!(reg, Reg::S(126 | 127)))
+        }) {
+            return None;
+        }
+        if block != site {
+            let successors = code.exit.successors();
+            if successors.is_empty() || successors.iter().any(|&next| next <= block) {
+                return None;
+            }
+            prefix.extend(successors);
+        }
+    }
+    if !visited.contains(&site)
+        || visited.iter().any(|&block| {
+            program.blocks[block]
+                .preds
+                .iter()
+                .any(|pred| *pred != 0 && (!visited.contains(pred) || *pred == site))
+        })
+    {
+        return None;
+    }
+    let mut blocks = program.blocks.clone();
+    let meeting = blocks.len();
+    let tail = blocks[site].insts.split_off(index + 1);
+    let barrier = blocks[site].insts.pop()?;
+    let tail_offset = tail
+        .first()
+        .map_or(barrier.machine.offset + 4, |inst| inst.machine.offset);
+    let old_exit = blocks[site].exit;
+    blocks[0].exit = Exit::Branch {
+        taken: meeting,
+        not_taken,
+    };
+    blocks[site].exit = Exit::Jump(meeting);
+    blocks.push(Block {
+        offset: barrier.machine.offset,
+        preds: Vec::new(),
+        phis: Vec::new(),
+        insts: vec![barrier, guard.clone()],
+        exit: Exit::Branch {
+            taken,
+            not_taken: meeting + 1,
+        },
+    });
+    blocks.push(Block {
+        offset: tail_offset,
+        preds: Vec::new(),
+        phis: Vec::new(),
+        insts: tail,
+        exit: old_exit,
+    });
+    for block in &mut blocks {
+        block.phis.clear();
+    }
+    link(&mut blocks);
+    Some(rename(blocks, program.wave64, program.vgprs))
+}
+
+#[cfg(test)]
+#[test]
+fn entry_barrier_meets_before_testing_exec_again() {
+    fn program(body: &[u32]) -> Program {
+        let mut words = vec![0x7d84_0080, 0xbe94_246a, 0xbf88_0000 | body.len() as u32];
+        words.extend_from_slice(body);
+        words.extend([0xbefe_0414, 0xbf81_0000]);
+        let bytes = words
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        build(&bytes, true, 8).unwrap()
+    }
+    let fixed =
+        reconverge_entry_barrier(&program(&[0x7e02_0281, 0xbf8a_0000, 0x7e04_0282])).unwrap();
+    let Exit::Branch {
+        taken: meeting,
+        not_taken: writer,
+    } = fixed.blocks[0].exit
+    else {
+        panic!()
+    };
+    assert_eq!(fixed.blocks[writer].exit, Exit::Jump(meeting));
+    let block = &fixed.blocks[meeting];
+    assert_eq!(
+        block.insts.iter().map(Inst::name).collect::<Vec<_>>(),
+        ["s_barrier", "s_cbranch_execz"]
+    );
+    let Exit::Branch {
+        taken: skip,
+        not_taken: reader,
+    } = block.exit
+    else {
+        panic!()
+    };
+    assert_eq!(fixed.blocks[reader].exit, Exit::Jump(skip));
+    assert_eq!(fixed.blocks[reader].insts[0].name(), "v_mov_b32");
+    assert!(reconverge_entry_barrier(&program(&[0xbf8a_0000, 0xbf8a_0000])).is_none());
+    assert!(reconverge_entry_barrier(&program(&[0xbefe_0414, 0xbf8a_0000])).is_none());
 }
 
 /// `p` with the branches closing the blocks of `which` (all `s_cbranch_execz`) left out:
@@ -1822,8 +1966,10 @@ fn effects(
     };
     let mask = |code: u8| (0..lanes).map(move |i| Reg::S(code + i));
     let (mut r, mut w) = (Vec::new(), Vec::new());
+    // `build` writes parked codes only into the scalar ALU moves `unspill` makes.
+    let allow_parked = matches!(fields, Fields::Sop { .. });
     let regs = |op: &Operand, out: &mut Vec<Reg>| {
-        add_regs(op, lanes, out).map_err(|_| ShaderError::Isa {
+        add_regs(op, lanes, allow_parked, out).map_err(|_| ShaderError::Isa {
             offset: inst.offset,
             reason: "register range out of bounds",
         })
@@ -2143,15 +2289,22 @@ fn atomic_result(data: &Operand, name: &str) -> Operand {
 }
 
 /// Appends the register dwords an operand names; reading `vccz`, `execz`,
-/// `scc` or `lds_direct` reads the register behind it.
-fn add_regs(op: &Operand, lanes: u8, out: &mut Vec<Reg>) -> Result<(), ()> {
+/// `scc` or `lds_direct` reads the register behind it. Scalar codes from
+/// [`PARKED`] up name parked scalars only where `allow_parked` says so.
+fn add_regs(op: &Operand, lanes: u8, allow_parked: bool, out: &mut Vec<Reg>) -> Result<(), ()> {
     match *op {
         Operand::Scalar { code, .. } if code == gfx10::NULL => {}
         Operand::Scalar { code, dwords } => {
             let end = u16::from(code) + u16::from(dwords);
             // A machine operand ends within the machine's codes, a parked
-            // scalar (`unspill`) within those past them.
-            let limit = if code < PARKED { 128 } else { 256 };
+            // scalar (`unspill`) within those past them. An 8-bit VALU scalar
+            // destination can encode a code past the machine's, which names
+            // no register.
+            let limit = match code {
+                ..PARKED => 128,
+                _ if allow_parked => 256,
+                _ => return Err(()),
+            };
             if end > limit {
                 return Err(());
             }
