@@ -54,9 +54,27 @@ pub const DEVICE_IID: Guid = Guid::new(
 /// The documented "no such user" error.
 pub const USER_NOT_FOUND: HRESULT = 0x8924_5104_u32 as i32;
 
-pub const XUID: u64 = 0x0009_0000_0000_0001;
 pub const LOCAL_ID: u64 = 1;
-const GAMERTAG: &str = "Player";
+
+/// The player the title sees ([`crate::profiles`]), set once before it
+/// starts; the default profile where none was.
+static PROFILE: std::sync::OnceLock<crate::profiles::Profile> = std::sync::OnceLock::new();
+
+/// Makes `profile` the user. Called once, before the title starts.
+pub fn set_profile(profile: crate::profiles::Profile) {
+    if let Err(profile) = PROFILE.set(profile) {
+        panic!("xuser: a second profile {profile:?} after {:?}", PROFILE.get());
+    }
+}
+
+fn profile() -> &'static crate::profiles::Profile {
+    PROFILE.get_or_init(crate::profiles::default_profile)
+}
+
+/// The user's XUID.
+pub fn xuid() -> u64 {
+    profile().xuid
+}
 
 /// The only user; a handle is its address, duplicating and closing are free.
 pub struct User;
@@ -142,10 +160,10 @@ extern "system" fn find_by_local_id(_: This, id: u64, out: *mut Handle) -> HRESU
     found(id == LOCAL_ID, out)
 }
 extern "system" fn get_id(_: This, _: Handle, out: *mut u64) -> HRESULT {
-    put(out, XUID)
+    put(out, xuid())
 }
 extern "system" fn find_by_id(_: This, id: u64, out: *mut Handle) -> HRESULT {
-    found(id == XUID, out)
+    found(id == xuid(), out)
 }
 extern "system" fn get_is_guest(_: This, _: Handle, out: *mut bool) -> HRESULT {
     put(out, false)
@@ -168,7 +186,7 @@ extern "system" fn get_gamertag(
     const MODERN_SUFFIX: u32 = 2;
     let text = match component {
         MODERN_SUFFIX => "",
-        _ => GAMERTAG,
+        _ => profile().gamertag.as_str(),
     };
     put_string(text, size, buffer, used)
 }

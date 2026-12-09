@@ -4,16 +4,26 @@ use anyhow::{Context, Result};
 
 use crate::{Console, Unimplemented};
 
+/// What a launch sets about the console and the player (`tempo run`'s
+/// options of the same names).
+pub struct Launch<'a> {
+    pub console: Console,
+    /// In MB.
+    pub stream_budget: Option<u64>,
+    /// In MB.
+    pub card_budget: Option<u64>,
+    pub profile: Option<&'a str>,
+}
+
 pub fn run(
     exe: &Path,
     unimplemented: Unimplemented,
     strict: bool,
     execute: bool,
-    console: Console,
-    stream_budget: Option<u64>,
-    card_budget: Option<u64>,
+    launch: Launch,
     title_args: &[String],
 ) -> Result<()> {
+    let Launch { console, stream_budget, card_budget, profile } = launch;
     use std::sync::Arc;
     use tempo_hle::{HleResolver, HostPolicy};
     use tempo_loader::{BindReport, UnimplementedPolicy, WithTitleDlls};
@@ -21,6 +31,9 @@ pub fn run(
     // A title that relaunched itself: the old process must be gone first.
     tempo_hle::modules::lifecycle::wait_for_previous();
     let cfg = tempo_core::Config::load()?;
+    let profile = tempo_hle::profiles::open(&cfg.data_dir, profile)?;
+    println!("profile        {} ({:016X})", profile.gamertag, profile.xuid);
+    tempo_hle::modules::xuser::set_profile(profile);
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = tempo_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();

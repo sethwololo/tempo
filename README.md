@@ -32,6 +32,11 @@ The build also compiles `shaders/replace/` into `target/shader-replace`, where t
 target\release\tempo.exe run <the title's folder>\<its executable> --execute
 ```
 
+`--profile <name>` runs as another player: a profile with its own gamertag and saves, made the
+first time the name is used (the list is `profiles.txt` in the data folder,
+`%LOCALAPPDATA%\tempo\data` unless `TEMPO_DATA_DIR` names another). Without it, the player is
+`Player`.
+
 The layer prefers Microsoft's Agility SDK runtime: put `D3D12Core.dll` and `d3d12SDKLayers.dll`
 from the `Microsoft.Direct3D.D3D12` package (1.620.2, on nuget.org, `build/native/bin/x64`) into a
 `D3D12\` folder beside `tempo.exe`. Without it, Windows' own runtime is used.

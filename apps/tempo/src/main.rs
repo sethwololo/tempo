@@ -118,6 +118,11 @@ enum Command {
         /// programs share, or to run as a smaller card.
         #[arg(long, value_name = "MB")]
         card_budget: Option<u64>,
+        /// The player the title sees: a profile with its own XUID, gamertag
+        /// and saves, made on first use (`<data>/profiles.txt`). Without
+        /// it, the default `Player`.
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
         /// Arguments for the title, after `--` (it reads the whole command
         /// line; a title that relaunches itself passes some).
         #[arg(last = true)]
@@ -185,8 +190,16 @@ fn main() -> Result<()> {
             console,
             stream_budget,
             card_budget,
+            profile,
             title_args,
-        } => run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args),
+        } => run::run(
+            &exe,
+            unimplemented,
+            strict,
+            execute,
+            run::Launch { console, stream_budget, card_budget, profile: profile.as_deref() },
+            &title_args,
+        ),
         Command::Config => show_config(),
     }
 }
