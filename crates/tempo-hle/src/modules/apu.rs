@@ -278,7 +278,11 @@ pub extern "system" fn XApuEnqueueCommand(
                         S_OK
                     }
                     _ => {
-                        odd("Opus stream: activation refused", stream, format_args!("channels={channels}"));
+                        odd(
+                            "Opus stream: activation refused",
+                            stream,
+                            format_args!("channels={channels}"),
+                        );
                         E_INVALIDARG
                     }
                 }
@@ -297,7 +301,11 @@ pub extern "system" fn XApuEnqueueCommand(
             match decoder {
                 Some(d) => process(d, connection.options, &command, &mut result),
                 None => {
-                    odd("Opus stream: packet for a stream not active", stream, format_args!(""));
+                    odd(
+                        "Opus stream: packet for a stream not active",
+                        stream,
+                        format_args!(""),
+                    );
                     result.error = INVALID_STREAM;
                 }
             }
@@ -337,7 +345,11 @@ fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &
     let decoded = match decoder.decode(packet, MAX_FRAMES, &mut pcm) {
         Ok(n) => n,
         Err(e) => {
-            odd("Opus stream: packet did not decode", command.id.stream as usize, format_args!("bytes={input_length} {e:?}"));
+            odd(
+                "Opus stream: packet did not decode",
+                command.id.stream as usize,
+                format_args!("bytes={input_length} {e:?}"),
+            );
             result.error = BAD_PACKET;
             return;
         }

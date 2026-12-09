@@ -99,12 +99,18 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
             if fence.value.load(Ordering::Acquire) >= value {
                 return S_OK;
             }
-            tracing::warn!(value, "fence: a blocking wait (no event) is not implemented; refused");
+            tracing::warn!(
+                value,
+                "fence: a blocking wait (no event) is not implemented; refused"
+            );
             return E_NOTIMPL;
         }
         // shortcut: a null event means "block until reached"; nothing can
         // reach it while no GPU work runs, so fail instead of hanging.
-        tracing::warn!(value, "fence: a blocking wait (no event) is not implemented; refused");
+        tracing::warn!(
+            value,
+            "fence: a blocking wait (no event) is not implemented; refused"
+        );
         return E_NOTIMPL;
     }
     waiters.push((value, event as usize));

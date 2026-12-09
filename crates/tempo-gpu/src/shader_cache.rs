@@ -32,7 +32,9 @@ pub fn use_shader_cache(dir: PathBuf) {
         Ok(cache) => {
             let _ = CACHE.set(cache);
         }
-        Err(e) => tracing::warn!(error = %e, "shader cache: cannot be opened, every shader is translated afresh"),
+        Err(e) => {
+            tracing::warn!(error = %e, "shader cache: cannot be opened, every shader is translated afresh")
+        }
     }
 }
 
@@ -58,7 +60,11 @@ fn build() -> &'static [u8; 32] {
             );
         }
         let mut hash = blake3::Hasher::new();
-        for source in tempo_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
+        for source in tempo_shader::sources()
+            .iter()
+            .copied()
+            .chain([include_str!("shader_cache.rs")])
+        {
             hash.update(&(source.len() as u64).to_le_bytes());
             hash.update(source.as_bytes());
         }
@@ -102,7 +108,8 @@ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
 /// (`tempo_shader::emit::translate_quad_masked`), from the cache when there
 /// is one: an entry of its own, beside the program's translation.
 pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| tempo_shader::emit::translate_quad_masked(c).map_err(|e| e.to_string());
+    let translate =
+        |c: &[u8]| tempo_shader::emit::translate_quad_masked(c).map_err(|e| e.to_string());
     translation(container, "shader-quad-mask.dxil", translate)
 }
 
@@ -172,7 +179,14 @@ fn cached(
     container: &[u8],
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
 ) -> Result<HostShader, String> {
-    let input = [&build[..], &[u8::from(wave32)], &[u8::from(diagnostics)], &rules[..], container].concat();
+    let input = [
+        &build[..],
+        &[u8::from(wave32)],
+        &[u8::from(diagnostics)],
+        &rules[..],
+        container,
+    ]
+    .concat();
     debug_assert_eq!(input.len(), KEYED + container.len());
     let converter = Translate {
         id,
@@ -393,7 +407,12 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
     let n = r.word()? as usize;
     let mut constant_reads = Vec::with_capacity(n.min(256));
     for _ in 0..n {
-        constant_reads.push((u8::try_from(r.word()?).ok()?, r.word()?, r.word()?, r.word()?));
+        constant_reads.push((
+            u8::try_from(r.word()?).ok()?,
+            r.word()?,
+            r.word()?,
+            r.word()?,
+        ));
     }
     let n = r.word()? as usize;
     let mut slot_views = Vec::with_capacity(n.min(256));

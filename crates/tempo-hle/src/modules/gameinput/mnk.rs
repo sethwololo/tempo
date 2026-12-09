@@ -21,8 +21,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 use super::menumouse::UiMode;
 use super::{
-    A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER, RIGHT_STICK, UP,
-    VIEW, X, Y,
+    A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
+    RIGHT_STICK, UP, VIEW, X, Y,
 };
 
 /// The settings menu (F10) takes the input: the mouse rests and the cursor
@@ -61,7 +61,10 @@ pub(crate) fn note_button(message: u32, wparam: usize) -> bool {
         // The high word of `wparam`: XBUTTON1 is Mouse4, XBUTTON2 Mouse5.
         wm::WM_XBUTTONDOWN | wm::WM_XBUTTONUP => {
             let which = ((wparam >> 16) & 0xffff) as u16;
-            (if which == 2 { 6 } else { 5 }, message == wm::WM_XBUTTONDOWN)
+            (
+                if which == 2 { 6 } else { 5 },
+                message == wm::WM_XBUTTONDOWN,
+            )
         }
         _ => return false,
     };
@@ -91,8 +94,18 @@ const BUTTONS: &[(&str, u32)] = &[
 ];
 /// The triggers, the left stick's four ways and the right stick's (look,
 /// beside the mouse).
-const AXES: [&str; 10] =
-    ["LT", "RT", "MoveLeft", "MoveRight", "MoveDown", "MoveUp", "LookLeft", "LookRight", "LookDown", "LookUp"];
+const AXES: [&str; 10] = [
+    "LT",
+    "RT",
+    "MoveLeft",
+    "MoveRight",
+    "MoveDown",
+    "MoveUp",
+    "LookLeft",
+    "LookRight",
+    "LookDown",
+    "LookUp",
+];
 
 /// The wheel as two pseudo virtual keys (0x0E and 0x0F are unassigned).
 const WHEEL_UP: u8 = 0x0E;
@@ -156,7 +169,10 @@ impl Wheel {
 
 fn wheel() -> MutexGuard<'static, Wheel> {
     static WHEEL: OnceLock<Mutex<Wheel>> = OnceLock::new();
-    WHEEL.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+    WHEEL
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 /// A `WM_MOUSEWHEEL` delta from the window procedure: counted while mouse
@@ -181,7 +197,12 @@ pub(crate) struct AimSettings {
 
 impl Default for AimSettings {
     fn default() -> Self {
-        Self { native: true, sensitivity: None, invert_y: false, menus: true }
+        Self {
+            native: true,
+            sensitivity: None,
+            invert_y: false,
+            menus: true,
+        }
     }
 }
 
@@ -214,7 +235,9 @@ fn key(name: &str) -> Option<u8> {
         return Some(name.as_bytes()[0]);
     }
     if let Some(hex) = name.strip_prefix("0X") {
-        return u8::from_str_radix(hex, 16).ok().filter(|v| *v > 0 && *v < 255);
+        return u8::from_str_radix(hex, 16)
+            .ok()
+            .filter(|v| *v > 0 && *v < 255);
     }
     Some(match name.as_str() {
         "MOUSE1" => 1,
@@ -241,7 +264,14 @@ fn key(name: &str) -> Option<u8> {
 }
 
 fn parse(file: &str) -> Result<Bindings, String> {
-    let mut b = Bindings { buttons: Vec::new(), axes: Default::default(), sensitivity: 0.045, sprint: Vec::new(), sprint_mode: SprintMode::default(), aim: AimSettings::default() };
+    let mut b = Bindings {
+        buttons: Vec::new(),
+        axes: Default::default(),
+        sensitivity: 0.045,
+        sprint: Vec::new(),
+        sprint_mode: SprintMode::default(),
+        aim: AimSettings::default(),
+    };
     for (i, line) in file.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
@@ -251,13 +281,22 @@ fn parse(file: &str) -> Result<Bindings, String> {
         let (out, input) = line.split_once('=').ok_or_else(err)?;
         let out = out.trim();
         if out.eq_ignore_ascii_case("Sensitivity") {
-            b.sensitivity =
-                input.trim().parse::<f32>().ok().filter(|s| s.is_finite() && *s > 0.0).ok_or_else(err)?;
+            b.sensitivity = input
+                .trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .ok_or_else(err)?;
             continue;
         }
         if out.eq_ignore_ascii_case("AimSensitivity") {
             b.aim.sensitivity = Some(
-                input.trim().parse::<f32>().ok().filter(|s| s.is_finite() && *s > 0.0).ok_or_else(err)?,
+                input
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|s| s.is_finite() && *s > 0.0)
+                    .ok_or_else(err)?,
             );
             continue;
         }
@@ -277,13 +316,22 @@ fn parse(file: &str) -> Result<Bindings, String> {
             b.aim.invert_y = flag(input).ok_or_else(err)?;
             continue;
         }
-        let keys = input.split(',').map(|k| key(k).ok_or_else(err)).collect::<Result<Vec<_>, _>>()?;
+        let keys = input
+            .split(',')
+            .map(|k| key(k).ok_or_else(err))
+            .collect::<Result<Vec<_>, _>>()?;
         if out.eq_ignore_ascii_case("Sprint") {
             b.sprint.extend(keys);
-        } else if let Some((_, bit)) = BUTTONS.iter().find(|(name, _)| name.eq_ignore_ascii_case(out)) {
+        } else if let Some((_, bit)) = BUTTONS
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(out))
+        {
             b.buttons.extend(keys.into_iter().map(|k| (k, *bit)));
         } else {
-            let index = AXES.iter().position(|s| s.eq_ignore_ascii_case(out)).ok_or_else(err)?;
+            let index = AXES
+                .iter()
+                .position(|s| s.eq_ignore_ascii_case(out))
+                .ok_or_else(err)?;
             b.axes[index].extend(keys);
         }
     }
@@ -296,7 +344,10 @@ fn config() -> Option<&'static Bindings> {
     CONFIG
         .get_or_init(|| {
             let file = std::env::var_os("TEMPO_MNK_BINDINGS")?;
-            match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|s| parse(&s)) {
+            match std::fs::read_to_string(&file)
+                .map_err(|e| e.to_string())
+                .and_then(|s| parse(&s))
+            {
                 Ok(b) => {
                     tracing::info!(
                         file = %std::path::Path::new(&file).display(),
@@ -338,14 +389,22 @@ struct Mouse {
 
 fn mouse() -> MutexGuard<'static, Mouse> {
     static STATE: OnceLock<Mutex<Mouse>> = OnceLock::new();
-    STATE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+    STATE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 /// The cursor's displacement from the client area's centre, and the cursor
 /// put back there; `None` without the focus, or with the cursor outside
 /// the client area before the look has it.
 fn recenter(hwnd: HWND, centered: bool) -> Option<[i32; 2]> {
-    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
     let mut cursor = POINT { x: 0, y: 0 };
     // SAFETY: plain Win32 queries on a window of this process.
     unsafe {
@@ -353,7 +412,10 @@ fn recenter(hwnd: HWND, centered: bool) -> Option<[i32; 2]> {
             return None;
         }
         let mut top_left = POINT { x: 0, y: 0 };
-        let mut bottom_right = POINT { x: rect.right, y: rect.bottom };
+        let mut bottom_right = POINT {
+            x: rect.right,
+            y: rect.bottom,
+        };
         if windows_sys::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut top_left) == 0
             || windows_sys::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut bottom_right) == 0
             || wm::GetCursorPos(&mut cursor) == 0
@@ -363,7 +425,10 @@ fn recenter(hwnd: HWND, centered: bool) -> Option<[i32; 2]> {
         }
         // Not pulled from the title bar or outside before the look has it.
         if !centered
-            && (cursor.x < top_left.x || cursor.x >= bottom_right.x || cursor.y < top_left.y || cursor.y >= bottom_right.y)
+            && (cursor.x < top_left.x
+                || cursor.x >= bottom_right.x
+                || cursor.y < top_left.y
+                || cursor.y >= bottom_right.y)
         {
             return None;
         }
@@ -384,7 +449,10 @@ impl Mouse {
         if delta != [0, 0] {
             self.last_motion = Some(now);
         }
-        if self.last_motion.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(40)) {
+        if self
+            .last_motion
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(40))
+        {
             self.velocity = [0.0; 2];
             self.stick = [0.0; 2];
             return;
@@ -393,7 +461,11 @@ impl Mouse {
         let weight = 1.0 - (-seconds / 0.020).exp();
         // Velocity filtered before it is limited: clamping bursts first
         // loses motion at low frame rates.
-        for (v, d) in self.velocity.iter_mut().zip([delta[0] as f32, -(delta[1] as f32)]) {
+        for (v, d) in self
+            .velocity
+            .iter_mut()
+            .zip([delta[0] as f32, -(delta[1] as f32)])
+        {
             let target = d * sensitivity * 0.008 / seconds;
             *v += weight * (target - *v);
         }
@@ -424,7 +496,10 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
         return Some(PadState::default());
     }
     if m.window != hwnd as usize {
-        *m = Mouse { window: hwnd as usize, ..Default::default() };
+        *m = Mouse {
+            window: hwnd as usize,
+            ..Default::default()
+        };
     }
     // The title's look takes the mouse 1:1 in the world; on its menus the
     // cursor is free, and on the weapon wheel the mouse is the stick.
@@ -432,7 +507,9 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
     crate::mouselook::set_captured(hwnd, native);
     let native = native && !crate::mouselook::radial_wheel_active();
     let now = Instant::now();
-    let elapsed = m.last.map_or(Duration::from_millis(8), |last| now.duration_since(last));
+    let elapsed = m
+        .last
+        .map_or(Duration::from_millis(8), |last| now.duration_since(last));
     if native {
         m.velocity = [0.0; 2];
         m.stick = [0.0; 2];
@@ -440,10 +517,17 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
         m.last = Some(now);
     } else if crate::mouselook::installed() && !crate::mouselook::captured() {
         // A menu: the cursor is the title's and the player's, not the look's.
-        *m = Mouse { window: hwnd as usize, ..Default::default() };
+        *m = Mouse {
+            window: hwnd as usize,
+            ..Default::default()
+        };
     } else if elapsed >= Duration::from_millis(8) {
         let displacement = recenter(hwnd, m.centered);
-        let delta = if m.centered { displacement.unwrap_or_default() } else { [0, 0] };
+        let delta = if m.centered {
+            displacement.unwrap_or_default()
+        } else {
+            [0, 0]
+        };
         m.centered = displacement.is_some();
         m.update_look(delta, now, elapsed, b.sensitivity);
         m.last = Some(now);
@@ -472,28 +556,46 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
     let ms = now.duration_since(*START.get_or_init(|| now)).as_millis() as u64;
     let wheel_key = wheel().poll(ms);
     let held = |vk: u8| match vk {
-        _ if ui != UiMode::None && (is_mouse_button(vk) || vk == WHEEL_UP || vk == WHEEL_DOWN) => false,
+        _ if ui != UiMode::None && (is_mouse_button(vk) || vk == WHEEL_UP || vk == WHEEL_DOWN) => {
+            false
+        }
         WHEEL_UP | WHEEL_DOWN => wheel_key == Some(vk),
-        _ if is_mouse_button(vk) => swallowed & (1 << vk) == 0 && (latched(vk) || physical & (1 << vk) != 0),
+        _ if is_mouse_button(vk) => {
+            swallowed & (1 << vk) == 0 && (latched(vk) || physical & (1 << vk) != 0)
+        }
         _ => key_held(keys, vk),
     };
-    let axes = b.axes.each_ref().map(|keys| u8::from(keys.iter().copied().any(held)) as f32);
+    let axes = b
+        .axes
+        .each_ref()
+        .map(|keys| u8::from(keys.iter().copied().any(held)) as f32);
     let moving = axes[2..6].iter().any(|a| *a != 0.0);
     let sprint_wanted = ui == UiMode::None && moving && b.sprint.iter().copied().any(held);
     let sprint_buttons = lock_sprint().step(sprint_wanted, now, b.sprint_mode);
     Some(PadState {
-        buttons: b.buttons.iter().filter(|(vk, _)| held(*vk)).fold(ui_pad.buttons, |v, (_, bit)| v | bit)
+        buttons: b
+            .buttons
+            .iter()
+            .filter(|(vk, _)| held(*vk))
+            .fold(ui_pad.buttons, |v, (_, bit)| v | bit)
             | sprint_buttons,
         left_trigger: axes[0].max(ui_pad.left_trigger),
         right_trigger: axes[1].max(ui_pad.right_trigger),
         left_x: axes[3] - axes[2],
         left_y: axes[5] - axes[4],
         // The look keys over the mouse while one is held.
-        right_x: if axes[7] - axes[6] != 0.0 { axes[7] - axes[6] } else { m.stick[0] },
-        right_y: if axes[9] - axes[8] != 0.0 { axes[9] - axes[8] } else { m.stick[1] },
+        right_x: if axes[7] - axes[6] != 0.0 {
+            axes[7] - axes[6]
+        } else {
+            m.stick[0]
+        },
+        right_y: if axes[9] - axes[8] != 0.0 {
+            axes[9] - axes[8]
+        } else {
+            m.stick[1]
+        },
     })
 }
-
 
 /// Whether `vk` is held in `keys`. The poll reports Shift, Ctrl and Alt by
 /// side only (`0xA0`..=`0xA5`, as devices do), so their generic keys
@@ -571,7 +673,11 @@ impl Sprint {
             SprintMode::HoldA => A,
             SprintMode::TapA => {
                 let period = (SPRINT_TAP_ON + SPRINT_TAP_OFF).as_micros();
-                if t.as_micros() % period < SPRINT_TAP_ON.as_micros() { A } else { 0 }
+                if t.as_micros() % period < SPRINT_TAP_ON.as_micros() {
+                    A
+                } else {
+                    0
+                }
             }
         }
     }
@@ -579,7 +685,10 @@ impl Sprint {
 
 fn lock_sprint() -> MutexGuard<'static, Sprint> {
     static SPRINT: OnceLock<Mutex<Sprint>> = OnceLock::new();
-    SPRINT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+    SPRINT
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 /// The mouse was the menus' at the last poll.
@@ -591,7 +700,12 @@ static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 /// buttons and the wheel noted, the buttons forgotten with the focus, and
 /// the cursor hidden over the client area while the look holds it. Every
 /// message but a hidden cursor's goes on to the window as before.
-pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
+pub(crate) fn window_message(
+    hwnd: *mut std::ffi::c_void,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> Option<isize> {
     if !enabled() {
         return None;
     }

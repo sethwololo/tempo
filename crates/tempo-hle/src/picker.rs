@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, vec2};
 use tempo_gpu::overlay::{self, Picture};
 
-use tempo_core::profiles::{self, Profile};
 use crate::settings::{BACK, CONFIRM, DOWN, LEFT, RIGHT, UP};
+use tempo_core::profiles::{self, Profile};
 
 /// The picker's own actions, beside the settings menu's bits: a pad's X
 /// (erase a character) and Start (done naming).

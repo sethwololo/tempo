@@ -34,7 +34,9 @@ use std::ffi::{CStr, c_char, c_void};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource};
+use windows::Win32::Graphics::Direct3D12::{
+    ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource,
+};
 use windows::Win32::Graphics::Dxgi::IDXGIFactory2;
 use windows::core::Interface;
 
@@ -78,7 +80,11 @@ struct Base {
 
 impl Base {
     const fn new(kind: Guid, version: usize) -> Self {
-        Base { next: std::ptr::null_mut(), kind, version }
+        Base {
+            next: std::ptr::null_mut(),
+            kind,
+            version,
+        }
     }
 }
 
@@ -191,9 +197,22 @@ pub(crate) struct Constants {
 
 impl Default for Constants {
     fn default() -> Self {
-        let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        let identity = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
         Constants {
-            base: Base::new(Guid(0xdcd35ad7, 0x4e4a, 0x4bad, [0xa9, 0x0c, 0xe0, 0xc4, 0x9e, 0xb2, 0x3a, 0xfe]), 2),
+            base: Base::new(
+                Guid(
+                    0xdcd35ad7,
+                    0x4e4a,
+                    0x4bad,
+                    [0xa9, 0x0c, 0xe0, 0xc4, 0x9e, 0xb2, 0x3a, 0xfe],
+                ),
+                2,
+            ),
             view_to_clip: identity,
             clip_to_view: identity,
             clip_to_lens_clip: identity,
@@ -295,9 +314,11 @@ struct Api {
     upgrade_interface: unsafe extern "C" fn(*mut *mut c_void) -> i32,
     new_frame_token: unsafe extern "C" fn(*mut Token, *const u32) -> i32,
     set_constants: unsafe extern "C" fn(*const Constants, Token, *const Viewport) -> i32,
-    set_tag_for_frame: unsafe extern "C" fn(Token, *const Viewport, *const ResourceTag, u32, *mut c_void) -> i32,
+    set_tag_for_frame:
+        unsafe extern "C" fn(Token, *const Viewport, *const ResourceTag, u32, *mut c_void) -> i32,
     dlssg_set_options: unsafe extern "C" fn(*const Viewport, *const DlssgOptions) -> i32,
-    dlssg_get_state: unsafe extern "C" fn(*const Viewport, *mut DlssgState, *const DlssgOptions) -> i32,
+    dlssg_get_state:
+        unsafe extern "C" fn(*const Viewport, *mut DlssgState, *const DlssgOptions) -> i32,
     reflex_set_options: unsafe extern "C" fn(*const ReflexOptions) -> i32,
     reflex_sleep: unsafe extern "C" fn(Token) -> i32,
     pcl_set_marker: unsafe extern "C" fn(u32, Token) -> i32,
@@ -364,7 +385,9 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
 
 fn load(device: &ID3D12Device) -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    let dir = tempo_core::vendor::STREAMLINE.of_this_run().ok_or("no folder for its files")?;
+    let dir = tempo_core::vendor::STREAMLINE
+        .of_this_run()
+        .ok_or("no folder for its files")?;
     let interposer = dir.join("sl.interposer.dll");
     if !interposer.is_file() {
         return Err(format!("no {}", interposer.display()));
@@ -389,21 +412,43 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
     type Shutdown = unsafe extern "C" fn() -> i32;
     // SAFETY: each export is Streamline's function of that name, with its
     // signature from the SDK's `sl_core_api.h`.
-    let (sl_init, shutdown, supported, set_device, feature_function, upgrade_interface, new_frame_token, set_constants, set_tag_for_frame) = unsafe {
+    let (
+        sl_init,
+        shutdown,
+        supported,
+        set_device,
+        feature_function,
+        upgrade_interface,
+        new_frame_token,
+        set_constants,
+        set_tag_for_frame,
+    ) = unsafe {
         (
             std::mem::transmute::<*mut c_void, Init>(export(c"slInit")?),
             std::mem::transmute::<*mut c_void, Shutdown>(export(c"slShutdown")?),
             std::mem::transmute::<*mut c_void, FeatureSupported>(export(c"slIsFeatureSupported")?),
             std::mem::transmute::<*mut c_void, SetDevice>(export(c"slSetD3DDevice")?),
             std::mem::transmute::<*mut c_void, FeatureFunction>(export(c"slGetFeatureFunction")?),
-            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut *mut c_void) -> i32>(export(c"slUpgradeInterface")?),
-            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut Token, *const u32) -> i32>(export(c"slGetNewFrameToken")?),
-            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const Constants, Token, *const Viewport) -> i32>(export(
-                c"slSetConstants",
-            )?),
-            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Token, *const Viewport, *const ResourceTag, u32, *mut c_void) -> i32>(
-                export(c"slSetTagForFrame")?,
+            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut *mut c_void) -> i32>(
+                export(c"slUpgradeInterface")?,
             ),
+            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut Token, *const u32) -> i32>(
+                export(c"slGetNewFrameToken")?,
+            ),
+            std::mem::transmute::<
+                *mut c_void,
+                unsafe extern "C" fn(*const Constants, Token, *const Viewport) -> i32,
+            >(export(c"slSetConstants")?),
+            std::mem::transmute::<
+                *mut c_void,
+                unsafe extern "C" fn(
+                    Token,
+                    *const Viewport,
+                    *const ResourceTag,
+                    u32,
+                    *mut c_void,
+                ) -> i32,
+            >(export(c"slSetTagForFrame")?),
         )
     };
     // Kept for the run: Streamline may read the preferences' strings later.
@@ -411,7 +456,15 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
     let paths: &'static [*const u16; 1] = Box::leak(Box::new([plugins.as_ptr()]));
     let features: &'static [u32; 3] = &[FEATURE_DLSS_G, FEATURE_REFLEX, FEATURE_PCL];
     let preferences = Preferences {
-        base: Base::new(Guid(0x1ca10965, 0xbf8e, 0x432b, [0x8d, 0xa1, 0x67, 0x16, 0xd8, 0x79, 0xfb, 0x14]), 1),
+        base: Base::new(
+            Guid(
+                0x1ca10965,
+                0xbf8e,
+                0x432b,
+                [0x8d, 0xa1, 0x67, 0x16, 0xd8, 0x79, 0xfb, 0x14],
+            ),
+            1,
+        ),
         show_console: false,
         log_level: 1,
         paths_to_plugins: paths.as_ptr(),
@@ -444,7 +497,15 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
         // SAFETY: the host device.
         let mut luid = unsafe { device.GetAdapterLuid() };
         let adapter = AdapterInfo {
-            base: Base::new(Guid(0x0677315f, 0xa746, 0x4492, [0x9f, 0x42, 0xcb, 0x61, 0x42, 0xc9, 0xc3, 0xd4]), 1),
+            base: Base::new(
+                Guid(
+                    0x0677315f,
+                    0xa746,
+                    0x4492,
+                    [0x9f, 0x42, 0xcb, 0x61, 0x42, 0xc9, 0xc3, 0xd4],
+                ),
+                1,
+            ),
             device_luid: std::ptr::from_mut(&mut luid).cast(),
             device_luid_size_in_bytes: size_of_val(&luid) as u32,
             vk_physical_device: std::ptr::null_mut(),
@@ -468,7 +529,10 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
             // SAFETY: a feature number, a terminated name and the out pointer.
             let result = unsafe { feature_function(feature, name.as_ptr(), &mut f) };
             if result != 0 || f.is_null() {
-                Err(format!("{}: result {result} (is its plugin in the folder?)", name.to_string_lossy()))
+                Err(format!(
+                    "{}: result {result} (is its plugin in the folder?)",
+                    name.to_string_lossy()
+                ))
             } else {
                 Ok(f)
             }
@@ -481,25 +545,35 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
                 new_frame_token,
                 set_constants,
                 set_tag_for_frame,
-                dlssg_set_options: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const Viewport, *const DlssgOptions) -> i32>(
-                    function(FEATURE_DLSS_G, c"slDLSSGSetOptions")?,
-                ),
+                dlssg_set_options: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(*const Viewport, *const DlssgOptions) -> i32,
+                >(function(
+                    FEATURE_DLSS_G,
+                    c"slDLSSGSetOptions",
+                )?),
                 dlssg_get_state: std::mem::transmute::<
                     *mut c_void,
-                    unsafe extern "C" fn(*const Viewport, *mut DlssgState, *const DlssgOptions) -> i32,
+                    unsafe extern "C" fn(
+                        *const Viewport,
+                        *mut DlssgState,
+                        *const DlssgOptions,
+                    ) -> i32,
                 >(function(FEATURE_DLSS_G, c"slDLSSGGetState")?),
-                reflex_set_options: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const ReflexOptions) -> i32>(function(
+                reflex_set_options: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(*const ReflexOptions) -> i32,
+                >(function(
                     FEATURE_REFLEX,
                     c"slReflexSetOptions",
                 )?),
-                reflex_sleep: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Token) -> i32>(function(
-                    FEATURE_REFLEX,
-                    c"slReflexSleep",
-                )?),
-                pcl_set_marker: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(u32, Token) -> i32>(function(
-                    FEATURE_PCL,
-                    c"slPCLSetMarker",
-                )?),
+                reflex_sleep: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Token) -> i32>(
+                    function(FEATURE_REFLEX, c"slReflexSleep")?,
+                ),
+                pcl_set_marker: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(u32, Token) -> i32,
+                >(function(FEATURE_PCL, c"slPCLSetMarker")?),
             }
         };
         Ok(api)
@@ -523,7 +597,10 @@ pub(crate) fn upgrade_factory(factory: &IDXGIFactory2) -> Option<IDXGIFactory2> 
     // SAFETY: on success the proxy, else the factory, each with that reference.
     let upgraded = unsafe { IDXGIFactory2::from_raw(raw) };
     if result != 0 {
-        tracing::error!(result, "Streamline: slUpgradeInterface refused the factory; the swap chain is the system's and DLSS frame generation shows no frames of its own");
+        tracing::error!(
+            result,
+            "Streamline: slUpgradeInterface refused the factory; the swap chain is the system's and DLSS frame generation shows no frames of its own"
+        );
         return None;
     }
     Some(upgraded)
@@ -538,7 +615,18 @@ fn token(api: &Api, frame: u64) -> Option<Token> {
 }
 
 fn viewport() -> Viewport {
-    Viewport { base: Base::new(Guid(0x171b6435, 0x9b3c, 0x4fc8, [0x99, 0x94, 0xfb, 0xe5, 0x25, 0x69, 0xaa, 0xa4]), 1), value: 0 }
+    Viewport {
+        base: Base::new(
+            Guid(
+                0x171b6435,
+                0x9b3c,
+                0x4fc8,
+                [0x99, 0x94, 0xfb, 0xe5, 0x25, 0x69, 0xaa, 0xa4],
+            ),
+            1,
+        ),
+        value: 0,
+    }
 }
 
 /// Results other than success, said once each per call.
@@ -551,7 +639,10 @@ fn said(call: &'static str, result: i32) {
     let mut seen = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if !seen.contains(&(call, result)) {
         seen.push((call, result));
-        tracing::warn!(result, "Streamline: {call} did not succeed (sl_result.h; said once per result)");
+        tracing::warn!(
+            result,
+            "Streamline: {call} did not succeed (sl_result.h; said once per result)"
+        );
     }
 }
 
@@ -560,7 +651,15 @@ fn said(call: &'static str, result: i32) {
 pub(crate) fn reflex_mode(mode: u32) -> bool {
     let Some(api) = api() else { return false };
     let options = ReflexOptions {
-        base: Base::new(Guid(0xf03af81a, 0x6d0b, 0x4902, [0xa6, 0x51, 0xc4, 0x96, 0x5e, 0x21, 0x54, 0x34]), 1),
+        base: Base::new(
+            Guid(
+                0xf03af81a,
+                0x6d0b,
+                0x4902,
+                [0xa6, 0x51, 0xc4, 0x96, 0x5e, 0x21, 0x54, 0x34],
+            ),
+            1,
+        ),
         mode,
         frame_limit_us: 0,
         use_markers_to_optimize: true,
@@ -576,7 +675,9 @@ pub(crate) fn reflex_mode(mode: u32) -> bool {
 /// Reflex's sleep before the simulation of frame `frame`.
 pub(crate) fn reflex_sleep(frame: u64) -> bool {
     let Some(api) = api() else { return false };
-    let Some(token) = token(api, frame) else { return false };
+    let Some(token) = token(api, frame) else {
+        return false;
+    };
     // SAFETY: a token Streamline gave.
     let result = unsafe { (api.reflex_sleep)(token) };
     said("slReflexSleep", result);
@@ -587,7 +688,9 @@ pub(crate) fn reflex_sleep(frame: u64) -> bool {
 /// frame `frame`.
 pub(crate) fn marker(kind: u32, frame: u64) -> bool {
     let Some(api) = api() else { return false };
-    let Some(token) = token(api, frame) else { return false };
+    let Some(token) = token(api, frame) else {
+        return false;
+    };
     // SAFETY: a marker of the enum and a token Streamline gave.
     let result = unsafe { (api.pcl_set_marker)(kind, token) };
     said("slPCLSetMarker", result);
@@ -597,7 +700,9 @@ pub(crate) fn marker(kind: u32, frame: u64) -> bool {
 /// The camera of frame `frame`.
 pub(crate) fn set_constants(frame: u64, constants: &Constants) -> bool {
     let Some(api) = api() else { return false };
-    let Some(token) = token(api, frame) else { return false };
+    let Some(token) = token(api, frame) else {
+        return false;
+    };
     let viewport = viewport();
     // SAFETY: constants of the SDK's layout and a token Streamline gave.
     let result = unsafe { (api.set_constants)(constants, token, &viewport) };
@@ -616,14 +721,30 @@ pub(crate) struct Tag<'a> {
 /// Tags frame `frame`'s depth, motion vectors and (if there is one) its
 /// HUD-less picture on `list`, which runs before its present: Streamline
 /// copies each there.
-pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vectors: Tag, hudless: Option<Tag>) -> bool {
+pub(crate) fn tag(
+    frame: u64,
+    list: &ID3D12GraphicsCommandList,
+    depth: Tag,
+    vectors: Tag,
+    hudless: Option<Tag>,
+) -> bool {
     let Some(api) = api() else { return false };
-    let Some(token) = token(api, frame) else { return false };
+    let Some(token) = token(api, frame) else {
+        return false;
+    };
     let resource = |t: &Tag| {
         // SAFETY: a live texture of ours.
         let desc = unsafe { t.texture.GetDesc() };
         Resource {
-            base: Base::new(Guid(0x3a9d70cf, 0x2418, 0x4b72, [0x83, 0x91, 0x13, 0xf8, 0x72, 0x1c, 0x72, 0x61]), 1),
+            base: Base::new(
+                Guid(
+                    0x3a9d70cf,
+                    0x2418,
+                    0x4b72,
+                    [0x83, 0x91, 0x13, 0xf8, 0x72, 0x1c, 0x72, 0x61],
+                ),
+                1,
+            ),
             kind: 0,
             native: t.texture.as_raw(),
             memory: std::ptr::null_mut(),
@@ -641,15 +762,25 @@ pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vect
             reserved: 0,
         }
     };
-    let mut resources: Vec<(Resource, u32, Extent)> =
-        vec![(resource(&depth), BUFFER_DEPTH, depth.extent), (resource(&vectors), BUFFER_MOTION_VECTORS, vectors.extent)];
+    let mut resources: Vec<(Resource, u32, Extent)> = vec![
+        (resource(&depth), BUFFER_DEPTH, depth.extent),
+        (resource(&vectors), BUFFER_MOTION_VECTORS, vectors.extent),
+    ];
     if let Some(h) = &hudless {
         resources.push((resource(h), BUFFER_HUDLESS, h.extent));
     }
     let tags: Vec<ResourceTag> = resources
         .iter_mut()
         .map(|(r, kind, extent)| ResourceTag {
-            base: Base::new(Guid(0x4c6a5aad, 0xb445, 0x496c, [0x87, 0xff, 0x1a, 0xf3, 0x84, 0x5b, 0xe6, 0x53]), 1),
+            base: Base::new(
+                Guid(
+                    0x4c6a5aad,
+                    0xb445,
+                    0x496c,
+                    [0x87, 0xff, 0x1a, 0xf3, 0x84, 0x5b, 0xe6, 0x53],
+                ),
+                1,
+            ),
             resource: r,
             kind: *kind,
             lifecycle: ONLY_VALID_NOW,
@@ -659,7 +790,15 @@ pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vect
     let viewport = viewport();
     // SAFETY: tags of the SDK's layout over resources alive for the call;
     // an open list of ours.
-    let result = unsafe { (api.set_tag_for_frame)(token, &viewport, tags.as_ptr(), tags.len() as u32, list.as_raw()) };
+    let result = unsafe {
+        (api.set_tag_for_frame)(
+            token,
+            &viewport,
+            tags.as_ptr(),
+            tags.len() as u32,
+            list.as_raw(),
+        )
+    };
     said("slSetTagForFrame", result);
     result == 0
 }
@@ -678,7 +817,15 @@ pub(crate) fn dlssg(on: bool, count: u32) -> bool {
         return true;
     }
     let options = DlssgOptions {
-        base: Base::new(Guid(0xfac5f1cb, 0x2dfd, 0x4f36, [0xa1, 0xe6, 0x3a, 0x9e, 0x86, 0x52, 0x56, 0xc5]), 5),
+        base: Base::new(
+            Guid(
+                0xfac5f1cb,
+                0x2dfd,
+                0x4f36,
+                [0xa1, 0xe6, 0x3a, 0x9e, 0x86, 0x52, 0x56, 0xc5],
+            ),
+            5,
+        ),
         mode: u32::from(on),
         num_frames_to_generate: count.max(1),
         flags: RETAIN_RESOURCES_WHEN_OFF,
@@ -717,7 +864,15 @@ pub(crate) fn dlssg(on: bool, count: u32) -> bool {
 pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
     let api = api()?;
     let mut state = DlssgState {
-        base: Base::new(Guid(0xcc8ac8e1, 0xa179, 0x44f5, [0x97, 0xfa, 0xe7, 0x41, 0x12, 0xf9, 0xbc, 0x61]), 4),
+        base: Base::new(
+            Guid(
+                0xcc8ac8e1,
+                0xa179,
+                0x44f5,
+                [0x97, 0xfa, 0xe7, 0x41, 0x12, 0xf9, 0xbc, 0x61],
+            ),
+            4,
+        ),
         estimated_vram_usage_in_bytes: 0,
         status: 0,
         min_width_or_height: 0,
@@ -733,5 +888,9 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
     // SAFETY: a state of the SDK's layout for it to write; no options.
     let result = unsafe { (api.dlssg_get_state)(&viewport, &mut state, std::ptr::null()) };
     said("slDLSSGGetState", result);
-    (result == 0).then_some((state.status, state.num_frames_actually_presented, state.num_frames_to_generate_max))
+    (result == 0).then_some((
+        state.status,
+        state.num_frames_actually_presented,
+        state.num_frames_to_generate_max,
+    ))
 }
