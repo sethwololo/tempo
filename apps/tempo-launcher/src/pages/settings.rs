@@ -19,9 +19,9 @@ use tempo_theme::colour;
 use crate::App;
 use crate::pages::{cell, row, tabs, title};
 
-/// The tabs, in their order: the options read in the title's code, those
-/// given at the start, and those whose effect is not known.
-const TABS: [&str; 3] = ["Picture", "At the start", "Untested"];
+/// The tabs, in their order: the options read in the title's code (those
+/// given at the start first), and those whose effect is not known.
+const TABS: [&str; 2] = ["Picture", "Untested"];
 
 /// A row's height, and its cells' shares of its width: the option, its
 /// value, and when a change reaches the game.
@@ -54,9 +54,11 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let mut parsed = file::File::parse(&text);
     tabs(ui, &mut app.settings_tab, &TABS);
     ui.add_space(6.0);
+    app.settings_tab = app.settings_tab.min(TABS.len() - 1);
     let about = match app.settings_tab {
-        0 => "Options whose effect was read in the title's code, and the layer's own.",
-        1 => "Options the title takes only as it starts: given to the run, not kept in the file.",
+        0 => {
+            "Options whose effect was read in the title's code, and the layer's own. Those that need a restart are given to the run as it starts, not kept in the file."
+        }
         _ => "Options the title reads whose effect on this host is not known.",
     };
     ui.label(RichText::new(about).color(colour::DIM));
@@ -67,17 +69,18 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink(false)
         .max_height(ui.available_height() - footer)
         .show(ui, |ui| {
-            let shown: Vec<&'static Setting> = SETTINGS
+            // On the first tab, the options given at the start come first.
+            let mut shown: Vec<&'static Setting> = SETTINGS
                 .iter()
                 .filter(|s| match app.settings_tab {
-                    0 => s.page == Page::Picture && !s.at_launch(),
-                    1 => s.at_launch(),
+                    0 => s.at_launch() || s.page == Page::Picture,
                     _ => s.page == Page::Untested && !s.at_launch(),
                 })
                 .collect();
+            shown.sort_by_key(|s| !s.at_launch());
             for (n, s) in shown.into_iter().enumerate() {
                 row(ui, n, ROW, |ui| {
-                    if app.settings_tab == 1 {
+                    if s.at_launch() {
                         at_launch(app, ui, s);
                     } else if let Some(value) = option(app, ui, &parsed, s) {
                         changed = Some((s, value));
