@@ -19,6 +19,7 @@ title's side down:
 | `tempo-pipeline` | Offline conversion of user data with a content-addressed cache. | 0.1k |
 | `tempo-core` | Paths, the guard that keeps title data out of the tree, logging, profiles, the title's manifest, the vendors' folders and signatures. | 0.8k |
 | `tempo-tracy` | Tracy instrumentation, empty without the `tracy` feature. | 0.5k |
+| `tempo-theme` | The look the launcher and the overlay share: colours, fonts (Work Sans, Nordwand Mono), egui's style, the mark. | 0.3k |
 
 A run (`tempo run <exe> --execute`): `tempo` picks the Direct3D 12 runtime, reads the title's
 manifest and settings, and has `tempo-loader` map the image; each import binds to `tempo-hle`, to

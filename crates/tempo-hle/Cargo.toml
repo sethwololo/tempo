@@ -11,6 +11,7 @@ publish.workspace = true
 anyhow.workspace = true
 tempo-core.workspace = true
 egui.workspace = true
+tempo-theme.workspace = true
 tempo-gpu.workspace = true
 tempo-loader.workspace = true
 tempo-pe.workspace = true

@@ -23,6 +23,7 @@ tempo-formats = { path = "crates/tempo-formats" }
 tempo-pipeline = { path = "crates/tempo-pipeline" }
 tempo-game = { path = "crates/tempo-game" }
 tempo-tracy = { path = "crates/tempo-tracy" }
+tempo-theme = { path = "crates/tempo-theme" }
 
 # External crates
 anyhow = "1.0.104"

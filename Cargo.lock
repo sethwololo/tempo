@@ -3211,6 +3211,7 @@ dependencies = [
  "tempo-formats",
  "tempo-pipeline",
  "tempo-shader",
+ "tempo-theme",
  "tempo-tracy",
  "tracing",
  "windows",
@@ -3232,6 +3233,7 @@ dependencies = [
  "tempo-gpu",
  "tempo-loader",
  "tempo-pe",
+ "tempo-theme",
  "tempo-tracy",
  "tracing",
  "windows-sys 0.61.2",
@@ -3249,6 +3251,7 @@ dependencies = [
  "sha2",
  "tempo-core",
  "tempo-game",
+ "tempo-theme",
  "ureq",
  "windows-sys 0.61.2",
  "zip",
@@ -3299,6 +3302,13 @@ dependencies = [
  "windows",
  "windows-sys 0.61.2",
  "zlib-rs",
+]
+
+[[package]]
+name = "tempo-theme"
+version = "0.1.0"
+dependencies = [
+ "egui",
 ]
 
 [[package]]

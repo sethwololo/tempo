@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, vec2};
 use tempo_gpu::overlay::{self, Picture};
+use tempo_theme::colour;
 
 use crate::settings::{BACK, CONFIRM, DOWN, LEFT, RIGHT, UP};
 use tempo_core::profiles::{self, Profile};
@@ -380,15 +381,17 @@ fn show(view: &View) {
     overlay::show_dialog(Arc::new(move |width, height| paint(&view, width, height)));
 }
 
-const BACKGROUND: Color32 = Color32::from_rgb(16, 18, 24);
-const BORDER: Color32 = Color32::from_rgb(58, 74, 102);
-const SELECTED: Color32 = Color32::from_rgb(36, 54, 86);
-const FIELD: Color32 = Color32::from_rgb(26, 32, 46);
-const HEADING: Color32 = Color32::from_rgb(238, 241, 246);
-const TEXT: Color32 = Color32::from_rgb(214, 220, 230);
-const DIM: Color32 = Color32::from_rgb(128, 138, 152);
-const VALUE: Color32 = Color32::from_rgb(146, 210, 255);
-const WARN: Color32 = Color32::from_rgb(228, 182, 100);
+const BACKGROUND: Color32 = colour::BLACK;
+const BORDER: Color32 = colour::LINE;
+const SELECTED: Color32 = colour::RAISED;
+const FIELD: Color32 = colour::SURFACE;
+const HEADING: Color32 = colour::IVORY;
+const TEXT: Color32 = colour::TEXT;
+const DIM: Color32 = colour::DIM;
+const VALUE: Color32 = colour::AMBER;
+const WARN: Color32 = colour::ORANGE;
+/// Corners, in points.
+const RADIUS: f32 = tempo_theme::RADIUS as f32;
 
 /// A row's height, in points.
 const ROW: f32 = 44.0;
@@ -440,7 +443,7 @@ fn ui_of(ui: &mut egui::Ui, view: &View) {
         Pos2::new(inner.left(), inner.top()),
         Align2::LEFT_TOP,
         heading,
-        FontId::proportional(26.0),
+        tempo_theme::bold(26.0),
         HEADING,
     );
     let mut at = inner.top() + 40.0;
@@ -492,7 +495,12 @@ fn list_ui(painter: &egui::Painter, inner: Rect, mut at: f32, view: &View) -> f3
     for (n, (text, hint)) in texts.enumerate() {
         let rect = Rect::from_min_size(Pos2::new(inner.left(), at), vec2(inner.width(), ROW - 4.0));
         if n == view.cursor {
-            painter.rect_filled(rect, 6.0, SELECTED);
+            painter.rect_filled(rect, RADIUS, SELECTED);
+            painter.rect_filled(
+                Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
+                RADIUS,
+                VALUE,
+            );
         }
         let colour = if n == view.profiles.len() {
             VALUE
@@ -526,7 +534,7 @@ fn naming_ui(painter: &egui::Painter, inner: Rect, mut at: f32, naming: &Naming)
     let field = Rect::from_min_size(Pos2::new(inner.left(), at), vec2(inner.width(), ROW - 4.0));
     painter.rect(
         field,
-        6.0,
+        RADIUS,
         FIELD,
         Stroke::new(1.0_f32, BORDER),
         egui::StrokeKind::Inside,
@@ -553,7 +561,13 @@ fn naming_ui(painter: &egui::Painter, inner: Rect, mut at: f32, naming: &Naming)
                 vec2(key_w, KEY - gap),
             );
             let on = naming.key == (r, c);
-            painter.rect_filled(rect, 5.0, if on { SELECTED } else { FIELD });
+            let edge = if on {
+                Stroke::new(1.5_f32, VALUE)
+            } else {
+                Stroke::NONE
+            };
+            let fill = if on { SELECTED } else { FIELD };
+            painter.rect(rect, RADIUS, fill, edge, egui::StrokeKind::Inside);
             let (label, size) = match *key {
                 Key::Char(ch) if ch.is_ascii_alphabetic() && !naming.capitals => {
                     (ch.to_ascii_lowercase().to_string(), 20.0)
