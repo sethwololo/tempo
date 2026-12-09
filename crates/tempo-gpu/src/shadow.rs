@@ -1934,8 +1934,10 @@ impl Shadow {
             crate::poolheap::buffer(start as usize, size)
         }
         .and_then(|(heap, offset)| {
+            // From LarpCity c2821e4 (GPL-3.0-or-later): made for enhanced
+            // barriers, as the copies into and out of it are synchronized.
             let buffer = host()?
-                .uav_buffer_from(&heap, offset, size)
+                .owned_title_buffer(size, Some((&heap, offset)))
                 .filter(|buffer| crate::poolheap::hold(buffer, &heap));
             if buffer.is_none() {
                 crate::poolheap::refused();
@@ -1944,7 +1946,7 @@ impl Shadow {
         });
         let buffer = match pooled {
             Some(buffer) => buffer,
-            None => host()?.uav_buffer(crate::hostmem::Pool::Copies, size)?,
+            None => host()?.owned_title_buffer(size, None)?,
         };
         crate::host::name(&buffer, || {
             format!("title memory {start:#x}+{len:#x}, the GPU's")
