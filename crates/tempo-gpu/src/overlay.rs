@@ -218,6 +218,28 @@ const ROW_H: u32 = 26;
 const TITLE_H: u32 = 34;
 const RULE_H: u32 = 12;
 const MARGIN: u32 = 20;
+/// The panels' corners, before scaling: twice the look's
+/// (`tempo_theme::RADIUS`), since a corner of three pixels on a panel over
+/// the game loses only its corner pixel.
+pub const RADIUS: u32 = 2 * tempo_theme::RADIUS as u32;
+
+/// The scale a dialog is painted at for an output `height` rows high: one
+/// pixel a point for each 1080 rows, as the settings menu scales.
+pub fn dialog_scale(height: u32) -> f32 {
+    (height / 1080).max(1) as f32
+}
+
+/// How many pixels of row `row` (from the top) a corner of `radius`
+/// pixels leaves out at each side: those whose middle is outside the
+/// quarter circle.
+fn corner_cut(radius: u32, row: u32) -> u32 {
+    if row >= radius {
+        return 0;
+    }
+    let r = radius as f32;
+    let dy = r - row as f32 - 0.5;
+    (r - (r * r - dy * dy).sqrt() - 0.5).ceil().max(0.0) as u32
+}
 
 /// How a panel is drawn: the scale of its pixels, and its spacing before
 /// scaling.
@@ -442,12 +464,6 @@ fn draw(ui: &mut egui::Ui, panel: &Panel, look: &Look) {
         }
     };
     let (width, height) = (snap(w), snap(h));
-    if look.border {
-        fill(0.0, 0.0, width, one, BORDER);
-        fill(0.0, height - one, width, height, BORDER);
-        fill(0.0, 0.0, one, height, BORDER);
-        fill(width - one, 0.0, width, height, BORDER);
-    }
     let text_area = Rect::from_min_max(
         Pos2::new(snap(look.margin), 0.0),
         Pos2::new(
@@ -542,6 +558,16 @@ fn draw(ui: &mut egui::Ui, panel: &Panel, look: &Look) {
             }
         }
         y += rh;
+    }
+    // The line around goes over the bands, its corners rounded as the
+    // copy into the frame cuts them ([`corner_cut`]).
+    if look.border {
+        painter.rect_stroke(
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(width, height)),
+            RADIUS as f32,
+            egui::Stroke::new(one, colour(BORDER)),
+            egui::StrokeKind::Inside,
+        );
     }
     ui.allocate_rect(
         Rect::from_min_size(Pos2::ZERO, vec2(width, height)),
@@ -669,7 +695,10 @@ mod copy {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
 
-    use super::{Look, PLACES, Panel, Place, SLOTS, Texel, encode, picture, scale, size};
+    use super::{
+        Look, PLACES, Panel, Place, RADIUS, SLOTS, Texel, corner_cut, dialog_scale, encode,
+        picture, scale, size,
+    };
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
     /// back buffer's format, for one output, and the number of the panel in
@@ -682,6 +711,8 @@ mod copy {
         /// How far the picture stands in from the output's edges (the
         /// corner's panel).
         inset: u32,
+        /// Its corners' radius in pixels: what the copy leaves out there.
+        radius: u32,
     }
 
     /// Between the corner's panel and the output's edges, before scaling.
@@ -766,6 +797,7 @@ mod copy {
             buffer: None,
             number: 0,
             inset: 0,
+            radius: 0,
         });
         let look_of = |panel: &Panel| match place {
             Place::Middle | Place::Dialog => {
@@ -805,10 +837,14 @@ mod copy {
                 (Place::Corner | Place::Top, Some(look)) => look.px(CORNER_INSET),
                 _ => 0,
             };
+            d.radius = match look {
+                Some(look) => look.px(RADIUS),
+                None => (dialog_scale(height) * RADIUS as f32) as u32,
+            };
         }
         let (buffer, footprint) = d.buffer.as_ref()?;
         let f = footprint.Footprint;
-        let inset = d.inset;
+        let (inset, radius) = (d.inset, d.radius.min(f.Width / 2).min(f.Height / 2));
         if f.Width + inset > width || f.Height + inset > height {
             return None;
         }
@@ -833,10 +869,29 @@ mod copy {
                 SubresourceIndex: 0,
             },
         };
-        // SAFETY: an open list; the back buffer is a copy destination and
-        // holds the footprint at (x, y); the caller keeps the buffer until
-        // the list has run.
-        unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
+        // The rows of the corners one by one, short of the pixels outside
+        // the rounding (the frame shows there), and the rows between them
+        // whole.
+        let copy = |left: u32, top: u32, bottom: u32| {
+            let part = D3D12_BOX {
+                left,
+                top,
+                front: 0,
+                right: f.Width - left,
+                bottom,
+                back: 1,
+            };
+            // SAFETY: an open list; the back buffer is a copy destination
+            // and holds the footprint at (x, y), the box inside it; the
+            // caller keeps the buffer until the list has run.
+            unsafe { list.CopyTextureRegion(&to, x + left, y + top, 0, &from, Some(&part)) };
+        };
+        for row in 0..radius {
+            let cut = corner_cut(radius, row);
+            copy(cut, row, row + 1);
+            copy(cut, f.Height - 1 - row, f.Height - row);
+        }
+        copy(0, radius, f.Height - radius);
         Some(buffer.clone())
     }
 }
@@ -928,6 +983,27 @@ mod tests {
             .flat_map(|y| (x0..x1).map(move |x| (x, y)))
             .filter(|&(x, y)| p.pixels[(y * p.width + x) as usize] != BACKGROUND)
             .count()
+    }
+
+    #[test]
+    fn a_corner_leaves_out_the_pixels_outside_its_quarter_circle() {
+        let cuts = |r: u32| (0..r).map(|row| corner_cut(r, row)).collect::<Vec<_>>();
+        assert_eq!(cuts(3), [1, 0, 0]);
+        assert_eq!(cuts(6), [4, 2, 1, 1, 0, 0]);
+        for r in 1..40 {
+            let c = cuts(r);
+            assert!(c.windows(2).all(|w| w[0] >= w[1]), "{r}: {c:?}");
+            // every pixel left out has its middle outside the circle,
+            // every one kept inside it
+            for (row, &cut) in c.iter().enumerate() {
+                let dy = r as f32 - row as f32 - 0.5;
+                let out = |col: u32| (r as f32 - col as f32 - 0.5).hypot(dy) > r as f32;
+                assert!(cut == 0 || out(cut - 1), "{r} {row}");
+                assert!(!out(cut), "{r} {row}");
+            }
+        }
+        assert_eq!(corner_cut(3, 3), 0);
+        assert_eq!(corner_cut(0, 0), 0);
     }
 
     #[test]

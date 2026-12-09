@@ -415,7 +415,7 @@ fn height_of(view: &View) -> f32 {
 /// one pixel each for each 1080 rows of the output, as the settings menu
 /// scales.
 fn paint(view: &View, width: u32, height: u32) -> Picture {
-    let scale = (height / 1080).max(1) as f32;
+    let scale = overlay::dialog_scale(height);
     let (w, h) = (
         ((WIDTH * scale) as u32).min(width).max(1),
         ((height_of(view) * scale) as u32).min(height).max(1),
@@ -426,9 +426,10 @@ fn paint(view: &View, width: u32, height: u32) -> Picture {
 fn ui_of(ui: &mut egui::Ui, view: &View) {
     let whole = ui.max_rect();
     let painter = ui.painter();
+    // (rounded as the overlay's copy cuts the corners)
     painter.rect(
         whole,
-        0.0,
+        overlay::RADIUS as f32,
         BACKGROUND,
         Stroke::new(1.0_f32, BORDER),
         egui::StrokeKind::Inside,
