@@ -2,6 +2,11 @@
 //! (run once, when the launcher opens): the card and its driver, the
 //! Direct3D 12 runtime, the vendors' runtimes a run finds, the processor
 //! and Windows. Asked again once a component is installed or removed.
+//!
+//! On an NVIDIA card, also the size the driver's profile for `tempo.exe`
+//! gives its heap for shaders, which only a program run as administrator
+//! can raise: [`set_shader_heap`] runs `tempo nv-profile` so, Windows
+//! asking the user first.
 
 use std::collections::BTreeMap;
 use std::os::windows::process::CommandExt;
@@ -60,6 +65,12 @@ impl System {
         line
     }
 
+    /// The card is NVIDIA's and the driver's profile for `tempo.exe` leaves
+    /// its heap for shaders too small (`tempo check`'s `shader-heap`).
+    pub fn shader_heap_small(&self) -> bool {
+        self.nvidia() && self.get("shader-heap").is_some_and(|v| v.starts_with("no"))
+    }
+
     /// The processor in one line.
     pub fn processor(&self) -> String {
         format!(
@@ -100,6 +111,18 @@ impl System {
             out.push((
                 Weight::Warns,
                 "The layer is made for NVIDIA cards: this one is untested.".to_owned(),
+            ));
+        }
+        if self.shader_heap_small() {
+            let why = self
+                .get("shader-heap")
+                .and_then(|v| v.strip_prefix("no: "))
+                .unwrap_or("too small");
+            out.push((
+                Weight::Warns,
+                format!(
+                    "NVIDIA's driver gives tempo's heap for shaders {why}: once the pipelines fill it, after some                      minutes of play, the device is removed. Set shader heap raises it to 1 GiB (Windows asks for                      administrator)."
+                ),
             ));
         }
         if let Some(build) = self.get("windows").and_then(|b| b.parse::<u32>().ok())
@@ -171,6 +194,75 @@ pub fn check(tempo: &Path, ctx: &eframe::egui::Context) -> Arc<OnceLock<Result<S
     out
 }
 
+/// Runs `tempo nv-profile` as administrator on a thread (Windows asks the
+/// user first): `Ok` once it has set the shader heap, else why not.
+pub fn set_shader_heap(
+    tempo: &Path,
+    ctx: &eframe::egui::Context,
+) -> Arc<OnceLock<Result<(), String>>> {
+    let out = Arc::new(OnceLock::new());
+    let (tempo, answer, ctx) = (tempo.to_owned(), out.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let _ = answer.set(run_as_administrator(&tempo, "nv-profile"));
+        ctx.request_repaint();
+    });
+    out
+}
+
+/// Runs `program` with `arguments` as administrator, hidden, and waits for
+/// it: `ShellExecuteExW` with the verb `runas`, which has Windows ask the
+/// user (User Account Control).
+fn run_as_administrator(program: &Path, arguments: &str) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, INFINITE, WaitForSingleObject,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (file, parameters, verb) = (
+        wide(program.as_os_str()),
+        wide(arguments.as_ref()),
+        wide("runas".as_ref()),
+    );
+    // SAFETY: a plain structure, zero where unused.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = parameters.as_ptr();
+    info.nShow = SW_HIDE;
+    // SAFETY: the structure, its strings alive until the call returns.
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        // SAFETY: no arguments.
+        return Err(match unsafe { GetLastError() } {
+            ERROR_CANCELLED => "Windows' administrator prompt was declined.".to_owned(),
+            e => format!(
+                "{} could not be started as administrator (error {e}).",
+                program.display()
+            ),
+        });
+    }
+    let mut code = 0u32;
+    // SAFETY: the process handle the call returned, closed once here.
+    unsafe {
+        WaitForSingleObject(info.hProcess, INFINITE);
+        GetExitCodeProcess(info.hProcess, &mut code);
+        CloseHandle(info.hProcess);
+    }
+    match code {
+        0 => Ok(()),
+        c => Err(format!(
+            "tempo {arguments} ended with {c}: run it from an administrator prompt to see why."
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,6 +278,7 @@ mesh           yes
 dlss           yes
 streamline     yes
 fsr            no: no FidelityFX loader at x
+shader-heap    yes: 1024 MiB
 windows        26300
 processor      AMD Ryzen 7 9800X3D 8-Core Processor
 threads        16
@@ -218,6 +311,22 @@ software       none
             .map(|f| f.0)
             .collect();
         assert_eq!(weights, [Weight::Blocks, Weight::Warns, Weight::Notes]);
+    }
+
+    #[test]
+    fn a_shader_heap_at_the_driver_s_size_is_found_on_nvidia_only() {
+        let small = GOOD.replace(
+            "shader-heap    yes: 1024 MiB",
+            "shader-heap    no: the driver's own size",
+        );
+        let s = System::parse(&small);
+        assert!(s.shader_heap_small());
+        let findings = s.findings();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].0, Weight::Warns);
+        assert!(findings[0].1.contains("the driver's own size"));
+        let other = small.replace("vendor         10DE", "vendor         1002");
+        assert!(!System::parse(&other).shader_heap_small());
     }
 
     #[test]
