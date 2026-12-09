@@ -13,6 +13,7 @@ mod choices;
 mod components;
 mod jobs;
 mod pages;
+mod precompiled;
 mod system;
 
 use std::path::PathBuf;
@@ -85,6 +86,8 @@ pub struct App {
     game: Job,
     /// `tempo precompile`, from the Shaders page.
     precompile: Job,
+    /// The precompile ran at the last frame: its end is seen once.
+    precompiling: bool,
     page: Page,
     /// Every profile, the default first, as last read.
     profiles: Vec<Profile>,
@@ -120,6 +123,7 @@ impl App {
             choices,
             game: Job::default(),
             precompile: Job::default(),
+            precompiling: false,
             page: Page::Play,
             profiles: Vec::new(),
             play: Default::default(),
@@ -166,6 +170,27 @@ impl App {
         Some(data.join(title.folder_name()))
     }
 
+    /// The display driver's version, once the system check has it.
+    fn driver(&self) -> Option<String> {
+        let system = self.system.as_ref()?.get()?.as_ref().ok()?;
+        system.driver().map(str::to_owned)
+    }
+
+    /// Keeps the record of a precompile that has just ended well, so the
+    /// pages can say the shaders are made in later sessions too.
+    fn precompile_ended(&mut self) {
+        let running = self.precompile.running();
+        let ended = std::mem::replace(&mut self.precompiling, running) && !running;
+        if !ended || !matches!(self.precompile.state, State::Ended { code: Some(0), .. }) {
+            return;
+        }
+        let made = pages::shaders::last_line(self).and_then(|l| precompiled::made(&l));
+        if let (Some(pipelines), Ok(data), Some(cache)) = (made, &self.data, &self.cache) {
+            let facts = precompiled::facts(&self.tempo, cache, self.driver().as_deref());
+            let _ = precompiled::save(data, &precompiled::record(&facts, pipelines));
+        }
+    }
+
     /// The bar across the top: the mark, the name and how the run stands
     /// on the left, the pages on the right, the one shown in ivory.
     fn bar(&mut self, ui: &mut egui::Ui) {
@@ -186,6 +211,28 @@ impl App {
                 colour::DIM
             };
             ui.label(egui::RichText::new(status(&self.game.state)).color(tone));
+            // The precompile holds Play back: said on every page.
+            if self.precompile.running() && !self.game.running() {
+                let shown = match pages::shaders::progress_now(self) {
+                    Some((made, of)) => {
+                        format!("Precompiling shaders · {}%", made * 100 / of.max(1))
+                    }
+                    None => "Precompiling shaders".to_owned(),
+                };
+                ui.add_space(6.0);
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.0, colour::AMBER);
+                let link = ui.add(
+                    egui::Label::new(egui::RichText::new(shown).color(colour::AMBER))
+                        .sense(egui::Sense::click()),
+                );
+                if link.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if link.clicked() {
+                    self.page = Page::Shaders;
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 22.0;
                 for page in Page::ALL.into_iter().rev() {
@@ -287,6 +334,7 @@ impl eframe::App for App {
         }
         self.game.poll();
         self.precompile.poll();
+        self.precompile_ended();
         if self.game.running() || self.precompile.running() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }

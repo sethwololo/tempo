@@ -138,11 +138,6 @@ fn size(dir: &Path) -> (u64, u64) {
     total
 }
 
-/// The list of the title's pipelines earlier runs wrote, under the
-/// pipelines' folder (`tempo_gpu`'s `pipeline::created`): without it the
-/// precompile has nothing to make.
-const LIST: &str = "created-pipelines.bin";
-
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     title(
@@ -157,7 +152,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
-            card(ui, |ui| precompile(app, ui, &ctx, &cache));
+            card(ui, |ui| precompile(app, ui, &ctx));
             ui.add_space(16.0);
             card(ui, |ui| caches(app, ui, &ctx, &cache));
         });
@@ -167,7 +162,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// `n` with its thousands apart: `90,553`.
-fn thousands(n: u64) -> String {
+pub fn thousands(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, d) in digits.chars().enumerate() {
@@ -306,67 +301,222 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
     });
 }
 
+/// The precompile's last line of its own (`precompile     ...`), without
+/// the word.
+pub fn last_line(app: &App) -> Option<String> {
+    let log = app.precompile.log.lock().unwrap();
+    log.lines
+        .iter()
+        .rev()
+        .find(|l| l.starts_with("precompile"))
+        .map(|l| l["precompile".len()..].trim().to_owned())
+}
+
+/// How far a running precompile is: pipelines made, and of how many.
+pub fn progress_now(app: &App) -> Option<(u64, u64)> {
+    app.precompile
+        .running()
+        .then(|| last_line(app).as_deref().and_then(progress))
+        .flatten()
+}
+
+/// How the pipelines stand, said for the player.
+pub struct Summary {
+    pub headline: String,
+    pub tone: egui::Color32,
+    pub about: String,
+    /// A precompile would spare the next start minutes.
+    pub suggest: bool,
+}
+
+/// How the pipelines stand: a running precompile, else the last one that
+/// ended well against what stands now (`crate::precompiled`).
+pub fn summary(app: &App) -> Option<Summary> {
+    use crate::precompiled::Standing;
+    let cache = app.cache.as_ref()?;
+    let said = |headline: &str, tone, about: String, suggest| Summary {
+        headline: headline.to_owned(),
+        tone,
+        about,
+        suggest,
+    };
+    if app.precompile.running() {
+        let about = match progress_now(app) {
+            Some((made, of)) => format!(
+                "{} of {} pipelines. Play waits for it to end.",
+                thousands(made),
+                thousands(of)
+            ),
+            None => "Reading the lists of earlier runs. Play waits for it to end.".to_owned(),
+        };
+        return Some(said("Precompiling", colour::AMBER, about, false));
+    }
+    let driver = app.driver();
+    let facts = crate::precompiled::facts(&app.tempo, cache, driver.as_deref());
+    let record = app
+        .data
+        .as_ref()
+        .ok()
+        .and_then(|d| crate::precompiled::load(d));
+    let standing = crate::precompiled::standing(record.as_ref(), &facts);
+    let suggest = standing.wants_precompile();
+    Some(match standing {
+        Standing::Made { pipelines, at } => said(
+            "Shaders ready",
+            colour::OK,
+            format!(
+                "All {} pipelines were made {}, with this driver and this build of tempo.",
+                thousands(pipelines),
+                crate::precompiled::ago(at)
+            ),
+            suggest,
+        ),
+        Standing::NewListed { pipelines, at } => said(
+            "Shaders ready",
+            colour::OK,
+            format!(
+                "{} pipelines were made {}; runs since listed a few more, which the next start makes as the title asks.",
+                thousands(pipelines),
+                crate::precompiled::ago(at)
+            ),
+            suggest,
+        ),
+        Standing::NoList => said(
+            "No pipelines listed yet",
+            colour::DIM,
+            "The first start lists and compiles them while the title's menu shows, which takes minutes. The precompile is for the starts after a driver or tempo update.".to_owned(),
+            suggest,
+        ),
+        Standing::Never => said(
+            "Precompile recommended",
+            colour::AMBER,
+            "Not precompiled from this launcher yet: pipelines not made are compiled while the title's menu shows.".to_owned(),
+            suggest,
+        ),
+        Standing::Cleared => said(
+            "Precompile recommended",
+            colour::AMBER,
+            "The compiled pipelines were cleared: the next start compiles them all again.".to_owned(),
+            suggest,
+        ),
+        Standing::NewDriver => said(
+            "Precompile recommended",
+            colour::AMBER,
+            "The driver changed since the last precompile: it compiles every pipeline again, for minutes, at the next start.".to_owned(),
+            suggest,
+        ),
+        Standing::NewTempo => said(
+            "Precompile recommended",
+            colour::AMBER,
+            "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.".to_owned(),
+            suggest,
+        ),
+    })
+}
+
+/// Why the precompile cannot start now, if it cannot.
+pub fn cannot_precompile(app: &App) -> Option<&'static str> {
+    if let Some(why) = busy(app) {
+        return Some(why);
+    }
+    let listed = app.cache.as_ref().is_some_and(|c| {
+        crate::precompiled::facts(&app.tempo, c, None)
+            .list
+            .is_some()
+    });
+    (!listed).then_some("No pipelines listed yet: a first start lists them.")
+}
+
+/// Starts the precompile.
+pub fn start_precompile(app: &mut App, ctx: &egui::Context) {
+    if let Ok(data) = &app.data
+        && std::fs::create_dir_all(data).is_ok()
+    {
+        let cmd = jobs::precompile(&app.tempo, data);
+        app.precompile.start(cmd, data, " precompile", ctx);
+    }
+}
+
+/// The amber Precompile button, or the Stop one while it runs, `size`
+/// points.
+pub fn precompile_button(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, size: [f32; 2]) {
+    if app.precompile.running() {
+        let stop = egui::Button::new(
+            RichText::new("Stop")
+                .font(tempo_theme::semibold(15.0))
+                .color(colour::ERROR),
+        )
+        .fill(colour::RAISED)
+        .stroke(egui::Stroke::new(1.0_f32, colour::ERROR));
+        if ui.add_sized(size, stop).clicked() {
+            app.precompile.stop();
+        }
+        return;
+    }
+    let go = egui::Button::new(
+        RichText::new("Precompile")
+            .font(tempo_theme::bold(15.0))
+            .color(colour::BLACK),
+    )
+    .fill(colour::AMBER);
+    let blocked = cannot_precompile(app);
+    let button = ui
+        .add_enabled_ui(blocked.is_none(), |ui| ui.add_sized(size, go))
+        .inner
+        .on_disabled_hover_text(blocked.unwrap_or_default());
+    if button.clicked() {
+        start_precompile(app, ctx);
+    }
+}
+
+/// The bar of a running precompile.
+pub fn progress_bar(app: &App, ui: &mut egui::Ui) {
+    let part = progress_now(app).map_or(0.0, |(made, of)| made as f32 / of.max(1) as f32);
+    ui.add(
+        egui::ProgressBar::new(part)
+            .fill(colour::AMBER)
+            .desired_height(8.0)
+            .corner_radius(tempo_theme::RADIUS),
+    );
+}
+
 /// The precompile: how it stands, its button, its progress and its outcome.
-fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
-    let (last, tail) = {
+fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let tail: Vec<String> = {
         let log = app.precompile.log.lock().unwrap();
-        let last = log
-            .lines
-            .iter()
-            .rev()
-            .find(|l| l.starts_with("precompile"))
-            .map(|l| l["precompile".len()..].trim().to_owned());
-        let tail: Vec<String> = log
-            .lines
+        log.lines
             .iter()
             .rev()
             .filter(|l| !l.trim().is_empty() && !l.starts_with("launcher:"))
             .take(4)
             .cloned()
-            .collect();
-        (last, tail)
+            .collect()
     };
-    let listed = cache.join("pipelines").join(LIST).is_file();
     let running = app.precompile.running();
-    let blocked = busy(app);
     caption(ui, "Precompile", colour::DIM);
     ui.add_space(4.0);
-    let (headline, tone, about): (&str, _, String) = if running {
-        (
-            "Making the pipelines",
+    // What the last precompile of this session came to, where it went
+    // wrong; else how the pipelines stand.
+    let (headline, tone, about) = match &app.precompile.state {
+        State::Stopped { .. } if !running => (
+            "Stopped".to_owned(),
             colour::AMBER,
-            "As a start would: the next start finds them made.".to_owned(),
-        )
-    } else if let Some(why) = blocked {
-        ("Waiting", colour::DIM, why.to_owned())
-    } else {
-        match &app.precompile.state {
-            State::Ended { code: Some(0), .. } => (
-                "Up to date",
-                colour::OK,
-                last.clone().unwrap_or_default(),
-            ),
-            State::Stopped { .. } => (
-                "Stopped",
-                colour::AMBER,
-                "What was made is kept; the precompile goes on from there.".to_owned(),
-            ),
-            State::Ended { .. } | State::Failed(_) => (
-                "The last precompile failed",
-                colour::ERROR,
-                crate::status(&app.precompile.state),
-            ),
-            State::Idle | State::Running { .. } if !listed => (
-                "No pipelines listed yet",
-                colour::DIM,
-                "A first run lists the pipelines the title makes; the precompile then makes them ahead of later starts, after a driver update or a cleared cache.".to_owned(),
-            ),
-            State::Idle | State::Running { .. } => (
-                "Ready",
-                colour::IVORY,
-                "Makes every pipeline earlier runs listed, as a start does, and keeps them in the cache.".to_owned(),
-            ),
-        }
+            "What was made is kept; the precompile goes on from there.".to_owned(),
+        ),
+        State::Ended { code, .. } if !running && *code != Some(0) => (
+            "The last precompile failed".to_owned(),
+            colour::ERROR,
+            crate::status(&app.precompile.state),
+        ),
+        State::Failed(_) => (
+            "The precompile did not start".to_owned(),
+            colour::ERROR,
+            crate::status(&app.precompile.state),
+        ),
+        _ => match summary(app) {
+            Some(s) => (s.headline, s.tone, s.about),
+            None => return,
+        },
     };
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
@@ -377,71 +527,17 @@ fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Pat
                     .color(tone),
             );
             ui.label(RichText::new(about).color(colour::TEXT));
+            if let Some(why) = busy(app).filter(|_| !running) {
+                ui.label(RichText::new(why).color(colour::DIM));
+            }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if running {
-                let stop = egui::Button::new(
-                    RichText::new("Stop")
-                        .font(tempo_theme::semibold(15.0))
-                        .color(colour::ERROR),
-                )
-                .fill(colour::RAISED)
-                .stroke(egui::Stroke::new(1.0_f32, colour::ERROR));
-                if ui.add_sized([150.0, 40.0], stop).clicked() {
-                    app.precompile.stop();
-                }
-                return;
-            }
-            let go = egui::Button::new(
-                RichText::new("Precompile")
-                    .font(tempo_theme::bold(15.0))
-                    .color(colour::BLACK),
-            )
-            .fill(colour::AMBER);
-            let ready = blocked.is_none() && listed;
-            let button = ui
-                .add_enabled_ui(ready, |ui| ui.add_sized([150.0, 40.0], go))
-                .inner;
-            if button.clicked()
-                && let Ok(data) = &app.data
-                && std::fs::create_dir_all(data).is_ok()
-            {
-                let cmd = jobs::precompile(&app.tempo, data);
-                app.precompile.start(cmd, data, " precompile", ctx);
-            }
+            precompile_button(app, ui, ctx, [150.0, 40.0]);
         });
     });
     if running {
         ui.add_space(12.0);
-        match last.as_deref().and_then(progress) {
-            Some((made, of)) => {
-                let part = made as f32 / of.max(1) as f32;
-                ui.add(
-                    egui::ProgressBar::new(part)
-                        .fill(colour::AMBER)
-                        .desired_height(8.0)
-                        .corner_radius(tempo_theme::RADIUS),
-                );
-                ui.label(
-                    RichText::new(format!(
-                        "{} of {} pipelines · {:.0}%",
-                        thousands(made),
-                        thousands(of),
-                        part * 100.0
-                    ))
-                    .monospace()
-                    .color(colour::TEXT),
-                );
-            }
-            None => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(
-                        RichText::new("reading the lists of earlier runs…").color(colour::DIM),
-                    );
-                });
-            }
-        }
+        progress_bar(app, ui);
     }
     let failed = match &app.precompile.state {
         State::Failed(_) => true,
