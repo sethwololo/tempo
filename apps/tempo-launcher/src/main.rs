@@ -36,16 +36,18 @@ fn main() -> eframe::Result {
 enum Page {
     Play,
     Profiles,
+    Settings,
     Logs,
 }
 
 impl Page {
-    const ALL: [Page; 3] = [Page::Play, Page::Profiles, Page::Logs];
+    const ALL: [Page; 4] = [Page::Play, Page::Profiles, Page::Settings, Page::Logs];
 
     fn label(self) -> &'static str {
         match self {
             Page::Play => "Play",
             Page::Profiles => "Profiles",
+            Page::Settings => "Settings",
             Page::Logs => "Logs",
         }
     }
@@ -234,6 +236,7 @@ impl eframe::App for App {
             match self.page {
                 Page::Play => pages::play::ui(self, ui),
                 Page::Profiles => pages::profiles::ui(self, ui),
+                Page::Settings => pages::settings::ui(self, ui),
                 Page::Logs => pages::logs::ui(self, ui),
             }
             if let Some(note) = &self.note {
