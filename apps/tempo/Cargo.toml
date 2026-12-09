@@ -12,6 +12,8 @@ tempo-core.workspace = true
 tempo-pe.workspace = true
 tempo-loader.workspace = true
 tempo-hle.workspace = true
+tempo-gpu.workspace = true
+windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_SystemInformation"] }
 tempo-shader = { workspace = true, features = ["host"] }
 tempo-game.workspace = true
 anyhow.workspace = true

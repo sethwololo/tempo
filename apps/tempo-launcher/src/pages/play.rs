@@ -124,6 +124,56 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         });
     ui.add_space(16.0);
     start(app, ui, &ctx);
+    ui.add_space(20.0);
+    computer(app, ui);
+}
+
+/// This computer against what the layer needs (`crate::system`).
+fn computer(app: &App, ui: &mut egui::Ui) {
+    use crate::system::Weight;
+    ui.strong("This computer");
+    let Some(answer) = app.system.as_ref() else {
+        return;
+    };
+    let system = match answer.get() {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.weak("checking…");
+            });
+            return;
+        }
+        Some(Err(why)) => {
+            ui.colored_label(ui.visuals().warn_fg_color, format!("Not checked: {why}"));
+            return;
+        }
+        Some(Ok(system)) => system,
+    };
+    egui::Grid::new("computer")
+        .num_columns(2)
+        .spacing([16.0, 4.0])
+        .show(ui, |ui| {
+            ui.label("Card");
+            ui.label(system.card());
+            ui.end_row();
+            ui.label("Processor");
+            ui.label(system.processor());
+            ui.end_row();
+        });
+    let findings = system.findings();
+    if findings.is_empty() {
+        ui.colored_label(
+            egui::Color32::from_rgb(110, 190, 120),
+            "Everything the layer needs is here.",
+        );
+    }
+    for (weight, text) in findings {
+        match weight {
+            Weight::Blocks => ui.colored_label(ui.visuals().error_fg_color, text),
+            Weight::Warns => ui.colored_label(ui.visuals().warn_fg_color, text),
+            Weight::Notes => ui.weak(text),
+        };
+    }
 }
 
 /// The game's path, the button to choose it, and what is known of it.

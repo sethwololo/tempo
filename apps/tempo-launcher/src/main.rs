@@ -12,6 +12,7 @@
 mod choices;
 mod jobs;
 mod pages;
+mod system;
 
 use std::path::PathBuf;
 
@@ -78,6 +79,8 @@ pub struct App {
     shaders: pages::shaders::ShadersPage,
     /// The cache directory, if there is one.
     cache: Option<PathBuf>,
+    /// `tempo check`'s answer, once asked.
+    system: Option<std::sync::Arc<std::sync::OnceLock<Result<system::System, String>>>>,
     /// The window was asked to close while the game runs.
     closing: bool,
     /// The last thing that went wrong outside a page, shown under the pages.
@@ -105,6 +108,7 @@ impl App {
             profiles_page: Default::default(),
             shaders: Default::default(),
             cache,
+            system: None,
             closing: false,
             note: None,
         };
@@ -232,6 +236,9 @@ fn open_folder(path: &std::path::Path) {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.system.is_none() && self.tempo.is_file() {
+            self.system = Some(system::check(&self.tempo, &ctx));
+        }
         self.game.poll();
         self.precompile.poll();
         if self.game.running() || self.precompile.running() {

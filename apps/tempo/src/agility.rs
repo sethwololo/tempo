@@ -37,6 +37,17 @@ pub static D3D12SDKVersion: AtomicU32 = AtomicU32::new(620);
 ///   (asking for 620 of an older file makes Windows refuse Direct3D 12
 ///   altogether, 0x887E0003).
 pub fn choose() {
+    let _ = CHOSEN.set(chosen());
+}
+
+/// The runtime [`choose`] chose, in words.
+pub fn chosen_runtime() -> &'static str {
+    CHOSEN.get().map_or("not chosen", String::as_str)
+}
+
+static CHOSEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn chosen() -> String {
     let core = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("D3D12").join("D3D12Core.dll")));
@@ -47,11 +58,12 @@ pub fn choose() {
             os_runtime(),
             "D3D12\\D3D12Core.dll is no Agility SDK runtime",
         ),
-        Some(Some(620)) => return,
+        Some(Some(620)) => return "Agility SDK 620 (D3D12\\D3D12Core.dll)".to_owned(),
         Some(Some(v)) => (v, "the version of D3D12\\D3D12Core.dll"),
     };
     D3D12SDKVersion.store(version, Ordering::Relaxed);
     eprintln!("D3D12 runtime: asking Windows for SDK version {version} ({why})");
+    format!("SDK {version} ({why})")
 }
 
 /// The Agility SDK version of a `D3D12Core.dll` (its file version is
