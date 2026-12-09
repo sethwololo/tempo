@@ -32,6 +32,7 @@ pub fn run(
     tempo_hle::modules::lifecycle::wait_for_previous();
     let cfg = tempo_core::Config::load()?;
     let profile = tempo_hle::profiles::open(&cfg.data_dir, profile)?;
+    tempo_hle::profiles::set_folder(cfg.data_dir.clone());
     println!("profile        {} ({:016X})", profile.gamertag, profile.xuid);
     tempo_hle::modules::xuser::set_profile(profile);
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
