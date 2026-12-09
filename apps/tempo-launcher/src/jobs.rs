@@ -55,6 +55,9 @@ pub fn command(launch: &Launch) -> Command {
     if c.safe_mode {
         cmd.envs(SAFE_MODE.iter().copied());
     }
+    if c.easter_egg {
+        cmd.env(tempo_theme::easter_egg::VAR, "1");
+    }
     // What the title takes only at its start, in each option's variable.
     for (key, text) in &c.at_launch {
         let def = tempo_game::settings::SETTINGS

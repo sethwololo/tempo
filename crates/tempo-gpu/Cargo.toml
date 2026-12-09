@@ -14,6 +14,7 @@ tracing.workspace = true
 tempo-core.workspace = true
 egui.workspace = true
 egui_software_backend.workspace = true
+image.workspace = true
 tempo-theme.workspace = true
 tempo-tracy.workspace = true
 anyhow.workspace = true

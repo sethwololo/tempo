@@ -3,12 +3,18 @@
 //! arrows, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
 //! gives the buttons held at each of its polls). While it is open, and
 //! until everything is let go after it closes, the title is given no pad
-//! or keyboard input. Drawn by `tempo_gpu::overlay`.
+//! or keyboard input. Painted with egui on the processor
+//! (`tempo_gpu::overlay::paint`) in tempo's look: the pages as tabs, the
+//! options as rows of a label and its value, the one the cursor is on
+//! raised with an amber edge; shown by `tempo_gpu::overlay`.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use egui::{Align2, Color32, FontId, Rect, Stroke, pos2, vec2};
 use tempo_game::settings::{Page, When, file};
-use tempo_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
+use tempo_gpu::overlay::{self, Picture};
+use tempo_theme::colour;
 
 use super::{Pick, QUEUED, State, state};
 
@@ -28,16 +34,8 @@ const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(90);
 
-const COLUMNS: u16 = 76;
 /// Options shown at once; the list scrolls past them.
 const VISIBLE: usize = 14;
-const LABEL_AT: u16 = 2;
-const VALUE_AT: u16 = 34;
-const WHEN_AT: u16 = 60;
-/// Rows of the selected option's description.
-const ABOUT_ROWS: usize = 2;
-/// Rows of when its change takes effect.
-const EFFECT_ROWS: usize = 2;
 
 #[derive(Default)]
 pub(super) struct Menu {
@@ -236,176 +234,347 @@ fn change(s: &mut State, o: usize, to: Pick) {
     );
 }
 
-/// Words of `text` in lines of at most `width` characters.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split_whitespace() {
-        let line = lines.last_mut().expect("one line at least");
-        if !line.is_empty() && line.len() + 1 + word.len() > width {
-            lines.push(word.to_owned());
-        } else {
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-    }
-    lines
+/// An option's row as the menu shows it.
+#[derive(Clone)]
+struct Line {
+    label: &'static str,
+    value: String,
+    tone: Color32,
+    selected: bool,
 }
 
-fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
-    Span {
-        column,
-        text: text.into(),
-        tone,
-    }
+/// What the menu shows, taken from the state: painted for each size of the
+/// output on the present's side.
+#[derive(Clone)]
+struct View {
+    page: usize,
+    /// The rows shown, [`VISIBLE`] at most.
+    lines: Vec<Line>,
+    /// "3 / 12": the cursor's option and how many.
+    position: String,
+    about: String,
+    effect: (String, Color32),
+    /// This run's value, a refused change or a missing hook.
+    state: (String, Color32),
+    editing: bool,
 }
 
-fn row(band: Band, spans: Vec<Span>) -> Row {
-    Row { band, spans }
-}
-
-fn rule() -> Row {
-    row(Band::Rule, Vec::new())
-}
-
-fn when_text(when: When) -> (&'static str, Tone) {
+fn when_tone(when: When) -> Color32 {
     match when {
-        When::Now => ("now", Tone::Now),
-        When::Reset => ("now, resets", Tone::Now),
-        When::Start(_) => ("next start", Tone::Later),
+        When::Now | When::Reset => colour::OK,
+        When::Start(_) => colour::SAND,
     }
 }
 
-/// The panel for the menu as it stands, shown from the next present.
-fn show(s: &State) {
+/// The view of the menu as it stands.
+fn view(s: &State) -> View {
     let page = s.menu.page;
     let list = on_page(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let top = s.menu.top[page];
-    let mut rows = Vec::new();
-    let mut title = vec![span(1, "Settings", Tone::Heading)];
-    let mut column = 46;
-    for (i, name) in ["Picture", "Untested"].iter().enumerate() {
-        let tone = if i == page { Tone::Value } else { Tone::Dim };
-        let text = if i == page {
-            format!("[{name}]")
-        } else {
-            format!(" {name} ")
-        };
-        let width = text.len() as u16 + 2;
-        title.push(span(column, text, tone));
-        column += width;
-    }
-    rows.push(row(Band::Title, title));
-    let about_page = match PAGES[page] {
-        Page::Picture => "Read in the title's code.",
-        Page::Untested => "Read by the title; their effect on this host is not known.",
-    };
-    rows.push(row(
-        Band::Plain,
-        vec![
-            span(1, about_page, Tone::Dim),
-            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
-        ],
-    ));
-    rows.push(rule());
-    for slot in 0..VISIBLE {
-        let Some(&o) = list.get(top + slot) else {
-            rows.push(row(Band::Plain, Vec::new()));
-            continue;
-        };
-        let opt = &s.opts[o];
-        let selected = top + slot == at;
-        let label_tone = if selected { Tone::Heading } else { Tone::Text };
-        let mut spans = vec![span(LABEL_AT, opt.def.label, label_tone)];
-        match (&opt.env, s.menu.edit.filter(|_| selected)) {
-            (Some((text, _)), _) => {
-                spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
-                spans.push(span(WHEN_AT, "environment", Tone::Fixed));
+    let lines = list
+        .iter()
+        .enumerate()
+        .skip(top)
+        .take(VISIBLE)
+        .map(|(n, &o)| {
+            let opt = &s.opts[o];
+            let selected = n == at;
+            let (value, tone) = match (&opt.env, s.menu.edit.filter(|_| selected)) {
+                (Some((text, _)), _) => (text.clone(), colour::ORANGE),
+                (None, Some(e)) => (format!("‹ {} ›", opt.text(pick(e))), colour::AMBER),
+                (None, None) if selected => (opt.text(opt.wanted), colour::AMBER),
+                (None, None) => (opt.text(opt.wanted), colour::TEXT),
+            };
+            Line {
+                label: opt.def.label,
+                value,
+                tone,
+                selected,
             }
-            (None, Some(e)) => {
-                spans.push(span(
-                    VALUE_AT,
-                    format!("< {} >", opt.text(pick(e))),
-                    Tone::Value,
-                ));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
-            }
-            (None, None) => {
-                spans.push(span(VALUE_AT, opt.text(opt.wanted), Tone::Value));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
-            }
-        }
-        rows.push(row(
-            if selected {
-                Band::Selected
-            } else {
-                Band::Plain
-            },
-            spans,
-        ));
-    }
-    rows.push(rule());
+        })
+        .collect();
     let selected = list.get(at).map(|&o| &s.opts[o]);
-    let mut about = selected.map_or_else(Vec::new, |o| wrap(o.def.about, (COLUMNS - 2) as usize));
-    about.resize(ABOUT_ROWS, String::new());
-    for line in about.into_iter().take(ABOUT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
-    }
-    let (effect, effect_tone, state_line) = match selected {
+    let about = selected.map_or_else(String::new, |o| o.def.about.to_owned());
+    let (effect, state) = match selected {
         Some(o) => match (&o.env, o.def.env) {
             (Some((text, _)), Some(var)) => (
-                format!("Fixed by {var}={text} in the environment; the file's value is not used."),
-                Tone::Fixed,
+                (
+                    format!(
+                        "Fixed by {var}={text} in the environment; the file's value is not used."
+                    ),
+                    colour::ORANGE,
+                ),
                 String::new(),
             ),
             _ => {
                 let when = o.when(s.live);
-                let tone = if matches!(when, When::Now | When::Reset) {
-                    Tone::Now
-                } else {
-                    Tone::Later
-                };
                 let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
                     format!("This run: {}.", o.text(o.running))
                 } else {
                     super::ours_status(o.def.target)
                 };
-                (file::when(when), tone, running)
+                ((file::when(when), when_tone(when)), running)
             }
         },
-        None => (String::new(), Tone::Dim, String::new()),
+        None => ((String::new(), colour::DIM), String::new()),
     };
-    let mut effect = wrap(&effect, (COLUMNS - 2) as usize);
-    effect.resize(EFFECT_ROWS, String::new());
-    for line in effect.into_iter().take(EFFECT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
-    }
-    let line = s.menu.note.clone().unwrap_or(state_line);
-    rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
-    if s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
-        let last = rows.len() - 1;
-        rows[last] = row(
-            Band::Plain,
-            vec![span(
-                1,
-                "No hooks for this build: the title's settings are not changed.",
-                Tone::Fixed,
-            )],
-        );
-    }
-    rows.push(rule());
-    let hints = if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
+    let state = if s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
+        (
+            "No hooks for this build: the title's settings are not changed.".to_owned(),
+            colour::ORANGE,
+        )
     } else {
-        "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
+        (s.menu.note.clone().unwrap_or(state), colour::SAND)
     };
-    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
-    overlay::show(Panel {
-        columns: COLUMNS,
-        rows,
-    });
+    View {
+        page,
+        lines,
+        position: if list.is_empty() {
+            String::new()
+        } else {
+            format!("{} / {}", at + 1, list.len())
+        },
+        about,
+        effect,
+        state,
+        editing: s.menu.edit.is_some(),
+    }
+}
+
+/// The menu as it stands, shown from the next present.
+fn show(s: &State) {
+    let view = view(s);
+    overlay::show(Arc::new(move |width, height| paint(&view, width, height)));
+}
+
+/// The menu's width, in points.
+const WIDTH: f32 = 760.0;
+/// Around the content, in points.
+const PAD: f32 = 30.0;
+/// The tabs' height, in points.
+const TAB: f32 = 34.0;
+/// An option's row, in points.
+const ROW: f32 = 42.0;
+/// Text's sizes, in points.
+const LABEL: f32 = 19.0;
+const SMALL: f32 = 16.0;
+/// The cursor's row's amber edge, in points.
+const EDGE: f32 = 3.0;
+/// The lines of the description and of when a change takes effect.
+const ABOUT_H: f32 = 44.0;
+const EFFECT_H: f32 = 44.0;
+const STATE_H: f32 = 24.0;
+const HINTS_H: f32 = 28.0;
+
+fn height() -> f32 {
+    2.0 * PAD
+        + TAB
+        + 16.0
+        + VISIBLE as f32 * ROW
+        + 14.0
+        + ABOUT_H
+        + EFFECT_H
+        + STATE_H
+        + 14.0
+        + HINTS_H
+}
+
+/// The picture of `view` for an output `width` x `height`: in points of one
+/// pixel each for each 1080 rows of the output.
+fn paint(view: &View, width: u32, height: u32) -> Picture {
+    let scale = overlay::dialog_scale(height);
+    let (w, h) = (
+        ((WIDTH * scale) as u32).min(width).max(1),
+        ((self::height() * scale) as u32).min(height).max(1),
+    );
+    let [r, g, b, _] = colour::BLACK.to_array();
+    overlay::paint(w, h, scale, [r, g, b], |ui| ui_of(ui, view))
+}
+
+fn ui_of(ui: &mut egui::Ui, view: &View) {
+    let whole = ui.max_rect();
+    let painter = ui.painter();
+    let radius = tempo_theme::RADIUS as f32;
+    // The line around, rounded as the overlay's copy cuts the corners.
+    painter.rect_stroke(
+        whole,
+        overlay::RADIUS as f32,
+        Stroke::new(1.0_f32, colour::LINE),
+        egui::StrokeKind::Inside,
+    );
+    let inner = whole.shrink(PAD);
+    // The pages as tabs, the one shown filled in ivory.
+    let mut x = inner.left();
+    for (n, name) in ["Picture", "Untested"].into_iter().enumerate() {
+        let shown = n == view.page;
+        let text = painter.layout_no_wrap(
+            name.to_owned(),
+            tempo_theme::semibold(17.0),
+            if shown { colour::BLACK } else { colour::DIM },
+        );
+        let tab = Rect::from_min_size(pos2(x, inner.top()), vec2(text.size().x + 32.0, TAB));
+        if shown {
+            painter.rect_filled(tab, radius, colour::IVORY);
+        } else {
+            painter.rect_stroke(
+                tab,
+                radius,
+                Stroke::new(1.0_f32, colour::LINE_STRONG),
+                egui::StrokeKind::Inside,
+            );
+        }
+        painter.galley(tab.center() - text.size() / 2.0, text, Color32::WHITE);
+        x = tab.right() + 8.0;
+    }
+    painter.text(
+        pos2(inner.right(), inner.top() + TAB / 2.0),
+        Align2::RIGHT_CENTER,
+        &view.position,
+        FontId::monospace(SMALL),
+        colour::DIM,
+    );
+    // The options.
+    let mut y = inner.top() + TAB + 16.0;
+    for line in &view.lines {
+        let row = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), ROW - 4.0));
+        if line.selected {
+            painter.rect_filled(row, radius, colour::RAISED);
+            painter.rect_filled(
+                Rect::from_min_size(row.min, vec2(EDGE, row.height())),
+                egui::CornerRadius {
+                    nw: tempo_theme::RADIUS,
+                    sw: tempo_theme::RADIUS,
+                    ne: 0,
+                    se: 0,
+                },
+                colour::AMBER,
+            );
+        }
+        painter.text(
+            row.left_center() + vec2(17.0, 0.0),
+            Align2::LEFT_CENTER,
+            line.label,
+            FontId::proportional(LABEL),
+            if line.selected {
+                colour::IVORY
+            } else {
+                colour::TEXT
+            },
+        );
+        painter.text(
+            row.right_center() - vec2(17.0, 0.0),
+            Align2::RIGHT_CENTER,
+            &line.value,
+            FontId::monospace(LABEL),
+            line.tone,
+        );
+        y += ROW;
+    }
+    y = inner.top() + TAB + 16.0 + VISIBLE as f32 * ROW + 4.0;
+    painter.hline(
+        inner.left()..=inner.right(),
+        y,
+        Stroke::new(1.0_f32, colour::LINE),
+    );
+    y += 10.0;
+    // The option's description, when its change takes effect, and how it
+    // stands in this run.
+    let text = |y: f32, h: f32, text: &str, tone: Color32| {
+        let galley = painter.layout(
+            text.to_owned(),
+            FontId::proportional(SMALL),
+            tone,
+            inner.width(),
+        );
+        let clip = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), h));
+        painter
+            .with_clip_rect(clip)
+            .galley(clip.min, galley, Color32::WHITE);
+    };
+    text(y, ABOUT_H, &view.about, colour::TEXT);
+    y += ABOUT_H;
+    text(y, EFFECT_H, &view.effect.0, view.effect.1);
+    y += EFFECT_H;
+    text(y, STATE_H, &view.state.0, view.state.1);
+    // What the buttons do, each key in a box.
+    let hints: &[(&str, &str)] = if view.editing {
+        &[("◀ ▶", "choose"), ("A", "set"), ("B", "cancel")]
+    } else {
+        &[
+            ("▲ ▼", "move"),
+            ("LB RB", "page"),
+            ("A", "change"),
+            ("B", "close"),
+            ("F10", "hide"),
+        ]
+    };
+    let middle = inner.bottom() - HINTS_H / 2.0;
+    let mut x = inner.left();
+    for (key, what) in hints {
+        let key = painter.layout_no_wrap(
+            (*key).to_owned(),
+            tempo_theme::semibold(14.0),
+            colour::IVORY,
+        );
+        let chip = Rect::from_min_size(pos2(x, middle - 12.0), vec2(key.size().x + 14.0, 24.0));
+        painter.rect_stroke(
+            chip,
+            radius,
+            Stroke::new(1.0_f32, colour::LINE_STRONG),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(chip.center() - key.size() / 2.0, key, Color32::WHITE);
+        let label = painter.text(
+            pos2(chip.right() + 7.0, middle),
+            Align2::LEFT_CENTER,
+            *what,
+            FontId::proportional(SMALL),
+            colour::DIM,
+        );
+        x = label.right() + 20.0;
+    }
+    ui.allocate_rect(whole, egui::Sense::hover());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view() -> View {
+        let line = |label, value: &str, tone, selected| Line {
+            label,
+            value: value.to_owned(),
+            tone,
+            selected,
+        };
+        View {
+            page: 0,
+            lines: vec![
+                line("Frame-rate cap", "‹ 60 ›", colour::AMBER, true),
+                line("Upscaler", "DLSS", colour::TEXT, false),
+                line("Resolution", "2560x1440", colour::ORANGE, false),
+            ],
+            position: "1 / 12".to_owned(),
+            about: "The most frames a second the title is let make.".to_owned(),
+            effect: ("Takes effect at once.".to_owned(), colour::OK),
+            state: (String::new(), colour::SAND),
+            editing: true,
+        }
+    }
+
+    #[test]
+    fn the_menu_is_painted_at_the_output_s_scale_and_fits_it() {
+        let one = paint(&view(), 1920, 1080);
+        let two = paint(&view(), 3840, 2160);
+        assert_eq!((two.width, two.height), (2 * one.width, 2 * one.height));
+        assert!(one.height <= 1080);
+        // The cursor's row is raised, its value amber, its tab ivory.
+        for c in [colour::RAISED, colour::AMBER, colour::IVORY] {
+            let [r, g, b, _] = c.to_array();
+            assert!(one.pixels.contains(&[r, g, b]), "{c:?}");
+        }
+        let small = paint(&view(), 640, 480);
+        assert!(small.width <= 640 && small.height <= 480);
+    }
 }

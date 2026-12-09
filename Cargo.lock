@@ -3225,6 +3225,7 @@ dependencies = [
  "cc",
  "egui",
  "egui_software_backend",
+ "image",
  "tempo-core",
  "tempo-formats",
  "tempo-pipeline",
@@ -3265,7 +3266,6 @@ dependencies = [
  "anyhow",
  "blake3",
  "eframe",
- "image",
  "rfd",
  "sha2",
  "tempo-core",
@@ -3328,6 +3328,7 @@ name = "tempo-theme"
 version = "0.1.0"
 dependencies = [
  "egui",
+ "image",
 ]
 
 [[package]]

@@ -25,8 +25,8 @@ pub struct Play {
     shader_heap: Option<Arc<OnceLock<Result<(), String>>>>,
     /// Why the last one did not set the heap.
     shader_heap_failed: Option<String>,
-    /// The animation shown while the precompile runs, once looked for.
-    clip: Option<Option<crate::clip::Clip>>,
+    /// The easter egg's loop, made once it is first shown.
+    clip: Option<crate::clip::Clip>,
 }
 
 struct Check {
@@ -199,15 +199,13 @@ fn shaders(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     ui.label(RichText::new(&summary.about).color(colour::TEXT));
     let running = app.precompile.running();
     if running {
-        if let Ok(data) = &app.data {
+        if app.choices.easter_egg {
             let clip = app
                 .play
                 .clip
-                .get_or_insert_with(|| crate::clip::Clip::load(ctx, data));
-            if let Some(clip) = clip {
-                ui.add_space(10.0);
-                clip.show(ui, colour::LINE_STRONG);
-            }
+                .get_or_insert_with(|| crate::clip::Clip::load(ctx));
+            ui.add_space(10.0);
+            clip.show(ui, 140.0, colour::LINE_STRONG);
         }
         ui.add_space(10.0);
         crate::pages::shaders::progress_bar(app, ui);
@@ -239,9 +237,33 @@ fn options(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("Console").color(colour::DIM));
         ui.add_space(8.0);
-        for console in [Console::SeriesX, Console::SeriesS] {
-            ui.radio_value(&mut app.choices.console, console, console.label());
-        }
+        // A console, with "(experimental)" beside the ones the title was
+        // not made for.
+        let text = |console: Console| {
+            let mut job = egui::text::LayoutJob::default();
+            let plain = egui::TextFormat {
+                font_id: egui::FontId::proportional(14.0),
+                color: colour::TEXT,
+                ..Default::default()
+            };
+            job.append(console.label(), 0.0, plain.clone());
+            if console.experimental() {
+                let dim = egui::TextFormat {
+                    color: colour::DIM,
+                    ..plain
+                };
+                job.append("(experimental)", 6.0, dim);
+            }
+            job
+        };
+        egui::ComboBox::from_id_salt("console")
+            .width(200.0)
+            .selected_text(text(app.choices.console))
+            .show_ui(ui, |ui| {
+                for console in Console::ALL {
+                    ui.selectable_value(&mut app.choices.console, console, text(console));
+                }
+            });
     });
     ui.add_space(4.0);
     ui.checkbox(&mut app.choices.safe_mode, "Safe mode");
@@ -250,6 +272,12 @@ fn options(app: &mut App, ui: &mut egui::Ui) {
             "Upscaler, frame generation and Reflex off for this run, whatever the settings say.",
         )
         .color(colour::DIM),
+    );
+    ui.add_space(4.0);
+    ui.checkbox(&mut app.choices.easter_egg, "Easter egg");
+    ui.label(
+        RichText::new("A short loop beside the shaders' progress, here and over the game.")
+            .color(colour::DIM),
     );
     ui.add_space(6.0);
     egui::CollapsingHeader::new("Memory budgets")

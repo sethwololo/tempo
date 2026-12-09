@@ -10,14 +10,27 @@ pub enum Console {
     #[default]
     SeriesX,
     SeriesS,
+    /// The title takes itself for a PC (experimental).
+    Pc,
+    /// The title takes itself for a devkit (experimental).
+    Devkit,
 }
 
 impl Console {
+    pub const ALL: [Console; 4] = [
+        Console::SeriesX,
+        Console::SeriesS,
+        Console::Pc,
+        Console::Devkit,
+    ];
+
     /// Its name on `tempo run`'s command line and in the file.
     pub fn arg(self) -> &'static str {
         match self {
             Console::SeriesX => "series-x",
             Console::SeriesS => "series-s",
+            Console::Pc => "pc",
+            Console::Devkit => "devkit",
         }
     }
 
@@ -25,7 +38,14 @@ impl Console {
         match self {
             Console::SeriesX => "Series X",
             Console::SeriesS => "Series S",
+            Console::Pc => "PC",
+            Console::Devkit => "Devkit",
         }
+    }
+
+    /// Not a console the title was made for: it may not run as one.
+    pub fn experimental(self) -> bool {
+        matches!(self, Console::Pc | Console::Devkit)
     }
 }
 
@@ -39,6 +59,9 @@ pub struct Choices {
     /// The layer's own picture options off for the run, whatever the
     /// settings file says ([`crate::jobs::SAFE_MODE`]).
     pub safe_mode: bool,
+    /// The easter egg (`tempo_theme::easter_egg`): here, and given to the
+    /// run.
+    pub easter_egg: bool,
     /// `tempo run --stream-budget`, in MB.
     pub stream_budget: Option<u64>,
     /// `tempo run --card-budget`, in MB.
@@ -87,8 +110,13 @@ impl Choices {
             match key.trim() {
                 "game" => c.game = Some(PathBuf::from(value)),
                 "profile" => c.profile = Some(value.to_owned()),
-                "console" if value == Console::SeriesS.arg() => c.console = Console::SeriesS,
+                "console" => {
+                    if let Some(&console) = Console::ALL.iter().find(|c| c.arg() == value) {
+                        c.console = console;
+                    }
+                }
                 "safe_mode" => c.safe_mode = value == "on",
+                "easter_egg" => c.easter_egg = value == "on",
                 "stream_budget" => c.stream_budget = value.parse().ok(),
                 "card_budget" => c.card_budget = value.parse().ok(),
                 key => {
@@ -113,6 +141,10 @@ impl Choices {
             "safe_mode",
             Some(if self.safe_mode { "on" } else { "off" }.to_owned()),
         );
+        put(
+            "easter_egg",
+            Some(if self.easter_egg { "on" } else { "off" }.to_owned()),
+        );
         put("stream_budget", self.stream_budget.map(|v| v.to_string()));
         put("card_budget", self.card_budget.map(|v| v.to_string()));
         for (key, value) in &self.at_launch {
@@ -133,11 +165,19 @@ mod tests {
             profile: Some("Ana Bia".to_owned()),
             console: Console::SeriesS,
             safe_mode: true,
+            easter_egg: true,
             stream_budget: Some(6000),
             card_budget: None,
             at_launch: [("resolution".to_owned(), "2560x1440".to_owned())].into(),
         };
         assert_eq!(Choices::parse(&c.text()), c);
+        for console in Console::ALL {
+            let c = Choices {
+                console,
+                ..Choices::default()
+            };
+            assert_eq!(Choices::parse(&c.text()).console, console);
+        }
         assert_eq!(
             Choices::parse(&Choices::default().text()),
             Choices::default()

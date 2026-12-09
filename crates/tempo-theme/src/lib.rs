@@ -4,6 +4,10 @@
 //! code, corners rounded by three points, and the mark (a metronome,
 //! `assets/tempo-logo.svg`), drawn with egui's shapes.
 //!
+//! The easter egg ([`easter_egg`]) is an animation shown while shaders are
+//! being made, by the launcher and over the game, when the launcher's
+//! toggle asks for it.
+//!
 //! The fonts are in `fonts/`, each with its licence (SIL Open Font
 //! License 1.1); egui's own fonts stay behind them, for the characters
 //! they lack.
@@ -13,6 +17,8 @@ use egui::{Shape, Stroke, TextStyle, vec2};
 
 /// The colours. The first three are the look's; the rest are shades
 /// between black and ivory, and the colours of states.
+pub mod easter_egg;
+
 pub mod colour {
     use egui::Color32;
 

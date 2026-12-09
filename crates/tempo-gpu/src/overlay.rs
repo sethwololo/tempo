@@ -1,9 +1,9 @@
-//! Panels of text the layer draws over the frame it presents: the settings
-//! menu (`tempo_hle::settings`) in the middle, the performance panel
-//! ([`perf`]) in the top left corner, and the pipelines' progress
-//! (`crate::pipeline`) in the middle of the top, each shown and hidden on
-//! its own; and a dialog painted elsewhere (`tempo_hle`'s profile picker)
-//! in the middle, over them all.
+//! Panels the layer draws over the frame it presents: the settings menu
+//! (`tempo_hle::settings`, painted there) high in the middle, the
+//! performance panel ([`perf`], rows of text drawn here) in the top left
+//! corner, and the pipelines' progress ([`progress`]) in the top right
+//! one, each shown and hidden on its own; and a dialog painted elsewhere
+//! (`tempo_hle`'s profile picker) in the middle, over them all.
 //! Drawn on the host side, at the output size, after the title's frame is
 //! copied into the swap chain's buffer.
 //!
@@ -17,6 +17,7 @@
 //! on the recording threads.
 
 pub mod perf;
+pub(crate) mod progress;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -47,10 +48,6 @@ pub enum Tone {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Band {
     Plain,
-    /// The panel's title row.
-    Title,
-    /// The row the cursor is on.
-    Selected,
     /// A thin row with a line across.
     Rule,
     /// A bar graph across the row, oldest bar first, the newest against
@@ -96,26 +93,26 @@ pub struct Panel {
     pub rows: Vec<Row>,
 }
 
-/// A place a panel is drawn at, each with a panel of its own: the middle
-/// of the output (the menu's, [`show`]), its top left corner
-/// ([`show_in_corner`]), the middle of its top ([`show_at_top`]), and a
+/// A place a panel is drawn at, each with a panel of its own: high in the
+/// middle of the output (the menu's, [`show`]), its top left corner
+/// ([`show_in_corner`]), its top right one ([`show_in_top_right`]), and a
 /// dialog in the middle over all of them ([`show_dialog`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Middle = 0,
     Corner = 1,
-    Top = 2,
+    TopRight = 2,
     Dialog = 3,
 }
 
 /// In the order they are drawn: the dialog last, over the others.
-const PLACES: [Place; 4] = [Place::Middle, Place::Corner, Place::Top, Place::Dialog];
+const PLACES: [Place; 4] = [Place::Middle, Place::Corner, Place::TopRight, Place::Dialog];
 
 /// Paints a dialog for an output of the size given (width, height).
 pub type Paint = std::sync::Arc<dyn Fn(u32, u32) -> Picture + Send + Sync>;
 
-/// What a place shows: rows of text this module draws, or a picture
-/// painted elsewhere for the output's size (the dialog's).
+/// What a place shows: rows of text this module draws (the corner's), or
+/// a picture painted for the output's size.
 enum Content {
     Rows(Panel),
     Painted(Paint),
@@ -159,10 +156,12 @@ fn take_away(place: Place) {
     );
 }
 
-/// Shows `panel` in the middle from the next present on, in place of the
-/// one shown there.
-pub fn show(panel: Panel) {
-    put(Place::Middle, Content::Rows(panel));
+/// Shows what `paint` paints high in the middle (a sixth of the height
+/// down, or lower, in the middle, if it is too tall for that) from the
+/// next present on, in place of the one shown there. It is painted once
+/// for each size of the output.
+pub fn show(paint: Paint) {
+    put(Place::Middle, Content::Painted(paint));
 }
 
 /// Shows what `paint` paints in the middle, over every other panel, from
@@ -194,15 +193,16 @@ pub(crate) fn hide_corner() {
     take_away(Place::Corner);
 }
 
-/// Shows `panel` in the middle of the top from the next present on, in
-/// place of the one shown there.
-pub(crate) fn show_at_top(panel: Panel) {
-    put(Place::Top, Content::Rows(panel));
+/// Shows what `paint` paints in the top right corner, as far in from the
+/// edges as the corner's panel, from the next present on, in place of the
+/// one shown there.
+pub(crate) fn show_in_top_right(paint: Paint) {
+    put(Place::TopRight, Content::Painted(paint));
 }
 
-/// Shows no panel at the top from the next present on.
-pub(crate) fn hide_top() {
-    take_away(Place::Top);
+/// Shows nothing in the top right corner from the next present on.
+pub(crate) fn hide_top_right() {
+    take_away(Place::TopRight);
 }
 
 /// Whether a panel is to be drawn.
@@ -213,11 +213,8 @@ pub(crate) fn shown() -> bool {
 /// A column of the grid before scaling: a character of egui's monospaced
 /// font is drawn this wide ([`cell_font`]).
 const CELL_W: u32 = 12;
-/// Rows' heights before scaling, and the panel's margin.
-const ROW_H: u32 = 26;
-const TITLE_H: u32 = 34;
+/// A thin row's height before scaling.
 const RULE_H: u32 = 12;
-const MARGIN: u32 = 20;
 /// The panels' corners, before scaling: twice the look's
 /// (`tempo_theme::RADIUS`), since a corner of three pixels on a panel over
 /// the game loses only its corner pixel.
@@ -227,6 +224,26 @@ pub const RADIUS: u32 = 2 * tempo_theme::RADIUS as u32;
 /// pixel a point for each 1080 rows, as the settings menu scales.
 pub fn dialog_scale(height: u32) -> f32 {
     (height / 1080).max(1) as f32
+}
+
+/// Between the corners' panels and the output's edges, before scaling.
+const CORNER_INSET: u32 = 16;
+
+/// The scale the corners' panels are drawn at: the monitor's scale for
+/// text (its DPI over 96) times how much the picture is stretched into the
+/// window, so that a panel is as large on the screen as the system's
+/// setting asks of text. At 96 DPI it is 3/4: the font's lines are 18
+/// pixels, a little above the system's own text. In eighths, so that the
+/// panel's edges fall the same from one drawing to the next.
+pub(crate) fn corner_scale(back_height: u32) -> f32 {
+    const AT_96_DPI: f32 = 0.75;
+    let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, back_height));
+    let stretch = if client_height > 0 {
+        back_height as f32 / client_height as f32
+    } else {
+        1.0
+    };
+    ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
 }
 
 /// How many pixels of row `row` (from the top) a corner of `radius`
@@ -241,8 +258,8 @@ fn corner_cut(radius: u32, row: u32) -> u32 {
     (r - (r * r - dy * dy).sqrt() - 0.5).ceil().max(0.0) as u32
 }
 
-/// How a panel is drawn: the scale of its pixels, and its spacing before
-/// scaling.
+/// How a panel of rows is drawn: the scale of its pixels, and its
+/// spacing before scaling.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Look {
     /// Pixels of the picture for one before scaling; need not be whole.
@@ -251,28 +268,15 @@ struct Look {
     margin: u32,
     /// A plain row's height.
     row: u32,
-    /// A line around the panel.
-    border: bool,
 }
 
 impl Look {
-    /// The settings menu's, at a whole scale.
-    fn menu(scale: u32) -> Look {
-        Look {
-            scale: scale as f32,
-            margin: MARGIN,
-            row: ROW_H,
-            border: true,
-        }
-    }
-
-    /// The corner panel's: closer set, with no line around it.
+    /// The corner panel's, at `scale` ([`corner_scale`]).
     fn corner(scale: f32) -> Look {
         Look {
             scale,
             margin: 12,
             row: 22,
-            border: false,
         }
     }
 
@@ -288,11 +292,6 @@ const fn rgb(c: Color32) -> [u8; 3] {
 }
 
 const BACKGROUND: [u8; 3] = rgb(theme::BLACK);
-const BORDER: [u8; 3] = rgb(theme::LINE);
-const TITLE_BAND: [u8; 3] = rgb(theme::SURFACE);
-const SELECTED_BAND: [u8; 3] = rgb(theme::RAISED);
-/// The edge on the left of the row under the cursor, before scaling.
-const SELECTED_EDGE: u32 = 3;
 const RULE: [u8; 3] = rgb(theme::LINE);
 const MARK: [u8; 3] = rgb(theme::IVORY);
 
@@ -311,46 +310,23 @@ fn tone(tone: Tone) -> [u8; 3] {
 
 fn row_height(band: &Band, look: &Look) -> u32 {
     match band {
-        Band::Title => TITLE_H,
         Band::Rule => RULE_H,
         Band::Bars(_) | Band::Head => 2 * look.row,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
-        Band::Plain | Band::Selected => look.row,
-    }
-}
-
-/// Where the first row starts before scaling: a title row against the
-/// border, any other a margin below it.
-fn top(panel: &Panel, look: &Look) -> u32 {
-    if panel.rows.first().is_some_and(|r| r.band == Band::Title) {
-        1
-    } else {
-        look.margin
+        Band::Plain => look.row,
     }
 }
 
 /// The panel's size in pixels before scaling.
 fn size(panel: &Panel, look: &Look) -> (u32, u32) {
     let width = 2 * look.margin + u32::from(panel.columns) * CELL_W;
-    let height = top(panel, look)
-        + look.margin
+    let height = 2 * look.margin
         + panel
             .rows
             .iter()
             .map(|r| row_height(&r.band, look))
             .sum::<u32>();
     (width, height)
-}
-
-/// The largest whole scale at which the menu's panel fits the output, from
-/// one for each 1080 rows of it; 0 if it does not fit at 1.
-fn scale(panel: &Panel, width: u32, height: u32) -> u32 {
-    let (w, h) = size(panel, &Look::menu(1));
-    let mut s = (height / 1080).max(1);
-    while s > 0 && (w * s > width || h * s > height) {
-        s -= 1;
-    }
-    s
 }
 
 /// A panel drawn: `width` x `height` pixels, RGB, rows top to bottom.
@@ -472,18 +448,11 @@ fn draw(ui: &mut egui::Ui, panel: &Panel, look: &Look) {
         ),
     );
     let text = painter.with_clip_rect(text_area);
-    let mut y = top(panel, look);
+    let mut y = look.margin;
     for row in &panel.rows {
         let rh = row_height(&row.band, look);
         let (y0, y1) = (snap(y), snap(y + rh));
         match &row.band {
-            Band::Title => fill(one, y0, width - one, y1, TITLE_BAND),
-            Band::Selected => {
-                let left = snap(look.margin / 2);
-                fill(left, y0, width - left, y1, SELECTED_BAND);
-                let edge = snap(look.margin / 2 + SELECTED_EDGE);
-                fill(left, y0, edge, y1, tone(Tone::Value));
-            }
             Band::Rule => {
                 let line = snap(y + rh / 2);
                 fill(
@@ -558,16 +527,6 @@ fn draw(ui: &mut egui::Ui, panel: &Panel, look: &Look) {
             }
         }
         y += rh;
-    }
-    // The line around goes over the bands, its corners rounded as the
-    // copy into the frame cuts them ([`corner_cut`]).
-    if look.border {
-        painter.rect_stroke(
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(width, height)),
-            RADIUS as f32,
-            egui::Stroke::new(one, colour(BORDER)),
-            egui::StrokeKind::Inside,
-        );
     }
     ui.allocate_rect(
         Rect::from_min_size(Pos2::ZERO, vec2(width, height)),
@@ -652,16 +611,16 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
     }
 }
 
-/// The panel to draw at `place`: its number, its picture and the look it
-/// was drawn with (`look_of` gives it, or none if the panel does not fit;
-/// a picture drawn elsewhere has none), unless it is the one numbered
-/// `drawn`. Drawn outside the place's lock, which [`show`] takes.
+/// The panel to draw at `place`: its number and its picture (rows are
+/// drawn with the look `look_of` gives, and not if it gives none: the
+/// panel does not fit), unless it is the one numbered `drawn`. Drawn
+/// outside the place's lock, which [`show`] takes.
 fn picture(
     place: Place,
     drawn: u64,
     output: (u32, u32),
     look_of: impl FnOnce(&Panel) -> Option<Look>,
-) -> Option<(u64, Picture, Option<Look>)> {
+) -> Option<(u64, Picture)> {
     let (number, content) = {
         let content = SLOTS[place as usize]
             .panel
@@ -680,9 +639,9 @@ fn picture(
     match content {
         Content::Rows(panel) => {
             let look = look_of(&panel)?;
-            Some((number, raster(&panel, look), Some(look)))
+            Some((number, raster(&panel, look)))
         }
-        Content::Painted(paint) => Some((number, paint(output.0, output.1), None)),
+        Content::Painted(paint) => Some((number, paint(output.0, output.1))),
     }
 }
 
@@ -696,8 +655,8 @@ mod copy {
     use windows::Win32::Graphics::Dxgi::Common::*;
 
     use super::{
-        Look, PLACES, Panel, Place, RADIUS, SLOTS, Texel, corner_cut, dialog_scale, encode,
-        picture, scale, size,
+        CORNER_INSET, Look, PLACES, Panel, Place, RADIUS, SLOTS, Texel, corner_cut, corner_scale,
+        dialog_scale, encode, picture, size,
     };
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
@@ -713,26 +672,6 @@ mod copy {
         inset: u32,
         /// Its corners' radius in pixels: what the copy leaves out there.
         radius: u32,
-    }
-
-    /// Between the corner's panel and the output's edges, before scaling.
-    const CORNER_INSET: u32 = 16;
-
-    /// The scale the corner's panel is drawn at: the monitor's scale for
-    /// text (its DPI over 96) times how much the picture is stretched into
-    /// the window, so that the panel is as large on the screen as the
-    /// system's setting asks of text. At 96 DPI it is 3/4: the font's lines
-    /// are 18 pixels, a little above the system's own text. In eighths, so
-    /// that the panel's edges fall the same from one drawing to the next.
-    fn corner_scale(back_height: u32) -> f32 {
-        const AT_96_DPI: f32 = 0.75;
-        let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, back_height));
-        let stretch = if client_height > 0 {
-            back_height as f32 / client_height as f32
-        } else {
-            1.0
-        };
-        ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
     static DRAWN: [Mutex<Option<Drawn>>; 4] = [const { Mutex::new(None) }; 4];
@@ -799,19 +738,14 @@ mod copy {
             inset: 0,
             radius: 0,
         });
-        let look_of = |panel: &Panel| match place {
-            Place::Middle | Place::Dialog => {
-                let s = scale(panel, width, height);
-                (s > 0).then(|| Look::menu(s))
-            }
-            Place::Corner | Place::Top => {
-                let look = Look::corner(corner_scale(height));
-                let (w, h) = size(panel, &look);
-                (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height)
-                    .then_some(look)
-            }
+        let corner = Look::corner(corner_scale(height));
+        // Only the corner's panel is rows.
+        let look_of = |panel: &Panel| {
+            let (w, h) = size(panel, &corner);
+            (corner.px(w + 2 * CORNER_INSET) <= width && corner.px(h + 2 * CORNER_INSET) <= height)
+                .then_some(corner)
         };
-        if let Some((number, picture, look)) = picture(place, d.number, (width, height), look_of) {
+        if let Some((number, picture)) = picture(place, d.number, (width, height), look_of) {
             let pitch = (picture.width as u64 * texel.bytes() as u64)
                 .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
             let (resource, data) = host.upload_buffer(
@@ -833,13 +767,9 @@ mod copy {
             unsafe { encode(&picture, texel, data, pitch as usize) };
             d.buffer = Some((resource, footprint));
             d.number = number;
-            d.inset = match (place, look) {
-                (Place::Corner | Place::Top, Some(look)) => look.px(CORNER_INSET),
-                _ => 0,
-            };
-            d.radius = match look {
-                Some(look) => look.px(RADIUS),
-                None => (dialog_scale(height) * RADIUS as f32) as u32,
+            (d.inset, d.radius) = match place {
+                Place::Corner | Place::TopRight => (corner.px(CORNER_INSET), corner.px(RADIUS)),
+                Place::Middle | Place::Dialog => (0, (dialog_scale(height) * RADIUS as f32) as u32),
             };
         }
         let (buffer, footprint) = d.buffer.as_ref()?;
@@ -849,9 +779,13 @@ mod copy {
             return None;
         }
         let (x, y) = match place {
-            Place::Middle | Place::Dialog => ((width - f.Width) / 2, (height - f.Height) / 2),
+            Place::Middle => (
+                (width - f.Width) / 2,
+                ((height - f.Height) / 2).min(height / 6),
+            ),
+            Place::Dialog => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => (inset, inset),
-            Place::Top => ((width - f.Width) / 2, inset),
+            Place::TopRight => (width - f.Width - inset, inset),
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
@@ -908,7 +842,7 @@ mod tests {
         }
     }
 
-    /// A panel of every band, as the menu and the performance panel make.
+    /// A panel of every band, as the performance panel makes.
     fn sample() -> Panel {
         let plain = |spans| Row {
             band: Band::Plain,
@@ -917,10 +851,7 @@ mod tests {
         Panel {
             columns: 40,
             rows: vec![
-                Row {
-                    band: Band::Title,
-                    spans: vec![span(0, "Settings — Configurações", Tone::Heading)],
-                },
+                plain(vec![span(0, "Settings — Configurações", Tone::Heading)]),
                 Row {
                     band: Band::Head,
                     spans: vec![
@@ -950,13 +881,10 @@ mod tests {
                     span(0, "Upscaler", Tone::Text),
                     span(28, "DLSS", Tone::Value),
                 ]),
-                Row {
-                    band: Band::Selected,
-                    spans: vec![
-                        span(0, "Frame generation", Tone::Text),
-                        span(28, "2x", Tone::Now),
-                    ],
-                },
+                plain(vec![
+                    span(0, "Frame generation", Tone::Text),
+                    span(28, "2x", Tone::Now),
+                ]),
                 Row {
                     band: Band::Rule,
                     spans: vec![],
@@ -1009,12 +937,12 @@ mod tests {
     #[test]
     fn a_panel_is_drawn_at_its_size_with_its_text_in_its_columns() {
         let panel = sample();
-        for look in [Look::menu(1), Look::menu(2), Look::corner(0.75)] {
+        for look in [Look::corner(1.0), Look::corner(2.0), Look::corner(0.75)] {
             let p = raster(&panel, look);
             let (w, h) = size(&panel, &look);
             assert_eq!((p.width, p.height), (look.px(w), look.px(h)));
             // Text inside the columns, nothing in the right margin but the
-            // bands that cross it and the border.
+            // bands that cross it.
             let right = look.px(look.margin + u32::from(panel.columns) * CELL_W);
             assert!(differs(&p, look.px(look.margin), 0, right, p.height) > 0);
             // The row whose last span runs past the last column.
@@ -1022,7 +950,7 @@ mod tests {
                 .iter()
                 .map(|r| row_height(&r.band, &look))
                 .sum();
-            let top = look.px(top(&panel, &look) + above);
+            let top = look.px(look.margin + above);
             let bottom = top + look.px(look.row);
             assert!(differs(&p, look.px(look.margin), top, right, bottom) > 0);
             assert_eq!(
