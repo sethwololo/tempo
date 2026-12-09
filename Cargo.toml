@@ -26,7 +26,7 @@ tempo-tracy = { path = "crates/tempo-tracy" }
 
 # External crates
 anyhow = "1.0.104"
-# The profile picker's interface, drawn on the processor into an overlay picture.
+# The overlay's panels and the profile picker, drawn on the processor into pictures.
 egui = "0.34"
 egui_software_backend = { version = "0.0.3", default-features = false, features = ["std"] }
 # The launcher's window (MIT OR Apache-2.0), drawn with OpenGL.

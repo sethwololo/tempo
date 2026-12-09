@@ -1,7 +1,7 @@
 //! The profile picker: a dialog over the game where the player picks the
 //! profile (`crate::profiles`) a user add with UI gives
 //! (`modules::xuser`), or names a new one. Drawn with egui on the
-//! processor (`egui_software_backend`) and shown by `tempo_gpu::overlay`.
+//! processor (`tempo_gpu::overlay::paint`) and shown by `tempo_gpu::overlay`.
 //!
 //! Driven like the settings menu: a pad's d-pad or left stick, A and B, or
 //! the keyboard's arrows, Enter and Escape (`modules::gameinput` gives the
@@ -15,7 +15,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, vec2};
-use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 use tempo_gpu::overlay::{self, Picture};
 
 use tempo_core::profiles::{self, Profile};
@@ -381,10 +380,6 @@ fn show(view: &View) {
     overlay::show_dialog(Arc::new(move |width, height| paint(&view, width, height)));
 }
 
-/// egui's state and the renderer's (its font atlas), kept between
-/// paintings.
-static PAINTER: Mutex<Option<(egui::Context, EguiSoftwareRender)>> = Mutex::new(None);
-
 const BACKGROUND: Color32 = Color32::from_rgb(16, 18, 24);
 const BORDER: Color32 = Color32::from_rgb(58, 74, 102);
 const SELECTED: Color32 = Color32::from_rgb(36, 54, 86);
@@ -422,45 +417,9 @@ fn paint(view: &View, width: u32, height: u32) -> Picture {
         ((WIDTH * scale) as u32).min(width).max(1),
         ((height_of(view) * scale) as u32).min(height).max(1),
     );
-    let mut painter = PAINTER.lock().unwrap_or_else(|e| e.into_inner());
-    let (ctx, render) = painter.get_or_insert_with(|| {
-        (
-            egui::Context::default(),
-            EguiSoftwareRender::new(ColorFieldOrder::Rgba),
-        )
-    });
-    // The scale goes in with the input, so that this pass draws at it
-    // (`Context::set_pixels_per_point` takes effect a pass later, and a
-    // pass at a new scale would draw nothing).
-    let mut input = egui::RawInput {
-        screen_rect: Some(Rect::from_min_size(
-            Pos2::ZERO,
-            vec2(w as f32 / scale, h as f32 / scale),
-        )),
-        ..Default::default()
-    };
-    input
-        .viewports
-        .entry(egui::ViewportId::ROOT)
-        .or_default()
-        .native_pixels_per_point = Some(scale);
-    let out = ctx.run_ui(input, |ui| ui_of(ui, view));
-    let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
     let [r, g, b, _] = BACKGROUND.to_array();
-    let mut buffer = vec![[r, g, b, 255]; (w * h) as usize];
-    render.render(
-        &mut BufferMutRef::new(&mut buffer, w as usize, h as usize),
-        &primitives,
-        &out.textures_delta,
-        out.pixels_per_point,
-    );
-    Picture {
-        width: w,
-        height: h,
-        pixels: buffer.iter().map(|&[r, g, b, _]| [r, g, b]).collect(),
-    }
+    overlay::paint(w, h, scale, [r, g, b], |ui| ui_of(ui, view))
 }
-
 fn ui_of(ui: &mut egui::Ui, view: &View) {
     let whole = ui.max_rect();
     let painter = ui.painter();
