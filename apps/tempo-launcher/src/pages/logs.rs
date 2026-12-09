@@ -1,57 +1,216 @@
 //! Logs: the output of the current or the last run, as it comes, and its
 //! file. Every run's file stays in `<data>/logs`. A line's level (`WARN`,
 //! `ERROR`, ...) is drawn in its colour, and the rest of the line plain.
+//! The lines shown can be narrowed to some levels and to those holding a
+//! text, and the view can follow the run's last line or stay put.
 
 use std::ops::Range;
+use std::path::PathBuf;
 
 use eframe::egui;
+use egui::RichText;
 use egui::text::{LayoutJob, TextFormat};
 use tempo_theme::colour;
 
 use crate::App;
+use crate::pages::{title, toggle};
+
+/// What a line is, by its level; [`Kind::Other`] for the lines the
+/// program writes itself, with none.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Other,
+}
+
+impl Kind {
+    const ALL: [Kind; 5] = [
+        Kind::Error,
+        Kind::Warn,
+        Kind::Info,
+        Kind::Debug,
+        Kind::Other,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Kind::Error => "Errors",
+            Kind::Warn => "Warnings",
+            Kind::Info => "Info",
+            Kind::Debug => "Debug",
+            Kind::Other => "Other",
+        }
+    }
+
+    fn colour(self) -> egui::Color32 {
+        match self {
+            Kind::Error => colour::ERROR,
+            Kind::Warn => colour::AMBER,
+            Kind::Info => colour::OK,
+            Kind::Debug => colour::DIM,
+            Kind::Other => colour::TEXT,
+        }
+    }
+}
+
+/// The page's choices, and the lines they let through as last worked out.
+pub struct LogsPage {
+    /// Shown only lines holding this, any case.
+    filter: String,
+    /// The kinds shown, in [`Kind::ALL`]'s order.
+    kinds: [bool; 5],
+    /// The view keeps to the last line.
+    follow: bool,
+    /// The numbers of the lines shown, counted from the run's first.
+    shown: Vec<usize>,
+    /// What `shown` was worked out for: the run's file, the filter and
+    /// kinds, and the number of the first line not yet looked at.
+    made_for: (Option<PathBuf>, String, [bool; 5]),
+    seen: usize,
+}
+
+impl Default for LogsPage {
+    fn default() -> LogsPage {
+        LogsPage {
+            filter: String::new(),
+            kinds: [true; 5],
+            follow: true,
+            shown: Vec::new(),
+            made_for: (None, String::new(), [true; 5]),
+            seen: 0,
+        }
+    }
+}
+
+impl LogsPage {
+    /// Brings `shown` up to `log`'s lines: from the start when the run,
+    /// the filter or the kinds changed, else only the new lines.
+    fn update(&mut self, log: &crate::jobs::Log) {
+        let key = (log.path.clone(), self.filter.to_lowercase(), self.kinds);
+        let total = log.dropped + log.lines.len();
+        if key != self.made_for || total < self.seen {
+            self.made_for = key;
+            self.shown.clear();
+            self.seen = log.dropped;
+        }
+        let needle = &self.made_for.1;
+        let from = self.seen.max(log.dropped);
+        for (number, line) in (from..total).zip(log.lines.range(from - log.dropped..)) {
+            let kind = level(line).map_or(Kind::Other, |(_, kind)| kind);
+            let wanted = self.kinds[Kind::ALL.iter().position(|k| *k == kind).unwrap_or(4)];
+            if wanted && (needle.is_empty() || line.to_lowercase().contains(needle.as_str())) {
+                self.shown.push(number);
+            }
+        }
+        self.seen = total;
+        // Lines let go from the front are gone from the view too.
+        let gone = self.shown.partition_point(|&n| n < log.dropped);
+        self.shown.drain(..gone);
+    }
+}
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let Ok(data) = app.data.clone() else { return };
-    ui.heading("Logs");
-    ui.add_space(6.0);
+    title(ui, "Logs", "");
     let log = app.game.log.clone();
     let log = log.lock().unwrap();
+    let page = &mut app.logs;
     ui.horizontal(|ui| {
-        if ui.button("Open the logs folder").clicked() {
-            let folder = data.join("logs");
-            let _ = std::fs::create_dir_all(&folder);
-            crate::open_folder(&folder);
+        ui.add(
+            egui::TextEdit::singleline(&mut page.filter)
+                .hint_text("Filter")
+                .desired_width(220.0)
+                .margin(egui::Margin::symmetric(8, 5)),
+        );
+        if !page.filter.is_empty() && ui.small_button("×").clicked() {
+            page.filter.clear();
         }
-        if ui
-            .add_enabled(!log.lines.is_empty(), egui::Button::new("Copy"))
-            .clicked()
-        {
-            let text: Vec<&str> = log.lines.iter().map(String::as_str).collect();
-            ui.ctx().copy_text(text.join("\n"));
+        ui.add_space(8.0);
+        for (i, kind) in Kind::ALL.iter().enumerate() {
+            // Debug's own colour is the dim one, which reads as off.
+            let tone = match kind {
+                Kind::Debug => colour::TEXT,
+                _ => kind.colour(),
+            };
+            toggle(ui, &mut page.kinds[i], kind.label(), tone);
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add_enabled(!page.shown.is_empty(), egui::Button::new("Copy"))
+                .on_hover_text("The lines shown.")
+                .clicked()
+            {
+                let text: Vec<&str> = page
+                    .shown
+                    .iter()
+                    .filter_map(|&n| log.lines.get(n - log.dropped))
+                    .map(String::as_str)
+                    .collect();
+                ui.ctx().copy_text(text.join("\n"));
+            }
+            if ui.button("Open the logs folder").clicked() {
+                let folder = data.join("logs");
+                let _ = std::fs::create_dir_all(&folder);
+                crate::open_folder(&folder);
+            }
+            toggle(ui, &mut page.follow, "Auto-scroll", colour::AMBER);
+        });
+    });
+    page.update(&log);
+    ui.horizontal(|ui| {
+        let total = log.dropped + log.lines.len();
+        let mut said = format!("{} of {total} lines", page.shown.len());
+        if log.dropped > 0 {
+            said.push_str(&format!("; the first {} are only in the file", log.dropped));
+        }
+        ui.label(RichText::new(said).size(12.5).color(colour::DIM));
         if let Some(path) = &log.path {
-            ui.weak(path.display().to_string());
+            ui.label(
+                RichText::new(path.display().to_string())
+                    .size(12.5)
+                    .color(colour::DIM),
+            );
         }
     });
-    if log.dropped > 0 {
-        ui.weak(format!(
-            "The first {} lines are only in the file.",
-            log.dropped
-        ));
-    }
     ui.add_space(6.0);
     if log.lines.is_empty() {
-        ui.weak("No run yet.");
+        ui.label(RichText::new("No run yet.").color(colour::DIM));
         return;
     }
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
     let row = ui.text_style_height(&egui::TextStyle::Monospace);
-    egui::ScrollArea::both()
+    let mut area = egui::ScrollArea::both()
         .auto_shrink(false)
-        .stick_to_bottom(true)
-        .show_rows(ui, row, log.lines.len(), |ui, rows| {
-            let font = egui::TextStyle::Monospace.resolve(ui.style());
-            for line in log.lines.range(rows) {
-                ui.add(egui::Label::new(coloured(line, &font)).extend());
+        .stick_to_bottom(page.follow);
+    if page.follow {
+        // Past the end: the area keeps the offset within its content.
+        area = area.vertical_scroll_offset(f32::MAX);
+    }
+    egui::Frame::new()
+        .fill(colour::BLACK)
+        .stroke(egui::Stroke::new(1.0_f32, colour::LINE))
+        .corner_radius(tempo_theme::RADIUS)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            let out = area.show_rows(ui, row, page.shown.len(), |ui, rows| {
+                for &n in &page.shown[rows] {
+                    if let Some(line) = log.lines.get(n - log.dropped) {
+                        ui.add(egui::Label::new(coloured(line, &font)).extend());
+                    }
+                }
+            });
+            // Scrolling up lets go of the last line.
+            let up = ui.input(|i| i.smooth_scroll_delta.y > 0.0);
+            if page.follow
+                && up
+                && out
+                    .inner_rect
+                    .contains(ui.ctx().pointer_latest_pos().unwrap_or_default())
+            {
+                page.follow = false;
             }
         });
 }
@@ -61,12 +220,12 @@ fn coloured(line: &str, font: &egui::FontId) -> LayoutJob {
     let plain = TextFormat::simple(font.clone(), colour::TEXT);
     let mut job = LayoutJob::default();
     match level(line) {
-        Some((at, tone)) => {
+        Some((at, kind)) => {
             job.append(&line[..at.start], 0.0, plain.clone());
             job.append(
                 &line[at.clone()],
                 0.0,
-                TextFormat::simple(font.clone(), tone),
+                TextFormat::simple(font.clone(), kind.colour()),
             );
             job.append(&line[at.end..], 0.0, plain);
         }
@@ -75,39 +234,71 @@ fn coloured(line: &str, font: &egui::FontId) -> LayoutJob {
     job
 }
 
-/// Where a line's level is, and its colour: the word after the time a
+/// Where a line's level is, and which it is: the word after the time a
 /// line of the log starts with (`2026-12-09T17:47:18.951104Z  INFO
 /// target: ...`). Lines the program writes itself have none.
-fn level(line: &str) -> Option<(Range<usize>, egui::Color32)> {
+fn level(line: &str) -> Option<(Range<usize>, Kind)> {
     if !line.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
     let time = line.find(' ')?;
     let start = time + line[time..].find(|c: char| c != ' ')?;
     let end = start + line[start..].find(' ').unwrap_or(line.len() - start);
-    let tone = match &line[start..end] {
-        "ERROR" => colour::ERROR,
-        "WARN" => colour::AMBER,
-        "INFO" => colour::OK,
-        "DEBUG" | "TRACE" => colour::DIM,
+    let kind = match &line[start..end] {
+        "ERROR" => Kind::Error,
+        "WARN" => Kind::Warn,
+        "INFO" => Kind::Info,
+        "DEBUG" | "TRACE" => Kind::Debug,
         _ => return None,
     };
-    Some((start..end, tone))
+    Some((start..end, kind))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jobs::Log;
 
     #[test]
     fn only_the_level_after_the_time_is_coloured() {
         let warn = "2026-12-09T17:47:18.951104Z  WARN tempo_gpu: a WARN in the text";
-        let (at, tone) = level(warn).unwrap();
+        let (at, kind) = level(warn).unwrap();
         assert_eq!(&warn[at], "WARN");
-        assert_eq!(tone, colour::AMBER);
+        assert_eq!(kind, Kind::Warn);
         let error = "2026-12-09T17:47:18.951104Z ERROR tempo_hle: x";
-        assert_eq!(level(error).unwrap().1, colour::ERROR);
+        assert_eq!(level(error).unwrap().1, Kind::Error);
         assert_eq!(level("settings       WARN is not a level here"), None);
         assert_eq!(level("2026-12-09T17:47:18.951104Z"), None);
+    }
+
+    fn log(lines: &[String], dropped: usize) -> Log {
+        let mut log = Log::default();
+        log.lines = lines.iter().cloned().collect();
+        log.dropped = dropped;
+        log
+    }
+
+    #[test]
+    fn the_filter_and_the_kinds_narrow_the_lines_and_new_ones_are_added() {
+        let mut page = LogsPage::default();
+        let t = "2026-12-09T17:47:18.951104Z";
+        let mut lines = vec![
+            format!("{t}  INFO a: pipelines ready"),
+            format!("{t}  WARN b: Pipelines late"),
+            "settings       pipelines".to_owned(),
+        ];
+        page.update(&log(&lines, 0));
+        assert_eq!(page.shown, [0, 1, 2]);
+        page.filter = "PIPELINES".to_owned();
+        page.kinds[Kind::ALL.iter().position(|k| *k == Kind::Info).unwrap()] = false;
+        page.update(&log(&lines, 0));
+        assert_eq!(page.shown, [1, 2]);
+        lines.push(format!("{t} ERROR c: no pipelines"));
+        lines.push(format!("{t} ERROR c: nothing"));
+        page.update(&log(&lines, 0));
+        assert_eq!(page.shown, [1, 2, 3]);
+        // The first two let go: numbers stay the run's.
+        page.update(&log(&lines[2..], 2));
+        assert_eq!(page.shown, [2, 3]);
     }
 }

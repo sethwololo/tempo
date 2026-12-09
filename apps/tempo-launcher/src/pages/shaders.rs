@@ -7,9 +7,12 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
+use egui::RichText;
+use tempo_theme::colour;
 
 use crate::App;
 use crate::jobs::{self, State};
+use crate::pages::{caption, card, cell, row, title};
 
 /// A cache a run fills, by its folder under the cache directory.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -135,19 +138,63 @@ fn size(dir: &Path) -> (u64, u64) {
     total
 }
 
+/// The list of the title's pipelines earlier runs wrote, under the
+/// pipelines' folder (`tempo_gpu`'s `pipeline::created`): without it the
+/// precompile has nothing to make.
+const LIST: &str = "created-pipelines.bin";
+
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    ui.heading("Shaders");
-    ui.add_space(4.0);
+    title(
+        ui,
+        "Shaders",
+        "The title's shaders are translated and their pipelines compiled the first time, and kept in the cache. After a driver update, or once cleared, they are made again while the title's menu shows, which takes minutes: the precompile makes them beforehand.",
+    );
     let Some(cache) = app.cache.clone() else {
-        ui.colored_label(ui.visuals().error_fg_color, "No cache directory.");
+        ui.colored_label(colour::ERROR, "No cache directory.");
         return;
     };
-    ui.weak("The title's shaders are translated and their pipelines compiled the first time, and kept here. After a driver update, or once cleared, they are made again while the title's menu shows, which takes minutes: the precompile makes them beforehand.");
-    ui.add_space(10.0);
-    precompile(app, ui, &ctx);
-    ui.add_space(14.0);
-    let busy = app.game.running() || app.precompile.running();
+    egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            card(ui, |ui| precompile(app, ui, &ctx, &cache));
+            ui.add_space(16.0);
+            card(ui, |ui| caches(app, ui, &ctx, &cache));
+        });
+    if let Some(c) = app.shaders.asked {
+        confirm(app, &ctx, &cache, c);
+    }
+}
+
+/// `n` with its thousands apart: `90,553`.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
+}
+
+/// What keeps the precompile and the clearing from running now, if
+/// anything.
+fn busy(app: &App) -> Option<&'static str> {
+    if app.game.running() {
+        Some(
+            "The game is running: the precompile and the clearing wait for it to end, as they use the same folders.",
+        )
+    } else if !app.tempo.is_file() {
+        Some("There is no tempo.exe beside the launcher.")
+    } else {
+        None
+    }
+}
+
+/// The caches, their sizes and their buttons.
+fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
     let clearing = app
         .shaders
         .clearing
@@ -160,96 +207,201 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     }
     app.shaders.was_clearing = clearing.is_some();
     if app.shaders.sizes.is_none() && clearing.is_none() {
-        app.shaders.sizes = Some(count(&cache, &ctx));
+        app.shaders.sizes = Some(count(cache, ctx));
     }
     let sizes = app.shaders.sizes.as_ref().and_then(|s| s.get()).cloned();
-    egui::Grid::new("caches")
-        .num_columns(4)
-        .spacing([18.0, 8.0])
-        .striped(true)
-        .show(ui, |ui| {
-            for (i, c) in Cache::ALL.iter().enumerate() {
-                ui.label(c.label()).on_hover_text(c.about());
-                match &sizes {
-                    Some(sizes) => {
-                        ui.label(format!("{:.2} GB", sizes[i].0 as f64 / 1e9));
-                        ui.weak(format!("{} files", sizes[i].1));
-                    }
-                    None => {
-                        ui.spinner();
-                        ui.label("");
-                    }
-                }
-                if clearing == Some(*c) {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.weak("clearing…");
-                    });
-                } else {
-                    let clear = ui
-                        .add_enabled(!busy && clearing.is_none(), egui::Button::new("Clear"))
-                        .on_disabled_hover_text("Not while the game or the precompile runs.");
-                    if clear.clicked() {
-                        app.shaders.asked = Some(*c);
-                    }
-                }
-                ui.end_row();
+    ui.horizontal(|ui| {
+        caption(ui, "Caches", colour::DIM);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("Count again").clicked() {
+                app.shaders.sizes = None;
+            }
+            if let Some(sizes) = &sizes {
+                let (bytes, files) = sizes
+                    .iter()
+                    .fold((0, 0), |(b, f), (sb, sf)| (b + sb, f + sf));
+                ui.label(
+                    RichText::new(format!(
+                        "{:.2} GB in {} files",
+                        bytes as f64 / 1e9,
+                        thousands(files)
+                    ))
+                    .color(colour::TEXT),
+                );
             }
         });
+    });
+    ui.add_space(8.0);
+    let blocked = busy(app);
+    for (i, c) in Cache::ALL.iter().enumerate() {
+        row(ui, i, 40.0, |ui| {
+            let gaps = 4.0 * ui.spacing().item_spacing.x;
+            let width = ui.available_width() - gaps;
+            let [w_name, w_about, w_size, w_files] = [0.22, 0.42, 0.12, 0.12].map(|f| width * f);
+            cell(ui, w_name, |ui| {
+                ui.label(RichText::new(c.label()).color(colour::IVORY));
+            });
+            cell(ui, w_about, |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(c.about()).size(12.5).color(colour::DIM))
+                        .truncate(),
+                );
+            });
+            match &sizes {
+                Some(sizes) => {
+                    cell(ui, w_size, |ui| {
+                        ui.label(
+                            RichText::new(format!("{:.2} GB", sizes[i].0 as f64 / 1e9))
+                                .monospace()
+                                .color(colour::IVORY),
+                        );
+                    });
+                    cell(ui, w_files, |ui| {
+                        ui.label(
+                            RichText::new(format!("{} files", thousands(sizes[i].1)))
+                                .color(colour::DIM),
+                        );
+                    });
+                }
+                None => {
+                    cell(ui, w_size, |ui| {
+                        ui.spinner();
+                    });
+                    cell(ui, w_files, |_| {});
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if clearing == Some(*c) {
+                    ui.label(RichText::new("clearing…").color(colour::DIM));
+                    ui.spinner();
+                    return;
+                }
+                let can = blocked.is_none() && !app.precompile.running() && clearing.is_none();
+                let clear = ui
+                    .add_enabled(can, egui::Button::new("Clear"))
+                    .on_disabled_hover_text(
+                        blocked.unwrap_or("Not while the precompile or another clearing runs."),
+                    );
+                if clear.clicked() {
+                    app.shaders.asked = Some(*c);
+                }
+            });
+        });
+    }
     if let Some((c, done)) = &app.shaders.clearing
         && let Some(Err(why)) = done.get()
     {
-        ui.colored_label(ui.visuals().error_fg_color, format!("{}: {why}", c.label()));
+        ui.colored_label(colour::ERROR, format!("{}: {why}", c.label()));
     }
-    ui.add_space(8.0);
+    ui.add_space(10.0);
     ui.horizontal(|ui| {
-        ui.weak(cache.display().to_string());
+        ui.label(
+            RichText::new(cache.display().to_string())
+                .monospace()
+                .color(colour::DIM),
+        );
         if ui.small_button("Open its folder").clicked() {
-            crate::open_folder(&cache);
-        }
-        if ui.small_button("Count again").clicked() {
-            app.shaders.sizes = None;
+            crate::open_folder(cache);
         }
     });
-    if let Some(c) = app.shaders.asked {
-        confirm(app, &ctx, &cache, c);
-    }
 }
 
-/// The precompile's button, its progress and its outcome.
-fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    let last = {
+/// The precompile: how it stands, its button, its progress and its outcome.
+fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
+    let (last, tail) = {
         let log = app.precompile.log.lock().unwrap();
-        log.lines
+        let last = log
+            .lines
             .iter()
             .rev()
             .find(|l| l.starts_with("precompile"))
-            .map(|l| l["precompile".len()..].trim().to_owned())
+            .map(|l| l["precompile".len()..].trim().to_owned());
+        let tail: Vec<String> = log
+            .lines
+            .iter()
+            .rev()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with("launcher:"))
+            .take(4)
+            .cloned()
+            .collect();
+        (last, tail)
+    };
+    let listed = cache.join("pipelines").join(LIST).is_file();
+    let running = app.precompile.running();
+    let blocked = busy(app);
+    caption(ui, "Precompile", colour::DIM);
+    ui.add_space(4.0);
+    let (headline, tone, about): (&str, _, String) = if running {
+        (
+            "Making the pipelines",
+            colour::AMBER,
+            "As a start would: the next start finds them made.".to_owned(),
+        )
+    } else if let Some(why) = blocked {
+        ("Waiting", colour::DIM, why.to_owned())
+    } else {
+        match &app.precompile.state {
+            State::Ended { code: Some(0), .. } => (
+                "Up to date",
+                colour::OK,
+                last.clone().unwrap_or_default(),
+            ),
+            State::Stopped { .. } => (
+                "Stopped",
+                colour::AMBER,
+                "What was made is kept; the precompile goes on from there.".to_owned(),
+            ),
+            State::Ended { .. } | State::Failed(_) => (
+                "The last precompile failed",
+                colour::ERROR,
+                crate::status(&app.precompile.state),
+            ),
+            State::Idle | State::Running { .. } if !listed => (
+                "No pipelines listed yet",
+                colour::DIM,
+                "A first run lists the pipelines the title makes; the precompile then makes them ahead of later starts, after a driver update or a cleared cache.".to_owned(),
+            ),
+            State::Idle | State::Running { .. } => (
+                "Ready",
+                colour::IVORY,
+                "Makes every pipeline earlier runs listed, as a start does, and keeps them in the cache.".to_owned(),
+            ),
+        }
     };
     ui.horizontal(|ui| {
-        if app.precompile.running() {
-            if ui.button("Stop").clicked() {
-                app.precompile.stop();
-            }
-            let fraction = last.as_deref().and_then(progress);
-            match fraction {
-                Some((made, of)) => {
-                    let bar = egui::ProgressBar::new(made as f32 / of.max(1) as f32)
-                        .text(format!("{made} of {of} pipelines"))
-                        .desired_width(360.0);
-                    ui.add(bar);
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 190.0).max(200.0));
+            ui.label(
+                RichText::new(headline)
+                    .font(tempo_theme::bold(20.0))
+                    .color(tone),
+            );
+            ui.label(RichText::new(about).color(colour::TEXT));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if running {
+                let stop = egui::Button::new(
+                    RichText::new("Stop")
+                        .font(tempo_theme::semibold(15.0))
+                        .color(colour::ERROR),
+                )
+                .fill(colour::RAISED)
+                .stroke(egui::Stroke::new(1.0_f32, colour::ERROR));
+                if ui.add_sized([150.0, 40.0], stop).clicked() {
+                    app.precompile.stop();
                 }
-                None => {
-                    ui.spinner();
-                    ui.weak("reading the lists of earlier runs…");
-                }
+                return;
             }
-        } else {
-            let ready = !app.game.running() && app.tempo.is_file();
+            let go = egui::Button::new(
+                RichText::new("Precompile")
+                    .font(tempo_theme::bold(15.0))
+                    .color(colour::BLACK),
+            )
+            .fill(colour::AMBER);
+            let ready = blocked.is_none() && listed;
             let button = ui
-                .add_enabled(ready, egui::Button::new("Precompile"))
-                .on_hover_text("Makes every pipeline earlier runs listed, as a start does, and keeps them in the cache.")
-                .on_disabled_hover_text("Not while the game runs.");
+                .add_enabled_ui(ready, |ui| ui.add_sized([150.0, 40.0], go))
+                .inner;
             if button.clicked()
                 && let Ok(data) = &app.data
                 && std::fs::create_dir_all(data).is_ok()
@@ -257,19 +409,64 @@ fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 let cmd = jobs::precompile(&app.tempo, data);
                 app.precompile.start(cmd, data, " precompile", ctx);
             }
-            match &app.precompile.state {
-                State::Ended { code: Some(0), .. } => {
-                    ui.label(last.unwrap_or_default());
-                }
-                State::Idle => {}
-                state => {
-                    ui.colored_label(ui.visuals().warn_fg_color, crate::status(state));
-                }
+        });
+    });
+    if running {
+        ui.add_space(12.0);
+        match last.as_deref().and_then(progress) {
+            Some((made, of)) => {
+                let part = made as f32 / of.max(1) as f32;
+                ui.add(
+                    egui::ProgressBar::new(part)
+                        .fill(colour::AMBER)
+                        .desired_height(8.0)
+                        .corner_radius(tempo_theme::RADIUS),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "{} of {} pipelines · {:.0}%",
+                        thousands(made),
+                        thousands(of),
+                        part * 100.0
+                    ))
+                    .monospace()
+                    .color(colour::TEXT),
+                );
+            }
+            None => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(
+                        RichText::new("reading the lists of earlier runs…").color(colour::DIM),
+                    );
+                });
             }
         }
-    });
+    }
+    let failed = match &app.precompile.state {
+        State::Failed(_) => true,
+        State::Ended { code, .. } => *code != Some(0),
+        _ => false,
+    };
+    if failed && !running && !tail.is_empty() {
+        ui.add_space(8.0);
+        for line in tail.iter().rev() {
+            ui.label(
+                RichText::new(line)
+                    .monospace()
+                    .size(12.0)
+                    .color(colour::DIM),
+            );
+        }
+        if ui
+            .link("Show the whole output in the logs folder")
+            .clicked()
+            && let Ok(data) = &app.data
+        {
+            crate::open_folder(&data.join("logs"));
+        }
+    }
     // The sizes change with it: counted again once it ends.
-    let running = app.precompile.running();
     if app.shaders.precompiling && !running {
         app.shaders.sizes = None;
     }
@@ -317,6 +514,14 @@ fn confirm(app: &mut App, ctx: &egui::Context, cache: &Path, c: Cache) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thousands_are_set_apart() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(553), "553");
+        assert_eq!(thousands(90_553), "90,553");
+        assert_eq!(thousands(1_234_567), "1,234,567");
+    }
 
     #[test]
     fn the_progress_line_reads_back() {

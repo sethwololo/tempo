@@ -27,8 +27,11 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("tempo")
-            .with_inner_size([920.0, 620.0])
-            .with_min_inner_size([720.0, 460.0]),
+            .with_inner_size([1040.0, 680.0])
+            .with_min_inner_size([760.0, 480.0])
+            // Wider, the cards and rows only stretch: past this the window
+            // does not grow.
+            .with_max_inner_size([1360.0, 8192.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -87,6 +90,9 @@ pub struct App {
     profiles: Vec<Profile>,
     play: pages::play::Play,
     profiles_page: pages::profiles::ProfilesPage,
+    /// The Settings page's tab.
+    settings_tab: usize,
+    logs: pages::logs::LogsPage,
     shaders: pages::shaders::ShadersPage,
     components: pages::components::ComponentsPage,
     /// The cache directory, if there is one.
@@ -118,6 +124,8 @@ impl App {
             profiles: Vec::new(),
             play: Default::default(),
             profiles_page: Default::default(),
+            settings_tab: 0,
+            logs: Default::default(),
             shaders: Default::default(),
             components: Default::default(),
             cache,
