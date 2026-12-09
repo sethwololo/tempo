@@ -1,8 +1,35 @@
 # Architecture
 
-> This describes the earlier, from-scratch base (`main`). Since 2026-12-08 the code is CNF's larp
-> (see CLAUDE.md, Code base); the decisions here still guide its refactor, but the crates, modules
-> and phases named below are not in the tree.
+## The tree
+
+Since 2026-12-08 the code is CNF's larp, renamed (CLAUDE.md, Code base). Its crates, from the
+title's side down:
+
+| Crate | What it is | Lines |
+|---|---|---|
+| `apps/tempo` | The command line: `run` (the title), `check` (this computer), `precompile` (pipelines of earlier runs), `translate` and `shader-info` (shaders offline), `inspect`, `census`, `lib-exports`, `config`. The title-specific hooks it places at a run's start, and the Agility runtime's choice. | 12k |
+| `apps/tempo-launcher` | The window over `tempo`: game, profile, options, settings, caches, the vendors' runtimes, the run's log. | 3k |
+| `tempo-loader` | Maps the title's image as a module of our process, binds its imports, runs its entry point and threads; traps an unimplemented import by name. | 5k |
+| `tempo-hle` | The console's system APIs the title imports (memory, files, threads, input, audio, storage, the store, users, the graphics runtime's entry points), with the profile picker and the settings menu. | 22k |
+| `tempo-gpu` | D3D12.X on host D3D12: the title's command lists, resources, descriptors and pipelines as host objects; title memory's host copies; upscaling, frame generation, Reflex; the overlay. | 113k |
+| `tempo-shader` | The console's shaders (DXBC containers with GFX10 code) translated to DXIL. | 45k |
+| `tempo-formats` | Pure data formats: tiled texture layouts, BCPack, XMA2. | 3k |
+| `tempo-game` | What is specific to the title: its builds, hooks by offset or signature, its settings' fields. | 5k |
+| `tempo-pe` | Read-only PE32+ and COFF analysis. | 0.5k |
+| `tempo-pipeline` | Offline conversion of user data with a content-addressed cache. | 0.1k |
+| `tempo-core` | Paths, the guard that keeps title data out of the tree, logging, profiles, the title's manifest, the vendors' folders and signatures. | 0.8k |
+| `tempo-tracy` | Tracy instrumentation, empty without the `tracy` feature. | 0.5k |
+
+A run (`tempo run <exe> --execute`): `tempo` picks the Direct3D 12 runtime, reads the title's
+manifest and settings, and has `tempo-loader` map the image; each import binds to `tempo-hle`, to
+the host where the console's API is the PC's, or to a trap. The title then runs natively on its own
+threads. Its graphics calls reach `tempo-gpu` as method calls (its command lists' inline limits
+are kept at zero), which records them on host D3D12, translating each shader through
+`tempo-shader` and caching translations and pipelines in the cache directory.
+[switches.md](switches.md) lists the environment switches.
+
+The rest of this page describes the earlier, from-scratch base (`main`): its decisions still guide
+the refactor, but the crates, modules and phases it names are not in the tree.
 
 ## Goal
 

@@ -10,8 +10,8 @@ Since 2026-12-08 the code is CNF's larp (a modified VIctory), renamed tempo (`ap
 `crates/tempo-*`, `TEMPO_*` switches, user files in `%LOCALAPPDATA%\tempo\{data,cache}`) and
 otherwise imported whole, to be refactored and simplified with what the earlier, from-scratch
 base taught. That base lives on in git history (`main`) and in [docs/notes/](docs/notes/), whose
-facts still hold. [docs/architecture.md](docs/architecture.md) describes the earlier base: read it
-for its decisions, not for the shape of this tree, until it is rewritten.
+facts still hold. [docs/architecture.md](docs/architecture.md) maps this tree first, then describes
+the earlier base: read that part for its decisions, not for the shape of this tree.
 [docs/switches.md](docs/switches.md) lists this tree's switches.
 
 While the base is being taken in, the process rules are relaxed: a fact may enter the code before
