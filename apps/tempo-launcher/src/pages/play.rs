@@ -14,6 +14,7 @@ use tempo_theme::colour;
 use crate::App;
 use crate::choices::Console;
 use crate::jobs::{self, Launch, State};
+use crate::pages::{caption, card};
 
 /// The build check of the game chosen.
 #[derive(Default)]
@@ -87,30 +88,6 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 });
             });
         });
-}
-
-/// A card: a surface with a line around it, its content `add`s.
-pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new()
-        .fill(colour::SURFACE)
-        .stroke(Stroke::new(1.0_f32, colour::LINE))
-        .corner_radius(tempo_theme::RADIUS)
-        .inner_margin(egui::Margin::same(20))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui)
-        })
-        .inner
-}
-
-/// A card's caption: small capitals, spaced.
-pub fn caption(ui: &mut egui::Ui, text: &str, tone: egui::Color32) {
-    ui.label(
-        RichText::new(text.to_uppercase())
-            .font(tempo_theme::semibold(11.5))
-            .extra_letter_spacing(1.2)
-            .color(tone),
-    );
 }
 
 /// A fact in a small box.

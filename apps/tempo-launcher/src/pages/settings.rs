@@ -12,71 +12,90 @@
 use std::path::Path;
 
 use eframe::egui;
+use egui::RichText;
 use tempo_game::settings::{Page, SETTINGS, Setting, When, file};
+use tempo_theme::colour;
 
 use crate::App;
+use crate::pages::{cell, row, tabs, title};
+
+/// The tabs, in their order: the options read in the title's code, those
+/// given at the start, and those whose effect is not known.
+const TABS: [&str; 3] = ["Picture", "At the start", "Untested"];
+
+/// A row's height, and its cells' shares of its width: the option, its
+/// value, and when a change reaches the game.
+const ROW: f32 = 36.0;
+const SHARES: [f32; 3] = [0.32, 0.40, 0.28];
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
-    ui.heading("Settings");
-    ui.add_space(4.0);
+    let about = if app.game.running() {
+        ""
+    } else {
+        "Each change is written at once and read at the game's next start. In the game, its menu (F10) shows the same options."
+    };
+    title(ui, "Settings", about);
     let Some(folder) = app.title_folder() else {
-        ui.weak("Choose the game on the Play page first: its settings are its own.");
+        ui.label(
+            RichText::new("Choose the game on the Play page first: its settings are its own.")
+                .color(colour::DIM),
+        );
         return;
     };
+    if app.game.running() {
+        ui.colored_label(
+            colour::AMBER,
+            "The game is running: what changes here reaches it at its next start. Its own menu (F10) changes these options while it runs.",
+        );
+        ui.add_space(8.0);
+    }
     let path = folder.join("settings.ini");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|_| file::default_text());
     let mut parsed = file::File::parse(&text);
-    if app.game.running() {
-        ui.colored_label(
-            ui.visuals().warn_fg_color,
-            "The game is running: what changes here reaches it at its next start. Its own menu (F10) changes these options while it runs.",
-        );
-    } else {
-        ui.weak("Each change is written at once and read at the game's next start. In the game, its menu (F10) shows the same options.");
-    }
+    tabs(ui, &mut app.settings_tab, &TABS);
+    ui.add_space(6.0);
+    let about = match app.settings_tab {
+        0 => "Options whose effect was read in the title's code, and the layer's own.",
+        1 => "Options the title takes only as it starts: given to the run, not kept in the file.",
+        _ => "Options the title reads whose effect on this host is not known.",
+    };
+    ui.label(RichText::new(about).color(colour::DIM));
     ui.add_space(8.0);
     let mut changed = None;
+    let footer = 34.0;
     egui::ScrollArea::vertical()
         .auto_shrink(false)
+        .max_height(ui.available_height() - footer)
         .show(ui, |ui| {
-            ui.strong("At the start");
-            ui.weak("Options the title takes only as it starts: given to the run, not kept in the file.");
-            grid(ui, "launch", |ui| {
-                for s in SETTINGS.iter().filter(|s| s.at_launch()) {
-                    at_launch(app, ui, s);
-                }
-            });
-            ui.add_space(12.0);
-            ui.strong("Picture");
-            grid(ui, "picture", |ui| {
-                for s in SETTINGS
-                    .iter()
-                    .filter(|s| s.page == Page::Picture && !s.at_launch())
-                {
-                    if let Some(value) = row(app, ui, &parsed, s) {
+            let shown: Vec<&'static Setting> = SETTINGS
+                .iter()
+                .filter(|s| match app.settings_tab {
+                    0 => s.page == Page::Picture && !s.at_launch(),
+                    1 => s.at_launch(),
+                    _ => s.page == Page::Untested && !s.at_launch(),
+                })
+                .collect();
+            for (n, s) in shown.into_iter().enumerate() {
+                row(ui, n, ROW, |ui| {
+                    if app.settings_tab == 1 {
+                        at_launch(app, ui, s);
+                    } else if let Some(value) = option(app, ui, &parsed, s) {
                         changed = Some((s, value));
                     }
-                }
-            });
-            ui.add_space(12.0);
-            egui::CollapsingHeader::new("Untested: options the title reads whose effect on this host is not known")
-                .show(ui, |ui| {
-                    grid(ui, "untested", |ui| {
-                        for s in SETTINGS.iter().filter(|s| s.page == Page::Untested) {
-                            if let Some(value) = row(app, ui, &parsed, s) {
-                                changed = Some((s, value));
-                            }
-                        }
-                    });
                 });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.weak(path.display().to_string());
-                if ui.small_button("Open its folder").clicked() {
-                    crate::open_folder(&folder);
-                }
-            });
+            }
         });
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(path.display().to_string())
+                .monospace()
+                .color(colour::DIM),
+        );
+        if ui.small_button("Open its folder").clicked() {
+            crate::open_folder(&folder);
+        }
+    });
     if let Some((s, value)) = changed {
         parsed.set(s.key, value, s.page);
         if let Err(e) = write(&path, &parsed.text()) {
@@ -85,24 +104,31 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-fn grid(ui: &mut egui::Ui, id: &str, rows: impl FnOnce(&mut egui::Ui)) {
-    egui::Grid::new(id)
-        .num_columns(3)
-        .spacing([16.0, 6.0])
-        .striped(true)
-        .min_col_width(220.0)
-        .show(ui, rows);
+/// The cells' widths in a row `ui` lays out.
+fn widths(ui: &egui::Ui) -> [f32; 3] {
+    let gaps = 2.0 * ui.spacing().item_spacing.x;
+    let width = ui.available_width() - gaps;
+    SHARES.map(|share| (width * share).floor())
+}
+
+/// The option's name, its hover saying what it does.
+fn name(ui: &mut egui::Ui, width: f32, s: &Setting) {
+    cell(ui, width, |ui| {
+        ui.add(egui::Label::new(RichText::new(s.label).color(colour::IVORY)).truncate())
+            .on_hover_text(s.about);
+    });
 }
 
 /// One option of the file: its value as the file has it, and the new
 /// value's text if it was changed.
-fn row(
+fn option(
     app: &App,
     ui: &mut egui::Ui,
     parsed: &file::File,
     s: &'static Setting,
 ) -> Option<&'static str> {
-    ui.label(s.label).on_hover_text(s.about);
+    let [w_name, w_value, w_when] = widths(ui);
+    name(ui, w_name, s);
     let written = parsed
         .entries()
         .filter(|e| e.key == s.key)
@@ -115,58 +141,61 @@ fn row(
         None => format!("{} (not a value it takes)", written.unwrap_or_default()),
     };
     let mut new = None;
-    egui::ComboBox::from_id_salt(s.key)
-        .selected_text(shown)
-        .width(200.0)
-        .show_ui(ui, |ui| {
-            if ui
-                .selectable_label(pick == Some(None), default_text(s))
-                .clicked()
-            {
-                new = Some("default");
-            }
-            for (i, c) in s.choices.iter().enumerate() {
-                if ui.selectable_label(pick == Some(Some(i)), c.text).clicked() {
-                    new = Some(c.text);
+    cell(ui, w_value, |ui| {
+        egui::ComboBox::from_id_salt(s.key)
+            .selected_text(shown)
+            .width(w_value - 8.0)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(pick == Some(None), default_text(s))
+                    .clicked()
+                {
+                    new = Some("default");
                 }
-            }
-        });
-    marker(app, ui, s);
-    ui.end_row();
+                for (i, c) in s.choices.iter().enumerate() {
+                    if ui.selectable_label(pick == Some(Some(i)), c.text).clicked() {
+                        new = Some(c.text);
+                    }
+                }
+            });
+    });
+    cell(ui, w_when, |ui| marker(app, ui, s));
     new
 }
 
 /// One option given at the launch: the title's own, or a choice.
 fn at_launch(app: &mut App, ui: &mut egui::Ui, s: &'static Setting) {
-    ui.label(s.label).on_hover_text(s.about);
+    let [w_name, w_value, w_when] = widths(ui);
+    name(ui, w_name, s);
     let current = app.choices.at_launch.get(s.key).cloned();
-    egui::ComboBox::from_id_salt(s.key)
-        .selected_text(
-            current
-                .clone()
-                .unwrap_or_else(|| "the title's own".to_owned()),
-        )
-        .width(200.0)
-        .show_ui(ui, |ui| {
-            if ui
-                .selectable_label(current.is_none(), "the title's own")
-                .clicked()
-            {
-                app.choices.at_launch.remove(s.key);
-            }
-            for c in s.choices {
-                let chosen = current
-                    .as_deref()
-                    .is_some_and(|t| t.eq_ignore_ascii_case(c.text));
-                if ui.selectable_label(chosen, c.text).clicked() {
-                    app.choices
-                        .at_launch
-                        .insert(s.key.to_owned(), c.text.to_owned());
+    cell(ui, w_value, |ui| {
+        egui::ComboBox::from_id_salt(s.key)
+            .selected_text(
+                current
+                    .clone()
+                    .unwrap_or_else(|| "the title's own".to_owned()),
+            )
+            .width(w_value - 8.0)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(current.is_none(), "the title's own")
+                    .clicked()
+                {
+                    app.choices.at_launch.remove(s.key);
                 }
-            }
-        });
-    marker(app, ui, s);
-    ui.end_row();
+                for c in s.choices {
+                    let chosen = current
+                        .as_deref()
+                        .is_some_and(|t| t.eq_ignore_ascii_case(c.text));
+                    if ui.selectable_label(chosen, c.text).clicked() {
+                        app.choices
+                            .at_launch
+                            .insert(s.key.to_owned(), c.text.to_owned());
+                    }
+                }
+            });
+    });
+    cell(ui, w_when, |ui| marker(app, ui, s));
 }
 
 /// `default` as the menu says it: the layer's own default, or the title's.
@@ -180,26 +209,26 @@ fn default_text(s: &Setting) -> String {
 /// When a change reaches the game, and what fixes the option over the
 /// file for a run from here.
 fn marker(app: &App, ui: &mut egui::Ui, s: &Setting) {
-    ui.horizontal(|ui| {
-        match s.when {
-            When::Now => {}
-            When::Reset => {
-                ui.weak("renderer remade")
-                    .on_hover_text(file::when(s.when));
-            }
-            When::Start(_) => {
-                ui.colored_label(ui.visuals().warn_fg_color, "needs a restart")
-                    .on_hover_text(file::when(s.when));
-            }
+    match s.when {
+        When::Now => {}
+        When::Reset => {
+            ui.label(RichText::new("renderer remade").color(colour::DIM))
+                .on_hover_text(file::when(s.when));
         }
-        let Some(var) = s.env else { return };
-        if app.choices.safe_mode && crate::jobs::SAFE_MODE.iter().any(|(v, _)| *v == var) {
-            ui.weak("off in safe mode");
-        } else if let Ok(value) = std::env::var(var) {
-            ui.colored_label(ui.visuals().warn_fg_color, format!("{var}={value} wins"))
-                .on_hover_text("The launcher's environment sets this; the run inherits it, and it wins over the file.");
+        When::Start(_) => {
+            ui.colored_label(colour::AMBER, "needs a restart")
+                .on_hover_text(file::when(s.when));
         }
-    });
+    }
+    let Some(var) = s.env else { return };
+    if app.choices.safe_mode && crate::jobs::SAFE_MODE.iter().any(|(v, _)| *v == var) {
+        ui.label(RichText::new("off in safe mode").color(colour::DIM));
+    } else if let Ok(value) = std::env::var(var) {
+        ui.colored_label(colour::ORANGE, format!("{var}={value} wins"))
+            .on_hover_text(
+                "The launcher's environment sets this; the run inherits it, and it wins over the file.",
+            );
+    }
 }
 
 fn write(path: &Path, text: &str) -> std::io::Result<()> {
