@@ -11,6 +11,7 @@ mod hooks;
 mod inspect;
 mod mips;
 mod pieces;
+mod precompile;
 mod run;
 mod shader;
 mod subrender;
@@ -128,6 +129,10 @@ enum Command {
         #[arg(last = true)]
         title_args: Vec<String>,
     },
+    /// Make the host pipelines of every creation earlier runs listed, into
+    /// the cache, so that the next start does not wait for them (after a
+    /// driver update, or a cleared cache).
+    Precompile,
     /// Show the paths the environment gives (`TEMPO_GAME_DIR`,
     /// `TEMPO_CACHE_DIR`, `TEMPO_DATA_DIR`) and check them.
     Config,
@@ -200,6 +205,7 @@ fn main() -> Result<()> {
             run::Launch { console, stream_budget, card_budget, profile: profile.as_deref() },
             &title_args,
         ),
+        Command::Precompile => precompile::run(),
         Command::Config => show_config(),
     }
 }

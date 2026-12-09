@@ -1,6 +1,7 @@
-//! A run of the game: `tempo run <game> --execute` as a child process
-//! with no console, its output read line by line into the log the Logs
-//! page shows and into a file of its own (`<data>/logs/<date> <time>.log`).
+//! What the launcher runs: the game (`tempo run <game> --execute`) and the
+//! pipelines' precompile (`tempo precompile`), each a child process with
+//! no console ([`Job`]), its output read line by line into a log the pages
+//! show and into a file of its own (`<data>/logs/<date> <time>.log`).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::process::CommandExt;
@@ -36,7 +37,6 @@ pub struct Launch<'a> {
 
 /// The command a launch runs.
 pub fn command(launch: &Launch) -> Command {
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let c = launch.choices;
     let mut cmd = Command::new(launch.tempo);
     cmd.arg("run")
@@ -52,8 +52,6 @@ pub fn command(launch: &Launch) -> Command {
     if let Some(mb) = c.card_budget {
         cmd.arg("--card-budget").arg(mb.to_string());
     }
-    // The log is read as text: no colour codes in it.
-    cmd.env("NO_COLOR", "1");
     if c.safe_mode {
         cmd.envs(SAFE_MODE.iter().copied());
     }
@@ -66,15 +64,32 @@ pub fn command(launch: &Launch) -> Command {
             cmd.env(var, text);
         }
     }
-    cmd.current_dir(launch.data)
+    piped(&mut cmd, launch.data);
+    cmd
+}
+
+/// The command that makes the pipelines of earlier runs into the cache.
+pub fn precompile(tempo: &Path, data: &Path) -> Command {
+    let mut cmd = Command::new(tempo);
+    cmd.arg("precompile");
+    piped(&mut cmd, data);
+    cmd
+}
+
+/// A child of the launcher's: no console, its output to pipes, in the data
+/// directory.
+fn piped(cmd: &mut Command, data: &Path) {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // The log is read as text: no colour codes in it.
+    cmd.env("NO_COLOR", "1")
+        .current_dir(data)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
-    cmd
 }
 
-/// The output of the current or the last run.
+/// The output of the current or the last job.
 #[derive(Default)]
 pub struct Log {
     /// The last [`KEPT`] lines.
@@ -109,24 +124,24 @@ pub enum State {
         code: Option<i32>,
         after: Duration,
     },
-    /// Ended by [`Game::stop`].
+    /// Ended by [`Job::stop`].
     Stopped {
         after: Duration,
     },
     Failed(String),
 }
 
-pub struct Game {
+pub struct Job {
     child: Option<Child>,
-    /// [`Game::stop`] was asked for this run.
+    /// [`Job::stop`] was asked for this run.
     stopping: bool,
     pub state: State,
     pub log: Arc<Mutex<Log>>,
 }
 
-impl Default for Game {
-    fn default() -> Game {
-        Game {
+impl Default for Job {
+    fn default() -> Job {
+        Job {
             child: None,
             stopping: false,
             state: State::Idle,
@@ -135,18 +150,19 @@ impl Default for Game {
     }
 }
 
-impl Game {
+impl Job {
     pub fn running(&self) -> bool {
         matches!(self.state, State::Running { .. })
     }
 
-    /// Starts a run; its output goes to a new log.
-    pub fn start(&mut self, launch: &Launch, ctx: &eframe::egui::Context) {
+    /// Starts `cmd`; its output goes to a new log, whose file is named
+    /// by the time and `name`.
+    pub fn start(&mut self, cmd: Command, data: &Path, name: &str, ctx: &eframe::egui::Context) {
         if self.running() {
             return;
         }
         self.stopping = false;
-        self.state = match self.spawn(launch, ctx) {
+        self.state = match self.spawn(cmd, data, name, ctx) {
             Ok(()) => State::Running {
                 since: Instant::now(),
             },
@@ -154,10 +170,16 @@ impl Game {
         };
     }
 
-    fn spawn(&mut self, launch: &Launch, ctx: &eframe::egui::Context) -> Result<()> {
-        let logs = launch.data.join("logs");
+    fn spawn(
+        &mut self,
+        mut cmd: Command,
+        data: &Path,
+        name: &str,
+        ctx: &eframe::egui::Context,
+    ) -> Result<()> {
+        let logs = data.join("logs");
         std::fs::create_dir_all(&logs).with_context(|| format!("creating {}", logs.display()))?;
-        let path = logs.join(format!("{}.log", stamp()));
+        let path = logs.join(format!("{}{name}.log", stamp()));
         let file =
             std::fs::File::create(&path).with_context(|| format!("creating {}", path.display()))?;
         *self.log.lock().unwrap() = Log {
@@ -165,11 +187,10 @@ impl Game {
             file: Some(file),
             ..Log::default()
         };
-        let mut cmd = command(launch);
         self.log.lock().unwrap().push(format!("launcher: {cmd:?}"));
         let mut child = cmd
             .spawn()
-            .with_context(|| format!("starting {}", launch.tempo.display()))?;
+            .with_context(|| format!("starting {}", cmd.get_program().to_string_lossy()))?;
         let out = child.stdout.take().expect("piped");
         let err = child.stderr.take().expect("piped");
         read_into(out, self.log.clone(), ctx.clone());
@@ -199,7 +220,7 @@ impl Game {
             }
             Ok(None) => {}
             Err(e) => {
-                self.state = State::Failed(format!("waiting for the game: {e}"));
+                self.state = State::Failed(format!("waiting for it: {e}"));
                 self.child = None;
             }
         }
@@ -213,7 +234,7 @@ impl Game {
             self.log
                 .lock()
                 .unwrap()
-                .push("launcher: the game was stopped".to_owned());
+                .push("launcher: stopped".to_owned());
         }
     }
 }
