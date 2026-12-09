@@ -22,8 +22,12 @@ const RING: f32 = 20.0;
 const RING_LINE: f32 = 3.5;
 /// The text's size, in points.
 const TEXT: f32 = 19.0;
+/// The panel's height, in points: the loop does not make it higher.
+const HEIGHT: f32 = 2.0 * PAD_Y + RING;
+/// Between the loop and the panel's top, bottom and left, in points.
+const CLIP_PAD: f32 = 6.0;
 /// The loop's height, in points.
-const CLIP_H: f32 = 72.0;
+const CLIP_H: f32 = HEIGHT - 2.0 * CLIP_PAD;
 /// Between the parts, in points.
 const GAP: f32 = 12.0;
 /// Wide enough for any count, in points: the picture is cut to what is
@@ -59,7 +63,7 @@ fn thousands(n: u64) -> String {
 /// The picture, at `scale` pixels a point, no wider than `output_width`.
 fn paint(made: u64, of: u64, frame: Option<usize>, scale: f32, output_width: u32) -> Picture {
     let clip = frame.map(|n| (n, tempo_theme::easter_egg::clip()));
-    let height = 2.0 * PAD_Y + if clip.is_some() { CLIP_H } else { RING };
+    let height = HEIGHT;
     let most = ((MOST_W * scale) as u32).min(output_width);
     let mut right = 0.0_f32;
     let mut clip_at: Option<Rect> = None;
@@ -75,7 +79,7 @@ fn paint(made: u64, of: u64, frame: Option<usize>, scale: f32, output_width: u32
             let mut x = PAD_X;
             if let Some((_, clip)) = clip {
                 let rect = Rect::from_min_size(
-                    pos2(x, PAD_Y),
+                    pos2(CLIP_PAD, CLIP_PAD),
                     vec2((CLIP_H * clip.aspect()).round(), CLIP_H),
                 );
                 // The line just outside the loop, which is laid in after.
@@ -86,7 +90,7 @@ fn paint(made: u64, of: u64, frame: Option<usize>, scale: f32, output_width: u32
                     egui::StrokeKind::Outside,
                 );
                 clip_at = Some(rect);
-                x = rect.right() + GAP + 2.0;
+                x = rect.right() + GAP;
             }
             let centre = pos2(x + RING / 2.0, middle);
             let radius = (RING - RING_LINE) / 2.0;
@@ -217,16 +221,17 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_is_cut_to_its_text_and_grows_with_the_loop() {
+    fn the_panel_is_cut_to_its_text_and_widens_with_the_loop() {
         let plain = paint(18_502, 60_620, None, 1.0, 3840);
-        assert_eq!(plain.height, (2.0 * PAD_Y + RING) as u32);
+        assert_eq!(plain.height, HEIGHT as u32);
         assert!(plain.width > 200 && plain.width < (MOST_W as u32) / 2);
         // The ring's filled part is amber.
         assert!(count(&plain, colour::AMBER) > 10);
         let egg = paint(18_502, 60_620, Some(0), 1.0, 3840);
-        assert_eq!(egg.height, (2.0 * PAD_Y + CLIP_H) as u32);
+        // The loop fits the count's height.
+        assert_eq!(egg.height, plain.height);
         let clip_w = (CLIP_H * tempo_theme::easter_egg::clip().aspect()).round() as u32;
-        assert!(egg.width >= plain.width + clip_w);
+        assert!(egg.width + 1 >= plain.width + clip_w);
         // The loop's line is drawn around it.
         assert!(count(&egg, colour::LINE_STRONG) > 2 * clip_w as usize);
         // A narrow output cuts it.
