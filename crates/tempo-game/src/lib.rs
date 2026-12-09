@@ -13,16 +13,38 @@ pub mod subrender;
 pub struct KnownBuild {
     /// Our own label, e.g. "1.0.0 retail".
     pub label: &'static str,
-    /// BLAKE3 of the original executable, hex.
+    /// The first 16 hex digits of the BLAKE3 of the original executable.
     pub blake3: &'static str,
 }
 
-/// Builds we support. Empty until the executable is available.
-pub const KNOWN_BUILDS: &[KnownBuild] = &[];
+/// The Series X 1.0.2.1 executable: the build whose per-build addresses
+/// the hooks have (`tempo_loader` `hooks`, [`hooks`]).
+pub const BUILD_1_0_2_1: KnownBuild = KnownBuild {
+    label: "1.0.2.1 (Series X)",
+    blake3: "b99f876b74d4a77f",
+};
 
-/// Looks up a build by the BLAKE3 hash of its executable.
+/// Builds we support.
+pub const KNOWN_BUILDS: &[KnownBuild] = &[BUILD_1_0_2_1];
+
+/// Looks up a build by the BLAKE3 hash of its executable, in hex.
 pub fn identify(blake3_hex: &str) -> Option<&'static KnownBuild> {
-    KNOWN_BUILDS
-        .iter()
-        .find(|b| b.blake3.eq_ignore_ascii_case(blake3_hex))
+    KNOWN_BUILDS.iter().find(|b| {
+        blake3_hex
+            .get(..b.blake3.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(b.blake3))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_build_is_known_by_the_start_of_its_hash() {
+        let hash = format!("{}{}", BUILD_1_0_2_1.blake3.to_uppercase(), "0".repeat(48));
+        assert_eq!(identify(&hash).map(|b| b.label), Some(BUILD_1_0_2_1.label));
+        assert!(identify(&"0".repeat(64)).is_none());
+        assert!(identify("b99f").is_none());
+    }
 }
