@@ -41,7 +41,9 @@ use super::{BCPACK, MEMORY_SOURCE, Request, ZLIB};
 pub(crate) fn check() -> bool {
     static CHECK: OnceLock<bool> = OnceLock::new();
     cfg!(feature = "diagnostics")
-        && *CHECK.get_or_init(|| std::env::var_os("TEMPO_DSTORAGE_CACHE_CHECK").is_some_and(|v| v == "1"))
+        && *CHECK.get_or_init(|| {
+            std::env::var_os("TEMPO_DSTORAGE_CACHE_CHECK").is_some_and(|v| v == "1")
+        })
 }
 
 const MAGIC: &[u8; 16] = b"tempo dstorage\0\0";
@@ -257,7 +259,8 @@ fn load(store: &Store, dir: &Path) -> std::io::Result<Files> {
     let mut map = HashMap::with_capacity(whole);
     let (mut data_end, mut bad) = (HEADER, 0u64);
     for record in records.chunks_exact(INDEX_RECORD) {
-        let word = |at: usize| u32::from_le_bytes(record[at..at + 4].try_into().unwrap_or_default());
+        let word =
+            |at: usize| u32::from_le_bytes(record[at..at + 4].try_into().unwrap_or_default());
         let own = word(INDEX_RECORD - 4);
         let loc = Loc {
             offset: u64::from_le_bytes(record[KEY..KEY + 8].try_into().unwrap_or_default()),
@@ -319,7 +322,12 @@ fn write(store: &Store, mut files: Files) {
             }
         };
         let hash = entry.key.hash();
-        if store.index.read().unwrap_or_else(|e| e.into_inner()).contains_key(&hash) {
+        if store
+            .index
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&hash)
+        {
             DUPLICATES.fetch_add(1, Relaxed);
             continue;
         }
@@ -358,7 +366,11 @@ fn write(store: &Store, mut files: Files) {
         if let Err(error) = written {
             WRITING.store(false, Relaxed);
             tracing::warn!(%error, "dstorage store: a write failed; nothing more is stored in this run");
-            store.queue.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            store
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
             continue;
         }
         files.data_end += loc.record_len();
@@ -398,7 +410,9 @@ impl FileId {
 }
 
 fn fnv(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// What decides a request's decoded bytes.
@@ -409,12 +423,21 @@ impl Key {
     fn of(file: &FileId, request: &Request) -> Key {
         let mut key = [0u8; KEY];
         let decoding = request.options & (ZLIB | BCPACK);
-        let intermediate = if decoding & ZLIB != 0 { request.intermediate_size } else { 0 };
+        let intermediate = if decoding & ZLIB != 0 {
+            request.intermediate_size
+        } else {
+            0
+        };
         let words = [file.path_hash, file.size, file.time, request.offset];
         for (i, w) in words.iter().enumerate() {
             key[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
         }
-        let small = [request.source_size, intermediate, request.destination_size, decoding as u32];
+        let small = [
+            request.source_size,
+            intermediate,
+            request.destination_size,
+            decoding as u32,
+        ];
         for (i, w) in small.iter().enumerate() {
             key[32 + i * 4..36 + i * 4].copy_from_slice(&w.to_le_bytes());
         }
@@ -496,7 +519,13 @@ impl Wanted<'_> {
         }
         let store = STORE.get()?;
         let hash = self.key.hash();
-        let Some(loc) = store.index.read().unwrap_or_else(|e| e.into_inner()).get(&hash).copied() else {
+        let Some(loc) = store
+            .index
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&hash)
+            .copied()
+        else {
             MISSES.fetch_add(1, Relaxed);
             return None;
         };
@@ -536,7 +565,8 @@ impl Wanted<'_> {
                     .open(&store.data)
                     .ok()
             });
-            file.as_ref().map(|f| read_all_at(f, &mut record, loc.offset).is_ok())
+            file.as_ref()
+                .map(|f| read_all_at(f, &mut record, loc.offset).is_ok())
         });
         let Some(read) = read else {
             return Err(Unread::NoReader);
@@ -548,7 +578,11 @@ impl Wanted<'_> {
             && record[8..RECORD_HEAD] == self.key.0
             && record[RECORD_HEAD..start] == *self.file.path.as_bytes()
             && zlib_rs::crc32::crc32(0, &record[start..]) == loc.crc;
-        if ok { Ok(Stored { record, start }) } else { Err(Unread::Bad) }
+        if ok {
+            Ok(Stored { record, start })
+        } else {
+            Err(Unread::Bad)
+        }
     }
 
     /// A copy of `bytes` for the writer, if its queue has room for them.
@@ -578,7 +612,11 @@ impl Wanted<'_> {
             path: self.file.path.clone(),
             bytes,
         };
-        store.queue.lock().unwrap_or_else(|e| e.into_inner()).push_back(entry);
+        store
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(entry);
         store.wake.notify_one();
     }
 

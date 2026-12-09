@@ -48,9 +48,10 @@ pub fn chosen_runtime() -> &'static str {
 static CHOSEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 fn chosen() -> String {
-    let core = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| tempo_core::vendor::AGILITY.beside(d).join("D3D12Core.dll")));
+    let core = std::env::current_exe().ok().and_then(|p| {
+        p.parent()
+            .map(|d| tempo_core::vendor::AGILITY.beside(d).join("D3D12Core.dll"))
+    });
     let bytes = core.as_ref().and_then(|c| std::fs::read(c).ok());
     let (version, why) = match bytes.as_deref().map(agility_version) {
         None => (os_runtime(), "no D3D12\\D3D12Core.dll beside tempo.exe"),

@@ -13,8 +13,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// copied into the list's scratch memory there, as any view off 256 bytes
 /// is. Call before the title runs.
 pub fn constant_uploads(blake3_hex: &str, base: usize) {
-    let Some(hooks) = tempo_game::hooks::hooks(blake3_hex).filter(|h| !h.constant_alignments.is_empty()) else {
-        tracing::warn!("hook: none for this build (constant buffer uploads): tables' constant views are copied");
+    let Some(hooks) =
+        tempo_game::hooks::hooks(blake3_hex).filter(|h| !h.constant_alignments.is_empty())
+    else {
+        tracing::warn!(
+            "hook: none for this build (constant buffer uploads): tables' constant views are copied"
+        );
         return;
     };
     let placed = hooks
@@ -23,13 +27,19 @@ pub fn constant_uploads(blake3_hex: &str, base: usize) {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet; `mov r8d, 10h` becomes
         // `mov r8d, 100h`.
-        .filter(|&&rva| match unsafe {
-            tempo_loader::patch(base + rva, &[0x41, 0xB8, 0x10, 0, 0, 0], &[0x41, 0xB8, 0, 1, 0, 0])
-        } {
-            Ok(()) => true,
-            Err(e) => {
-                tracing::warn!("hook: constant alignment at title+{rva:#x} not patched: {e}");
-                false
+        .filter(|&&rva| {
+            match unsafe {
+                tempo_loader::patch(
+                    base + rva,
+                    &[0x41, 0xB8, 0x10, 0, 0, 0],
+                    &[0x41, 0xB8, 0, 1, 0, 0],
+                )
+            } {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!("hook: constant alignment at title+{rva:#x} not patched: {e}");
+                    false
+                }
             }
         })
         .count();
@@ -91,7 +101,9 @@ extern "system" fn wc_heap_free(allocator: u64, at: u64) -> u64 {
 /// pool keeps the console's size. Call before the title runs.
 pub fn capacities(blake3_hex: &str, base: usize) {
     let Some(c) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.capacities.as_ref()) else {
-        tracing::warn!("hook: none for this build (capacities): the write-combined heap and the alias pool are the console's");
+        tracing::warn!(
+            "hook: none for this build (capacities): the write-combined heap and the alias pool are the console's"
+        );
         return;
     };
     tempo_hle::title_wc_heap(base + c.wc_heap_allocator);
@@ -99,21 +111,36 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     // The heap committed as it is used: both entries hooked, or the heap
     // stays the title's own commit (at the size patched below).
     let entries = [
-        ("xmem_extheap_alloc_vfn", c.wc_heap_alloc, wc_heap_alloc as *const () as usize, &WC_HEAP_ALLOC),
-        ("xmem_extheap_free_vfn", c.wc_heap_free, wc_heap_free as *const () as usize, &WC_HEAP_FREE),
+        (
+            "xmem_extheap_alloc_vfn",
+            c.wc_heap_alloc,
+            wc_heap_alloc as *const () as usize,
+            &WC_HEAP_ALLOC,
+        ),
+        (
+            "xmem_extheap_free_vfn",
+            c.wc_heap_free,
+            wc_heap_free as *const () as usize,
+            &WC_HEAP_FREE,
+        ),
     ];
     // SAFETY: the image is mapped at `base`; each entry's bytes are read.
     let differs = entries
         .iter()
         .find(|(_, f, ..)| unsafe { std::slice::from_raw_parts((base + f.rva) as *const u8, f.entry.len()) } != f.entry);
     match differs {
-        Some((name, f, ..)) => tracing::warn!("hook: {name} at title+{:#x} is not the code the table names", f.rva),
+        Some((name, f, ..)) => tracing::warn!(
+            "hook: {name} at title+{:#x} is not the code the table names",
+            f.rva
+        ),
         None => {
             // SAFETY: the table is for this exact image (its hash), mapped at `base`, its
             // entries compared above, and no title code runs yet. The alloc's detour goes
             // first: alone it commits pages that are committed already.
             let placed = entries.iter().all(|&(name, f, hook, original)| {
-                match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+                match unsafe {
+                    tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original)
+                } {
                     Ok(()) => true,
                     Err(e) => {
                         tracing::warn!("hook: {name} at title+{:#x} not placed: {e}", f.rva);
@@ -123,7 +150,9 @@ pub fn capacities(blake3_hex: &str, base: usize) {
             });
             if placed {
                 tempo_hle::wcdemand::arm(base + c.wc_heap_allocator);
-                tracing::debug!("hook: write-combined heap reserved, committed as the title allocates from it");
+                tracing::debug!(
+                    "hook: write-combined heap reserved, committed as the title allocates from it"
+                );
             }
         }
     }
@@ -133,13 +162,17 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     let heap = c
         .wc_heap
         .iter()
-        .filter(|&&(rva, size)| match unsafe {
-            tempo_loader::patch(base + rva, &size.to_le_bytes(), &WC_HEAP.to_le_bytes())
-        } {
-            Ok(()) => true,
-            Err(e) => {
-                tracing::warn!("hook: write-combined heap size at title+{rva:#x} not patched: {e}");
-                false
+        .filter(|&&(rva, size)| {
+            match unsafe {
+                tempo_loader::patch(base + rva, &size.to_le_bytes(), &WC_HEAP.to_le_bytes())
+            } {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(
+                        "hook: write-combined heap size at title+{rva:#x} not patched: {e}"
+                    );
+                    false
+                }
             }
         })
         .count();
@@ -167,11 +200,15 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     let mut moved = 0;
     for &(rva, head) in &c.alias_page_table_uses {
         let done = match (lea(rva, head, image), lea(rva, head, table)) {
-            (Some(old), Some(new)) => unsafe { tempo_loader::patch(base + rva, &old, &new) }.map_err(|e| e.to_string()),
+            (Some(old), Some(new)) => {
+                unsafe { tempo_loader::patch(base + rva, &old, &new) }.map_err(|e| e.to_string())
+            }
             _ => Err("the table of ours is out of reach".to_owned()),
         };
         if let Err(e) = done {
-            tracing::warn!("hook: alias pool not enlarged: its page table's use at title+{rva:#x}: {e}");
+            tracing::warn!(
+                "hook: alias pool not enlarged: its page table's use at title+{rva:#x}: {e}"
+            );
             break;
         }
         moved += 1;
@@ -198,7 +235,9 @@ pub fn capacities(blake3_hex: &str, base: usize) {
             match unsafe { tempo_loader::patch(base + rva, &code(count), &code(ALIAS_PAGES)) } {
                 Ok(()) => true,
                 Err(e) => {
-                    tracing::warn!("hook: alias pool page count at title+{rva:#x} not patched: {e}");
+                    tracing::warn!(
+                        "hook: alias pool page count at title+{rva:#x} not patched: {e}"
+                    );
                     false
                 }
             }
@@ -247,14 +286,17 @@ fn backbuffer_budget_for(w: u32, h: u32) -> Option<u32> {
     if (w, h) == (3840, 2160) || w == 0 || h == 0 {
         return None;
     }
-    let surface = |w: u32, h: u32| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
+    let surface =
+        |w: u32, h: u32| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
     u32::try_from((2 * surface(3840, 2160) + 2 * surface(w, h)).next_multiple_of(0x20_0000)).ok()
 }
 
 /// The back-buffer block's budget patched for a `w` x `h` output, once a run.
 fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u32, h: u32) {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let Some(size) = backbuffer_budget_for(w, h) else { return };
+    let Some(size) = backbuffer_budget_for(w, h) else {
+        return;
+    };
     if DONE.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -273,7 +315,9 @@ fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u32, h
             Err(e) => tracing::warn!("hook: back-buffer budget at title+{rva:#x} not patched: {e}"),
         }
     }
-    tracing::info!("hook: back-buffer block of {size:#x} bytes for a {w}x{h} output (the UI plane at 4K), {patched} of 2 budgets patched");
+    tracing::info!(
+        "hook: back-buffer block of {size:#x} bytes for a {w}x{h} output (the UI plane at 4K), {patched} of 2 budgets patched"
+    );
 }
 
 /// The title's functions as they were, for the detours below, and where
@@ -287,8 +331,14 @@ static WINDOW_GLOBALS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 fn pager_windows() -> tempo_hle::streamed::Windows {
     // SAFETY: the title's globals, eight bytes each, in its mapped image
     // (their addresses were stored before any detour could run).
-    let read = |i: usize| unsafe { (WINDOW_GLOBALS[i].load(Ordering::Relaxed) as *const usize).read_volatile() };
-    tempo_hle::streamed::Windows { cpu: read(0), size: read(1), gpu: read(2) }
+    let read = |i: usize| unsafe {
+        (WINDOW_GLOBALS[i].load(Ordering::Relaxed) as *const usize).read_volatile()
+    };
+    tempo_hle::streamed::Windows {
+        cpu: read(0),
+        size: read(1),
+        gpu: read(2),
+    }
 }
 
 /// The physical chunks of a resource map as the title lays it out: counts
@@ -306,7 +356,10 @@ unsafe fn physical_chunks(map: *const u8) -> Vec<(usize, usize)> {
         (virtuals..virtuals + physicals)
             .map(|i| {
                 let chunk = map.add(16 + 24 * i).cast::<u64>();
-                (chunk.add(1).read_unaligned() as usize, chunk.add(2).read_unaligned() as usize)
+                (
+                    chunk.add(1).read_unaligned() as usize,
+                    chunk.add(2).read_unaligned() as usize,
+                )
             })
             .collect()
     }
@@ -354,11 +407,21 @@ extern "system" fn map_released(manager: usize, map: *const u8) -> u64 {
     let original: extern "system" fn(usize, *const u8) -> u64 =
         unsafe { std::mem::transmute(RELEASE_MAP.load(Ordering::Acquire)) };
     // SAFETY: the map the title passed, alive for this call.
-    let (whole, chunks) = unsafe { (map.add(2).cast::<u16>().read_unaligned() != 0, physical_chunks(map)) };
+    let (whole, chunks) = unsafe {
+        (
+            map.add(2).cast::<u16>().read_unaligned() != 0,
+            physical_chunks(map),
+        )
+    };
     let windows = pager_windows();
     for (address, size) in chunks {
         if address != 0 && (whole || size < 0x801) {
-            tempo_hle::streamed::released(windows, address, size, tempo_hle::streamed::Release::InMap);
+            tempo_hle::streamed::released(
+                windows,
+                address,
+                size,
+                tempo_hle::streamed::Release::InMap,
+            );
         }
     }
     original(manager, map)
@@ -380,8 +443,15 @@ fn vertex_copy_filled<const N: usize>(owner: u64, b: u64, c: u64, d: u64) -> u64
     // copy at +32 (null if none was made), the copy's vertex buffer object
     // at +32 (null if its creation failed), which the copy keeps alive.
     let (memory, len) = unsafe {
-        let copy = (owner as *const u8).add(32).cast::<usize>().read_unaligned();
-        let buffer = if copy == 0 { 0 } else { (copy as *const u8).add(32).cast::<usize>().read_unaligned() };
+        let copy = (owner as *const u8)
+            .add(32)
+            .cast::<usize>()
+            .read_unaligned();
+        let buffer = if copy == 0 {
+            0
+        } else {
+            (copy as *const u8).add(32).cast::<usize>().read_unaligned()
+        };
         if buffer == 0 {
             (0, 0)
         } else {
@@ -414,20 +484,38 @@ pub fn streamed_final(blake3_hex: &str, base: usize) {
         tracing::warn!("hook: none for this build (streamed chunks): no streamed chunk is final");
         return;
     };
-    for (slot, rva) in WINDOW_GLOBALS.iter().zip([chunks.window_a, chunks.window_size, chunks.window_b]) {
+    for (slot, rva) in
+        WINDOW_GLOBALS
+            .iter()
+            .zip([chunks.window_a, chunks.window_size, chunks.window_b])
+    {
         slot.store(base + rva, Ordering::Relaxed);
     }
     // The vertex copies' fills: without them a vertex copy's piece keeps
     // the bytes it had when it was made (`tempo_gpu::pieces::filled`).
     let fills = [
-        ("gbuf_vertex_copy_fill_q", vertex_copy_filled_0 as *const () as usize),
-        ("gbuf_vertex_copy_fill_from_editor_q", vertex_copy_filled_1 as *const () as usize),
-        ("gbuf_vertex_copy_fill_b_q", vertex_copy_filled_2 as *const () as usize),
+        (
+            "gbuf_vertex_copy_fill_q",
+            vertex_copy_filled_0 as *const () as usize,
+        ),
+        (
+            "gbuf_vertex_copy_fill_from_editor_q",
+            vertex_copy_filled_1 as *const () as usize,
+        ),
+        (
+            "gbuf_vertex_copy_fill_b_q",
+            vertex_copy_filled_2 as *const () as usize,
+        ),
     ];
-    for (((name, hook), f), original) in fills.into_iter().zip(&chunks.vertex_copy_fills).zip(&VERTEX_FILLS) {
+    for (((name, hook), f), original) in fills
+        .into_iter()
+        .zip(&chunks.vertex_copy_fills)
+        .zip(&VERTEX_FILLS)
+    {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) }
+        {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (streamed chunks)", f.rva),
             Err(e) => tracing::warn!(
                 "hook: {name} at title+{:#x} not placed: {e}; vertex copies it fills keep the bytes \
@@ -439,13 +527,24 @@ pub fn streamed_final(blake3_hex: &str, base: usize) {
     // The releases first: a placement detoured without them would leave
     // ranges final after their release.
     let detours = [
-        ("xmem_stream_free_single_chunk_q", &chunks.release, chunk_released as *const () as usize, &RELEASE),
-        ("xmem_resource_map_release_q", &chunks.release_map, map_released as *const () as usize, &RELEASE_MAP),
+        (
+            "xmem_stream_free_single_chunk_q",
+            &chunks.release,
+            chunk_released as *const () as usize,
+            &RELEASE,
+        ),
+        (
+            "xmem_resource_map_release_q",
+            &chunks.release_map,
+            map_released as *const () as usize,
+            &RELEASE_MAP,
+        ),
     ];
     for (name, f, hook, original) in detours {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) }
+        {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (streamed chunks)", f.rva),
             Err(e) => {
                 tracing::warn!(
@@ -460,7 +559,9 @@ pub fn streamed_final(blake3_hex: &str, base: usize) {
     let f = &chunks.place;
     // SAFETY: as above; the function is replaced for good (its entry is
     // compared first).
-    match unsafe { tempo_loader::replace(base + f.rva, f.entry, chunks_placed as *const () as usize) } {
+    match unsafe {
+        tempo_loader::replace(base + f.rva, f.entry, chunks_placed as *const () as usize)
+    } {
         Ok(()) => tracing::debug!(
             "hook: xmem_pager_writeback_ranges_if_unaliased_q at title+{:#x} replaced (streamed chunks)",
             f.rva
@@ -493,7 +594,9 @@ struct PagerGlobals {
 }
 
 fn pager_globals() -> &'static PagerGlobals {
-    PAGER_GLOBALS.get().expect("set before the replacements are placed")
+    PAGER_GLOBALS
+        .get()
+        .expect("set before the replacements are placed")
 }
 
 /// In place of `xmem_pager_init(window_size, pool_size)`: the arena of the
@@ -512,18 +615,32 @@ extern "system" fn pager_init(window_size: u64, _pool_size: u64) -> u64 {
         return 0;
     }
     let (pre, pre_size) = (read(g.prereserved), read(g.prereserved_size));
-    let size = if pre != 0 && pre_size != 0 { pre_size } else { window_size } as usize;
+    let size = if pre != 0 && pre_size != 0 {
+        pre_size
+    } else {
+        window_size
+    } as usize;
     const MEM_RESERVE: u32 = 0x2000;
     const PAGE_READWRITE: u32 = 4;
-    let arena =
-        tempo_hle::modules::xmem::XMemVirtualAlloc(std::ptr::null_mut(), size, MEM_RESERVE, 0x21, PAGE_READWRITE);
+    let arena = tempo_hle::modules::xmem::XMemVirtualAlloc(
+        std::ptr::null_mut(),
+        size,
+        MEM_RESERVE,
+        0x21,
+        PAGE_READWRITE,
+    );
     if arena.is_null() {
         tempo_hle::pager::not_reserved(size);
         return 0;
     }
     tempo_hle::pager::open(arena as usize, size);
-    let pieces =
-        tempo_hle::modules::xmem::XMemVirtualAlloc(std::ptr::null_mut(), size, MEM_RESERVE, 0x21, PAGE_READWRITE);
+    let pieces = tempo_hle::modules::xmem::XMemVirtualAlloc(
+        std::ptr::null_mut(),
+        size,
+        MEM_RESERVE,
+        0x21,
+        PAGE_READWRITE,
+    );
     if pieces.is_null() {
         tempo_hle::pieces::not_reserved(size);
     } else {
@@ -574,10 +691,26 @@ pub fn stream_pager(blake3_hex: &str, base: usize, budget: Option<u64>) -> Resul
     };
     let replacements = [
         ("xmem_pager_init", p.init, pager_init as *const () as usize),
-        ("xmem_pager_alloc_resource_map", p.alloc_map, pager_alloc_map as *const () as usize),
-        ("xmem_pager_free_resource_map", p.free_map, pager_free_map as *const () as usize),
-        ("xmem_pager_span_encode", p.span_encode, pager_span_encode as *const () as usize),
-        ("xmem_readback_item_alloc_dest_q", p.readback_dest, readback_dest as *const () as usize),
+        (
+            "xmem_pager_alloc_resource_map",
+            p.alloc_map,
+            pager_alloc_map as *const () as usize,
+        ),
+        (
+            "xmem_pager_free_resource_map",
+            p.free_map,
+            pager_free_map as *const () as usize,
+        ),
+        (
+            "xmem_pager_span_encode",
+            p.span_encode,
+            pager_span_encode as *const () as usize,
+        ),
+        (
+            "xmem_readback_item_alloc_dest_q",
+            p.readback_dest,
+            readback_dest as *const () as usize,
+        ),
     ];
     // SAFETY: the image is mapped at `base`; each entry's bytes are read.
     let differs = replacements
@@ -620,8 +753,11 @@ pub fn stream_pager(blake3_hex: &str, base: usize, budget: Option<u64>) -> Resul
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} replaced (stream pager)", f.rva),
             // With some replaced and not all, hand-outs and releases would
             // go to two allocators.
-            Err(e) => panic!("{name} at title+{:#x} not replaced after its entry was compared: {e}; the pager would be \
-                              half replaced", f.rva),
+            Err(e) => panic!(
+                "{name} at title+{:#x} not replaced after its entry was compared: {e}; the pager would be \
+                              half replaced",
+                f.rva
+            ),
         }
     }
     Ok(())
@@ -632,17 +768,22 @@ pub fn stream_pager(blake3_hex: &str, base: usize, budget: Option<u64>) -> Resul
 /// its zone on the card's rows and of its zone on the recording thread.
 static PHASE_INVOKE: AtomicUsize = AtomicUsize::new(0);
 static PHASE_ID: AtomicUsize = AtomicUsize::new(0);
-static PHASE_NAMES: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+static PHASE_NAMES: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
+    std::sync::OnceLock::new();
 
 /// In place of the title's call of a render phase: the same call, with the
 /// phase named to the layer for as long as it records
 /// (`tempo_hle::cardzones::title_records`), and a zone on this thread.
 extern "system" fn phase_invoke(phase: usize) -> u64 {
     // SAFETY: the address the detour stored, of the function's moved start.
-    let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(PHASE_INVOKE.load(Ordering::Acquire)) };
+    let original: extern "system" fn(usize) -> u64 =
+        unsafe { std::mem::transmute(PHASE_INVOKE.load(Ordering::Acquire)) };
     // SAFETY: the title's record of the phase, which it is about to read.
     let id = unsafe { ((phase + PHASE_ID.load(Ordering::Relaxed)) as *const u32).read_unaligned() };
-    let names = PHASE_NAMES.get().and_then(|names| names.get(id as usize)).copied();
+    let names = PHASE_NAMES
+        .get()
+        .and_then(|names| names.get(id as usize))
+        .copied();
     let _zone = tempo_tracy::Zone::named(names.map_or("title records a phase", |n| n.1));
     let before = tempo_hle::cardzones::title_records(names.map(|n| n.0));
     let result = original(phase);
@@ -672,16 +813,33 @@ pub fn render_phases(blake3_hex: &str, base: usize) {
                     None => format!("phase {id}"),
                 };
                 let recorded = format!("title records {text}");
-                (Box::leak(text.into_boxed_str()), Box::leak(recorded.into_boxed_str()))
+                (
+                    Box::leak(text.into_boxed_str()),
+                    Box::leak(recorded.into_boxed_str()),
+                )
             })
             .collect(),
     );
     let f = phases.invoke;
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
-    match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, phase_invoke as *const () as usize, &PHASE_INVOKE) } {
-        Ok(()) => tracing::debug!("hook: frame_render_phase_invoke at title+{:#x} (render phases)", f.rva),
-        Err(e) => tracing::warn!("hook: frame_render_phase_invoke at title+{:#x} not placed: {e}; {WITHOUT} (render phases)", f.rva),
+    match unsafe {
+        tempo_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            phase_invoke as *const () as usize,
+            &PHASE_INVOKE,
+        )
+    } {
+        Ok(()) => tracing::debug!(
+            "hook: frame_render_phase_invoke at title+{:#x} (render phases)",
+            f.rva
+        ),
+        Err(e) => tracing::warn!(
+            "hook: frame_render_phase_invoke at title+{:#x} not placed: {e}; {WITHOUT} (render phases)",
+            f.rva
+        ),
     }
 }
 
@@ -694,7 +852,8 @@ static PHASES_CREATE: AtomicUsize = AtomicUsize::new(0);
 /// (`tempo_gpu::pipeline`, `make::wait_until_all_made`).
 extern "system" fn phases_created() -> u64 {
     // SAFETY: the function as it was; it takes no argument.
-    let original: extern "system" fn() -> u64 = unsafe { std::mem::transmute(PHASES_CREATE.load(Ordering::Acquire)) };
+    let original: extern "system" fn() -> u64 =
+        unsafe { std::mem::transmute(PHASES_CREATE.load(Ordering::Acquire)) };
     let result = original();
     tempo_hle::modules::d3d12x::wait_until_all_made();
     result
@@ -712,9 +871,23 @@ pub fn render_phases_create(blake3_hex: &str, base: usize) {
     };
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
-    match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, phases_created as *const () as usize, &PHASES_CREATE) } {
-        Ok(()) => tracing::debug!("hook: frame_render_phases_create at title+{:#x} (held until every pipeline is made)", f.rva),
-        Err(e) => tracing::warn!("hook: frame_render_phases_create at title+{:#x} not placed: {e}; {WITHOUT}", f.rva),
+    match unsafe {
+        tempo_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            phases_created as *const () as usize,
+            &PHASES_CREATE,
+        )
+    } {
+        Ok(()) => tracing::debug!(
+            "hook: frame_render_phases_create at title+{:#x} (held until every pipeline is made)",
+            f.rva
+        ),
+        Err(e) => tracing::warn!(
+            "hook: frame_render_phases_create at title+{:#x} not placed: {e}; {WITHOUT}",
+            f.rva
+        ),
     }
 }
 
@@ -726,7 +899,8 @@ static INGAME_TICK: AtomicUsize = AtomicUsize::new(0);
 /// that simulation's end (`tempo_gpu::reflex`).
 extern "system" fn ingame_ticking(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
-    let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
+    let original: extern "system" fn(usize) -> usize =
+        unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
     tempo_hle::reflex::tick_begin();
     let result = original(state);
     tempo_hle::reflex::tick_end();
@@ -743,7 +917,8 @@ static POST_FRAME_TOKEN: AtomicUsize = AtomicUsize::new(0);
 /// the function, which posts the item the submit thread runs.
 extern "system" fn frame_token_posting(token: u64) -> u64 {
     // SAFETY: the function as it was.
-    let original: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(POST_FRAME_TOKEN.load(Ordering::Acquire)) };
+    let original: extern "system" fn(u64) -> u64 =
+        unsafe { std::mem::transmute(POST_FRAME_TOKEN.load(Ordering::Acquire)) };
     tempo_hle::reflex::frame_posted(token);
     tempo_hle::dlss::render_frame_begins();
     original(token)
@@ -761,8 +936,20 @@ pub fn reflex(blake3_hex: &str, base: usize) {
     const NO_TICK: &str = "Reflex's markers have no simulation and its sleep is not called";
     const NO_POST: &str = "no present carries its tick's frame number, and a change of upscaler waits for the next start";
     let places = [
-        ("frame_game_state_ingame_tick_q", hooks.and_then(|h| h.ingame_tick), ingame_ticking as *const () as usize, &INGAME_TICK, NO_TICK),
-        ("frame_post_frame_token", hooks.and_then(|h| h.post_frame_token), frame_token_posting as *const () as usize, &POST_FRAME_TOKEN, NO_POST),
+        (
+            "frame_game_state_ingame_tick_q",
+            hooks.and_then(|h| h.ingame_tick),
+            ingame_ticking as *const () as usize,
+            &INGAME_TICK,
+            NO_TICK,
+        ),
+        (
+            "frame_post_frame_token",
+            hooks.and_then(|h| h.post_frame_token),
+            frame_token_posting as *const () as usize,
+            &POST_FRAME_TOKEN,
+            NO_POST,
+        ),
     ];
     for (name, function, replacement, original, without) in places {
         let Some(f) = function else {
@@ -771,14 +958,19 @@ pub fn reflex(blake3_hex: &str, base: usize) {
         };
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, replacement, original) } {
+        match unsafe {
+            tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, replacement, original)
+        } {
             Ok(()) => {
                 tracing::debug!("hook: {name} at title+{:#x} (Reflex)", f.rva);
                 if std::ptr::eq(original, &POST_FRAME_TOKEN) {
                     tempo_hle::dlss::render_thread_hooked();
                 }
             }
-            Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e}; {without}", f.rva),
+            Err(e) => tracing::warn!(
+                "hook: {name} at title+{:#x} not placed: {e}; {without}",
+                f.rva
+            ),
         }
     }
 }
@@ -791,7 +983,8 @@ pub fn reflex(blake3_hex: &str, base: usize) {
 static GLOBAL_TABLE_BINDS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static GLOBAL_TABLE_WRITTEN: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static GLOBAL_TABLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-static GLOBAL_TABLE_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+static GLOBAL_TABLE_COUNTS: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 thread_local! {
     /// This thread is inside a bind that holds the lock (a block's setter
     /// may bind another block).
@@ -861,7 +1054,8 @@ extern "system" fn global_table_bound_compute(context: u64, block: u64) -> u64 {
 /// thread rewrites a block's table in a frame and no other thread records
 /// from it meanwhile. Call before the title runs.
 pub fn global_tables(blake3_hex: &str, base: usize) {
-    const WITHOUT: &str = "threads that record may rewrite a shared table of views while another reads it";
+    const WITHOUT: &str =
+        "threads that record may rewrite a shared table of views while another reads it";
     let Some(tables) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.global_tables) else {
         tracing::warn!("hook: none for this build (global tables): {WITHOUT}");
         return;
@@ -869,15 +1063,29 @@ pub fn global_tables(blake3_hex: &str, base: usize) {
     GLOBAL_TABLE_WRITTEN[0].store(base + tables.written, Ordering::Relaxed);
     GLOBAL_TABLE_WRITTEN[1].store(tables.blocks, Ordering::Relaxed);
     let binds = [
-        ("desc_global_table_bind_gfx_q", global_table_bound_gfx as *const () as usize),
-        ("desc_global_table_bind_compute_q", global_table_bound_compute as *const () as usize),
+        (
+            "desc_global_table_bind_gfx_q",
+            global_table_bound_gfx as *const () as usize,
+        ),
+        (
+            "desc_global_table_bind_compute_q",
+            global_table_bound_compute as *const () as usize,
+        ),
     ];
-    for (((name, hook), f), original) in binds.into_iter().zip(&tables.binds).zip(&GLOBAL_TABLE_BINDS) {
+    for (((name, hook), f), original) in binds
+        .into_iter()
+        .zip(&tables.binds)
+        .zip(&GLOBAL_TABLE_BINDS)
+    {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) }
+        {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (global tables)", f.rva),
-            Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e}; {WITHOUT} (global tables)", f.rva),
+            Err(e) => tracing::warn!(
+                "hook: {name} at title+{:#x} not placed: {e}; {WITHOUT} (global tables)",
+                f.rva
+            ),
         }
     }
 }
@@ -914,8 +1122,10 @@ extern "system" fn table_filled_compute(block: u64, layout: u64, table: u64) -> 
 /// and every draw or dispatch that reads one is dropped: the layer has no
 /// other way to a table's contents. Call before the title runs.
 pub fn descriptor_tables(blake3_hex: &str, base: usize) {
-    const WITHOUT: &str = "every draw or dispatch that reads a transient descriptor table is dropped";
-    let Some(tables) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.descriptor_tables) else {
+    const WITHOUT: &str =
+        "every draw or dispatch that reads a transient descriptor table is dropped";
+    let Some(tables) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.descriptor_tables)
+    else {
         tracing::error!("hook: none for this build (descriptor table fills): {WITHOUT}");
         return;
     };
@@ -927,15 +1137,25 @@ pub fn descriptor_tables(blake3_hex: &str, base: usize) {
         tables.table_at,
     );
     let fills = [
-        ("descriptor_table_fill", table_filled_gfx as *const () as usize),
-        ("cctx_descriptor_table_fill_impl", table_filled_compute as *const () as usize),
+        (
+            "descriptor_table_fill",
+            table_filled_gfx as *const () as usize,
+        ),
+        (
+            "cctx_descriptor_table_fill_impl",
+            table_filled_compute as *const () as usize,
+        ),
     ];
     for (((name, hook), f), original) in fills.into_iter().zip(&tables.fills).zip(&TABLE_FILLS) {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) }
+        {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (descriptor tables)", f.rva),
-            Err(e) => tracing::error!("hook: {name} at title+{:#x} not placed: {e}; {WITHOUT}", f.rva),
+            Err(e) => tracing::error!(
+                "hook: {name} at title+{:#x} not placed: {e}; {WITHOUT}",
+                f.rva
+            ),
         }
     }
 }
@@ -956,7 +1176,8 @@ static OBJECT_RINGS: [AtomicUsize; 1] = [const { AtomicUsize::new(0) }; 1];
 /// The open-lock diagnostic's rings: where their globals are, and their
 /// offsets in the image (their names).
 #[cfg(feature = "diagnostics")]
-static WATCHED_RINGS: [(AtomicUsize, AtomicUsize); 2] = [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; 2];
+static WATCHED_RINGS: [(AtomicUsize, AtomicUsize); 2] =
+    [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; 2];
 
 /// A title buffer's fields the write-combined heap's events need, as
 /// `tempo_game::hooks::WcHeapWrites` lays them out, and its bind flags
@@ -1028,21 +1249,35 @@ fn watched_ring_locked(ring: usize, lock: *const u8) {
         // +0x18).
         unsafe {
             let ring_at = ring as *const u8;
-            let count: u8 = if ring_at.add(0x18).cast::<u32>().read_unaligned() & 2 != 0 { 3 } else { 2 };
+            let count: u8 = if ring_at.add(0x18).cast::<u32>().read_unaligned() & 2 != 0 {
+                3
+            } else {
+                2
+            };
             let resource = lock.add(0x30).cast::<usize>().read_unaligned();
             let mut members = [0usize; 3];
             let mut member = None;
             for i in 0..count as usize {
                 let buffer = ring_at.add(8 * i).cast::<usize>().read_unaligned();
                 if buffer != 0 {
-                    members[i] = (buffer as *const u8).add(0x18).cast::<usize>().read_unaligned();
+                    members[i] = (buffer as *const u8)
+                        .add(0x18)
+                        .cast::<usize>()
+                        .read_unaligned();
                 }
                 if buffer == resource {
                     member = Some(i as u8);
                 }
             }
             let counter = ring_at.add(0x20).cast::<u64>().read_unaligned();
-            tempo_hle::wcheap::watched_ring_locked(name.load(Ordering::Relaxed), ring, member, members, count, counter);
+            tempo_hle::wcheap::watched_ring_locked(
+                name.load(Ordering::Relaxed),
+                ring,
+                member,
+                members,
+                count,
+                counter,
+            );
         }
         return;
     }
@@ -1129,8 +1364,12 @@ extern "system" fn buffer_parts_released(parts: *const u8) -> u64 {
     let original: extern "system" fn(*const u8) -> u64 =
         unsafe { std::mem::transmute(RELEASE_PARTS.load(Ordering::Acquire)) };
     // SAFETY: the parts record the title passed, alive for this call.
-    let (memory, cpu_kind) =
-        unsafe { (parts.add(0x18).cast::<u64>().read_unaligned() as usize, parts.add(0x10).read()) };
+    let (memory, cpu_kind) = unsafe {
+        (
+            parts.add(0x18).cast::<u64>().read_unaligned() as usize,
+            parts.add(0x10).read(),
+        )
+    };
     tempo_hle::wcheap::released(memory, cpu_kind);
     original(parts)
 }
@@ -1143,7 +1382,9 @@ extern "system" fn buffer_parts_released(parts: *const u8) -> u64 {
 /// (`tempo_gpu::wcheap`). Call before the title runs.
 pub fn wcheap_final(blake3_hex: &str, base: usize) {
     let Some(writes) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.wcheap) else {
-        tracing::warn!("hook: none for this build (write-combined heap): nothing in the write-combined heap is final");
+        tracing::warn!(
+            "hook: none for this build (write-combined heap): nothing in the write-combined heap is final"
+        );
         return;
     };
     // The ends first: the release (without it a range would stay final
@@ -1154,14 +1395,30 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
     // without it a ring member could not be told apart from a buffer the GPU
     // is given, and no creation is seen.
     let detours = [
-        ("gbuf_release_parts", &writes.release, buffer_parts_released as *const () as usize, &RELEASE_PARTS),
-        ("tex_unlock", &writes.unlock, tex_unlocking as *const () as usize, &TEX_UNLOCK),
-        ("gbuf_ring_fill", &writes.ring_fill, ring_filled as *const () as usize, &RING_FILL),
+        (
+            "gbuf_release_parts",
+            &writes.release,
+            buffer_parts_released as *const () as usize,
+            &RELEASE_PARTS,
+        ),
+        (
+            "tex_unlock",
+            &writes.unlock,
+            tex_unlocking as *const () as usize,
+            &TEX_UNLOCK,
+        ),
+        (
+            "gbuf_ring_fill",
+            &writes.ring_fill,
+            ring_filled as *const () as usize,
+            &RING_FILL,
+        ),
     ];
     for (i, (name, f, hook, original)) in detours.into_iter().enumerate() {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) }
+        {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (write-combined heap)", f.rva),
             Err(e) => {
                 tracing::warn!(
@@ -1187,8 +1444,12 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
     ];
     for ((f, hook), original) in writes.taken_rings.iter().zip(hooks).zip(&TAKEN_RINGS) {
         // SAFETY: as above.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
-            Ok(()) => tracing::debug!("hook: a creation of taken rings at title+{:#x} (write-combined heap)", f.rva),
+        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) }
+        {
+            Ok(()) => tracing::debug!(
+                "hook: a creation of taken rings at title+{:#x} (write-combined heap)",
+                f.rva
+            ),
             Err(e) => tracing::warn!(
                 "hook: a creation of taken rings at title+{:#x} not placed: {e}; its rings' members are \
                  mirrored (write-combined heap)",
@@ -1202,8 +1463,12 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
     let hooks = [object_rings_made::<0> as *const () as usize];
     for ((f, hook), original) in writes.object_rings.iter().zip(hooks).zip(&OBJECT_RINGS) {
         // SAFETY: as above.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
-            Ok(()) => tracing::debug!("hook: a creation of object rings at title+{:#x} (write-combined heap)", f.rva),
+        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) }
+        {
+            Ok(()) => tracing::debug!(
+                "hook: a creation of object rings at title+{:#x} (write-combined heap)",
+                f.rva
+            ),
             Err(e) => tracing::warn!(
                 "hook: a creation of object rings at title+{:#x} not placed: {e}; its rings' members are \
                  mirrored (write-combined heap)",
@@ -1229,8 +1494,13 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
         let f = &writes.ring_lock;
         let hook = ring_locked as *const () as usize;
         // SAFETY: as above.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &RING_LOCK) } {
-            Ok(()) => tracing::debug!("hook: gbuf_ring_lock_write at title+{:#x} (write-combined heap, diagnostics)", f.rva),
+        match unsafe {
+            tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &RING_LOCK)
+        } {
+            Ok(()) => tracing::debug!(
+                "hook: gbuf_ring_lock_write at title+{:#x} (write-combined heap, diagnostics)",
+                f.rva
+            ),
             Err(e) => tracing::debug!(
                 "hook: gbuf_ring_lock_write at title+{:#x} not placed: {e}; the watched rings' line is empty \
                  (write-combined heap, diagnostics)",
@@ -1246,10 +1516,15 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
     let f = &writes.buffer_release;
     let hook = buffer_released as *const () as usize;
     // SAFETY: as above.
-    match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &BUFFER_RELEASE) } {
+    match unsafe {
+        tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &BUFFER_RELEASE)
+    } {
         Ok(()) => {
             tempo_hle::wcheap::borrowed_releases_seen();
-            tracing::debug!("hook: gbuf_release at title+{:#x} (write-combined heap; a piece's end)", f.rva);
+            tracing::debug!(
+                "hook: gbuf_release at title+{:#x} (write-combined heap; a piece's end)",
+                f.rva
+            );
         }
         Err(e) => tracing::warn!(
             "hook: gbuf_release at title+{:#x} not placed: {e}; no buffer on borrowed memory is registered \
@@ -1272,17 +1547,23 @@ static UPSCALER_CAPS: AtomicUsize = AtomicUsize::new(0);
 extern "system" fn upscaler_mode_picked() -> u32 {
     // SAFETY: what the detour stored before this could be reached: the
     // function as it was, which takes nothing and returns the mode in eax.
-    let original: extern "system" fn() -> u32 = unsafe { std::mem::transmute(PICK_MODE.load(Ordering::Acquire)) };
+    let original: extern "system" fn() -> u32 =
+        unsafe { std::mem::transmute(PICK_MODE.load(Ordering::Acquire)) };
     let picked = original();
     // SAFETY: the title's global, a byte in its mapped image.
     let caps = unsafe { (UPSCALER_CAPS.load(Ordering::Relaxed) as *const u8).read_volatile() };
-    let answered = if picked == 6 && caps & 0x40 != 0 && tempo_hle::dlss::answers() { 7 } else { picked };
+    let answered = if picked == 6 && caps & 0x40 != 0 && tempo_hle::dlss::answers() {
+        7
+    } else {
+        picked
+    };
     tempo_hle::dlss::mode_picked(picked, answered);
     answered
 }
 
 /// The title's viewport records, as addresses ([`camera_source`]).
-static VIEWPORTS: std::sync::OnceLock<(tempo_game::hooks::Viewports, usize, u32)> = std::sync::OnceLock::new();
+static VIEWPORTS: std::sync::OnceLock<(tempo_game::hooks::Viewports, usize, u32)> =
+    std::sync::OnceLock::new();
 
 /// The calling thread's block of the title's static thread-local data.
 /// The title's code reads it as slot 0 of the thread's TLS array (it was
@@ -1295,7 +1576,9 @@ static VIEWPORTS: std::sync::OnceLock<(tempo_game::hooks::Viewports, usize, u32)
 pub(crate) fn title_tls_block() -> usize {
     let array: usize;
     // SAFETY: reads the TEB's pointer to the calling thread's TLS array.
-    unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags)) };
+    unsafe {
+        std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags))
+    };
     let index = tempo_loader::title_tls_index().unwrap_or(0) as usize;
     // SAFETY: the array has a slot for every TLS index of the process.
     unsafe { ((array + index * 8) as *const usize).read() }
@@ -1310,7 +1593,9 @@ fn camera() -> Option<tempo_hle::dlssfg::Camera> {
     let (v, base, tls_index) = VIEWPORTS.get()?;
     let array: usize;
     // SAFETY: reads the TEB's pointer to the calling thread's TLS array.
-    unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags)) };
+    unsafe {
+        std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags))
+    };
     if array == 0 {
         return None;
     }
@@ -1324,14 +1609,22 @@ fn camera() -> Option<tempo_hle::dlssfg::Camera> {
             return None;
         }
         let flags = ((block + v.thread_flags) as *const u32).read_unaligned();
-        let index = ((base + v.index[usize::from(flags & v.thread_mask != 0)]) as *const i32).read_volatile();
+        let index = ((base + v.index[usize::from(flags & v.thread_mask != 0)]) as *const i32)
+            .read_volatile();
         if !(0..16).contains(&index) {
             return None;
         }
         let record = base + v.table + index as usize * v.record;
         let matrix = ((record + v.camera) as *const [[f32; 4]; 4]).read_volatile();
-        let [near, far, fov_degrees, aspect] = ((record + v.perspective) as *const [f32; 4]).read_volatile();
-        Some(tempo_hle::dlssfg::Camera { matrix, near, far, fov_degrees, aspect })
+        let [near, far, fov_degrees, aspect] =
+            ((record + v.perspective) as *const [f32; 4]).read_volatile();
+        Some(tempo_hle::dlssfg::Camera {
+            matrix,
+            near,
+            far,
+            fov_degrees,
+            aspect,
+        })
     }
 }
 
@@ -1363,7 +1656,8 @@ extern "system" fn reset_sizes() {
     tempo_hle::dlss::resetting();
     // SAFETY: what the detour stored before this could be reached: the
     // function as it was, which takes nothing and returns nothing.
-    let original: extern "system" fn() = unsafe { std::mem::transmute(RESET_SIZES.load(Ordering::Acquire)) };
+    let original: extern "system" fn() =
+        unsafe { std::mem::transmute(RESET_SIZES.load(Ordering::Acquire)) };
     original()
 }
 
@@ -1376,11 +1670,18 @@ extern "system" fn reset_sizes() {
 /// The render size on the path DLSS or FSR answers is the part of the output size
 /// the settings ask for, on the title's grid (`tempo_gpu::dlss`
 /// `render_size`); the title's own on its consoles is 0.6667, DLSS Quality.
-extern "system" fn fsr_render_size(fsr: usize, width: *mut i32, height: *mut i32, out_width: i32, out_height: i32) -> i32 {
+extern "system" fn fsr_render_size(
+    fsr: usize,
+    width: *mut i32,
+    height: *mut i32,
+    out_width: i32,
+    out_height: i32,
+) -> i32 {
     type Original = extern "system" fn(usize, *mut i32, *mut i32, i32, i32) -> i32;
     // SAFETY: what the detour stored before this could be reached: the
     // function as it was.
-    let original: Original = unsafe { std::mem::transmute(FSR_RENDER_SIZE.load(Ordering::Acquire)) };
+    let original: Original =
+        unsafe { std::mem::transmute(FSR_RENDER_SIZE.load(Ordering::Acquire)) };
     original(fsr, width, height, out_width, out_height);
     let (w, h) = tempo_hle::dlss::render_size(out_width, out_height);
     // SAFETY: the two results the title's function has just written.
@@ -1402,13 +1703,24 @@ pub fn upscaler_mode(base: usize, mode: &tempo_game::hooks::UpscalerMode) -> boo
     let entry = fsr_render_size as *const () as usize;
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
-    match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &FSR_RENDER_SIZE) } {
+    match unsafe {
+        tempo_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            entry,
+            &FSR_RENDER_SIZE,
+        )
+    } {
         Ok(()) => tracing::debug!(
             "hook: frame_upscaler_fsr_render_size at title+{:#x} (TEMPO_UPSCALER): the settings' part of the output size",
             f.rva
         ),
         Err(e) => {
-            println!("dlss           not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}", f.rva);
+            println!(
+                "dlss           not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}",
+                f.rva
+            );
             tempo_hle::dlss::not_used("a hook of the title's upscaler was not placed");
             return false;
         }
@@ -1417,7 +1729,8 @@ pub fn upscaler_mode(base: usize, mode: &tempo_game::hooks::UpscalerMode) -> boo
     let entry = upscaler_mode_picked as *const () as usize;
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
-    match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &PICK_MODE) } {
+    match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &PICK_MODE) }
+    {
         Ok(()) => {
             tracing::debug!(
                 "hook: frame_upscaler_pick_mode at title+{:#x} (TEMPO_UPSCALER): the FidelityFX path, answered by DLSS or FSR",
@@ -1428,7 +1741,9 @@ pub fn upscaler_mode(base: usize, mode: &tempo_game::hooks::UpscalerMode) -> boo
             let f = &mode.reset_sizes;
             let entry = reset_sizes as *const () as usize;
             // SAFETY: as above.
-            match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &RESET_SIZES) } {
+            match unsafe {
+                tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &RESET_SIZES)
+            } {
                 Ok(()) => {
                     tempo_hle::dlss::reset_hooked(base + mode.reset_request);
                     tracing::debug!(
@@ -1446,7 +1761,10 @@ pub fn upscaler_mode(base: usize, mode: &tempo_game::hooks::UpscalerMode) -> boo
             true
         }
         Err(e) => {
-            println!("dlss           not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}", f.rva);
+            println!(
+                "dlss           not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}",
+                f.rva
+            );
             tempo_hle::dlss::not_used("a hook of the title's upscaler was not placed");
             false
         }
@@ -1479,7 +1797,8 @@ extern "system" fn bvh_freed(memory: u64) -> u64 {
         return 0;
     }
     // SAFETY: the function as it was, which takes the address; its `rax` is passed back.
-    let original: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(BVH_FREE.load(Ordering::Acquire)) };
+    let original: extern "system" fn(u64) -> u64 =
+        unsafe { std::mem::transmute(BVH_FREE.load(Ordering::Acquire)) };
     original(memory)
 }
 
@@ -1491,10 +1810,14 @@ extern "system" fn bvh_freed(memory: u64) -> u64 {
 /// imports are hooked the detours run the functions as they were. Call before the title runs.
 pub fn bvh_memory(blake3_hex: &str, base: usize) -> bool {
     let hooks = tempo_game::hooks::hooks(blake3_hex);
-    let (Some(alloc), Some(free), Some(arena)) =
-        (hooks.and_then(|h| h.bvh_alloc), hooks.and_then(|h| h.bvh_free), hooks.and_then(|h| h.bvh_arena))
-    else {
-        tracing::warn!("hook: none for this build (xmem_alloc_wc_256_or_break, xmem_free_bvh, g_mem_bvh_arena_q)");
+    let (Some(alloc), Some(free), Some(arena)) = (
+        hooks.and_then(|h| h.bvh_alloc),
+        hooks.and_then(|h| h.bvh_free),
+        hooks.and_then(|h| h.bvh_arena),
+    ) else {
+        tracing::warn!(
+            "hook: none for this build (xmem_alloc_wc_256_or_break, xmem_free_bvh, g_mem_bvh_arena_q)"
+        );
         return false;
     };
     // SAFETY: the image is mapped at `base`; each entry's bytes are read.
@@ -1502,19 +1825,36 @@ pub fn bvh_memory(blake3_hex: &str, base: usize) -> bool {
         .into_iter()
         .find(|(_, f)| unsafe { std::slice::from_raw_parts((base + f.rva) as *const u8, f.entry.len()) } != f.entry);
     if let Some((name, f)) = differs {
-        tracing::warn!("hook: {name} at title+{:#x} is not the code the table names", f.rva);
+        tracing::warn!(
+            "hook: {name} at title+{:#x} is not the code the table names",
+            f.rva
+        );
         return false;
     }
-    tempo_hle::bvh::arena_at(base + arena, hooks.and_then(|h| h.bvh_alloc_fail).map(|rva| base + rva));
+    tempo_hle::bvh::arena_at(
+        base + arena,
+        hooks.and_then(|h| h.bvh_alloc_fail).map(|rva| base + rva),
+    );
     let placed = [
-        ("xmem_alloc_wc_256_or_break", alloc, bvh_alloc as *const () as usize, &BVH_ALLOC),
-        ("xmem_free_bvh", free, bvh_freed as *const () as usize, &BVH_FREE),
+        (
+            "xmem_alloc_wc_256_or_break",
+            alloc,
+            bvh_alloc as *const () as usize,
+            &BVH_ALLOC,
+        ),
+        (
+            "xmem_free_bvh",
+            free,
+            bvh_freed as *const () as usize,
+            &BVH_FREE,
+        ),
     ];
     for (name, f, hook, original) in placed {
         // SAFETY: the table is for this exact image (its hash), mapped at `base`, its entry
         // compared above, and no title code runs yet. A detour placed before the other fails
         // runs the function as it was until the imports are hooked, which they then are not.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) }
+        {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (host ray tracing)", f.rva),
             Err(e) => {
                 tracing::warn!("hook: {name} at title+{:#x} not placed: {e}", f.rva);
@@ -1549,19 +1889,34 @@ extern "system" fn view_pool_freed(slot: u64) -> u64 {
 /// we have it for: a view slot the title frees is told to the layer, which
 /// no device call does. Call before the title runs.
 pub fn view_pool_free(blake3_hex: &str, base: usize) {
-    const WITHOUT: &str = "a freed view slot is found by the sweep of the buffer views picked by index";
+    const WITHOUT: &str =
+        "a freed view slot is found by the sweep of the buffer views picked by index";
     let Some(f) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.view_pool_free) else {
         tracing::warn!("hook: none for this build (desc_view_pool_free): {WITHOUT}");
         return;
     };
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
     // code runs yet.
-    match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, view_pool_freed as *const () as usize, &VIEW_POOL_FREE) } {
+    match unsafe {
+        tempo_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            view_pool_freed as *const () as usize,
+            &VIEW_POOL_FREE,
+        )
+    } {
         Ok(()) => {
             tempo_hle::slotfree::placed(VIEW_POOL_FREE.load(Ordering::Acquire));
-            tracing::debug!("hook: desc_view_pool_free at title+{:#x} (freed view slots, held back from the pool)", f.rva);
+            tracing::debug!(
+                "hook: desc_view_pool_free at title+{:#x} (freed view slots, held back from the pool)",
+                f.rva
+            );
         }
-        Err(e) => tracing::warn!("hook: desc_view_pool_free at title+{:#x} not placed: {e}; {WITHOUT}", f.rva),
+        Err(e) => tracing::warn!(
+            "hook: desc_view_pool_free at title+{:#x} not placed: {e}; {WITHOUT}",
+            f.rva
+        ),
     }
 }
 
@@ -1607,12 +1962,19 @@ pub fn stream_band_choice(blake3_hex: &str, base: usize) {
     };
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, its entry compared by
     // the call; the replacement has the function's signature and no title code runs yet.
-    match unsafe { tempo_loader::replace(base + f.rva, f.entry, stream_band as *const () as usize) } {
+    match unsafe { tempo_loader::replace(base + f.rva, f.entry, stream_band as *const () as usize) }
+    {
         Ok(()) => {
             tempo_hle::cardmem::texture_drop_placed();
-            tracing::debug!("hook: tex_stream_band_from_thresholds at title+{:#x} replaced (texture detail)", f.rva);
+            tracing::debug!(
+                "hook: tex_stream_band_from_thresholds at title+{:#x} replaced (texture detail)",
+                f.rva
+            );
         }
-        Err(e) => tracing::warn!("hook: tex_stream_band_from_thresholds at title+{:#x} not replaced: {e}; {WITHOUT}", f.rva),
+        Err(e) => tracing::warn!(
+            "hook: tex_stream_band_from_thresholds at title+{:#x} not replaced: {e}; {WITHOUT}",
+            f.rva
+        ),
     }
 }
 
@@ -1645,7 +2007,8 @@ extern "system" fn settings_updated(manager: usize) -> u64 {
     // SAFETY: the title's settings manager.
     unsafe { tempo_hle::settings::updating(manager) };
     // SAFETY: the function as it was, with its argument.
-    let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(SETTINGS_UPDATE.load(Ordering::Acquire)) };
+    let original: extern "system" fn(usize) -> u64 =
+        unsafe { std::mem::transmute(SETTINGS_UPDATE.load(Ordering::Acquire)) };
     original(manager)
 }
 
@@ -1659,7 +2022,8 @@ extern "system" fn settings_asked(manager: usize) -> u64 {
     // condition.
     unsafe { tempo_hle::settings::asking(manager) };
     // SAFETY: the function as it was, with its argument.
-    let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(SETTINGS_ASK.load(Ordering::Acquire)) };
+    let original: extern "system" fn(usize) -> u64 =
+        unsafe { std::mem::transmute(SETTINGS_ASK.load(Ordering::Acquire)) };
     original(manager)
 }
 
@@ -1671,7 +2035,8 @@ static RAIN_PREPARE: AtomicUsize = AtomicUsize::new(0);
 /// height range that goes with that view (`tempo_hle::rainrange`).
 extern "system" fn rain_collision_prepared(phase: usize) -> u64 {
     // SAFETY: the function as it was, with its own argument.
-    let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(RAIN_PREPARE.load(Ordering::Acquire)) };
+    let original: extern "system" fn(usize) -> u64 =
+        unsafe { std::mem::transmute(RAIN_PREPARE.load(Ordering::Acquire)) };
     let result = original(phase);
     // SAFETY: the rain collision phase object, whose prepare this is.
     unsafe { tempo_hle::rainrange::prepared(phase) };
@@ -1692,14 +2057,18 @@ extern "system" fn rain_height_range_read() -> usize {
 /// Call before the title runs.
 pub fn rain_height_range(blake3_hex: &str, base: usize) {
     const WITHOUT: &str = "the height map's build reads the range as the tick leaves it (heights off for a frame when it changes)";
-    let Some(r) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.rain_height_range.as_ref()) else {
+    let Some(r) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.rain_height_range.as_ref())
+    else {
         tracing::warn!("hook: none for this build (rain height range): {WITHOUT}");
         return;
     };
     for site in &r.reads {
         // SAFETY: the table is for this exact image (its hash), mapped at `base`.
         if unsafe { std::slice::from_raw_parts((base + site.rva) as *const u8, 5) } != site.bytes {
-            tracing::warn!("hook: the height map build's call at title+{:#x} is not the code the table names: {WITHOUT}", site.rva);
+            tracing::warn!(
+                "hook: the height map build's call at title+{:#x} is not the code the table names: {WITHOUT}",
+                site.rva
+            );
             return;
         }
     }
@@ -1708,19 +2077,40 @@ pub fn rain_height_range(blake3_hex: &str, base: usize) {
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
     // code runs yet.
     match unsafe {
-        tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, rain_collision_prepared as *const () as usize, &RAIN_PREPARE)
+        tempo_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            rain_collision_prepared as *const () as usize,
+            &RAIN_PREPARE,
+        )
     } {
-        Ok(()) => tracing::debug!("hook: pass_rain_collision_render_prepare_q at title+{:#x} (the height range copied with the view)", f.rva),
+        Ok(()) => tracing::debug!(
+            "hook: pass_rain_collision_render_prepare_q at title+{:#x} (the height range copied with the view)",
+            f.rva
+        ),
         Err(e) => {
-            tracing::warn!("hook: pass_rain_collision_render_prepare_q at title+{:#x} not placed: {e}; {WITHOUT}", f.rva);
+            tracing::warn!(
+                "hook: pass_rain_collision_render_prepare_q at title+{:#x} not placed: {e}; {WITHOUT}",
+                f.rva
+            );
             return;
         }
     }
     for site in &r.reads {
         // SAFETY: a direct call of this exact image, compared above; the hook has the called
         // function's signature; no title code runs yet.
-        match unsafe { tempo_loader::call_site(base + site.rva, &site.bytes, rain_height_range_read as *const () as usize) } {
-            Ok(()) => tracing::debug!("hook: the height map build's call at title+{:#x} reads the copied height range", site.rva),
+        match unsafe {
+            tempo_loader::call_site(
+                base + site.rva,
+                &site.bytes,
+                rain_height_range_read as *const () as usize,
+            )
+        } {
+            Ok(()) => tracing::debug!(
+                "hook: the height map build's call at title+{:#x} reads the copied height range",
+                site.rva
+            ),
             Err(e) => panic!(
                 "the height map build's call at title+{:#x} not changed after it was compared: {e}; its two reads would \
                  be of different ranges",
@@ -1738,32 +2128,58 @@ pub fn rain_height_range(blake3_hex: &str, base: usize) {
 /// loaded.
 pub fn settings(blake3_hex: &str, base: usize) {
     let Some(m) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.settings.as_ref()) else {
-        tracing::warn!("hook: none for this build (frame_settings_mgr_apply): the title's settings are not changed");
+        tracing::warn!(
+            "hook: none for this build (frame_settings_mgr_apply): the title's settings are not changed"
+        );
         return;
     };
     let f = &m.apply;
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
     // code runs yet.
     match unsafe {
-        tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, settings_applied as *const () as usize, &SETTINGS_APPLY)
+        tempo_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            settings_applied as *const () as usize,
+            &SETTINGS_APPLY,
+        )
     } {
-        Ok(()) => tracing::debug!("hook: frame_settings_mgr_apply at title+{:#x} (settings)", f.rva),
+        Ok(()) => tracing::debug!(
+            "hook: frame_settings_mgr_apply at title+{:#x} (settings)",
+            f.rva
+        ),
         Err(e) => {
-            tracing::warn!("settings: frame_settings_mgr_apply at title+{:#x} not placed: {e}; the title's settings are not changed", f.rva);
+            tracing::warn!(
+                "settings: frame_settings_mgr_apply at title+{:#x} not placed: {e}; the title's settings are not changed",
+                f.rva
+            );
             return;
         }
     }
     let f = &m.needs_update;
     // SAFETY: as above.
     let live = match unsafe {
-        tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, settings_asked as *const () as usize, &SETTINGS_ASK)
+        tempo_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            settings_asked as *const () as usize,
+            &SETTINGS_ASK,
+        )
     } {
         Ok(()) => {
-            tracing::debug!("hook: frame_settings_mgr_needs_update at title+{:#x} (settings changed while the title runs)", f.rva);
+            tracing::debug!(
+                "hook: frame_settings_mgr_needs_update at title+{:#x} (settings changed while the title runs)",
+                f.rva
+            );
             true
         }
         Err(e) => {
-            tracing::warn!("settings: frame_settings_mgr_needs_update at title+{:#x} not placed: {e}; every change waits for the next start", f.rva);
+            tracing::warn!(
+                "settings: frame_settings_mgr_needs_update at title+{:#x} not placed: {e}; every change waits for the next start",
+                f.rva
+            );
             false
         }
     };
@@ -1772,10 +2188,22 @@ pub fn settings(blake3_hex: &str, base: usize) {
         let f = &m.update;
         // SAFETY: as above.
         match unsafe {
-            tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, settings_updated as *const () as usize, &SETTINGS_UPDATE)
+            tempo_loader::detour(
+                base + f.rva,
+                f.entry,
+                f.rip_relative,
+                settings_updated as *const () as usize,
+                &SETTINGS_UPDATE,
+            )
         } {
-            Ok(()) => tracing::debug!("hook: frame_settings_mgr_update at title+{:#x} (counted)", f.rva),
-            Err(e) => tracing::debug!("settings: frame_settings_mgr_update at title+{:#x} not placed: {e}; its calls are not counted", f.rva),
+            Ok(()) => tracing::debug!(
+                "hook: frame_settings_mgr_update at title+{:#x} (counted)",
+                f.rva
+            ),
+            Err(e) => tracing::debug!(
+                "settings: frame_settings_mgr_update at title+{:#x} not placed: {e}; its calls are not counted",
+                f.rva
+            ),
         }
     }
     tempo_hle::settings::hooked(m, live);
@@ -1878,7 +2306,8 @@ extern "system" fn mip_release(handle: u64) -> u64 {
 #[cfg(feature = "diagnostics")]
 extern "system" fn mip_record_init(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64) -> u64 {
     // SAFETY: the function as it was (`mip_counts`).
-    let original: extern "system" fn(u64, u64, u64, u64, u64, u64, u64) -> u64 = unsafe { mip_original(5) };
+    let original: extern "system" fn(u64, u64, u64, u64, u64, u64, u64) -> u64 =
+        unsafe { mip_original(5) };
     tempo_hle::texevents::mips::record_made();
     original(a, b, c, d, e, f, g)
 }
@@ -1890,7 +2319,11 @@ extern "system" fn mip_set_band(owner: u64, band: u64) -> u64 {
     // SAFETY: the function as it was (`mip_counts`).
     let original: extern "system" fn(u64, u64) -> u64 = unsafe { mip_original(6) };
     // SAFETY: the title's owner, alive through its own call.
-    let old = if owner != 0 { (unsafe { (owner as *const u8).add(13).read() } >> 4) & 7 } else { 4 };
+    let old = if owner != 0 {
+        (unsafe { (owner as *const u8).add(13).read() } >> 4) & 7
+    } else {
+        4
+    };
     tempo_hle::texevents::mips::band_set(old, band as u8);
     original(owner, band)
 }
@@ -1921,20 +2354,53 @@ pub fn mip_counts(blake3_hex: &str, base: usize) {
         motion: base + m.motion,
     });
     let detours: [(&str, &tempo_game::hooks::Function, usize); 7] = [
-        ("tex_mip_job_add_entry_q", &m.add_entry, mip_add_entry as *const () as usize),
-        ("tex_mip_request_eligible_q", &m.eligible, mip_eligible as *const () as usize),
-        ("tex_stream_budget_lower_caps", &m.lower_caps, mip_lower_caps as *const () as usize),
-        ("tex_stream_records_expire_q", &m.expire, mip_expire as *const () as usize),
-        ("tex_stream_handle_release", &m.release, mip_release as *const () as usize),
-        ("tex_stream_record_init_q", &m.record_init, mip_record_init as *const () as usize),
-        ("tex_stream_owner_set_band", &m.set_band, mip_set_band as *const () as usize),
+        (
+            "tex_mip_job_add_entry_q",
+            &m.add_entry,
+            mip_add_entry as *const () as usize,
+        ),
+        (
+            "tex_mip_request_eligible_q",
+            &m.eligible,
+            mip_eligible as *const () as usize,
+        ),
+        (
+            "tex_stream_budget_lower_caps",
+            &m.lower_caps,
+            mip_lower_caps as *const () as usize,
+        ),
+        (
+            "tex_stream_records_expire_q",
+            &m.expire,
+            mip_expire as *const () as usize,
+        ),
+        (
+            "tex_stream_handle_release",
+            &m.release,
+            mip_release as *const () as usize,
+        ),
+        (
+            "tex_stream_record_init_q",
+            &m.record_init,
+            mip_record_init as *const () as usize,
+        ),
+        (
+            "tex_stream_owner_set_band",
+            &m.set_band,
+            mip_set_band as *const () as usize,
+        ),
     ];
     for (i, (name, f, hook)) in detours.into_iter().enumerate() {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &MIP_COUNTS[i]) } {
+        match unsafe {
+            tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &MIP_COUNTS[i])
+        } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (mip counts)", f.rva),
-            Err(e) => tracing::debug!("hook: {name} at title+{:#x} not placed: {e} (mip counts)", f.rva),
+            Err(e) => tracing::debug!(
+                "hook: {name} at title+{:#x} not placed: {e} (mip counts)",
+                f.rva
+            ),
         }
     }
 }
@@ -1958,8 +2424,17 @@ extern "system" fn planes_written_back(player: u64, b: u64, c: u64, d: u64) -> u
         unsafe { std::mem::transmute(WRITEBACK.load(Ordering::Acquire)) };
     let result = original(player, b, c, d);
     let field = |i: usize| VIDEO_FIELDS[i].load(Ordering::Relaxed);
-    let [no_textures_at, state_at, playing, set_at, sets_at, set_stride, plane_stride, sets, planes] =
-        std::array::from_fn(field);
+    let [
+        no_textures_at,
+        state_at,
+        playing,
+        set_at,
+        sets_at,
+        set_stride,
+        plane_stride,
+        sets,
+        planes,
+    ] = std::array::from_fn(field);
     let p = player as *const u8;
     if p.is_null() {
         return result;
@@ -1986,7 +2461,10 @@ extern "system" fn planes_written_back(player: u64, b: u64, c: u64, d: u64) -> u
         // SAFETY: as above: the set's planes, 16 bytes each.
         let (buffer, allocate) = unsafe {
             let at = p.add(sets_at + set_stride * set as usize + plane_stride * plane);
-            (at.cast::<u64>().read_unaligned(), at.add(8).cast::<u32>().read_unaligned())
+            (
+                at.cast::<u64>().read_unaligned(),
+                at.add(8).cast::<u32>().read_unaligned(),
+            )
         };
         if allocate != 0 && buffer != 0 {
             present.push((plane as u32, buffer as usize));
@@ -2005,7 +2483,9 @@ extern "system" fn planes_written_back(player: u64, b: u64, c: u64, d: u64) -> u
 /// title runs.
 pub fn video_planes(blake3_hex: &str, base: usize) {
     let Some(v) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.video_planes) else {
-        tracing::warn!("hook: none for this build (video planes): video planes get no statement of their write-back (texture events)");
+        tracing::warn!(
+            "hook: none for this build (video planes): video planes get no statement of their write-back (texture events)"
+        );
         return;
     };
     if WINDOW_GLOBALS[0].load(Ordering::Relaxed) == 0 {
@@ -2033,9 +2513,18 @@ pub fn video_planes(blake3_hex: &str, base: usize) {
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
     match unsafe {
-        tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, planes_written_back as *const () as usize, &WRITEBACK)
+        tempo_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            planes_written_back as *const () as usize,
+            &WRITEBACK,
+        )
     } {
-        Ok(()) => tracing::debug!("hook: tex_bink_writeback_frame_planes at title+{:#x} (texture events)", f.rva),
+        Ok(()) => tracing::debug!(
+            "hook: tex_bink_writeback_frame_planes at title+{:#x} (texture events)",
+            f.rva
+        ),
         Err(e) => tracing::warn!(
             "hook: tex_bink_writeback_frame_planes at title+{:#x} not placed: {e}; video planes get no \
              statement of their write-back (texture events)",
@@ -2060,7 +2549,9 @@ fn title_str(at: usize) -> String {
         return "-".into();
     }
     // SAFETY: a string the title reads in the same function.
-    let bytes = (0..96).map(|i| unsafe { ((at + i) as *const u8).read() }).take_while(|&b| b != 0);
+    let bytes = (0..96)
+        .map(|i| unsafe { ((at + i) as *const u8).read() })
+        .take_while(|&b| b != 0);
     String::from_utf8_lossy(&bytes.collect::<Vec<_>>()).into_owned()
 }
 
@@ -2071,7 +2562,8 @@ fn title_str(at: usize) -> String {
 #[cfg(feature = "diagnostics")]
 extern "system" fn speech_line_play(line: usize, params: usize) -> u64 {
     // SAFETY: the function as it was.
-    let original: extern "system" fn(usize, usize) -> u64 = unsafe { std::mem::transmute(LINE_PLAY.load(Ordering::Acquire)) };
+    let original: extern "system" fn(usize, usize) -> u64 =
+        unsafe { std::mem::transmute(LINE_PLAY.load(Ordering::Acquire)) };
     // SAFETY: the title's line and its sound parameters, which the function reads.
     let ((context, other, kind), route, player) = unsafe {
         let desc = ((line + 48) as *const usize).read();
@@ -2084,14 +2576,25 @@ extern "system" fn speech_line_play(line: usize, params: usize) -> u64 {
                 ((desc + 16) as *const u32).read(),
             )
         };
-        (names, ((params + 96) as *const u32).read(), ((params + 404) as *const u8).read())
+        (
+            names,
+            ((params + 96) as *const u32).read(),
+            ((params + 404) as *const u8).read(),
+        )
     };
     let result = original(line, params);
     // SAFETY: as above; the sound the function stored, live unless its state is 6.
     let (sound, owner) = unsafe {
         let sound = ((line + 24) as *const usize).read();
         let live = sound != 0 && ((sound + 532) as *const u32).read() != 6;
-        (sound, if live { ((sound + 456) as *const usize).read() } else { 0 })
+        (
+            sound,
+            if live {
+                ((sound + 456) as *const usize).read()
+            } else {
+                0
+            },
+        )
     };
     tracing::debug!(
         %context,
@@ -2110,9 +2613,12 @@ extern "system" fn speech_line_play(line: usize, params: usize) -> u64 {
 /// The last result each speech owner's prepare gave, by function.
 #[cfg(feature = "diagnostics")]
 fn speech_prepared(which: &'static str, owner: usize, slot: usize, result: u32) {
-    static LAST: std::sync::Mutex<Option<std::collections::HashMap<(&'static str, usize), u32>>> = std::sync::Mutex::new(None);
+    static LAST: std::sync::Mutex<Option<std::collections::HashMap<(&'static str, usize), u32>>> =
+        std::sync::Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let before = last.get_or_insert_with(Default::default).insert((which, owner), result);
+    let before = last
+        .get_or_insert_with(Default::default)
+        .insert((which, owner), result);
     if before != Some(result) {
         tracing::debug!(
             owner = format_args!("{owner:#x}"),
@@ -2127,7 +2633,8 @@ fn speech_prepared(which: &'static str, owner: usize, slot: usize, result: u32) 
 #[cfg(feature = "diagnostics")]
 extern "system" fn speech_prepare_sound(owner: usize, slot: usize, a3: usize) -> u64 {
     // SAFETY: the function as it was.
-    let original: extern "system" fn(usize, usize, usize) -> u64 = unsafe { std::mem::transmute(PREPARE_SOUND.load(Ordering::Acquire)) };
+    let original: extern "system" fn(usize, usize, usize) -> u64 =
+        unsafe { std::mem::transmute(PREPARE_SOUND.load(Ordering::Acquire)) };
     let result = original(owner, slot, a3);
     speech_prepared("prepare", owner, slot, result as u32);
     result
@@ -2136,7 +2643,8 @@ extern "system" fn speech_prepare_sound(owner: usize, slot: usize, a3: usize) ->
 #[cfg(feature = "diagnostics")]
 extern "system" fn speech_prepare_with_dsp(owner: usize, slot: usize, a3: usize) -> u64 {
     // SAFETY: the function as it was.
-    let original: extern "system" fn(usize, usize, usize) -> u64 = unsafe { std::mem::transmute(PREPARE_WITH_DSP.load(Ordering::Acquire)) };
+    let original: extern "system" fn(usize, usize, usize) -> u64 =
+        unsafe { std::mem::transmute(PREPARE_WITH_DSP.load(Ordering::Acquire)) };
     let result = original(owner, slot, a3);
     speech_prepared("prepare with DSP presets", owner, slot, result as u32);
     result
@@ -2152,16 +2660,35 @@ pub fn speech(blake3_hex: &str, base: usize) {
         return;
     };
     let hooks: [(&str, tempo_game::hooks::Function, usize, &AtomicUsize); 3] = [
-        ("aud_speech_line_play_q", s.line_play, speech_line_play as *const () as usize, &LINE_PLAY),
-        ("aud_speech_prepare_sound_q", s.prepare_sound, speech_prepare_sound as *const () as usize, &PREPARE_SOUND),
-        ("aud_speech_prepare_with_dsp_q", s.prepare_with_dsp, speech_prepare_with_dsp as *const () as usize, &PREPARE_WITH_DSP),
+        (
+            "aud_speech_line_play_q",
+            s.line_play,
+            speech_line_play as *const () as usize,
+            &LINE_PLAY,
+        ),
+        (
+            "aud_speech_prepare_sound_q",
+            s.prepare_sound,
+            speech_prepare_sound as *const () as usize,
+            &PREPARE_SOUND,
+        ),
+        (
+            "aud_speech_prepare_with_dsp_q",
+            s.prepare_with_dsp,
+            speech_prepare_with_dsp as *const () as usize,
+            &PREPARE_WITH_DSP,
+        ),
     ];
     for (name, f, hook, original) in hooks {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) }
+        {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (speech lines)", f.rva),
-            Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e} (speech lines)", f.rva),
+            Err(e) => tracing::warn!(
+                "hook: {name} at title+{:#x} not placed: {e} (speech lines)",
+                f.rva
+            ),
         }
     }
 }

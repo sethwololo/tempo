@@ -186,7 +186,10 @@ fn main() -> Result<()> {
         } => {
             // `TEMPO_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
             // there, with the end of the title's slots that follows from it.
-            if let Some(n) = std::env::var("TEMPO_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
+            if let Some(n) = std::env::var("TEMPO_VIEW_LIMIT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
                 tempo_hle::translate_as_host(n);
             }
             translate::run(paths, validate, pipelines, list, jobs)
@@ -206,7 +209,12 @@ fn main() -> Result<()> {
             unimplemented,
             strict,
             execute,
-            run::Launch { console, stream_budget, card_budget, profile: profile.as_deref() },
+            run::Launch {
+                console,
+                stream_budget,
+                card_budget,
+                profile: profile.as_deref(),
+            },
             &title_args,
         ),
         Command::Precompile => precompile::run(),
@@ -239,6 +247,9 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
         return Ok(paths);
     }
     let game = tempo_core::Config::load()?.game_dir;
-    anyhow::ensure!(game.is_some(), "no paths given and TEMPO_GAME_DIR is not set");
+    anyhow::ensure!(
+        game.is_some(),
+        "no paths given and TEMPO_GAME_DIR is not set"
+    );
     Ok(game.into_iter().collect())
 }

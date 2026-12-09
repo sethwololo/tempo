@@ -68,7 +68,10 @@ unsafe impl Sync for Pending {}
 
 impl Pending {
     pub(crate) fn new(shaders: Vec<Arc<Shader>>, graphics: Option<Box<GraphicsState>>) -> Pending {
-        let key = key_of(shaders.iter().map(|s| (s.stage, s.hash.as_str())), graphics.as_deref());
+        let key = key_of(
+            shaders.iter().map(|s| (s.stage, s.hash.as_str())),
+            graphics.as_deref(),
+        );
         Pending {
             shaders,
             graphics,
@@ -167,7 +170,11 @@ impl Pending {
             asked
         };
         if keep {
-            let kept = if compute { &KEPT_COMPUTE } else { &KEPT_FOR_DRAWS };
+            let kept = if compute {
+                &KEPT_COMPUTE
+            } else {
+                &KEPT_FOR_DRAWS
+            };
             kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
             let _ = self.made.set(made);
         } else {
@@ -180,7 +187,12 @@ impl Pending {
             done.notify_all();
         }
         #[cfg(feature = "diagnostics")]
-        if let Some((count, first, last)) = self.dropped.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some((count, first, last)) = self
+            .dropped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
             tracing::debug!(
                 count,
                 first,
@@ -202,7 +214,10 @@ impl Pending {
     /// decoration bake draws its characters' skin once, while it loads.
     fn lasting(&self) -> bool {
         self.computes()
-            || self.shaders.iter().any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
+            || self
+                .shaders
+                .iter()
+                .any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
     }
 
     /// Its shaders with the title's names for them, from their containers
@@ -212,7 +227,14 @@ impl Pending {
         let named: Vec<String> = self
             .shaders
             .iter()
-            .map(|s| format!("{} {} {}", s.stage, s.hash, entry_name(&s.container).unwrap_or("?")))
+            .map(|s| {
+                format!(
+                    "{} {} {}",
+                    s.stage,
+                    s.hash,
+                    entry_name(&s.container).unwrap_or("?")
+                )
+            })
             .collect();
         named.join(", ")
     }
@@ -220,13 +242,21 @@ impl Pending {
 
 /// What identifies a title pipeline across runs: its shaders, by stage and
 /// container hash, and all its graphics state holds.
-pub(crate) fn key_of<'a>(shaders: impl Iterator<Item = (&'a str, &'a str)>, graphics: Option<&GraphicsState>) -> String {
+pub(crate) fn key_of<'a>(
+    shaders: impl Iterator<Item = (&'a str, &'a str)>,
+    graphics: Option<&GraphicsState>,
+) -> String {
     let mut key = blake3::Hasher::new();
     for (stage, hash) in shaders {
         key.update(stage.as_bytes());
         key.update(hash.as_bytes());
     }
-    key.update(graphics.map(|g| g.describe()).unwrap_or_default().as_bytes());
+    key.update(
+        graphics
+            .map(|g| g.describe())
+            .unwrap_or_default()
+            .as_bytes(),
+    );
     key.finalize().to_hex()[..32].to_owned()
 }
 
@@ -315,7 +345,9 @@ pub(crate) fn waiting() -> u64 {
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     let frame = crate::frame::current();
     if p.asked.load(Ordering::Relaxed) == u64::MAX
-        && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+        && p.asked
+            .compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
         && let Some(base) = &p.base
     {
         // The next start makes the variant with its pipeline ([`listed`]).
@@ -463,7 +495,10 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut said = Duration::from_secs(60);
         while p.made.get().is_none() {
-            held = done.wait_timeout(held, Duration::from_secs(1)).unwrap_or_else(|e| e.into_inner()).0;
+            held = done
+                .wait_timeout(held, Duration::from_secs(1))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
             if started.elapsed() >= said {
                 said *= 2;
                 tracing::warn!(
@@ -773,7 +808,10 @@ fn until_made(p: &Pending, left: Duration) {
         if rest.is_zero() {
             break;
         }
-        held = done.wait_timeout(held, rest).unwrap_or_else(|e| e.into_inner()).0;
+        held = done
+            .wait_timeout(held, rest)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
     }
 }
 
@@ -790,7 +828,11 @@ static SHARED: Mutex<Option<HashMap<String, Arc<Pending>>>> = Mutex::new(None);
 /// The one pipeline with `p`'s key.
 pub(crate) fn shared(p: Pending) -> Arc<Pending> {
     let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
-    shared.get_or_insert_with(HashMap::new).entry(p.key.clone()).or_insert_with(|| Arc::new(p)).clone()
+    shared
+        .get_or_insert_with(HashMap::new)
+        .entry(p.key.clone())
+        .or_insert_with(|| Arc::new(p))
+        .clone()
 }
 
 /// Hands `p` to the workers unless it is queued or made, or one of its
@@ -834,10 +876,12 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
 /// creations do.
 fn listed() {
     HOLD.store(true, Ordering::Relaxed);
-    let spawned = std::thread::Builder::new().name("tempo-pipelines-listed".into()).spawn(|| {
-        queue_listed();
-        LISTED_QUEUED.store(true, Ordering::Relaxed);
-    });
+    let spawned = std::thread::Builder::new()
+        .name("tempo-pipelines-listed".into())
+        .spawn(|| {
+            queue_listed();
+            LISTED_QUEUED.store(true, Ordering::Relaxed);
+        });
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread to queue the listed ones");
         LISTED_QUEUED.store(true, Ordering::Relaxed);
@@ -862,14 +906,20 @@ fn queue_listed() -> u64 {
         let shaders: Option<Vec<Arc<Shader>>> = listed
             .shaders
             .iter()
-            .map(|(stage, hash)| containers.get(hash).map(|container| super::shader(stage, container)))
+            .map(|(stage, hash)| {
+                containers
+                    .get(hash)
+                    .map(|container| super::shader(stage, container))
+            })
             .collect();
         let Some(shaders) = shaders else {
             without_shader += 1;
             continue;
         };
         let graphics = listed.graphics();
-        let variant = graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
+        let variant = graphics
+            .as_ref()
+            .is_some_and(|g| target_sets.contains(&g.target_set()));
         let p = shared(Pending::new(shaders, graphics));
         queue(&p);
         queued += 1;
@@ -986,39 +1036,47 @@ fn progress() {
     /// A batch smaller than this after the hold is not shown: a handful
     /// made in play would flash the bar.
     const SHOWN_FROM: u64 = 10;
-    let spawned = std::thread::Builder::new().name("tempo-pipelines-progress".into()).spawn(|| {
-        // What was finished when the batch began, and since when the queue is empty.
-        let mut batch_from = FINISHED.load(Ordering::Relaxed);
-        let mut empty_since: Option<Instant> = None;
-        let mut shown: Option<(u64, u64)> = None;
-        loop {
-            std::thread::sleep(Duration::from_millis(250));
-            let waiting = WAITING.load(Ordering::Relaxed);
-            let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
-            let of = made + waiting;
-            let hold = HOLD.load(Ordering::Relaxed);
-            if waiting == 0 {
-                let since = *empty_since.get_or_insert_with(Instant::now);
-                if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
-                    HOLD.store(false, Ordering::Relaxed);
-                    tracing::info!(made, "pipelines: every queued one is made, the title gets its input");
-                }
-                if !HOLD.load(Ordering::Relaxed) {
-                    batch_from = FINISHED.load(Ordering::Relaxed);
-                    if shown.take().is_some() {
-                        crate::overlay::hide_top();
+    let spawned = std::thread::Builder::new()
+        .name("tempo-pipelines-progress".into())
+        .spawn(|| {
+            // What was finished when the batch began, and since when the queue is empty.
+            let mut batch_from = FINISHED.load(Ordering::Relaxed);
+            let mut empty_since: Option<Instant> = None;
+            let mut shown: Option<(u64, u64)> = None;
+            loop {
+                std::thread::sleep(Duration::from_millis(250));
+                let waiting = WAITING.load(Ordering::Relaxed);
+                let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
+                let of = made + waiting;
+                let hold = HOLD.load(Ordering::Relaxed);
+                if waiting == 0 {
+                    let since = *empty_since.get_or_insert_with(Instant::now);
+                    if hold
+                        && LISTED_QUEUED.load(Ordering::Relaxed)
+                        && since.elapsed() >= HOLD_EMPTY
+                    {
+                        HOLD.store(false, Ordering::Relaxed);
+                        tracing::info!(
+                            made,
+                            "pipelines: every queued one is made, the title gets its input"
+                        );
                     }
-                    continue;
+                    if !HOLD.load(Ordering::Relaxed) {
+                        batch_from = FINISHED.load(Ordering::Relaxed);
+                        if shown.take().is_some() {
+                            crate::overlay::hide_top();
+                        }
+                        continue;
+                    }
+                } else {
+                    empty_since = None;
                 }
-            } else {
-                empty_since = None;
+                if (hold || of >= SHOWN_FROM) && shown != Some((made, of)) {
+                    shown = Some((made, of));
+                    crate::overlay::show_at_top(progress_panel(made, of));
+                }
             }
-            if (hold || of >= SHOWN_FROM) && shown != Some((made, of)) {
-                shown = Some((made, of));
-                crate::overlay::show_at_top(progress_panel(made, of));
-            }
-        }
-    });
+        });
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread for their progress, the title is not held at its menu");
         HOLD.store(false, Ordering::Relaxed);
@@ -1030,18 +1088,37 @@ fn progress_panel(made: u64, of: u64) -> crate::overlay::Panel {
     use crate::overlay::{Band, Panel, Row, Span, Tone};
     const COLUMNS: u16 = 40;
     let count = format!("{made} / {of}");
-    let filled = if of == 0 { u16::MAX } else { (made * u64::from(u16::MAX) / of) as u16 };
+    let filled = if of == 0 {
+        u16::MAX
+    } else {
+        (made * u64::from(u16::MAX) / of) as u16
+    };
     Panel {
         columns: COLUMNS,
         rows: vec![
             Row {
                 band: Band::Plain,
                 spans: vec![
-                    Span { column: 0, text: "Compiling pipelines".into(), tone: Tone::Text },
-                    Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
+                    Span {
+                        column: 0,
+                        text: "Compiling pipelines".into(),
+                        tone: Tone::Text,
+                    },
+                    Span {
+                        column: COLUMNS - count.len() as u16,
+                        text: count,
+                        tone: Tone::Value,
+                    },
                 ],
             },
-            Row { band: Band::Meter { parts: vec![(filled, [120, 170, 255])], mark: None, thick: 4 }, spans: Vec::new() },
+            Row {
+                band: Band::Meter {
+                    parts: vec![(filled, [120, 170, 255])],
+                    mark: None,
+                    thick: 4,
+                },
+                spans: Vec::new(),
+            },
         ],
     }
 }
@@ -1141,7 +1218,8 @@ impl Queue {
             .find(|p| p.queue_state.load(Ordering::Relaxed) == REQUESTED);
         // A queued entry can have been asked for since, and claimed.
         let p = requested.or_else(|| {
-            std::iter::from_fn(|| self.queued.pop_front()).find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)
+            std::iter::from_fn(|| self.queued.pop_front())
+                .find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)
         })?;
         p.queue_state.store(MAKING, Ordering::Relaxed);
         Some(p)
@@ -1168,7 +1246,10 @@ fn start(p: &Arc<Pending>, priority: u8) {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(new) = queue.push(p, priority) {
         if new {
-            PEAK.fetch_max(WAITING.fetch_add(1, Ordering::Relaxed) + 1, Ordering::Relaxed);
+            PEAK.fetch_max(
+                WAITING.fetch_add(1, Ordering::Relaxed) + 1,
+                Ordering::Relaxed,
+            );
         }
         AVAILABLE.notify_one();
     }

@@ -89,7 +89,10 @@ fn user_for(profile: Profile) -> &'static User {
     if let Some(user) = users.iter().find(|u| u.profile.xuid == profile.xuid) {
         return user;
     }
-    let user = Box::leak(Box::new(User { profile, local_id: users.len() as u64 + 1 }));
+    let user = Box::leak(Box::new(User {
+        profile,
+        local_id: users.len() as u64 + 1,
+    }));
     users.push(user);
     user
 }
@@ -99,7 +102,10 @@ fn user_for(profile: Profile) -> &'static User {
 pub fn set_profile(profile: Profile) {
     let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(user) = *current {
-        panic!("xuser: a second launch profile {profile:?} after {:?}", user.profile);
+        panic!(
+            "xuser: a second launch profile {profile:?} after {:?}",
+            user.profile
+        );
     }
     *current = Some(user_for(profile));
 }
@@ -171,7 +177,11 @@ extern "system" fn add_async(_: This, options: u32, block: *mut AsyncBlock) -> H
     let identity = (&raw const ADD).cast();
     if options & SILENTLY != 0 {
         let user = current();
-        tracing::debug!(options, gamertag = user.profile.gamertag, "XUserAddAsync: the current user, silently");
+        tracing::debug!(
+            options,
+            gamertag = user.profile.gamertag,
+            "XUserAddAsync: the current user, silently"
+        );
         return xasync::finished_with(block, identity, Ok(xasync::bytes(user as Handle)));
     }
     tracing::info!(options, "XUserAddAsync: the player picks a profile");
@@ -181,7 +191,11 @@ extern "system" fn add_async(_: This, options: u32, block: *mut AsyncBlock) -> H
             return Err(E_ABORT);
         };
         let user = user_for(profile);
-        tracing::info!(gamertag = user.profile.gamertag, xuid = format!("{:016X}", user.profile.xuid), "XUserAddAsync: picked");
+        tracing::info!(
+            gamertag = user.profile.gamertag,
+            xuid = format!("{:016X}", user.profile.xuid),
+            "XUserAddAsync: picked"
+        );
         *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(user);
         Ok(xasync::bytes(user as Handle))
     })

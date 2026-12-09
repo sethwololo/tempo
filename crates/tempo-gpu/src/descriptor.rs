@@ -126,7 +126,9 @@ impl Heap {
     /// handle - start < step * count. A run of handles from one that lies in
     /// the heap is so tested with no division.
     pub(crate) fn end(&self) -> u64 {
-        increment(self.desc.kind).map_or(self.start, |step| self.start + u64::from(step) * u64::from(self.desc.count))
+        increment(self.desc.kind).map_or(self.start, |step| {
+            self.start + u64::from(step) * u64::from(self.desc.count)
+        })
     }
 }
 
@@ -161,7 +163,11 @@ fn shader_heaps_change(f: impl FnOnce(&mut Vec<(u64, u64, usize)>)) {
 /// The shader-visible heap holding `handle`, and the descriptor's index.
 fn shader_slot<'a>(handle: u64) -> Option<(&'a Heap, u32)> {
     // SAFETY: null, or a list published for the run.
-    let heaps = unsafe { SHADER_HEAPS_READ.load(std::sync::atomic::Ordering::Acquire).as_ref() }?;
+    let heaps = unsafe {
+        SHADER_HEAPS_READ
+            .load(std::sync::atomic::Ordering::Acquire)
+            .as_ref()
+    }?;
     let &(_, _, at) = heaps
         .iter()
         .find(|&&(start, end, _)| (start..end).contains(&handle))?;
@@ -290,7 +296,10 @@ pub(crate) fn structure_address(view: &View) -> Option<u64> {
 /// texture whose memory the title released, at the end of the slot's
 /// linger (`crate::texevents::lingered`), and the linger is still over
 /// (`host::HostHeap::unmake_shown`). True if it did.
-pub(crate) fn unmake_shown(handle: u64, texture: &windows::Win32::Graphics::Direct3D12::ID3D12Resource) -> bool {
+pub(crate) fn unmake_shown(
+    handle: u64,
+    texture: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+) -> bool {
     let Some((heap, index)) = shader_slot(handle) else {
         return false;
     };
@@ -548,7 +557,11 @@ const SHAPE_PAGE: usize = 1 << 10;
 
 /// The shape numbered `n`.
 fn shape_at(n: usize) -> Option<&'static Shape> {
-    SHAPE_PAGES.get(n / SHAPE_PAGE)?.get()?.get(n % SHAPE_PAGE)?.get()
+    SHAPE_PAGES
+        .get(n / SHAPE_PAGE)?
+        .get()?
+        .get(n % SHAPE_PAGE)?
+        .get()
 }
 
 /// The shapes' numbers by their words' hash ([`shape_hash`]), read with no
@@ -593,13 +606,15 @@ const SHAPE_NUMBERS_KEPT: usize = 1 << 12;
 /// Shapes numbered, by where the number was had: the thread's own list,
 /// [`SHAPE_INDEX`], under [`VIEWS`]' lock (diagnostics builds).
 #[cfg(feature = "diagnostics")]
-static SHAPES_NUMBERED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+static SHAPES_NUMBERED: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// The report's line (diagnostics builds).
 #[cfg(feature = "diagnostics")]
 pub(crate) fn shapes_line(frames: f64) {
     use std::sync::atomic::Ordering::Relaxed;
-    let [own, indexed, locked] = [0, 1, 2].map(|i| SHAPES_NUMBERED[i].swap(0, Relaxed) as f64 / frames);
+    let [own, indexed, locked] =
+        [0, 1, 2].map(|i| SHAPES_NUMBERED[i].swap(0, Relaxed) as f64 / frames);
     tracing::debug!(
         "  placed views' shapes numbered per frame: {own:.0} from the thread's own list, {indexed:.0} from the index, \
          {locked:.1} under the views' lock"
@@ -639,7 +654,10 @@ fn shape_number(shape: Shape) -> Option<u32> {
         Err(_) => {
             #[cfg(feature = "diagnostics")]
             had(2);
-            VIEWS.lock().unwrap_or_else(|e| e.into_inner()).shape(shape, h)?
+            VIEWS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .shape(shape, h)?
         }
     };
     SHAPE_NUMBERS.with_borrow_mut(|kept| {
@@ -657,7 +675,8 @@ fn shape_number(shape: Shape) -> Option<u32> {
 /// and a count all of them write is a line of memory they pass between
 /// them).
 #[cfg(feature = "diagnostics")]
-static NAMED_WHOLE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+static NAMED_WHOLE: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// The two record words of the 62 bits `payload` of kind `kind`.
 fn kind_words(kind: u32, payload: u64) -> [u32; 2] {
@@ -685,14 +704,21 @@ fn constant_words(address: u64, size: u32) -> Option<[u32; 2]> {
     } else {
         return None;
     };
-    Some(kind_words(CONSTANT, code << CONSTANT_ADDRESS_BITS | address))
+    Some(kind_words(
+        CONSTANT,
+        code << CONSTANT_ADDRESS_BITS | address,
+    ))
 }
 
 /// The constant buffer view [`constant_words`] named.
 fn constant_of(i: u32, generation: u32) -> View {
     let payload = payload(i, generation);
     let code = (payload >> CONSTANT_ADDRESS_BITS) as u32;
-    let size = if code >> 14 == 0 { code } else { (code & 0x3fff) << 8 };
+    let size = if code >> 14 == 0 {
+        code
+    } else {
+        (code & 0x3fff) << 8
+    };
     View::Constant(payload & ((1 << CONSTANT_ADDRESS_BITS) - 1), size)
 }
 
@@ -718,7 +744,11 @@ fn placed_words(shape: u32, address: u64) -> [u32; 2] {
 fn placed_of(i: u32, generation: u32) -> Option<View> {
     let payload = payload(i, generation);
     let bits = payload & ((1 << PLACED_ADDRESS_BITS) - 1);
-    let address = if generation >> KIND_SHIFT == MIP { crate::mips::from_record(bits) } else { bits };
+    let address = if generation >> KIND_SHIFT == MIP {
+        crate::mips::from_record(bits)
+    } else {
+        bits
+    };
     let &(unordered, resource, rest) = shape_at((payload >> PLACED_ADDRESS_BITS) as usize)?;
     let mut desc = [0u32; 16];
     desc[..10].copy_from_slice(&rest[..10]);
@@ -732,7 +762,10 @@ fn placed_of(i: u32, generation: u32) -> Option<View> {
 /// where a placed view has its address.
 fn mip_words(shape: u32, handle: u64) -> [u32; 2] {
     const _: () = assert!(crate::mips::RECORD_BITS == PLACED_ADDRESS_BITS);
-    kind_words(MIP, u64::from(shape) << PLACED_ADDRESS_BITS | crate::mips::to_record(handle))
+    kind_words(
+        MIP,
+        u64::from(shape) << PLACED_ADDRESS_BITS | crate::mips::to_record(handle),
+    )
 }
 
 impl Views {
@@ -748,7 +781,11 @@ impl Views {
             return None;
         }
         let at = self.shapes;
-        let page = SHAPE_PAGES[at / SHAPE_PAGE].get_or_init(|| (0..SHAPE_PAGE).map(|_| std::sync::OnceLock::new()).collect());
+        let page = SHAPE_PAGES[at / SHAPE_PAGE].get_or_init(|| {
+            (0..SHAPE_PAGE)
+                .map(|_| std::sync::OnceLock::new())
+                .collect()
+        });
         let _ = page[at % SHAPE_PAGE].set(shape);
         self.shapes += 1;
         SHAPE_INDEX[place].store(at as u32 + 1, std::sync::atomic::Ordering::Release);
@@ -909,12 +946,19 @@ static STATED_LATE: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::ne
 /// stated written before the slot was waiting: that statement found no slot
 /// (`host::HostHeap::mirror_by`).
 pub(crate) fn stated_late(resource: usize) {
-    STATED_LATE.lock().unwrap_or_else(|e| e.into_inner()).push(resource);
+    STATED_LATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(resource);
 }
 
 /// Whether slots wait for the host copy of texture `resource` ([`WAITING`]).
 pub(crate) fn waits(resource: usize) -> bool {
-    WAITING.lock().unwrap_or_else(|e| e.into_inner()).get(&resource).is_some_and(|slots| !slots.is_empty())
+    WAITING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&resource)
+        .is_some_and(|slots| !slots.is_empty())
 }
 
 /// Diagnostics, since the start: what the title's statements made.
@@ -926,7 +970,8 @@ pub(crate) fn waits(resource: usize) -> bool {
 /// the next submission); host copies made at a statement because slots
 /// waited for them.
 #[cfg(feature = "diagnostics")]
-pub(crate) static MAKINGS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+pub(crate) static MAKINGS: [std::sync::atomic::AtomicU64; 5] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 #[cfg(feature = "diagnostics")]
 pub(crate) const PLACED_AT_WRITE: usize = 0;
 #[cfg(feature = "diagnostics")]
@@ -941,7 +986,9 @@ pub(crate) const COPY_AT_STATEMENT: usize = 4;
 /// The report's line of [`MAKINGS`] (diagnostics builds).
 #[cfg(feature = "diagnostics")]
 pub(crate) fn makings_line() {
-    let [placed, null, write, drain, statement] = MAKINGS.each_ref().map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    let [placed, null, write, drain, statement] = MAKINGS
+        .each_ref()
+        .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
     tracing::debug!(
         "texture views made at the title's statements since the start: {placed} slots made at the write of a view \
          placed at an object's memory ({null} of them null: the host made no view); host copies of textures the \
@@ -1048,7 +1095,9 @@ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) 
     match carried {
         Some([a, b, c, d, e]) => {
             // SAFETY: the handle is a view's descriptor slot, 32 bytes.
-            unsafe { (handle as *mut [u32; 8]).write_unaligned([VIEW_TAG, i, generation, a, b, c, d, e]) };
+            unsafe {
+                (handle as *mut [u32; 8]).write_unaligned([VIEW_TAG, i, generation, a, b, c, d, e])
+            };
         }
         // SAFETY: the handle is a descriptor slot, at least 16 bytes.
         None => unsafe { (handle as *mut [u32; 3]).write_unaligned([VIEW_TAG, i, generation]) },
@@ -1084,7 +1133,8 @@ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) 
 #[repr(align(128))]
 struct Stripe(std::sync::atomic::AtomicU64);
 const STRIPES: usize = 64;
-static STRIPE: [Stripe; STRIPES] = [const { Stripe(std::sync::atomic::AtomicU64::new(0)) }; STRIPES];
+static STRIPE: [Stripe; STRIPES] =
+    [const { Stripe(std::sync::atomic::AtomicU64::new(0)) }; STRIPES];
 /// A stripe's word: the writes under way below this, the writes done in
 /// units of it.
 const STRIPE_DONE: u64 = 1 << 16;
@@ -1100,7 +1150,8 @@ pub(crate) struct Writing(&'static std::sync::atomic::AtomicU64);
 impl Drop for Writing {
     fn drop(&mut self) {
         // The record's words are stored before the write counts done.
-        self.0.fetch_add(STRIPE_DONE - 1, std::sync::atomic::Ordering::Release);
+        self.0
+            .fetch_add(STRIPE_DONE - 1, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -1157,7 +1208,10 @@ fn read_words<const N: usize>(handle: u64) -> [u32; N] {
             // SAFETY: inside the slot (16 bytes at least, 32 for a view's
             // whole record), aligned; volatile, so one load of the 16 bytes.
             let four: [u32; 4] = unsafe {
-                std::mem::transmute(((handle + 16 * k as u64) as *const core::arch::x86_64::__m128i).read_volatile())
+                std::mem::transmute(
+                    ((handle + 16 * k as u64) as *const core::arch::x86_64::__m128i)
+                        .read_volatile(),
+                )
             };
             part.copy_from_slice(&four[..part.len()]);
         }
@@ -1175,7 +1229,8 @@ fn read_words<const N: usize>(handle: u64) -> [u32; N] {
 /// slots made again whatever their record ([`remake`]), and of them those
 /// kept on what they showed (`host::HostHeap::remake`).
 #[cfg(feature = "diagnostics")]
-pub(crate) static RECORDS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+pub(crate) static RECORDS: [std::sync::atomic::AtomicU64; 6] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 #[cfg(feature = "diagnostics")]
 pub(crate) const READS_RETRIED: usize = 0;
 #[cfg(feature = "diagnostics")]
@@ -1192,8 +1247,9 @@ pub(crate) const REMADE_KEPT: usize = 5;
 /// The report's line of [`RECORDS`] (diagnostics builds).
 #[cfg(feature = "diagnostics")]
 pub(crate) fn records_line(frames: f64) {
-    let [retried, events, waited, refused, remade, kept] =
-        RECORDS.each_ref().map(|c| c.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames);
+    let [retried, events, waited, refused, remade, kept] = RECORDS
+        .each_ref()
+        .map(|c| c.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames);
     tracing::debug!(
         "  view records per frame: {retried:.2} reads read again for a write under way; {events:.1} written by \
          texture events, {waited:.2} of them after a making of their slot; {refused:.2} ends of a linger refused at \
@@ -1231,7 +1287,14 @@ pub(crate) fn ended_in(after: u64, upto: u64) -> Option<Vec<u32>> {
     if log.front().is_none_or(|e| e.0 > after + 1) {
         return None;
     }
-    Some(log.iter().rev().skip_while(|e| e.0 > upto).take_while(|e| e.0 > after).map(|e| e.1).collect())
+    Some(
+        log.iter()
+            .rev()
+            .skip_while(|e| e.0 > upto)
+            .take_while(|e| e.0 > after)
+            .map(|e| e.1)
+            .collect(),
+    )
 }
 
 /// The table entry the record at `handle` names, if it names one: a view of
@@ -1275,7 +1338,10 @@ pub(crate) fn forget(resource: usize) {
             ended.pop_front();
         }
         // (The count is given under the log's lock: the log's are in order.)
-        ended.push_back((ENDED_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, i));
+        ended.push_back((
+            ENDED_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
+            i,
+        ));
         // Under the lock: a staged view made of the entry after this asks
         // for its generation and finds the new one.
         stage::forgot(i, generation);
@@ -1339,7 +1405,8 @@ pub(crate) fn view(handle: u64) -> Option<View> {
 /// The address in the record words `i` and `generation`, if they name a
 /// view of placed memory whole ([`placed_words`]).
 pub(crate) fn placed_address(i: u32, generation: u32) -> Option<u64> {
-    (generation >> KIND_SHIFT == PLACED).then(|| payload(i, generation) & ((1 << PLACED_ADDRESS_BITS) - 1))
+    (generation >> KIND_SHIFT == PLACED)
+        .then(|| payload(i, generation) & ((1 << PLACED_ADDRESS_BITS) - 1))
 }
 
 /// A view's record as [`write_words`] wrote it into its 32-byte slot: the
@@ -1365,7 +1432,11 @@ pub(crate) fn staged_record(handle: u64) -> Option<Record> {
     // (The handle is a view's descriptor slot the title passes back, 32
     // bytes.)
     let [tag, i, generation, a, b, c, d, e] = read_record::<8>(handle);
-    (tag == VIEW_TAG && generation >> KIND_SHIFT != CONSTANT).then_some(Record { i, generation, carried: [a, b, c, d, e] })
+    (tag == VIEW_TAG && generation >> KIND_SHIFT != CONSTANT).then_some(Record {
+        i,
+        generation,
+        carried: [a, b, c, d, e],
+    })
 }
 
 /// A description of `N` words, if the title passes one.
@@ -1553,7 +1624,13 @@ pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u6
             let at = (if back { u64::from(count) - 1 - k } else { k }) * step;
             let _writing = writing(dst + at);
             // SAFETY: both ranges are descriptor slots the title owns.
-            unsafe { std::ptr::copy((src + at) as *const u8, (dst + at) as *mut u8, step as usize) };
+            unsafe {
+                std::ptr::copy(
+                    (src + at) as *const u8,
+                    (dst + at) as *mut u8,
+                    step as usize,
+                )
+            };
         }
         for i in 0..u64::from(count) {
             mirror(dst + i * step, host::By::Write);

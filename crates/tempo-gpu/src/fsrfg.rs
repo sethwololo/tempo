@@ -151,7 +151,12 @@ const _: () = {
 
 /// The context's creation flags for these inputs and pictures; a context
 /// is made again when they change.
-pub(crate) fn flags(depth_inverted: bool, vectors_jittered: bool, vectors_at_output: bool, picture: DXGI_FORMAT) -> u32 {
+pub(crate) fn flags(
+    depth_inverted: bool,
+    vectors_jittered: bool,
+    vectors_at_output: bool,
+    picture: DXGI_FORMAT,
+) -> u32 {
     let mut flags = 0;
     for (on, flag) in [
         (depth_inverted, DEPTH_INVERTED),
@@ -199,7 +204,10 @@ impl Drop for Context {
         // SAFETY: a context the runtime made.
         let result = unsafe { (api.destroy)(&mut self.handle, std::ptr::null()) };
         if result != OK {
-            tracing::warn!(result, "FSR frame generation: the context could not be destroyed");
+            tracing::warn!(
+                result,
+                "FSR frame generation: the context could not be destroyed"
+            );
         }
     }
 }
@@ -238,13 +246,26 @@ pub(crate) struct Frame<'a> {
 impl Context {
     /// A context for pictures of `size` and `format`, from inputs of
     /// `render` at most, with creation `flags` ([`flags`]).
-    pub(crate) fn make(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32) -> Result<Context, String> {
+    pub(crate) fn make(
+        size: [u32; 2],
+        format: DXGI_FORMAT,
+        render: [u32; 2],
+        flags: u32,
+    ) -> Result<Context, String> {
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
         let mut backend = ffx::backend().ok_or("no host device")?;
-        let mut version =
-            CreateVersion { header: Header { kind: ffx::CREATE_FRAMEGENERATION_VERSION, next: &mut backend.header }, version: HEADERS_VERSION };
+        let mut version = CreateVersion {
+            header: Header {
+                kind: ffx::CREATE_FRAMEGENERATION_VERSION,
+                next: &mut backend.header,
+            },
+            version: HEADERS_VERSION,
+        };
         let mut desc = CreateDesc {
-            header: Header { kind: ffx::CREATE_FRAMEGENERATION, next: &mut version.header },
+            header: Header {
+                kind: ffx::CREATE_FRAMEGENERATION,
+                next: &mut version.header,
+            },
             flags,
             display: size,
             max_render: render,
@@ -255,19 +276,37 @@ impl Context {
         // no allocation callbacks.
         let result = unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) };
         if result != OK || handle.is_null() {
-            return Err(format!("the context could not be made (FidelityFX {result})"));
+            return Err(format!(
+                "the context could not be made (FidelityFX {result})"
+            ));
         }
         let provider = ffx::provider(&mut handle).unwrap_or_else(|| "?".to_owned());
         let mut usage = MemoryUsage::default();
-        let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
+        let mut query = MemoryQuery {
+            header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE),
+            usage: &mut usage,
+        };
         // SAFETY: a context the runtime made; it writes the usage.
-        let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
-        Ok(Context { handle, next: AtomicU64::new(0), provider, memory })
+        let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK {
+            usage.total
+        } else {
+            0
+        };
+        Ok(Context {
+            handle,
+            next: AtomicU64::new(0),
+            provider,
+            memory,
+        })
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;
     /// Err: the call that failed and its code.
-    pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
+    pub(crate) fn generate(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        f: &Frame,
+    ) -> Result<(), String> {
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
         let frame = self.next.fetch_add(1, Relaxed);
         let rect = [0, 0, f.size[0] as i32, f.size[1] as i32];

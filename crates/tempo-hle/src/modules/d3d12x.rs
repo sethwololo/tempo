@@ -41,7 +41,9 @@ pub fn use_shader_cache(dir: std::path::PathBuf) {
     tempo_gpu::shader_cache::use_shader_cache(dir);
 }
 
-pub use tempo_gpu::pipeline::{make_listed, save_pipeline_cache, stacks_at_stall, wait_until_all_made};
+pub use tempo_gpu::pipeline::{
+    make_listed, save_pipeline_cache, stacks_at_stall, wait_until_all_made,
+};
 /// Our own compiled shaders in place of translations, for the run's start and the offline
 /// translator.
 pub use tempo_gpu::shader_replace;

@@ -120,9 +120,16 @@ impl PadState {
     /// Whether anything on the pad is pressed or held off its rest.
     fn pressed(&self) -> bool {
         self.buttons != 0
-            || [self.left_trigger, self.right_trigger, self.left_x, self.left_y, self.right_x, self.right_y]
-                .iter()
-                .any(|v| v.abs() > 0.25)
+            || [
+                self.left_trigger,
+                self.right_trigger,
+                self.left_x,
+                self.left_y,
+                self.right_x,
+                self.right_y,
+            ]
+            .iter()
+            .any(|v| v.abs() > 0.25)
     }
 }
 
@@ -176,7 +183,10 @@ impl Packets {
         }
         if !HOST_PAD_USED.load(Ordering::Relaxed) && pad.pressed() {
             HOST_PAD_USED.store(true, Ordering::Relaxed);
-            tracing::debug!(slot, "input: a host pad is in use, the keyboard no longer presses the pads");
+            tracing::debug!(
+                slot,
+                "input: a host pad is in use, the keyboard no longer presses the pads"
+            );
         }
     }
 
@@ -290,7 +300,8 @@ fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
 #[cfg(feature = "diagnostics")]
 fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     const KEYS: [u8; 2] = [0x76, 0x77];
-    static HELD: [std::sync::atomic::AtomicBool; 2] = [const { std::sync::atomic::AtomicBool::new(false) }; 2];
+    static HELD: [std::sync::atomic::AtomicBool; 2] =
+        [const { std::sync::atomic::AtomicBool::new(false) }; 2];
     let taken = [true, tempo_gpu::passrec::on()];
     for (i, key) in KEYS.into_iter().enumerate() {
         if !taken[i] {
@@ -305,7 +316,12 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
             }
         }
     }
-    keys.retain(|k| !KEYS.iter().zip(taken).any(|(&key, taken)| taken && k.virtual_key == key));
+    keys.retain(|k| {
+        !KEYS
+            .iter()
+            .zip(taken)
+            .any(|(&key, taken)| taken && k.virtual_key == key)
+    });
     keys
 }
 
@@ -341,9 +357,17 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
         .iter()
         .filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk))
         .fold(0, |all, (_, action)| all | action);
-    held |= BUTTONS.iter().filter(|(bit, _)| pad.buttons & bit != 0).fold(0, |all, (_, action)| all | action);
+    held |= BUTTONS
+        .iter()
+        .filter(|(bit, _)| pad.buttons & bit != 0)
+        .fold(0, |all, (_, action)| all | action);
     // The left stick as a d-pad.
-    for (on, action) in [(pad.left_y > 0.5, menu::UP), (pad.left_y < -0.5, menu::DOWN), (pad.left_x < -0.5, menu::LEFT), (pad.left_x > 0.5, menu::RIGHT)] {
+    for (on, action) in [
+        (pad.left_y > 0.5, menu::UP),
+        (pad.left_y < -0.5, menu::DOWN),
+        (pad.left_x < -0.5, menu::LEFT),
+        (pad.left_x > 0.5, menu::RIGHT),
+    ] {
         if on {
             held |= action;
         }
@@ -360,7 +384,11 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
     let down: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
     let taken = crate::picker::input(picker_held, &down, anything) || menu::input(held, anything);
     mnk::MENU_OPEN.store(taken, Ordering::Relaxed);
-    if taken { (PadState::default(), Vec::new()) } else { (pad, keys) }
+    if taken {
+        (PadState::default(), Vec::new())
+    } else {
+        (pad, keys)
+    }
 }
 
 /// While the layer makes the title's pipelines the title gets a pad at
@@ -368,7 +396,11 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
 /// its menu, and its world starts with a press made after the last
 /// pipeline. The layer's own menu and keys are served before this.
 fn held_at_menu((pad, keys): (PadState, Vec<KeyState>)) -> (PadState, Vec<KeyState>) {
-    if tempo_gpu::pipeline::holding_input() { (PadState::default(), Vec::new()) } else { (pad, keys) }
+    if tempo_gpu::pipeline::holding_input() {
+        (PadState::default(), Vec::new())
+    } else {
+        (pad, keys)
+    }
 }
 
 #[repr(C)]
@@ -723,7 +755,12 @@ impl Hub {
 impl State {
     /// A poll's state for the two devices: `pad` the host's pads joined,
     /// `keys` the keyboard's.
-    fn poll(&mut self, devices: &[Device; DEVICES], pad: PadState, keys: Vec<KeyState>) -> Vec<Event> {
+    fn poll(
+        &mut self,
+        devices: &[Device; DEVICES],
+        pad: PadState,
+        keys: Vec<KeyState>,
+    ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
         // The keyboard's and mouse's presses on the pad: from bindings.ini
@@ -735,7 +772,13 @@ impl State {
             None if HOST_PAD_USED.load(Ordering::Relaxed) => PadState::default(),
             None => fallback(&keys),
         };
-        self.update(devices, PAD, Some(Value::Pad(with_keys(pad, &typed))), now, &mut events);
+        self.update(
+            devices,
+            PAD,
+            Some(Value::Pad(with_keys(pad, &typed))),
+            now,
+            &mut events,
+        );
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
     }
@@ -773,7 +816,11 @@ impl State {
             }));
         }
         if was != slot.connected {
-            tracing::debug!(device = index, connected = !was, "input device: connection changed");
+            tracing::debug!(
+                device = index,
+                connected = !was,
+                "input device: connection changed"
+            );
             let (current, previous) = if was {
                 (0, STATUS_CONNECTED)
             } else {
@@ -1118,7 +1165,10 @@ extern "system" fn unregister_callback(this: This, token: u64, timeout: u64) -> 
             return true;
         }
         state = match deadline {
-            None => hub.returned.wait(state).unwrap_or_else(PoisonError::into_inner),
+            None => hub
+                .returned
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner),
             Some(deadline) => {
                 let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                     return false;
@@ -1402,7 +1452,8 @@ mod host {
     /// ([`empty_slots`]); the poll thread asks only about slots with a pad.
     const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
     /// Per host slot: a pad was there when it was last asked about.
-    static CONNECTED: [std::sync::atomic::AtomicBool; PADS] = [const { std::sync::atomic::AtomicBool::new(false) }; PADS];
+    static CONNECTED: [std::sync::atomic::AtomicBool; PADS] =
+        [const { std::sync::atomic::AtomicBool::new(false) }; PADS];
     /// A trigger pressed past this counts as down in the edge lines.
     const TRIGGER_DOWN: u8 = 128;
 
@@ -1457,7 +1508,10 @@ mod host {
 
     /// Our button bits as XInput's.
     pub(super) fn xinput_buttons(buttons: u32) -> u16 {
-        BUTTONS.iter().filter(|(_, bit)| buttons & bit != 0).fold(0, |all, (host, _)| all | host)
+        BUTTONS
+            .iter()
+            .filter(|(_, bit)| buttons & bit != 0)
+            .fold(0, |all, (host, _)| all | host)
     }
 
     #[derive(Default)]
@@ -1557,5 +1611,4 @@ mod host {
             process == GetCurrentProcessId()
         }
     }
-
 }

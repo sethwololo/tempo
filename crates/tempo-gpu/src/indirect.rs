@@ -317,7 +317,10 @@ fn make_from(device: &ID3D12Device, source: &str) -> windows::core::Result<Clamp
                     errors.GetBufferSize(),
                 )
             };
-            tracing::warn!("argument clamp: its shader did not compile: {}", String::from_utf8_lossy(text));
+            tracing::warn!(
+                "argument clamp: its shader did not compile: {}",
+                String::from_utf8_lossy(text)
+            );
         }
         return Err(e);
     }
@@ -397,7 +400,10 @@ pub(crate) const PART_BYTES: u64 = 12;
 /// gather of indirect light: 8 for each 16x16 tile of 2560x1440); clamped
 /// to what the host runs, the tiles at the bottom of the screen kept what
 /// they showed before. The scratch buffer, and where in it the records are.
-pub(crate) fn bound_split(list: &HostList, src: (&ID3D12Resource, u64)) -> Option<(ID3D12Resource, u64)> {
+pub(crate) fn bound_split(
+    list: &HostList,
+    src: (&ID3D12Resource, u64),
+) -> Option<(ID3D12Resource, u64)> {
     let spec = (2, 12, 1);
     validate_layout(spec, src.1, None)?;
     let (c, budget) = (clamp()?, list.budget()?);
@@ -470,7 +476,7 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("2dc1a06791036e46", Bound::Writer), // GatherRaymarchedLocalLightsClassified8
     ("374e035a642e7955", Bound::Screen), // NearPlaneTileClassificationSingleRender_BoundsCheck_UseEarlyOut
     ("38c735dff962d023", Bound::Writer), // Sweep
-    ("3b471c122be79b3e", Bound::Cpu), // BatchCullMeshlets
+    ("3b471c122be79b3e", Bound::Cpu),    // BatchCullMeshlets
     ("481d8caa494c661c", Bound::Writer), // Gather_Classified_22
     ("4a88a9732b2f30c4", Bound::Writer), // GatherRaymarchedLocalLightsClassified10
     ("4c97c2ac777ebc3c", Bound::Writer), // GatherRaymarchedLocalLightsClassified5
@@ -486,7 +492,7 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("6f47c21364591991", Bound::Screen), // NearPlaneTileClassificationSingleRender_BoundsCheck
     ("7398df71d31fc190", Bound::Writer), // GatherRaymarchedLocalLightsClassified4
     ("756fa3f4e4b4e935", Bound::Writer), // Gather_Classified_29
-    ("764ca63daec9c616", Bound::Cpu), // BatchCullMeshlets_ParaboloidShadows
+    ("764ca63daec9c616", Bound::Cpu),    // BatchCullMeshlets_ParaboloidShadows
     ("776d835da5ffa646", Bound::Writer), // Gather_Classified_18
     ("782e8e19cfa21ce1", Bound::Writer), // GatherRaymarchedLocalLightsClassified12
     ("7a071f906f98311b", Bound::Writer), // GatherRaymarchedLocalLightsClassified20
@@ -499,7 +505,7 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("8bbcbda6008eaa37", Bound::Writer), // Gather_Classified_2
     ("8d0899ce5fcf72a7", Bound::Writer), // GatherRaymarchedLocalLightsClassified9
     ("90f66a7ce8cd6085", Bound::Writer), // Gather_Classified_7
-    ("9146291b38ea9ce1", Bound::Cpu), // BatchCullInitArgs
+    ("9146291b38ea9ce1", Bound::Cpu),    // BatchCullInitArgs
     ("915ed81ea580a276", Bound::Writer), // Gather_Classified_3
     ("919bafe017d59512", Bound::Writer), // Gather_Classified_11
     ("95233550c259a69e", Bound::Writer), // GatherRaymarchedLocalLightsClassified31
@@ -533,10 +539,10 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("e5008781a83e9e6d", Bound::Writer), // Gather_Classified_26
     ("e510f34f4e2abadb", Bound::Writer), // GatherRaymarchedLocalLightsClassified23
     ("e71c92f2a86c8760", Bound::Writer), // GatherRaymarchedLocalLightsClassified24
-    ("e8dae012dd07a9ba", Bound::Cpu), // BatchCullMeshlets_ParaboloidShadows_Prev
+    ("e8dae012dd07a9ba", Bound::Cpu),    // BatchCullMeshlets_ParaboloidShadows_Prev
     ("ede59e0c382bd4d9", Bound::Writer), // Gather_Classified_30
     ("fb251bdc3c450bd3", Bound::Writer), // GatherRaymarchedLocalLightsClassified25
-    ("fc5e66f8f873d3bb", Bound::Cpu), // BatchCullMeshlets_Prev
+    ("fc5e66f8f873d3bb", Bound::Cpu),    // BatchCullMeshlets_Prev
     ("ff6fdf23ce0b9048", Bound::Screen), // SpatialFilter
 ];
 
@@ -546,7 +552,11 @@ pub(crate) fn bounded(hash: &str) -> Option<Bound> {
     if OVER.binary_search(&hash).is_ok() {
         return None;
     }
-    Some(BOUNDED.binary_search_by(|(h, _)| (*h).cmp(hash)).map_or(Bound::Unread, |i| BOUNDED[i].1))
+    Some(
+        BOUNDED
+            .binary_search_by(|(h, _)| (*h).cmp(hash))
+            .map_or(Bound::Unread, |i| BOUNDED[i].1),
+    )
 }
 
 /// Diagnostics: in `list`, before the execution of the record at `src` of a
@@ -559,19 +569,33 @@ pub(crate) fn bounded(hash: &str) -> Option<Bound> {
 /// (callers bind theirs after). False, with nothing recorded, if the
 /// record or the clamp is not there.
 #[cfg(feature = "diagnostics")]
-pub(crate) fn record_check(list: &HostList, (src, src_offset): (&ID3D12Resource, u64), tag: u32) -> bool {
-    let Some(bytes) = validate_layout((2, 12, 1), src_offset, None) else { return false };
-    let (Some(c), Some(budget)) = (clamp(), list.budget()) else { return false };
+pub(crate) fn record_check(
+    list: &HostList,
+    (src, src_offset): (&ID3D12Resource, u64),
+    tag: u32,
+) -> bool {
+    let Some(bytes) = validate_layout((2, 12, 1), src_offset, None) else {
+        return false;
+    };
+    let (Some(c), Some(budget)) = (clamp(), list.budget()) else {
+        return false;
+    };
     // SAFETY: a live D3D12 buffer resource.
     let base = unsafe { src.GetGPUVirtualAddress() };
-    let (src_gpu, args_offset) = match src_offset.checked_add(bytes).filter(|&end| end <= u64::from(u32::MAX)) {
+    let (src_gpu, args_offset) = match src_offset
+        .checked_add(bytes)
+        .filter(|&end| end <= u64::from(u32::MAX))
+    {
         Some(_) => (base, src_offset as u32),
         None => (base + src_offset, 0),
     };
     if !src_gpu.is_multiple_of(4) || !budget.is_multiple_of(4) {
         return false;
     }
-    list.note_op(|| "check (ours, the group counts of a record executed as made by its count's bound)".to_owned());
+    list.note_op(|| {
+        "check (ours, the group counts of a record executed as made by its count's bound)"
+            .to_owned()
+    });
     let constants = [2u32, 12, 1, args_offset, CHECK, tag];
     // SAFETY: an open list; our root signature and pipeline; the record's
     // buffer and the list's budget words, live. Nothing is written but the
@@ -646,7 +670,12 @@ fn record_clamp_at(
         return false;
     };
     // SAFETY: live D3D12 buffer resources.
-    let (src_base, dst_gpu) = unsafe { (src.GetGPUVirtualAddress(), dst.GetGPUVirtualAddress() + dst_at) };
+    let (src_base, dst_gpu) = unsafe {
+        (
+            src.GetGPUVirtualAddress(),
+            dst.GetGPUVirtualAddress() + dst_at,
+        )
+    };
     if !src_base.is_multiple_of(4) || !dst_gpu.is_multiple_of(4) || !budget.is_multiple_of(4) {
         return false;
     }
@@ -681,8 +710,20 @@ fn record_clamp_at(
         }
         None => (src_gpu, 0u32, 0u32),
     };
-    let constants = [kind, stride, records, args_offset, has_count | how, count_offset];
-    record_passes(c, l, budget, &[(src_gpu, count_gpu, dst_gpu, constants, records)]);
+    let constants = [
+        kind,
+        stride,
+        records,
+        args_offset,
+        has_count | how,
+        count_offset,
+    ];
+    record_passes(
+        c,
+        l,
+        budget,
+        &[(src_gpu, count_gpu, dst_gpu, constants, records)],
+    );
     true
 }
 
