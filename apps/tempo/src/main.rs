@@ -133,6 +133,11 @@ enum Command {
     /// Check this computer against what the layer needs: the card and its
     /// driver, the Direct3D 12 runtime, the processor, Windows.
     Check,
+    /// Measure what the card reaches in place: heaps opened over the
+    /// process's own memory (committed, write-watched, section views,
+    /// aliases), their speed beside the card's memory, and a reserved buffer
+    /// over their tiles. Runs no title.
+    ProbeMemory,
     /// Make the host pipelines of every creation earlier runs listed, into
     /// the cache, so that the next start does not wait for them (after a
     /// driver update, or a cleared cache).
@@ -223,6 +228,12 @@ fn main() -> Result<()> {
         ),
         Command::Precompile => precompile::run(),
         Command::Check => check::run(),
+        Command::ProbeMemory => {
+            for line in tempo_gpu::memprobe::run() {
+                println!("{line}");
+            }
+            Ok(())
+        }
         Command::NvProfile => {
             let said = tempo_gpu::nvprofile::set().map_err(anyhow::Error::msg)?;
             println!("{said}");

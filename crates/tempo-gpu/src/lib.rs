@@ -60,6 +60,7 @@ pub mod list;
 mod loopreport;
 mod made;
 mod memory;
+pub mod memprobe;
 /// Streamed mip levels on the card, under handles (in the title's memory's place).
 pub mod mips;
 #[cfg(feature = "diagnostics")]
