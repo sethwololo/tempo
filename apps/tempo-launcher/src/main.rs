@@ -3,14 +3,14 @@
 //!
 //! It keeps its choices in the data directory (`choices`), next to what
 //! the runtime keeps there (the profiles, each title's folder), and runs
-//! the game as a child process (`game`). It reads and writes the same
+//! the game as a child process (`jobs`). It reads and writes the same
 //! files the runtime does, through the same code (`tempo_core::profiles`,
 //! `tempo_core::title`), and never the title's own files.
 
 #![windows_subsystem = "windows"]
 
 mod choices;
-mod game;
+mod jobs;
 mod pages;
 
 use std::path::PathBuf;
@@ -19,7 +19,7 @@ use eframe::egui;
 use tempo_core::profiles::Profile;
 
 use crate::choices::Choices;
-use crate::game::{Game, State};
+use crate::jobs::{Job, State};
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -37,17 +37,25 @@ enum Page {
     Play,
     Profiles,
     Settings,
+    Shaders,
     Logs,
 }
 
 impl Page {
-    const ALL: [Page; 4] = [Page::Play, Page::Profiles, Page::Settings, Page::Logs];
+    const ALL: [Page; 5] = [
+        Page::Play,
+        Page::Profiles,
+        Page::Settings,
+        Page::Shaders,
+        Page::Logs,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Page::Play => "Play",
             Page::Profiles => "Profiles",
             Page::Settings => "Settings",
+            Page::Shaders => "Shaders",
             Page::Logs => "Logs",
         }
     }
@@ -59,12 +67,17 @@ pub struct App {
     /// `tempo.exe`, beside the launcher.
     tempo: PathBuf,
     choices: Choices,
-    game: Game,
+    game: Job,
+    /// `tempo precompile`, from the Shaders page.
+    precompile: Job,
     page: Page,
     /// Every profile, the default first, as last read.
     profiles: Vec<Profile>,
     play: pages::play::Play,
     profiles_page: pages::profiles::ProfilesPage,
+    shaders: pages::shaders::ShadersPage,
+    /// The cache directory, if there is one.
+    cache: Option<PathBuf>,
     /// The window was asked to close while the game runs.
     closing: bool,
     /// The last thing that went wrong outside a page, shown under the pages.
@@ -73,9 +86,9 @@ pub struct App {
 
 impl App {
     fn new() -> App {
-        let data = tempo_core::Config::load()
-            .map(|cfg| cfg.data_dir)
-            .map_err(|e| format!("{e:#}"));
+        let config = tempo_core::Config::load().map_err(|e| format!("{e:#}"));
+        let cache = config.as_ref().ok().map(|cfg| cfg.cache_dir.clone());
+        let data = config.map(|cfg| cfg.data_dir);
         let choices = data.as_deref().map(Choices::load).unwrap_or_default();
         let tempo = std::env::current_exe()
             .map(|exe| exe.with_file_name("tempo.exe"))
@@ -84,11 +97,14 @@ impl App {
             data,
             tempo,
             choices,
-            game: Game::default(),
+            game: Job::default(),
+            precompile: Job::default(),
             page: Page::Play,
             profiles: Vec::new(),
             play: Default::default(),
             profiles_page: Default::default(),
+            shaders: Default::default(),
+            cache,
             closing: false,
             note: None,
         };
@@ -217,7 +233,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.game.poll();
-        if self.game.running() {
+        self.precompile.poll();
+        if self.game.running() || self.precompile.running() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         let before = self.choices.clone();
@@ -237,6 +254,7 @@ impl eframe::App for App {
                 Page::Play => pages::play::ui(self, ui),
                 Page::Profiles => pages::profiles::ui(self, ui),
                 Page::Settings => pages::settings::ui(self, ui),
+                Page::Shaders => pages::shaders::ui(self, ui),
                 Page::Logs => pages::logs::ui(self, ui),
             }
             if let Some(note) = &self.note {

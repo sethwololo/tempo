@@ -9,7 +9,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::choices::Console;
-use crate::game::{Launch, State};
+use crate::jobs::{self, Launch, State};
 
 /// The build check of the game chosen.
 #[derive(Default)]
@@ -206,7 +206,9 @@ fn budget(ui: &mut egui::Ui, value: &mut Option<u64>, label: &str, about: &str, 
 /// The button that starts or stops the run, and how it stands.
 fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let tempo_there = app.tempo.is_file();
-    let ready = tempo_there && app.choices.game.as_deref().is_some_and(Path::is_file);
+    let ready = tempo_there
+        && !app.precompile.running()
+        && app.choices.game.as_deref().is_some_and(Path::is_file);
     ui.horizontal(|ui| {
         if app.game.running() {
             let stop = egui::Button::new(egui::RichText::new("Stop").size(20.0));
@@ -238,7 +240,7 @@ fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         choices: &app.choices,
                         data,
                     };
-                    app.game.start(&launch, ctx);
+                    app.game.start(jobs::command(&launch), data, "", ctx);
                 }
             }
         }

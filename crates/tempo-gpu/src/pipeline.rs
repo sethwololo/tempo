@@ -951,6 +951,13 @@ pub fn wait_until_all_made() {
     make::wait_until_all_made();
 }
 
+/// Makes the pipelines of earlier runs' lists with no title, for the
+/// cache (`make::make_listed`); `None` with no host device.
+pub fn make_listed(report: impl FnMut(u64, u64)) -> Option<u64> {
+    crate::host::host()?;
+    Some(make::make_listed(report))
+}
+
 /// Before the host device is made (`blobs::prepare_host`).
 pub(crate) fn prepare_host() {
     blobs::prepare_host();

@@ -193,7 +193,7 @@ fn marker(app: &App, ui: &mut egui::Ui, s: &Setting) {
             }
         }
         let Some(var) = s.env else { return };
-        if app.choices.safe_mode && crate::game::SAFE_MODE.iter().any(|(v, _)| *v == var) {
+        if app.choices.safe_mode && crate::jobs::SAFE_MODE.iter().any(|(v, _)| *v == var) {
             ui.weak("off in safe mode");
         } else if let Ok(value) = std::env::var(var) {
             ui.colored_label(ui.visuals().warn_fg_color, format!("{var}={value} wins"))

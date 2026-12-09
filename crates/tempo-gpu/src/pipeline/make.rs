@@ -835,45 +835,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
 fn listed() {
     HOLD.store(true, Ordering::Relaxed);
     let spawned = std::thread::Builder::new().name("tempo-pipelines-listed".into()).spawn(|| {
-        let began = Instant::now();
-        let list = super::created::list();
-        let containers = super::created::containers();
-        let with_variant = super::created::quads();
-        let target_sets: HashSet<String> = list
-            .iter()
-            .filter(|listed| with_variant.contains(&listed.key()))
-            .filter_map(|listed| Some(listed.graphics()?.target_set()))
-            .collect();
-        let [mut queued, mut variants, mut without_shader] = [0u64; 3];
-        for listed in &list {
-            let shaders: Option<Vec<Arc<Shader>>> = listed
-                .shaders
-                .iter()
-                .map(|(stage, hash)| containers.get(hash).map(|container| super::shader(stage, container)))
-                .collect();
-            let Some(shaders) = shaders else {
-                without_shader += 1;
-                continue;
-            };
-            let graphics = listed.graphics();
-            let variant = graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
-            let p = shared(Pending::new(shaders, graphics));
-            queue(&p);
-            queued += 1;
-            if variant {
-                queue(&shared(Pending::quad_of(&p)));
-                variants += 1;
-            }
-        }
-        tracing::info!(
-            listed = list.len(),
-            queued,
-            quad_mask_variants = variants,
-            their_target_sets = target_sets.len(),
-            without_a_stored_shader = without_shader,
-            ms = began.elapsed().as_millis() as u64,
-            "pipelines: those of the title's creations in earlier runs are queued"
-        );
+        queue_listed();
         LISTED_QUEUED.store(true, Ordering::Relaxed);
     });
     if let Err(e) = spawned {
@@ -881,6 +843,75 @@ fn listed() {
         LISTED_QUEUED.store(true, Ordering::Relaxed);
     }
     progress();
+}
+
+/// Queues every pipeline the list of earlier runs names, with its quad
+/// mask variant where [`listed`] says; returns how many were queued.
+fn queue_listed() -> u64 {
+    let began = Instant::now();
+    let list = super::created::list();
+    let containers = super::created::containers();
+    let with_variant = super::created::quads();
+    let target_sets: HashSet<String> = list
+        .iter()
+        .filter(|listed| with_variant.contains(&listed.key()))
+        .filter_map(|listed| Some(listed.graphics()?.target_set()))
+        .collect();
+    let [mut queued, mut variants, mut without_shader] = [0u64; 3];
+    for listed in &list {
+        let shaders: Option<Vec<Arc<Shader>>> = listed
+            .shaders
+            .iter()
+            .map(|(stage, hash)| containers.get(hash).map(|container| super::shader(stage, container)))
+            .collect();
+        let Some(shaders) = shaders else {
+            without_shader += 1;
+            continue;
+        };
+        let graphics = listed.graphics();
+        let variant = graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
+        let p = shared(Pending::new(shaders, graphics));
+        queue(&p);
+        queued += 1;
+        if variant {
+            queue(&shared(Pending::quad_of(&p)));
+            variants += 1;
+        }
+    }
+    tracing::info!(
+        listed = list.len(),
+        queued,
+        quad_mask_variants = variants,
+        their_target_sets = target_sets.len(),
+        without_a_stored_shader = without_shader,
+        ms = began.elapsed().as_millis() as u64,
+        "pipelines: those of the title's creations in earlier runs are queued"
+    );
+    queued + variants
+}
+
+/// Makes every pipeline the list of earlier runs names, as a run's start
+/// does while the title's menu shows ([`listed`]), but with no title: the
+/// translations and blobs go to the cache, for the next run to read
+/// (`tempo precompile`). One whose blob is on disk is not made again. Calls
+/// `report(made, of)` about four times a second while they are made, and
+/// returns how many were queued once all are made and their blobs written.
+pub(crate) fn make_listed(mut report: impl FnMut(u64, u64)) -> u64 {
+    // Counted as the progress over the game counts a batch: made since the
+    // start, of those and the ones still waiting.
+    let before = FINISHED.load(Ordering::Relaxed);
+    let queued = queue_listed();
+    loop {
+        let waiting = WAITING.load(Ordering::Relaxed);
+        let made = FINISHED.load(Ordering::Relaxed).saturating_sub(before);
+        report(made, made + waiting);
+        if waiting == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    super::save_pipeline_cache();
+    queued
 }
 
 /// Whether [`listed`] has queued all it had.
