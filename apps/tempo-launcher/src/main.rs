@@ -1,0 +1,263 @@
+//! `tempo-launcher`: a window to pick the game, the player and the options,
+//! and to run tempo (`tempo.exe` beside it) with its log in view.
+//!
+//! It keeps its choices in the data directory (`choices`), next to what
+//! the runtime keeps there (the profiles, each title's folder), and runs
+//! the game as a child process (`game`). It reads and writes the same
+//! files the runtime does, through the same code (`tempo_core::profiles`,
+//! `tempo_core::title`), and never the title's own files.
+
+#![windows_subsystem = "windows"]
+
+mod choices;
+mod game;
+mod pages;
+
+use std::path::PathBuf;
+
+use eframe::egui;
+use tempo_core::profiles::Profile;
+
+use crate::choices::Choices;
+use crate::game::{Game, State};
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("tempo")
+            .with_inner_size([920.0, 620.0])
+            .with_min_inner_size([720.0, 460.0]),
+        ..Default::default()
+    };
+    eframe::run_native("tempo", options, Box::new(|_| Ok(Box::new(App::new()))))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Play,
+    Profiles,
+    Logs,
+}
+
+impl Page {
+    const ALL: [Page; 3] = [Page::Play, Page::Profiles, Page::Logs];
+
+    fn label(self) -> &'static str {
+        match self {
+            Page::Play => "Play",
+            Page::Profiles => "Profiles",
+            Page::Logs => "Logs",
+        }
+    }
+}
+
+pub struct App {
+    /// The data directory, or why there is none.
+    data: Result<PathBuf, String>,
+    /// `tempo.exe`, beside the launcher.
+    tempo: PathBuf,
+    choices: Choices,
+    game: Game,
+    page: Page,
+    /// Every profile, the default first, as last read.
+    profiles: Vec<Profile>,
+    play: pages::play::Play,
+    profiles_page: pages::profiles::ProfilesPage,
+    /// The window was asked to close while the game runs.
+    closing: bool,
+    /// The last thing that went wrong outside a page, shown under the pages.
+    note: Option<String>,
+}
+
+impl App {
+    fn new() -> App {
+        let data = tempo_core::Config::load()
+            .map(|cfg| cfg.data_dir)
+            .map_err(|e| format!("{e:#}"));
+        let choices = data.as_deref().map(Choices::load).unwrap_or_default();
+        let tempo = std::env::current_exe()
+            .map(|exe| exe.with_file_name("tempo.exe"))
+            .unwrap_or_else(|_| PathBuf::from("tempo.exe"));
+        let mut app = App {
+            data,
+            tempo,
+            choices,
+            game: Game::default(),
+            page: Page::Play,
+            profiles: Vec::new(),
+            play: Default::default(),
+            profiles_page: Default::default(),
+            closing: false,
+            note: None,
+        };
+        app.reload_profiles();
+        app
+    }
+
+    /// Reads the profiles again; the profile chosen falls back to the
+    /// default if it is gone.
+    fn reload_profiles(&mut self) {
+        let Ok(data) = &self.data else { return };
+        match tempo_core::profiles::list(data) {
+            Ok(list) => self.profiles = list,
+            Err(e) => {
+                self.profiles = vec![tempo_core::profiles::default_profile()];
+                self.note = Some(format!("{e:#}"));
+            }
+        }
+        if let Some(name) = &self.choices.profile
+            && !self
+                .profiles
+                .iter()
+                .any(|p| p.gamertag.eq_ignore_ascii_case(name))
+        {
+            self.choices.profile = None;
+        }
+    }
+
+    /// The title's folder under the data directory, if a game is chosen.
+    fn title_folder(&self) -> Option<PathBuf> {
+        let data = self.data.as_ref().ok()?;
+        let game = self.choices.game.as_ref()?;
+        let title = tempo_core::title::Title::beside(game.parent()?);
+        Some(data.join(title.folder_name()))
+    }
+
+    fn side(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.0);
+        ui.heading("tempo");
+        ui.add_space(12.0);
+        for page in Page::ALL {
+            let text = egui::RichText::new(page.label()).size(16.0);
+            if ui.selectable_label(self.page == page, text).clicked() {
+                self.page = page;
+            }
+            ui.add_space(2.0);
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+            ui.add_space(8.0);
+            ui.label(status(&self.game.state));
+        });
+    }
+
+    /// Asks before the window closes while the game runs: its output goes
+    /// to the launcher, and a closed launcher would leave it nowhere to go.
+    fn closing(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.game.running() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.closing = true;
+        }
+        if !self.closing {
+            return;
+        }
+        let modal = egui::Modal::new(egui::Id::new("closing")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.heading("The game is running");
+            ui.add_space(6.0);
+            ui.label(
+                "Closing the launcher stops it, as a crash would: what it has not saved is lost.",
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Stop the game and close").clicked() {
+                    self.game.stop();
+                    self.closing = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                if ui.button("Cancel").clicked() {
+                    self.closing = false;
+                }
+            });
+        });
+        if modal.should_close() {
+            self.closing = false;
+        }
+    }
+}
+
+/// One line on how the run stands.
+fn status(state: &State) -> String {
+    match state {
+        State::Idle => "Not running".to_owned(),
+        State::Running { since } => format!("Running, {}", clock(since.elapsed())),
+        State::Ended {
+            code: Some(0),
+            after,
+        } => format!("Ended after {}", clock(*after)),
+        State::Ended {
+            code: Some(code),
+            after,
+        } => {
+            format!("Ended after {} with code {code:#X}", clock(*after))
+        }
+        State::Ended { code: None, after } => format!("Ended after {}", clock(*after)),
+        State::Stopped { after } => format!("Stopped after {}", clock(*after)),
+        State::Failed(_) => "Did not start".to_owned(),
+    }
+}
+
+/// `m:ss`, or `h:mm:ss` past an hour.
+fn clock(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// Opens `path` in Explorer.
+fn open_folder(path: &std::path::Path) {
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.game.poll();
+        if self.game.running() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        let before = self.choices.clone();
+        egui::Panel::left("pages")
+            .resizable(false)
+            .exact_size(170.0)
+            .show_inside(ui, |ui| self.side(ui));
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            if let Err(why) = &self.data {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    format!("No data directory: {why}"),
+                );
+                return;
+            }
+            match self.page {
+                Page::Play => pages::play::ui(self, ui),
+                Page::Profiles => pages::profiles::ui(self, ui),
+                Page::Logs => pages::logs::ui(self, ui),
+            }
+            if let Some(note) = &self.note {
+                ui.add_space(12.0);
+                ui.colored_label(ui.visuals().warn_fg_color, note);
+            }
+        });
+        if self.choices != before
+            && let Ok(data) = &self.data
+            && let Err(e) = self.choices.save(data)
+        {
+            self.note = Some(format!("{}: {e}", choices::FILE));
+        }
+        self.closing(&ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clock_shows_hours_only_past_one() {
+        assert_eq!(clock(std::time::Duration::from_secs(75)), "1:15");
+        assert_eq!(clock(std::time::Duration::from_secs(3_725)), "1:02:05");
+    }
+}

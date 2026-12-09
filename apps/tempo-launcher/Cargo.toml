@@ -1,0 +1,20 @@
+[package]
+name = "tempo-launcher"
+description = "The launcher: the game, the player and the options, and a run of tempo with its log."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tempo-core.workspace = true
+tempo-game.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+
+[lints]
+workspace = true

@@ -76,33 +76,10 @@ pub fn create(data: &Path, gamertag: &str) -> Result<Profile> {
 
 /// Every profile, the default first.
 pub fn list(data: &Path) -> Result<Vec<Profile>> {
-    let path = data.join(FILE);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-    };
     let mut profiles = vec![default_profile()];
-    for (n, line) in text
-        .lines()
-        .enumerate()
-        .filter(|(_, l)| !l.trim().is_empty())
-    {
-        let parsed = line.split_once('\t').and_then(|(xuid, gamertag)| {
-            Some(Profile {
-                xuid: u64::from_str_radix(xuid.trim(), 16).ok()?,
-                gamertag: gamertag.trim().to_owned(),
-            })
-        });
-        let Some(profile) = parsed else {
-            bail!(
-                "{} line {}: not `<XUID in hex>\\t<gamertag>`: {line:?}",
-                path.display(),
-                n + 1
-            );
-        };
-        if !profiles.iter().any(|p| p.xuid == profile.xuid) {
-            profiles.push(profile);
+    for entry in entries(data)? {
+        if !entry.gamertag.is_empty() && !profiles.iter().any(|p| p.xuid == entry.xuid) {
+            profiles.push(entry);
         }
     }
     Ok(profiles)
@@ -115,26 +92,108 @@ pub fn open(data: &Path, gamertag: Option<&str>) -> Result<Profile> {
         return Ok(default_profile());
     };
     check(gamertag)?;
-    let mut profiles = list(data)?;
-    if let Some(found) = profiles
-        .iter()
+    if let Some(found) = list(data)?
+        .into_iter()
         .find(|p| p.gamertag.eq_ignore_ascii_case(gamertag))
     {
-        return Ok(found.clone());
+        return Ok(found);
     }
-    let xuid = profiles.iter().map(|p| p.xuid).max().unwrap_or(0) + 1;
-    profiles.push(Profile {
-        xuid,
+    let mut entries = entries(data)?;
+    // After every XUID the list ever gave, a removed profile's included: a
+    // new profile never gets the saves of one that was removed.
+    let last = entries.iter().map(|p| p.xuid).max().unwrap_or(0);
+    let profile = Profile {
+        xuid: last.max(default_profile().xuid) + 1,
         gamertag: gamertag.to_owned(),
-    });
-    save(data, &profiles)?;
-    Ok(profiles.pop().expect("just pushed"))
+    };
+    entries.push(profile.clone());
+    save(data, &entries)?;
+    Ok(profile)
 }
 
-/// Writes the list (all but the default, which is implied) through a
-/// temporary file, so a crash leaves the old list or the new one.
-fn save(data: &Path, profiles: &[Profile]) -> Result<()> {
-    let text: String = profiles
+/// Gives the profile `xuid` the name `gamertag`, keeping its XUID and so its
+/// saves; refused for the default, for a name another profile has (case
+/// ignored) and for one the console would refuse.
+pub fn rename(data: &Path, xuid: u64, gamertag: &str) -> Result<Profile> {
+    let gamertag = gamertag.trim();
+    check(gamertag)?;
+    if xuid == default_profile().xuid {
+        bail!("the default profile keeps its name");
+    }
+    if list(data)?
+        .iter()
+        .any(|p| p.xuid != xuid && p.gamertag.eq_ignore_ascii_case(gamertag))
+    {
+        bail!("a profile is named {gamertag} already");
+    }
+    let mut entries = entries(data)?;
+    let Some(entry) = entries
+        .iter_mut()
+        .find(|p| p.xuid == xuid && !p.gamertag.is_empty())
+    else {
+        bail!("no profile has the XUID {xuid:016X}");
+    };
+    entry.gamertag = gamertag.to_owned();
+    let profile = entry.clone();
+    save(data, &entries)?;
+    Ok(profile)
+}
+
+/// Takes the profile `xuid` off the list. Its saves stay where they are,
+/// and its XUID is kept in the file, retired, so no new profile gets it.
+/// Refused for the default.
+pub fn remove(data: &Path, xuid: u64) -> Result<()> {
+    if xuid == default_profile().xuid {
+        bail!("the default profile cannot be removed");
+    }
+    let mut entries = entries(data)?;
+    let Some(entry) = entries
+        .iter_mut()
+        .find(|p| p.xuid == xuid && !p.gamertag.is_empty())
+    else {
+        bail!("no profile has the XUID {xuid:016X}");
+    };
+    entry.gamertag.clear();
+    save(data, &entries)
+}
+
+/// The file's lines as profiles, in its order; a retired one (removed) has
+/// no gamertag.
+fn entries(data: &Path) -> Result<Vec<Profile>> {
+    let path = data.join(FILE);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let mut entries = Vec::new();
+    for (n, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let parsed = line.split_once('\t').and_then(|(xuid, gamertag)| {
+            Some(Profile {
+                xuid: u64::from_str_radix(xuid.trim(), 16).ok()?,
+                gamertag: gamertag.trim().to_owned(),
+            })
+        });
+        let Some(entry) = parsed else {
+            bail!(
+                "{} line {}: not `<XUID in hex>\\t<gamertag>`: {line:?}",
+                path.display(),
+                n + 1
+            );
+        };
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+/// Writes the file's lines (the default is implied, never written) through
+/// a temporary file, so a crash leaves the old list or the new one.
+fn save(data: &Path, entries: &[Profile]) -> Result<()> {
+    let text: String = entries
         .iter()
         .filter(|p| **p != default_profile())
         .map(|p| format!("{:016X}\t{}\n", p.xuid, p.gamertag))
@@ -209,6 +268,35 @@ mod tests {
         assert!(create(&data, "bia").is_err());
         assert!(create(&data, "Player").is_err());
         assert_eq!(list(&data).unwrap(), vec![default_profile(), bia]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_renamed_profile_keeps_its_xuid() {
+        let data = dir("rename");
+        let ana = create(&data, "Ana").unwrap();
+        create(&data, "Bia").unwrap();
+        let renamed = rename(&data, ana.xuid, "Carla").unwrap();
+        assert_eq!(renamed.xuid, ana.xuid);
+        assert_eq!(open(&data, Some("carla")).unwrap(), renamed);
+        assert!(rename(&data, ana.xuid, "bia").is_err());
+        assert!(rename(&data, default_profile().xuid, "Dora").is_err());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_removed_profile_s_xuid_is_never_given_again() {
+        let data = dir("remove");
+        let ana = create(&data, "Ana").unwrap();
+        let bia = create(&data, "Bia").unwrap();
+        remove(&data, bia.xuid).unwrap();
+        assert_eq!(list(&data).unwrap(), vec![default_profile(), ana]);
+        let carla = create(&data, "Carla").unwrap();
+        assert_eq!(carla.xuid, bia.xuid + 1);
+        // The name is free again, under a new XUID.
+        assert_eq!(create(&data, "Bia").unwrap().xuid, carla.xuid + 1);
+        assert!(remove(&data, bia.xuid).is_err());
+        assert!(remove(&data, default_profile().xuid).is_err());
         let _ = std::fs::remove_dir_all(&data);
     }
 
