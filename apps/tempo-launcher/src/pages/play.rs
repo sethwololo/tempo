@@ -15,6 +15,11 @@ use crate::jobs::{self, Launch, State};
 #[derive(Default)]
 pub struct Play {
     check: Option<Check>,
+    /// `tempo nv-profile` run as administrator, while it runs
+    /// (`crate::system::set_shader_heap`).
+    shader_heap: Option<Arc<OnceLock<Result<(), String>>>>,
+    /// Why the last one did not set the heap.
+    shader_heap_failed: Option<String>,
 }
 
 struct Check {
@@ -125,11 +130,11 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(16.0);
     start(app, ui, &ctx);
     ui.add_space(20.0);
-    computer(app, ui);
+    computer(app, ui, &ctx);
 }
 
 /// This computer against what the layer needs (`crate::system`).
-fn computer(app: &App, ui: &mut egui::Ui) {
+fn computer(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     use crate::system::Weight;
     ui.strong("This computer");
     let Some(answer) = app.system.as_ref() else {
@@ -161,6 +166,7 @@ fn computer(app: &App, ui: &mut egui::Ui) {
             ui.end_row();
         });
     let findings = system.findings();
+    let small = system.shader_heap_small();
     if findings.is_empty() {
         ui.colored_label(
             egui::Color32::from_rgb(110, 190, 120),
@@ -173,6 +179,39 @@ fn computer(app: &App, ui: &mut egui::Ui) {
             Weight::Warns => ui.colored_label(ui.visuals().warn_fg_color, text),
             Weight::Notes => ui.weak(text),
         };
+    }
+    if small || app.play.shader_heap.is_some() {
+        shader_heap(app, ui, ctx);
+    }
+}
+
+/// The button that raises NVIDIA's heap for shaders in the driver's
+/// profile for `tempo.exe` (`crate::system::set_shader_heap`), and what
+/// came of it: once set, `tempo check` is asked again.
+fn shader_heap(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let done = app.play.shader_heap.as_ref().and_then(|d| d.get()).cloned();
+    if let Some(done) = done {
+        app.play.shader_heap = None;
+        match done {
+            Ok(()) => app.system = None,
+            Err(why) => app.play.shader_heap_failed = Some(why),
+        }
+    }
+    ui.horizontal(|ui| {
+        if app.play.shader_heap.is_some() {
+            ui.spinner();
+            ui.weak("setting the shader heap…");
+        } else if ui
+            .button("Set shader heap")
+            .on_hover_text("Runs `tempo nv-profile` as administrator: Windows asks first.")
+            .clicked()
+        {
+            app.play.shader_heap_failed = None;
+            app.play.shader_heap = Some(crate::system::set_shader_heap(&app.tempo, ctx));
+        }
+    });
+    if let Some(why) = &app.play.shader_heap_failed {
+        ui.colored_label(ui.visuals().warn_fg_color, why);
     }
 }
 

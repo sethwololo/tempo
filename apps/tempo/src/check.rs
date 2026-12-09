@@ -6,7 +6,9 @@
 //! - The card: the default adapter (the one a run's device is made on),
 //!   its driver, and whether a device there has what the layer requires
 //!   (`tempo_gpu::check`); then, on the device a run makes, the vendors'
-//!   runtimes it finds: DLSS, Streamline, FidelityFX.
+//!   runtimes it finds: DLSS, Streamline, FidelityFX. On an NVIDIA card,
+//!   whether this program's driver profile gives the shader heap its
+//!   larger size (`tempo_gpu::nvprofile`, `shader-heap`).
 //! - The processor: the instructions of the console's processor that it
 //!   lacks, which a run then does in software, more slowly
 //!   (`tempo_loader` `console_insn`).
@@ -34,6 +36,9 @@ pub fn run() -> Result<()> {
     println!("mesh           {}", yes(host.mesh_shaders));
     if host.device.is_ok() {
         upscalers();
+    }
+    if host.adapter.as_ref().is_some_and(|a| a.vendor == 0x10DE) {
+        shader_heap();
     }
     println!("windows        {}", windows_build());
     println!("processor      {}", brand());
@@ -69,6 +74,20 @@ fn upscalers() {
     };
     println!("streamline     {}", answer(streamline));
     println!("fsr            {}", answer(tempo_gpu::fsr::prepare()));
+}
+
+/// The size this program's NVIDIA driver profile gives the shader heap:
+/// `yes` with it large enough, else `no` and why (the size is the
+/// driver's own, or the profile cannot be read).
+fn shader_heap() {
+    use tempo_gpu::nvprofile::{large_enough, read};
+    let line = match read() {
+        Ok(v) if large_enough(v) => format!("yes: {} MiB", v >> 20),
+        Ok(0) => "no: the driver's own size".to_owned(),
+        Ok(v) => format!("no: {} MiB", v >> 20),
+        Err(why) => format!("no: {why}"),
+    };
+    println!("shader-heap    {line}");
 }
 
 /// The instructions of the console's processor the title uses that this
