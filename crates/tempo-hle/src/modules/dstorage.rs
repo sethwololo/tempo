@@ -52,6 +52,15 @@ const FACTORY: Guid = Guid::new(
 );
 const E_NOINTERFACE: HRESULT = 0x8000_4002_u32 as i32;
 const E_OUTOFMEMORY: HRESULT = 0x8007_000E_u32 as i32;
+/// What a request reports when running it panicked on a worker: the
+/// worker fails it with this rather than dying and leaving its lane's
+/// staging held, its status unwritten and `close_lane` waiting on its
+/// `running` set forever. `E_FAIL`: the panic is a fault on our side, not
+/// something wrong with the title's request. (The panic itself is still
+/// printed and appended to the crash log by the panic hook.)
+///
+/// From LarpCity's open PR #4371 (GPL-3.0-or-later).
+const WORKER_PANICKED: HRESULT = 0x8000_4005_u32 as i32;
 /// `HRESULT_FROM_WIN32(ERROR_HANDLE_EOF)`: the source ends early.
 const END_OF_FILE: HRESULT = 0x8007_0026_u32 as i32;
 /// `HRESULT_FROM_WIN32(ERROR_INVALID_DATA)`: a bad compressed stream.
@@ -615,7 +624,21 @@ fn work(scheduler: &'static Scheduler) {
         };
         drop(lanes);
         stats::started(job.queued);
-        let result = execute(&job.request, job.into.as_ref());
+        // A panic in the request or the landing fails the request instead
+        // of killing this worker, after whose death no job of its running
+        // ones would finish. Neither runs with the scheduler lock held.
+        let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            execute(&job.request, job.into.as_ref())
+        }))
+        .unwrap_or_else(|_| {
+            tracing::error!(
+                lane = job.lane,
+                seq = job.seq,
+                name = text(job.request.name),
+                "dstorage: request panicked; failing it and keeping the worker"
+            );
+            Err(WORKER_PANICKED)
+        });
         // A read into a mip handle's transient buffer: its bytes are in
         // (or failed), and the buffer it completes is detiled and its copy
         // queued here, before the status entry after it is written
@@ -623,7 +646,19 @@ fn work(scheduler: &'static Scheduler) {
         // names a level whose copy is not queued. Its hold on the buffer's
         // memory goes with it.
         if let Some(into) = job.into.take() {
-            tempo_gpu::mips::landed(into, result.is_ok());
+            let ok = result.is_ok();
+            let landed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                tempo_gpu::mips::landed(into, ok)
+            }));
+            if landed.is_err() {
+                tracing::error!(
+                    lane = job.lane,
+                    seq = job.seq,
+                    name = text(job.request.name),
+                    "dstorage: landing a read panicked; failing the request and keeping the worker"
+                );
+                result = Err(WORKER_PANICKED);
+            }
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         lanes = scheduler.lock();
