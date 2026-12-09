@@ -249,6 +249,7 @@ pub fn captured() -> bool {
 /// Captures the mouse (`on`) for the look in `hwnd`, or lets it go: held in
 /// the client area while captured. Called every poll; the counts gathered
 /// while not captured are dropped.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // a window's handle, given to Windows, never read
 pub fn set_captured(hwnd: *mut std::ffi::c_void, on: bool) {
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
@@ -364,7 +365,7 @@ fn raw_input(lparam: isize) {
     // SAFETY: a mouse's input.
     let mouse = unsafe { &raw.data.mouse };
     // Relative motion only (a tablet's absolute positions are left out).
-    if mouse.usFlags & MOUSE_MOVE_ABSOLUTE as u16 == 0 {
+    if mouse.usFlags & MOUSE_MOVE_ABSOLUTE == 0 {
         RAW_DX.fetch_add(mouse.lLastX, Ordering::Relaxed);
         RAW_DY.fetch_add(mouse.lLastY, Ordering::Relaxed);
     }

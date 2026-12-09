@@ -164,6 +164,8 @@ pub(crate) fn submission() -> Opened {
 }
 
 impl Drop for Opened {
+    // Tracy's zones end when dropped (without Tracy they are empty).
+    #[allow(clippy::drop_non_drop)]
     fn drop(&mut self) {
         if !tempo_tracy::ON {
             return;
@@ -178,6 +180,7 @@ impl Drop for Opened {
 }
 
 /// The next stage of a submission (or the next part of a place).
+#[allow(clippy::drop_non_drop)] // as in Opened's drop
 pub(crate) fn to(place: Place) {
     if !tempo_tracy::ON {
         return;

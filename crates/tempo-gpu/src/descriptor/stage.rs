@@ -1904,7 +1904,9 @@ fn take_placed(i: u32, generation: u32, make: bool) -> Got {
 }
 
 /// Makes `view`'s host view in a staging slot, as a kept view of record
-/// words `key`; what the list's entry is instead if it cannot.
+/// words `key`; what the list's entry is instead if it cannot (by value,
+/// as every other entry is given).
+#[allow(clippy::result_large_err)]
 fn make_kept(view: View, key: u64) -> Result<Arc<Kept>, Got> {
     let Some(heap) = heap() else {
         count(N::Direct);
@@ -2190,7 +2192,8 @@ impl Mine {
 
     /// Makes `view`, a placed buffer view of per-frame memory `range`, in a
     /// slot of the thread's set: it and its place in the set; what the
-    /// list's entry is instead if it cannot.
+    /// list's entry is instead if it cannot (by value, as in `make_kept`).
+    #[allow(clippy::result_large_err)]
     fn frame(
         &mut self,
         heap: &Heap,
