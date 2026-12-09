@@ -57,6 +57,15 @@ pub fn command(launch: &Launch) -> Command {
     if c.safe_mode {
         cmd.envs(SAFE_MODE.iter().copied());
     }
+    // What the title takes only at its start, in each option's variable.
+    for (key, text) in &c.at_launch {
+        let def = tempo_game::settings::SETTINGS
+            .iter()
+            .find(|s| s.key == key && s.at_launch());
+        if let Some(var) = def.and_then(|s| s.env) {
+            cmd.env(var, text);
+        }
+    }
     cmd.current_dir(launch.data)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -270,6 +279,17 @@ mod tests {
             stream_budget: Some(6000),
             ..Choices::default()
         };
+        let at_launch = Choices {
+            at_launch: [("resolution".to_owned(), "2560x1440".to_owned())].into(),
+            ..choices.clone()
+        };
+        let cmd = command(&Launch {
+            tempo: Path::new("tempo.exe"),
+            game: Path::new("game.exe"),
+            choices: &at_launch,
+            data: Path::new("."),
+        });
+        assert_eq!(env(&cmd, "TEMPO_RESOLUTION").as_deref(), Some("2560x1440"));
         let launch = Launch {
             tempo: Path::new("tempo.exe"),
             game: Path::new(r"C:\Games\title\game.exe"),
@@ -293,6 +313,7 @@ mod tests {
         );
         assert_eq!(env(&cmd, "NO_COLOR").as_deref(), Some("1"));
         assert_eq!(env(&cmd, "TEMPO_UPSCALER"), None);
+        assert_eq!(env(&cmd, "TEMPO_RESOLUTION"), None);
     }
 
     #[test]

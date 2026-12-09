@@ -43,10 +43,18 @@ pub struct Choices {
     pub stream_budget: Option<u64>,
     /// `tempo run --card-budget`, in MB.
     pub card_budget: Option<u64>,
+    /// The options the title takes only at its start, by their keys
+    /// (`tempo_game::settings::Setting::at_launch`): the choice's text,
+    /// given to the run in the option's variable. An option left out is the
+    /// title's own.
+    pub at_launch: std::collections::BTreeMap<String, String>,
 }
 
 /// The file under the data directory.
 pub const FILE: &str = "launcher.ini";
+
+/// The prefix of an option given at the launch, in the file.
+const LAUNCH: &str = "launch.";
 
 impl Choices {
     /// The choices in `data`; the defaults where there is no file or it
@@ -83,7 +91,11 @@ impl Choices {
                 "safe_mode" => c.safe_mode = value == "on",
                 "stream_budget" => c.stream_budget = value.parse().ok(),
                 "card_budget" => c.card_budget = value.parse().ok(),
-                _ => {}
+                key => {
+                    if let Some(key) = key.strip_prefix(LAUNCH) {
+                        c.at_launch.insert(key.to_owned(), value.to_owned());
+                    }
+                }
             }
         }
         c
@@ -103,6 +115,9 @@ impl Choices {
         );
         put("stream_budget", self.stream_budget.map(|v| v.to_string()));
         put("card_budget", self.card_budget.map(|v| v.to_string()));
+        for (key, value) in &self.at_launch {
+            put(&format!("{LAUNCH}{key}"), Some(value.clone()));
+        }
         out
     }
 }
@@ -120,6 +135,7 @@ mod tests {
             safe_mode: true,
             stream_budget: Some(6000),
             card_budget: None,
+            at_launch: [("resolution".to_owned(), "2560x1440".to_owned())].into(),
         };
         assert_eq!(Choices::parse(&c.text()), c);
         assert_eq!(
