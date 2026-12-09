@@ -31,7 +31,14 @@ fn main() -> eframe::Result {
             .with_min_inner_size([720.0, 460.0]),
         ..Default::default()
     };
-    eframe::run_native("tempo", options, Box::new(|_| Ok(Box::new(App::new()))))
+    eframe::run_native(
+        "tempo",
+        options,
+        Box::new(|cc| {
+            tempo_theme::install(&cc.egui_ctx);
+            Ok(Box::new(App::new()))
+        }),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -151,20 +158,45 @@ impl App {
         Some(data.join(title.folder_name()))
     }
 
-    fn side(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(8.0);
-        ui.heading("tempo");
-        ui.add_space(12.0);
-        for page in Page::ALL {
-            let text = egui::RichText::new(page.label()).size(16.0);
-            if ui.selectable_label(self.page == page, text).clicked() {
-                self.page = page;
-            }
-            ui.add_space(2.0);
-        }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.add_space(8.0);
-            ui.label(status(&self.game.state));
+    /// The bar across the top: the mark, the name and how the run stands
+    /// on the left, the pages on the right, the one shown in ivory.
+    fn bar(&mut self, ui: &mut egui::Ui) {
+        use tempo_theme::colour;
+        ui.horizontal_centered(|ui| {
+            let (mark, _) = ui.allocate_exact_size(egui::vec2(22.0, 26.0), egui::Sense::hover());
+            tempo_theme::mark(ui.painter(), mark);
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("tempo")
+                    .font(tempo_theme::bold(19.0))
+                    .color(colour::IVORY),
+            );
+            ui.add_space(10.0);
+            let tone = if self.game.running() {
+                colour::AMBER
+            } else {
+                colour::DIM
+            };
+            ui.label(egui::RichText::new(status(&self.game.state)).color(tone));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 22.0;
+                for page in Page::ALL.into_iter().rev() {
+                    let shown = self.page == page;
+                    let text = egui::RichText::new(page.label());
+                    let text = if shown {
+                        text.font(tempo_theme::semibold(15.0)).color(colour::IVORY)
+                    } else {
+                        text.size(15.0).color(colour::DIM)
+                    };
+                    let tab = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
+                    if tab.hovered() && !shown {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if tab.clicked() {
+                        self.page = page;
+                    }
+                }
+            });
         });
     }
 
@@ -251,31 +283,41 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         let before = self.choices.clone();
-        egui::Panel::left("pages")
+        egui::Panel::top("pages")
             .resizable(false)
-            .exact_size(170.0)
-            .show_inside(ui, |ui| self.side(ui));
-        egui::CentralPanel::default().show_inside(ui, |ui| {
-            if let Err(why) = &self.data {
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    format!("No data directory: {why}"),
-                );
-                return;
-            }
-            match self.page {
-                Page::Play => pages::play::ui(self, ui),
-                Page::Profiles => pages::profiles::ui(self, ui),
-                Page::Settings => pages::settings::ui(self, ui),
-                Page::Shaders => pages::shaders::ui(self, ui),
-                Page::Components => pages::components::ui(self, ui),
-                Page::Logs => pages::logs::ui(self, ui),
-            }
-            if let Some(note) = &self.note {
-                ui.add_space(12.0);
-                ui.colored_label(ui.visuals().warn_fg_color, note);
-            }
-        });
+            .exact_size(56.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(tempo_theme::colour::BLACK)
+                    .inner_margin(egui::Margin::symmetric(22, 0)),
+            )
+            .show_inside(ui, |ui| self.bar(ui));
+        let body = egui::Frame::new()
+            .fill(tempo_theme::colour::BODY)
+            .inner_margin(egui::Margin::same(22));
+        egui::CentralPanel::default()
+            .frame(body)
+            .show_inside(ui, |ui| {
+                if let Err(why) = &self.data {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        format!("No data directory: {why}"),
+                    );
+                    return;
+                }
+                match self.page {
+                    Page::Play => pages::play::ui(self, ui),
+                    Page::Profiles => pages::profiles::ui(self, ui),
+                    Page::Settings => pages::settings::ui(self, ui),
+                    Page::Shaders => pages::shaders::ui(self, ui),
+                    Page::Components => pages::components::ui(self, ui),
+                    Page::Logs => pages::logs::ui(self, ui),
+                }
+                if let Some(note) = &self.note {
+                    ui.add_space(12.0);
+                    ui.colored_label(ui.visuals().warn_fg_color, note);
+                }
+            });
         if self.choices != before
             && let Ok(data) = &self.data
             && let Err(e) = self.choices.save(data)

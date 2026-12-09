@@ -26,6 +26,16 @@ the title behaves under another layer; no code of it is in larp, whose fixes wer
 | Mesa's ACO opcode table (`src/amd/compiler/aco_opcodes.py`) | MIT | Valve Corporation | `crates/tempo-shader/src/gfx10/opcodes.rs` (notice in its header) |
 | [FFmpeg](https://ffmpeg.org/)'s `libavcodec/wmaprodata.h` | LGPL-2.1-or-later, used under GPL-3.0-or-later | the FFmpeg developers | `crates/tempo-formats/src/xma/tables.rs` |
 
+## Fonts
+
+Bundled in `crates/tempo-theme/fonts/`, each with its licence beside it; both are under the SIL Open
+Font License 1.1, which lets them be bundled with software under any licence.
+
+| Font | Licence | Copyright | Files |
+|---|---|---|---|
+| [Work Sans](https://github.com/weiweihuanghuang/Work-Sans) (Regular, SemiBold, Bold) | OFL-1.1 | The Work Sans Project Authors | `WorkSans-*.ttf`, `OFL-WorkSans.txt` |
+| [Nordwand Mono](https://github.com/tywr/Nordwand-Mono) 1.600 (Regular) | OFL-1.1 | Tanguy VIVIER | `NordwandMono-Regular.ttf`, `OFL-NordwandMono.txt` |
+
 ## Dependencies with a note
 
 | Crate | Licence | Note |

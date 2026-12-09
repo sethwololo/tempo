@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use egui::{Color32, FontId, Pos2, Rect, vec2};
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+use tempo_theme::colour as theme;
 
 /// The colour of a span of text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,22 +260,29 @@ impl Look {
     }
 }
 
-const BACKGROUND: [u8; 3] = [16, 18, 24];
-const BORDER: [u8; 3] = [58, 74, 102];
-const TITLE_BAND: [u8; 3] = [26, 32, 46];
-const SELECTED_BAND: [u8; 3] = [36, 54, 86];
-const RULE: [u8; 3] = [46, 54, 70];
-const MARK: [u8; 3] = [238, 241, 246];
+/// The look's colours (`tempo_theme::colour`) as the panels' pixels.
+const fn rgb(c: Color32) -> [u8; 3] {
+    [c.r(), c.g(), c.b()]
+}
+
+const BACKGROUND: [u8; 3] = rgb(theme::BLACK);
+const BORDER: [u8; 3] = rgb(theme::LINE);
+const TITLE_BAND: [u8; 3] = rgb(theme::SURFACE);
+const SELECTED_BAND: [u8; 3] = rgb(theme::RAISED);
+/// The edge on the left of the row under the cursor, before scaling.
+const SELECTED_EDGE: u32 = 3;
+const RULE: [u8; 3] = rgb(theme::LINE);
+const MARK: [u8; 3] = rgb(theme::IVORY);
 
 fn tone(tone: Tone) -> [u8; 3] {
     match tone {
-        Tone::Heading => [238, 241, 246],
-        Tone::Text => [214, 220, 230],
-        Tone::Dim => [128, 138, 152],
-        Tone::Value => [146, 210, 255],
-        Tone::Fixed => [228, 182, 100],
-        Tone::Now => [132, 204, 148],
-        Tone::Later => [212, 170, 112],
+        Tone::Heading => rgb(theme::IVORY),
+        Tone::Text => rgb(theme::TEXT),
+        Tone::Dim => rgb(theme::DIM),
+        Tone::Value => rgb(theme::AMBER),
+        Tone::Fixed => rgb(theme::ORANGE),
+        Tone::Now => rgb(theme::OK),
+        Tone::Later => rgb(theme::SAND),
         Tone::Rgb(colour) => colour,
     }
 }
@@ -349,6 +357,7 @@ pub fn paint(
     let mut painter = PAINTER.lock().unwrap_or_else(|e| e.into_inner());
     let (ctx, render) = painter.get_or_insert_with(|| {
         let ctx = egui::Context::default();
+        ctx.set_fonts(tempo_theme::fonts());
         ctx.tessellation_options_mut(|o| o.feathering = false);
         (ctx, EguiSoftwareRender::new(ColorFieldOrder::Rgba))
     });
@@ -453,13 +462,12 @@ fn draw(ui: &mut egui::Ui, panel: &Panel, look: &Look) {
         let (y0, y1) = (snap(y), snap(y + rh));
         match &row.band {
             Band::Title => fill(one, y0, width - one, y1, TITLE_BAND),
-            Band::Selected => fill(
-                snap(look.margin / 2),
-                y0,
-                width - snap(look.margin / 2),
-                y1,
-                SELECTED_BAND,
-            ),
+            Band::Selected => {
+                let left = snap(look.margin / 2);
+                fill(left, y0, width - left, y1, SELECTED_BAND);
+                let edge = snap(look.margin / 2 + SELECTED_EDGE);
+                fill(left, y0, edge, y1, tone(Tone::Value));
+            }
             Band::Rule => {
                 let line = snap(y + rh / 2);
                 fill(
