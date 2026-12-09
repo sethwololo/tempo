@@ -205,7 +205,7 @@ mod sampler {
     }
 
     /// A frame time as the rate it makes and itself, in the columns every
-    /// such row shares: "<rate> fps  <time> ms", the time with a decimal
+    /// such row shares: `<rate> fps  <time> ms`, the time with a decimal
     /// under 100 ms.
     fn rate_and_time(ms: f32) -> String {
         let time = if ms < 99.95 {
