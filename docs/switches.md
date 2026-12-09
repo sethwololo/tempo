@@ -44,6 +44,7 @@ start.
 
 | Switch | What it changes |
 |---|---|
+| `TEMPO_RESIDENCY_PRIORITY=0` | No WDDM residency priorities: every heap and committed resource stays at the default, for an A/B against the tiers (`crate::residency`, on by default). |
 | `TEMPO_PERF_OVERLAY=1` | The performance panel shows from the start (F9 toggles it). |
 | `TEMPO_CORES` | Thread placement: `fast` (default; the title's threads on the host's better cores), `title` (the title's masks passed on), `free` (nothing bound). |
 | `TEMPO_SUBRENDER_WORKERS` | Recording threads, 6 to 8 (5 leaves the title's count). |
