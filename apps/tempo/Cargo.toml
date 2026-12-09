@@ -16,6 +16,8 @@ tempo-gpu.workspace = true
 windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_SystemInformation"] }
 tempo-shader = { workspace = true, features = ["host"] }
 tempo-game.workspace = true
+# The global allocator (`main.rs` `HEAP`).
+mimalloc.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 memchr.workspace = true
@@ -29,6 +31,7 @@ tracing.workspace = true
 # the host debug layer, scripted keys). Off in a plain release build.
 diagnostics = [
     "tempo-core/diagnostics",
+    "tempo-gpu/diagnostics",
     "tempo-hle/diagnostics",
     "tempo-loader/diagnostics",
     "tempo-shader/diagnostics",
