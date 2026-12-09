@@ -137,6 +137,10 @@ enum Command {
     /// the cache, so that the next start does not wait for them (after a
     /// driver update, or a cleared cache).
     Precompile,
+    /// Put the larger shader heap into this program's NVIDIA driver profile,
+    /// which a start tries and the driver refuses unless the program runs as
+    /// administrator: run this once from an administrator prompt.
+    NvProfile,
     /// Show the paths the environment gives (`TEMPO_GAME_DIR`,
     /// `TEMPO_CACHE_DIR`, `TEMPO_DATA_DIR`) and check them.
     Config,
@@ -219,6 +223,11 @@ fn main() -> Result<()> {
         ),
         Command::Precompile => precompile::run(),
         Command::Check => check::run(),
+        Command::NvProfile => {
+            let said = tempo_gpu::nvprofile::set().map_err(anyhow::Error::msg)?;
+            println!("{said}");
+            Ok(())
+        }
         Command::Config => show_config(),
     }
 }
