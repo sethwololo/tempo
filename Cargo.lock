@@ -2916,6 +2916,7 @@ dependencies = [
  "memchr",
  "tempo-core",
  "tempo-game",
+ "tempo-gpu",
  "tempo-hle",
  "tempo-loader",
  "tempo-pe",
@@ -2923,6 +2924,7 @@ dependencies = [
  "tempo-tracy",
  "tracing",
  "walkdir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

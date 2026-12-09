@@ -29,7 +29,8 @@ The build also compiles `shaders/replace/` into `target/shader-replace`, where t
 ## Run
 
 `target\release\tempo-launcher.exe` is the launcher: choose the title's executable (its build is
-checked against the ones the layer knows), the profile and the console, and press Play. The run's
+checked against the ones the layer knows), the profile and the console, and press Play. The same
+page checks this computer against what the layer needs (`tempo check`). The run's
 output is on its Logs page and in `logs\` in the data folder; its choices are kept in
 `launcher.ini` there. Its Shaders page shows the caches and makes the pipelines earlier runs listed
 beforehand (`tempo precompile`), after a driver update or a cleared cache. It runs `tempo.exe` from

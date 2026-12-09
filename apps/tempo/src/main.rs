@@ -5,6 +5,7 @@
 
 mod agility;
 mod census;
+mod check;
 mod copyback;
 mod heap_events;
 mod hooks;
@@ -129,6 +130,9 @@ enum Command {
         #[arg(last = true)]
         title_args: Vec<String>,
     },
+    /// Check this computer against what the layer needs: the card and its
+    /// driver, the Direct3D 12 runtime, the processor, Windows.
+    Check,
     /// Make the host pipelines of every creation earlier runs listed, into
     /// the cache, so that the next start does not wait for them (after a
     /// driver update, or a cleared cache).
@@ -206,6 +210,7 @@ fn main() -> Result<()> {
             &title_args,
         ),
         Command::Precompile => precompile::run(),
+        Command::Check => check::run(),
         Command::Config => show_config(),
     }
 }
