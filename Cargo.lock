@@ -220,138 +220,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
-name = "larp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "clap",
- "larp-core",
- "larp-game",
- "larp-hle",
- "larp-loader",
- "larp-pe",
- "larp-shader",
- "larp-tracy",
- "memchr",
- "tracing",
- "walkdir",
-]
-
-[[package]]
-name = "larp-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "thiserror",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "larp-formats"
-version = "0.1.0"
-dependencies = [
- "bcpack-rs",
-]
-
-[[package]]
-name = "larp-game"
-version = "0.1.0"
-dependencies = [
- "memchr",
- "zlib-rs",
-]
-
-[[package]]
-name = "larp-gpu"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "cc",
- "larp-formats",
- "larp-pipeline",
- "larp-shader",
- "larp-tracy",
- "tracing",
- "windows",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "larp-hle"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "larp-formats",
- "larp-game",
- "larp-gpu",
- "larp-loader",
- "larp-pe",
- "larp-tracy",
- "opus-pure",
- "tracing",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "larp-loader"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "iced-x86",
- "larp-core",
- "larp-pe",
- "larp-tracy",
- "thiserror",
- "tracing",
- "windows-sys",
-]
-
-[[package]]
-name = "larp-pe"
-version = "0.1.0"
-dependencies = [
- "object",
- "thiserror",
-]
-
-[[package]]
-name = "larp-pipeline"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "larp-core",
- "larp-tracy",
- "tracing",
-]
-
-[[package]]
-name = "larp-shader"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "larp-tracy",
- "thiserror",
- "windows",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "larp-tracy"
-version = "0.1.0"
-dependencies = [
- "tracy-client",
- "tracy-client-sys",
- "windows-sys",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -584,6 +452,138 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tempo"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "clap",
+ "memchr",
+ "tempo-core",
+ "tempo-game",
+ "tempo-hle",
+ "tempo-loader",
+ "tempo-pe",
+ "tempo-shader",
+ "tempo-tracy",
+ "tracing",
+ "walkdir",
+]
+
+[[package]]
+name = "tempo-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "thiserror",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "tempo-formats"
+version = "0.1.0"
+dependencies = [
+ "bcpack-rs",
+]
+
+[[package]]
+name = "tempo-game"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+ "zlib-rs",
+]
+
+[[package]]
+name = "tempo-gpu"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "cc",
+ "tempo-formats",
+ "tempo-pipeline",
+ "tempo-shader",
+ "tempo-tracy",
+ "tracing",
+ "windows",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
+name = "tempo-hle"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "opus-pure",
+ "tempo-formats",
+ "tempo-game",
+ "tempo-gpu",
+ "tempo-loader",
+ "tempo-pe",
+ "tempo-tracy",
+ "tracing",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
+name = "tempo-loader"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "iced-x86",
+ "tempo-core",
+ "tempo-pe",
+ "tempo-tracy",
+ "thiserror",
+ "tracing",
+ "windows-sys",
+]
+
+[[package]]
+name = "tempo-pe"
+version = "0.1.0"
+dependencies = [
+ "object",
+ "thiserror",
+]
+
+[[package]]
+name = "tempo-pipeline"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "tempo-core",
+ "tempo-tracy",
+ "tracing",
+]
+
+[[package]]
+name = "tempo-shader"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "tempo-tracy",
+ "thiserror",
+ "windows",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
+name = "tempo-tracy"
+version = "0.1.0"
+dependencies = [
+ "tracy-client",
+ "tracy-client-sys",
+ "windows-sys",
 ]
 
 [[package]]

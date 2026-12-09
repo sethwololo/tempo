@@ -20,7 +20,7 @@ Requirements: Rust (pinned in `rust-toolchain.toml`), the MSVC toolchain with a 
 `dxc` (the one `DXC` names, else the newest of the Windows Kits, else `dxc` on the path).
 
 ```
-cargo build --release -p larp
+cargo build --release -p tempo
 cargo test --workspace
 ```
 
@@ -29,12 +29,12 @@ The build also compiles `shaders/replace/` into `target/shader-replace`, where t
 ## Run
 
 ```
-target\release\larp.exe run <the title's folder>\<its executable> --execute
+target\release\tempo.exe run <the title's folder>\<its executable> --execute
 ```
 
 The layer prefers Microsoft's Agility SDK runtime: put `D3D12Core.dll` and `d3d12SDKLayers.dll`
 from the `Microsoft.Direct3D.D3D12` package (1.620.2, on nuget.org, `build/native/bin/x64`) into a
-`D3D12\` folder beside `larp.exe`. Without it, Windows' own runtime is used.
+`D3D12\` folder beside `tempo.exe`. Without it, Windows' own runtime is used.
 
 After cloning, enable the repository's hooks once: `git config core.hooksPath .githooks`.
 

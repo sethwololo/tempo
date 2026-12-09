@@ -6,8 +6,9 @@ stable, as a PC game would.
 
 ## Code base
 
-Since 2026-12-08 the code is CNF's larp (a modified VIctory: `apps/larp`, `crates/larp-*`,
-`shaders/`), imported whole and to be refactored and simplified with what the earlier, from-scratch
+Since 2026-12-08 the code is CNF's larp (a modified VIctory), renamed tempo (`apps/tempo`,
+`crates/tempo-*`, `TEMPO_*` switches, user files in `%LOCALAPPDATA%\tempo\{data,cache}`) and
+otherwise imported whole, to be refactored and simplified with what the earlier, from-scratch
 base taught. That base lives on in git history (`main`) and in [docs/notes/](docs/notes/), whose
 facts still hold. [docs/architecture.md](docs/architecture.md) and
 [docs/switches.md](docs/switches.md) describe the earlier base: read them for its decisions, not for
@@ -61,7 +62,7 @@ ignored.
 - **Fail loudly** on the CPU side: an unimplemented import traps naming `dll!function`; an unexpected
   state panics with the values that made it unexpected. The GPU side is tolerant: work it cannot
   make is skipped and counted, and the frame goes on.
-- **One way per thing**: the base's `LARP_*` switches are inherited; a new switch exists only for an
+- **One way per thing**: the base's `TEMPO_*` switches are inherited; a new switch exists only for an
   experiment, and the refactor folds the old ones into defaults or settings.
 - **Concrete types**: one function per console API method; a trait, generic or new crate needs a
   second real user first.

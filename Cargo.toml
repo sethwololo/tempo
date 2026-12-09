@@ -13,16 +13,16 @@ publish = false
 # BCPack decoding, pinned; where its tables come from: CREDITS.md.
 bcpack-rs = { git = "https://github.com/Ahmet-Dedeler/bcpack-rs", rev = "95da8ca0e27cba836b1d87df919f654d7476692a", default-features = false }
 # Internal crates
-larp-core = { path = "crates/larp-core" }
-larp-pe = { path = "crates/larp-pe" }
-larp-loader = { path = "crates/larp-loader" }
-larp-hle = { path = "crates/larp-hle" }
-larp-gpu = { path = "crates/larp-gpu" }
-larp-shader = { path = "crates/larp-shader" }
-larp-formats = { path = "crates/larp-formats" }
-larp-pipeline = { path = "crates/larp-pipeline" }
-larp-game = { path = "crates/larp-game" }
-larp-tracy = { path = "crates/larp-tracy" }
+tempo-core = { path = "crates/tempo-core" }
+tempo-pe = { path = "crates/tempo-pe" }
+tempo-loader = { path = "crates/tempo-loader" }
+tempo-hle = { path = "crates/tempo-hle" }
+tempo-gpu = { path = "crates/tempo-gpu" }
+tempo-shader = { path = "crates/tempo-shader" }
+tempo-formats = { path = "crates/tempo-formats" }
+tempo-pipeline = { path = "crates/tempo-pipeline" }
+tempo-game = { path = "crates/tempo-game" }
+tempo-tracy = { path = "crates/tempo-tracy" }
 
 # External crates
 anyhow = "1.0.104"
@@ -67,18 +67,18 @@ opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"
-# Across crates: every title call enters `larp-hle` and crosses into
-# `larp-gpu`, and without this nothing is inlined over that line.
+# Across crates: every title call enters `tempo-hle` and crosses into
+# `tempo-gpu`, and without this nothing is inlined over that line.
 lto = "thin"
 
 # The development build: release code generation plus the `diagnostics`
-# feature (`cargo build --profile diag -p larp --features diagnostics`),
+# feature (`cargo build --profile diag -p tempo --features diagnostics`),
 # kept in its own folder so it does not evict the plain release build.
 [profile.diag]
 inherits = "release"
 
 # The profiling build: release code generation plus the `tracy` feature
-# (`cargo build --profile tracy -p larp --features tracy`), in its own
+# (`cargo build --profile tracy -p tempo --features tracy`), in its own
 # folder beside release and diag.
 [profile.tracy]
 inherits = "release"

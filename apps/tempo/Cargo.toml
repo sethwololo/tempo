@@ -1,0 +1,43 @@
+[package]
+name = "tempo"
+description = "Command-line front end: inspect, census, convert, run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tempo-core.workspace = true
+tempo-pe.workspace = true
+tempo-loader.workspace = true
+tempo-hle.workspace = true
+tempo-shader = { workspace = true, features = ["host"] }
+tempo-game.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+memchr.workspace = true
+clap.workspace = true
+walkdir.workspace = true
+tempo-tracy.workspace = true
+tracing.workspace = true
+
+[features]
+# Debug-level logs and the debugging switches (frame capture, stack dumps,
+# the host debug layer, scripted keys). Off in a plain release build.
+diagnostics = [
+    "tempo-core/diagnostics",
+    "tempo-hle/diagnostics",
+    "tempo-loader/diagnostics",
+    "tempo-shader/diagnostics",
+]
+# A Tracy profiler client (`tempo-tracy`): zones, frame marks, plots and
+# thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
+# release and diag builds.
+tracy = ["tempo-tracy/tracy"]
+# NVIDIA's Aftermath on Windows (`tempo-gpu` `aftermath.rs`, `TEMPO_AFTERMATH`): built only
+# when asked for (`--features aftermath`).
+aftermath = ["tempo-hle/aftermath"]
+
+[lints]
+workspace = true
