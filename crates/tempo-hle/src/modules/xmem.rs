@@ -299,6 +299,20 @@ pub extern "system" fn XMemFree(address: *mut c_void, attributes: u64) {
     }
 }
 
+/// The layout of every live [`XMemAllocDefault`] block, by the user pointer
+/// handed out: the record a free is checked against (the header below the
+/// pointer is the title's to overwrite and proves nothing). The title has
+/// an allocator of its own: this path is cold (15 calls to the first
+/// screen, `XMemFree` none, observed with the import-call counter), so one
+/// lock costs nothing that shows.
+///
+/// From LarpCity's open PR #4929 (GPL-3.0-or-later).
+static BLOCKS: LazyLock<Mutex<HashMap<usize, Layout>>> = LazyLock::new(Mutex::default);
+
+fn blocks() -> MutexGuard<'static, HashMap<usize, Layout>> {
+    BLOCKS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The system allocator behind [`XMemAlloc`].
 pub extern "system" fn XMemAllocDefault(size: usize, attributes: u64) -> *mut c_void {
     if attributes & ALLOC_32BIT != 0 {
@@ -324,13 +338,15 @@ pub extern "system" fn XMemAllocDefault(size: usize, attributes: u64) -> *mut c_
     }
     // SAFETY: the block holds the alignment (at least the header) and then
     // `size` bytes.
-    unsafe {
+    let user = unsafe {
         let user = block.add(layout.align());
         user.sub(HEADER)
             .cast::<[usize; 2]>()
             .write([layout.size(), layout.align()]);
-        user.cast()
-    }
+        user
+    };
+    blocks().insert(user as usize, layout);
+    user.cast()
 }
 
 /// Frees what [`XMemAllocDefault`] returned, given the same attributes.
@@ -346,11 +362,17 @@ pub extern "system" fn XMemFreeDefault(address: *mut c_void, attributes: u64) {
             return;
         }
         let user = address.cast::<u8>();
-        let [size, align] = user.sub(HEADER).cast::<[usize; 2]>().read();
-        dealloc(
-            user.sub(align),
-            Layout::from_size_align_unchecked(size, align),
-        );
+        // Only the layout recorded at allocation, keyed by this exact
+        // pointer, may free the block: an interior or foreign pointer, or a
+        // second free, frees nothing (and reads nothing).
+        let Some(layout) = blocks().remove(&(user as usize)) else {
+            tracing::warn!(
+                "xmem: free of {:#x}, which is no live block of this allocator; nothing is freed",
+                user as usize
+            );
+            return;
+        };
+        dealloc(user.sub(layout.align()), layout);
     }
 }
 
@@ -1577,5 +1599,38 @@ pub(crate) fn module() -> HleModule {
             hle_export!(XMemGetWorkingSetStatistics),
             hle_export!(XMemTransferMemory),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A free that names no live block frees nothing: not an interior
+    /// pointer, not a foreign one, not a double free; a forged header
+    /// changes nothing.
+    #[test]
+    fn a_free_takes_the_layout_recorded_at_allocation() {
+        let live = |p: *mut c_void| blocks().contains_key(&(p as usize));
+        let block = XMemAllocDefault(1000, 0);
+        assert!(!block.is_null() && live(block));
+        // Interior and foreign pointers free nothing (and read nothing).
+        XMemFreeDefault((block as *const u8).wrapping_add(8) as *mut _, 0);
+        XMemFreeDefault(0x1_0000usize as *mut _, 0);
+        assert!(live(block));
+        // A forged-but-plausible header (a larger size at a wider
+        // alignment) is not what the free takes.
+        // SAFETY: the header words sit in the block's own alignment
+        // padding, just below the pointer handed out.
+        unsafe {
+            (block as *mut u8)
+                .sub(HEADER)
+                .cast::<[usize; 2]>()
+                .write([2048, 32]);
+        }
+        XMemFreeDefault(block, 0);
+        assert!(!live(block));
+        // A second free finds no block.
+        XMemFreeDefault(block, 0);
     }
 }
