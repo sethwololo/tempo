@@ -26,6 +26,9 @@ tempo-tracy = { path = "crates/tempo-tracy" }
 
 # External crates
 anyhow = "1.0.104"
+# The profile picker's interface, drawn on the processor into an overlay picture.
+egui = "0.34"
+egui_software_backend = { version = "0.0.3", default-features = false, features = ["std"] }
 thiserror = "2.0.21"
 clap = { version = "4.6.9", features = ["derive"] }
 tracing = "0.1.44"

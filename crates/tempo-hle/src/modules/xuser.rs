@@ -1,15 +1,23 @@
-//! XUser: one offline local user, signed in, never a guest, with every
-//! privilege. Served as the user provider's objects from `QueryApiImpl`;
-//! adding a user completes through `xasync` like any other async call. No
-//! input device is associated with the user (there are none, `gameinput`).
+//! XUser: offline local users, one per profile (`crate::profiles`), each
+//! signed in, never a guest, with every privilege. The launch's profile is
+//! the first; adding a user with UI lets the player pick another
+//! (`crate::picker`). Served as the user provider's objects from
+//! `QueryApiImpl`; adding a user completes through `xasync` like any other
+//! async call. No input device is associated with a user (there are none,
+//! `gameinput`).
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::{c_char, c_void};
+use std::sync::Mutex;
 
-use super::xasync::{self, AsyncBlock, ProviderData};
+use super::xasync::{self, AsyncBlock};
 use super::xgameruntime::{
     Guid, HRESULT, Interface, Methods, Object, S_OK, add_ref, missing, put, put_string, text, token,
 };
+use crate::profiles::Profile;
+
+/// The call was given up (the player backed out of the picker).
+const E_ABORT: HRESULT = 0x8000_4004_u32 as i32;
 
 /// The user provider.
 pub const PROVIDER: Guid = Guid {
@@ -54,42 +62,77 @@ pub const DEVICE_IID: Guid = Guid::new(
 /// The documented "no such user" error.
 pub const USER_NOT_FOUND: HRESULT = 0x8924_5104_u32 as i32;
 
-pub const LOCAL_ID: u64 = 1;
-
-/// The player the title sees ([`crate::profiles`]), set once before it
-/// starts; the default profile where none was.
-static PROFILE: std::sync::OnceLock<crate::profiles::Profile> = std::sync::OnceLock::new();
-
-/// Makes `profile` the user. Called once, before the title starts.
-pub fn set_profile(profile: crate::profiles::Profile) {
-    if let Err(profile) = PROFILE.set(profile) {
-        panic!("xuser: a second profile {profile:?} after {:?}", PROFILE.get());
-    }
+/// A player the title has been given: a profile ([`crate::profiles`]) at
+/// a fixed address, which is its handle. Users live as long as the
+/// process; duplicating and closing a handle are free.
+pub struct User {
+    profile: Profile,
+    /// Its local id: its place among the users given, from 1.
+    local_id: u64,
 }
 
-fn profile() -> &'static crate::profiles::Profile {
-    PROFILE.get_or_init(crate::profiles::default_profile)
-}
-
-/// The user's XUID.
-pub fn xuid() -> u64 {
-    profile().xuid
-}
-
-/// The only user; a handle is its address, duplicating and closing are free.
-pub struct User;
-static USER: User = User;
 type Handle = *const User;
 
-fn user() -> Handle {
-    &USER
+/// Every user given so far, in the order they were.
+static USERS: Mutex<Vec<&'static User>> = Mutex::new(Vec::new());
+/// The user a silent add gives: the launch's profile, then the one last
+/// picked.
+static CURRENT: Mutex<Option<&'static User>> = Mutex::new(None);
+
+fn users() -> std::sync::MutexGuard<'static, Vec<&'static User>> {
+    USERS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn found(found: bool, out: *mut Handle) -> HRESULT {
-    if found {
-        put(out, user())
-    } else {
-        USER_NOT_FOUND
+/// The user of `profile`, made the first time.
+fn user_for(profile: Profile) -> &'static User {
+    let mut users = users();
+    if let Some(user) = users.iter().find(|u| u.profile.xuid == profile.xuid) {
+        return user;
+    }
+    let user = Box::leak(Box::new(User { profile, local_id: users.len() as u64 + 1 }));
+    users.push(user);
+    user
+}
+
+/// Makes `profile` the user the title is given first. Called once, before
+/// the title starts.
+pub fn set_profile(profile: Profile) {
+    let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(user) = *current {
+        panic!("xuser: a second launch profile {profile:?} after {:?}", user.profile);
+    }
+    *current = Some(user_for(profile));
+}
+
+/// The user a silent add gives.
+fn current() -> &'static User {
+    let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(user) = *current {
+        return user;
+    }
+    let user = user_for(crate::profiles::default_profile());
+    *current = Some(user);
+    user
+}
+
+/// The user behind a handle the title passes back.
+fn user(handle: Handle) -> &'static User {
+    users()
+        .iter()
+        .copied()
+        .find(|u| std::ptr::eq(*u, handle))
+        .unwrap_or_else(|| panic!("xuser: {handle:?} is no user handle of ours"))
+}
+
+/// The XUID of the user behind `handle` (`XGameSave` keeps saves by it).
+pub fn xuid_of(handle: *const c_void) -> u64 {
+    user(handle.cast()).profile.xuid
+}
+
+fn found(user: Option<&'static User>, out: *mut Handle) -> HRESULT {
+    match user {
+        Some(user) => put(out, user as Handle),
+        None => USER_NOT_FOUND,
     }
 }
 
@@ -107,63 +150,56 @@ pub const INTERFACES: &[Interface] = &[
 ];
 
 type This = *const Object;
-extern "system" fn duplicate(_: This, _: Handle, out: *mut Handle) -> HRESULT {
-    put(out, user())
+extern "system" fn duplicate(_: This, handle: Handle, out: *mut Handle) -> HRESULT {
+    put(out, user(handle) as Handle)
 }
 extern "system" fn close(_: This, _: Handle) {}
 extern "system" fn compare(_: This, a: Handle, b: Handle) -> i32 {
     i32::from(a != b)
 }
 
-/// The async provider for adding a user: done at once, the result is a
-/// handle.
-extern "system" fn add_provider(op: u32, data: *const ProviderData) -> HRESULT {
-    const BEGIN: u32 = 0;
-    const GET_RESULT: u32 = 2;
-    // SAFETY: the async runtime passes valid provider data.
-    let data = unsafe { &*data };
-    match op {
-        BEGIN => xasync::XAsyncComplete(data.block, S_OK, size_of::<Handle>()),
-        GET_RESULT => return put(data.buffer.cast::<Handle>(), user()),
-        _ => {}
-    }
-    S_OK
-}
-
 /// Tells our add calls apart from other async calls on the same block.
 static ADD: u8 = 0;
 
-/// Any options add the one user, silently.
+/// `XUserAddOptions::AddDefaultUserSilently`.
+const SILENTLY: u32 = 1;
+
+/// Adds the current user at once when asked to without UI; otherwise the
+/// player picks a profile (`crate::picker`), which becomes the current
+/// user, and backing out fails the call with `E_ABORT`.
 extern "system" fn add_async(_: This, options: u32, block: *mut AsyncBlock) -> HRESULT {
-    tracing::debug!(options, "XUserAddAsync: the offline local user");
-    xasync::XAsyncBegin(
-        block,
-        std::ptr::null_mut(),
-        (&raw const ADD).cast(),
-        std::ptr::null(),
-        Some(add_provider),
-    )
+    let identity = (&raw const ADD).cast();
+    if options & SILENTLY != 0 {
+        let user = current();
+        tracing::debug!(options, gamertag = user.profile.gamertag, "XUserAddAsync: the current user, silently");
+        return xasync::finished_with(block, identity, Ok(xasync::bytes(user as Handle)));
+    }
+    tracing::info!(options, "XUserAddAsync: the player picks a profile");
+    xasync::pending_with(block, identity, || {
+        let Some(profile) = crate::picker::pick(current().profile.xuid) else {
+            tracing::info!("XUserAddAsync: no profile picked");
+            return Err(E_ABORT);
+        };
+        let user = user_for(profile);
+        tracing::info!(gamertag = user.profile.gamertag, xuid = format!("{:016X}", user.profile.xuid), "XUserAddAsync: picked");
+        *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(user);
+        Ok(xasync::bytes(user as Handle))
+    })
 }
 extern "system" fn add_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
-    xasync::XAsyncGetResult(
-        block,
-        (&raw const ADD).cast(),
-        size_of::<Handle>(),
-        out.cast(),
-        std::ptr::null_mut(),
-    )
+    xasync::result(block, (&raw const ADD).cast(), out)
 }
-extern "system" fn get_local_id(_: This, _: Handle, out: *mut u64) -> HRESULT {
-    put(out, LOCAL_ID)
+extern "system" fn get_local_id(_: This, handle: Handle, out: *mut u64) -> HRESULT {
+    put(out, user(handle).local_id)
 }
 extern "system" fn find_by_local_id(_: This, id: u64, out: *mut Handle) -> HRESULT {
-    found(id == LOCAL_ID, out)
+    found(users().iter().copied().find(|u| u.local_id == id), out)
 }
-extern "system" fn get_id(_: This, _: Handle, out: *mut u64) -> HRESULT {
-    put(out, xuid())
+extern "system" fn get_id(_: This, handle: Handle, out: *mut u64) -> HRESULT {
+    put(out, user(handle).profile.xuid)
 }
 extern "system" fn find_by_id(_: This, id: u64, out: *mut Handle) -> HRESULT {
-    found(id == xuid(), out)
+    found(users().iter().copied().find(|u| u.profile.xuid == id), out)
 }
 extern "system" fn get_is_guest(_: This, _: Handle, out: *mut bool) -> HRESULT {
     put(out, false)
@@ -177,7 +213,7 @@ extern "system" fn get_state(_: This, _: Handle, out: *mut u32) -> HRESULT {
 /// (classic, modern, unique modern) is the name itself.
 extern "system" fn get_gamertag(
     _: This,
-    _: Handle,
+    handle: Handle,
     component: u32,
     size: usize,
     buffer: *mut u8,
@@ -186,7 +222,7 @@ extern "system" fn get_gamertag(
     const MODERN_SUFFIX: u32 = 2;
     let text = match component {
         MODERN_SUFFIX => "",
-        _ => profile().gamertag.as_str(),
+        _ => user(handle).profile.gamertag.as_str(),
     };
     put_string(text, size, buffer, used)
 }

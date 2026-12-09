@@ -35,7 +35,8 @@ target\release\tempo.exe run <the title's folder>\<its executable> --execute
 `--profile <name>` runs as another player: a profile with its own gamertag and saves, made the
 first time the name is used (the list is `profiles.txt` in the data folder,
 `%LOCALAPPDATA%\tempo\data` unless `TEMPO_DATA_DIR` names another). Without it, the player is
-`Player`.
+`Player`. In the game, the account picker the title offers opens the layer's own: pick a profile,
+or name a new one on the keyboard or with the pad.
 
 The layer prefers Microsoft's Agility SDK runtime: put `D3D12Core.dll` and `d3d12SDKLayers.dll`
 from the `Microsoft.Direct3D.D3D12` package (1.620.2, on nuget.org, `build/native/bin/x64`) into a

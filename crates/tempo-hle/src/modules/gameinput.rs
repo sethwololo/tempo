@@ -349,7 +349,16 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
         }
     }
     let anything = !keys.is_empty() || pad.pressed();
-    let taken = menu::input(held, anything);
+    // The profile picker, while it is open, before the menu: with the pad's
+    // X and Start, and the keys down, to type a name.
+    let mut picker_held = held;
+    for (bit, action) in [(X, crate::picker::ERASE), (MENU, crate::picker::DONE)] {
+        if pad.buttons & bit != 0 {
+            picker_held |= action;
+        }
+    }
+    let down: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    let taken = crate::picker::input(picker_held, &down, anything) || menu::input(held, anything);
     mnk::MENU_OPEN.store(taken, Ordering::Relaxed);
     if taken { (PadState::default(), Vec::new()) } else { (pad, keys) }
 }

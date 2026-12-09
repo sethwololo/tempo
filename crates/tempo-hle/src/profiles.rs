@@ -26,6 +26,54 @@ pub fn default_profile() -> Profile {
 /// The file the list lives in, under the data directory.
 const FILE: &str = "profiles.txt";
 
+/// The data directory of this run, for the picker (`crate::picker`).
+static FOLDER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Remembers the data directory the list is in. Called once, at the
+/// launch.
+pub fn set_folder(data: std::path::PathBuf) {
+    if let Err(data) = FOLDER.set(data) {
+        panic!(
+            "profiles: a second data directory {} after {:?}",
+            data.display(),
+            FOLDER.get()
+        );
+    }
+}
+
+/// The data directory [`set_folder`] remembered.
+pub fn folder() -> Option<&'static Path> {
+    FOLDER.get().map(|p| p.as_path())
+}
+
+/// A name for a new profile: `Player 2`, `Player 3`, ... (the first no
+/// profile has).
+pub fn suggest(data: &Path) -> Result<String> {
+    let profiles = list(data)?;
+    Ok((2..)
+        .map(|n| format!("Player {n}"))
+        .find(|name| {
+            !profiles
+                .iter()
+                .any(|p| p.gamertag.eq_ignore_ascii_case(name))
+        })
+        .expect("an unused number"))
+}
+
+/// A new profile named `gamertag`, added to the list; refused if a profile
+/// has that name (case ignored) or the console would refuse it.
+pub fn create(data: &Path, gamertag: &str) -> Result<Profile> {
+    let gamertag = gamertag.trim();
+    check(gamertag)?;
+    if list(data)?
+        .iter()
+        .any(|p| p.gamertag.eq_ignore_ascii_case(gamertag))
+    {
+        bail!("a profile is named {gamertag} already");
+    }
+    open(data, Some(gamertag))
+}
+
 /// Every profile, the default first.
 pub fn list(data: &Path) -> Result<Vec<Profile>> {
     let path = data.join(FILE);
@@ -141,6 +189,26 @@ mod tests {
         assert_eq!(bia.xuid, default_profile().xuid + 2);
         assert_eq!(open(&data, Some("ana")).unwrap(), ana);
         assert_eq!(list(&data).unwrap(), vec![default_profile(), ana, bia]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_suggested_name_is_the_first_free_number() {
+        let data = dir("suggest");
+        assert_eq!(suggest(&data).unwrap(), "Player 2");
+        open(&data, Some("Player 2")).unwrap();
+        open(&data, Some("Player 4")).unwrap();
+        assert_eq!(suggest(&data).unwrap(), "Player 3");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_name_taken_is_not_made_again() {
+        let data = dir("create");
+        let bia = create(&data, "Bia").unwrap();
+        assert!(create(&data, "bia").is_err());
+        assert!(create(&data, "Player").is_err());
+        assert_eq!(list(&data).unwrap(), vec![default_profile(), bia]);
         let _ = std::fs::remove_dir_all(&data);
     }
 

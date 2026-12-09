@@ -2,7 +2,8 @@
 //! menu (`tempo_hle::settings`) in the middle, the performance panel
 //! ([`perf`]) in the top left corner, and the pipelines' progress
 //! (`crate::pipeline`) in the middle of the top, each shown and hidden on
-//! its own.
+//! its own; and a dialog painted elsewhere (`tempo_hle`'s profile picker)
+//! in the middle, over them all.
 //! Drawn on the host side, at the output size, after the title's frame is
 //! copied into the swap chain's buffer.
 //!
@@ -89,24 +90,37 @@ pub struct Panel {
 
 /// A place a panel is drawn at, each with a panel of its own: the middle
 /// of the output (the menu's, [`show`]), its top left corner
-/// ([`show_in_corner`]) and the middle of its top ([`show_at_top`]).
+/// ([`show_in_corner`]), the middle of its top ([`show_at_top`]), and a
+/// dialog in the middle over all of them ([`show_dialog`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Middle = 0,
     Corner = 1,
     Top = 2,
+    Dialog = 3,
 }
 
-const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Top];
+/// In the order they are drawn: the dialog last, over the others.
+const PLACES: [Place; 4] = [Place::Middle, Place::Corner, Place::Top, Place::Dialog];
+
+/// Paints a dialog for an output of the size given (width, height).
+pub type Paint = std::sync::Arc<dyn Fn(u32, u32) -> Picture + Send + Sync>;
+
+/// What a place shows: rows of text this module draws, or a picture
+/// painted elsewhere for the output's size (the dialog's).
+enum Content {
+    Rows(Panel),
+    Painted(Paint),
+}
 
 /// A place's panel: whether it shows, and the panel with its number (one
 /// more at each show, over all places).
 struct Slot {
     shown: AtomicBool,
-    panel: Mutex<Option<(u64, Panel)>>,
+    panel: Mutex<Option<(u64, Content)>>,
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
+static SLOTS: [Slot; 4] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 4];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -114,10 +128,10 @@ static SHOWN: AtomicBool = AtomicBool::new(false);
 static CHANGING: Mutex<()> = Mutex::new(());
 static NUMBER: AtomicU64 = AtomicU64::new(0);
 
-fn put(place: Place, panel: Panel) {
+fn put(place: Place, content: Content) {
     let slot = &SLOTS[place as usize];
     let number = NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
-    *slot.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, panel));
+    *slot.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, content));
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     slot.shown.store(true, Ordering::Release);
     SHOWN.store(true, Ordering::Release);
@@ -132,7 +146,20 @@ fn take_away(place: Place) {
 /// Shows `panel` in the middle from the next present on, in place of the
 /// one shown there.
 pub fn show(panel: Panel) {
-    put(Place::Middle, panel);
+    put(Place::Middle, Content::Rows(panel));
+}
+
+/// Shows what `paint` paints in the middle, over every other panel, from
+/// the next present on, in place of the dialog shown. It is painted once
+/// for each size of the output; a picture larger than the output is not
+/// drawn.
+pub fn show_dialog(paint: Paint) {
+    put(Place::Dialog, Content::Painted(paint));
+}
+
+/// Shows no dialog from the next present on.
+pub fn hide_dialog() {
+    take_away(Place::Dialog);
 }
 
 /// Shows no panel in the middle from the next present on.
@@ -143,7 +170,7 @@ pub fn hide() {
 /// Shows `panel` in the top left corner from the next present on, in place
 /// of the one shown there.
 pub(crate) fn show_in_corner(panel: Panel) {
-    put(Place::Corner, panel);
+    put(Place::Corner, Content::Rows(panel));
 }
 
 /// Shows no panel in the corner from the next present on.
@@ -154,7 +181,7 @@ pub(crate) fn hide_corner() {
 /// Shows `panel` in the middle of the top from the next present on, in
 /// place of the one shown there.
 pub(crate) fn show_at_top(panel: Panel) {
-    put(Place::Top, panel);
+    put(Place::Top, Content::Rows(panel));
 }
 
 /// Shows no panel at the top from the next present on.
@@ -263,10 +290,11 @@ fn scale(panel: &Panel, width: u32, height: u32) -> u32 {
 }
 
 /// A panel drawn: `width` x `height` pixels, RGB, rows top to bottom.
-pub(crate) struct Picture {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) pixels: Vec<[u8; 3]>,
+#[derive(Clone)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<[u8; 3]>,
 }
 
 /// Draws `panel` as `look` has it. An edge is its place before scaling
@@ -487,20 +515,34 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
 }
 
 /// The panel to draw at `place`: its number, its picture and the look it
-/// was drawn with (`look_of` gives it, or none if the panel does not fit),
-/// unless it is the one numbered `drawn`. Drawn outside the place's lock,
-/// which [`show`] takes.
-fn picture(place: Place, drawn: u64, look_of: impl FnOnce(&Panel) -> Option<Look>) -> Option<(u64, Picture, Look)> {
-    let (number, panel) = {
-        let panel = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner());
-        let (number, panel) = panel.as_ref()?;
+/// was drawn with (`look_of` gives it, or none if the panel does not fit;
+/// a picture drawn elsewhere has none), unless it is the one numbered
+/// `drawn`. Drawn outside the place's lock, which [`show`] takes.
+fn picture(
+    place: Place,
+    drawn: u64,
+    output: (u32, u32),
+    look_of: impl FnOnce(&Panel) -> Option<Look>,
+) -> Option<(u64, Picture, Option<Look>)> {
+    let (number, content) = {
+        let content = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner());
+        let (number, content) = content.as_ref()?;
         if *number == drawn {
             return None;
         }
-        (*number, panel.clone())
+        let content = match content {
+            Content::Rows(panel) => Content::Rows(panel.clone()),
+            Content::Painted(paint) => Content::Painted(paint.clone()),
+        };
+        (*number, content)
     };
-    let look = look_of(&panel)?;
-    Some((number, raster(&panel, look), look))
+    match content {
+        Content::Rows(panel) => {
+            let look = look_of(&panel)?;
+            Some((number, raster(&panel, look), Some(look)))
+        }
+        Content::Painted(paint) => Some((number, paint(output.0, output.1), None)),
+    }
 }
 
 pub(crate) use copy::record;
@@ -543,7 +585,7 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 3] = [const { Mutex::new(None) }; 3];
+    static DRAWN: [Mutex<Option<Drawn>>; 4] = [const { Mutex::new(None) }; 4];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -596,7 +638,7 @@ mod copy {
         }
         let d = drawn.get_or_insert_with(|| Drawn { output, buffer: None, number: 0, inset: 0 });
         let look_of = |panel: &Panel| match place {
-            Place::Middle => {
+            Place::Middle | Place::Dialog => {
                 let s = scale(panel, width, height);
                 (s > 0).then(|| Look::menu(s))
             }
@@ -606,7 +648,7 @@ mod copy {
                 (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(look)
             }
         };
-        if let Some((number, picture, look)) = picture(place, d.number, look_of) {
+        if let Some((number, picture, look)) = picture(place, d.number, (width, height), look_of) {
             let pitch = (picture.width as u64 * texel.bytes() as u64)
                 .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
             let (resource, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
@@ -625,7 +667,10 @@ mod copy {
             unsafe { encode(&picture, texel, data, pitch as usize) };
             d.buffer = Some((resource, footprint));
             d.number = number;
-            d.inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
+            d.inset = match (place, look) {
+                (Place::Corner | Place::Top, Some(look)) => look.px(CORNER_INSET),
+                _ => 0,
+            };
         }
         let (buffer, footprint) = d.buffer.as_ref()?;
         let f = footprint.Footprint;
@@ -634,7 +679,7 @@ mod copy {
             return None;
         }
         let (x, y) = match place {
-            Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
+            Place::Middle | Place::Dialog => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => (inset, inset),
             Place::Top => ((width - f.Width) / 2, inset),
         };

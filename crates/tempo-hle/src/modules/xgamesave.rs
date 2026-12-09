@@ -352,14 +352,14 @@ fn take<T>(handle: *mut T) {
 }
 
 impl Provider {
-    /// The provider for the only user and `config` (the service
+    /// The provider for the user `xuid` and `config` (the service
     /// configuration id), under `saves`. An empty id names no
     /// configuration, like none: as a folder name it would be the user's
     /// folder itself, where the other configurations' folders are.
-    fn open(saves: &Path, config: Option<&str>) -> Result<Provider, HRESULT> {
+    fn open(saves: &Path, xuid: u64, config: Option<&str>) -> Result<Provider, HRESULT> {
         let config = config.filter(|c| !c.is_empty()).unwrap_or("default");
         let root = saves
-            .join(format!("{:016X}", xuser::xuid()))
+            .join(format!("{xuid:016X}"))
             .join(file_name(config));
         std::fs::create_dir_all(&root).map_err(|_| NO_ACCESS)?;
         let _saves = saves_lock();
@@ -607,7 +607,7 @@ static SUBMIT: u8 = 0;
 
 extern "system" fn initialize_async(
     _: This,
-    _user: *const c_void,
+    user: *const c_void,
     config: *const c_char,
     _sync_on_demand: bool,
     block: *mut AsyncBlock,
@@ -616,7 +616,7 @@ extern "system" fn initialize_async(
     let result = if saves.parent().is_none_or(|p| p.as_os_str().is_empty()) {
         Err(NO_ACCESS)
     } else {
-        Provider::open(&saves, text(config).as_deref()).map(|p| xasync::bytes(give(p)))
+        Provider::open(&saves, xuser::xuid_of(user), text(config).as_deref()).map(|p| xasync::bytes(give(p)))
     };
     xasync::finished_with(block, (&raw const INIT).cast(), result)
 }

@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+egui.workspace = true
+egui_software_backend.workspace = true
 tempo-gpu.workspace = true
 tempo-loader.workspace = true
 tempo-pe.workspace = true

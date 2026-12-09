@@ -14,6 +14,7 @@
 mod host;
 pub mod modules;
 pub mod mouselook;
+pub mod picker;
 pub mod profiles;
 mod registry;
 pub mod rainrange;
