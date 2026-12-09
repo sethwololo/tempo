@@ -41,6 +41,11 @@ impl System {
         self.0.get(key).map(String::as_str)
     }
 
+    /// The card's driver version, as Windows numbers it.
+    pub fn driver(&self) -> Option<&str> {
+        self.get("driver")
+    }
+
     fn nvidia(&self) -> bool {
         self.get("vendor") == Some("10DE")
     }

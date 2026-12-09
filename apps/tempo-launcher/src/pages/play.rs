@@ -1,6 +1,6 @@
 //! Play: the game, the player, the console and the run's options, and the
 //! button that starts it, in one card; this computer against what the layer
-//! needs in another beside it. The game's build is checked against the
+//! needs in another beside it, and how the shaders stand under that. The game's build is checked against the
 //! builds the layer knows (`tempo_game::KNOWN_BUILDS`) as soon as it is
 //! chosen.
 
@@ -85,6 +85,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 ui.vertical(|ui| {
                     ui.set_width(width - GAP - left);
                     card(ui, |ui| computer(app, ui, &ctx));
+                    ui.add_space(GAP);
+                    card(ui, |ui| shaders(app, ui, &ctx));
                 });
             });
         });
@@ -108,27 +110,106 @@ fn ready(app: &App) -> bool {
         && app.choices.game.as_deref().is_some_and(Path::is_file)
 }
 
-/// The run: how it stands, who plays on which console, the game, and the
+/// The run: who plays on which console, how it stands, the game, and the
 /// buttons.
 fn run(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    let (said, tone) = if app.game.running() {
-        ("Running", colour::AMBER)
-    } else if ready(app) {
-        ("Ready to play", colour::AMBER)
-    } else {
-        ("Not ready", colour::DIM)
-    };
-    caption(ui, said, tone);
+    caption(ui, "Play", colour::DIM);
     ui.add_space(2.0);
     ui.label(
         RichText::new(format!("{} · {}", player(app), app.choices.console.label()))
             .font(tempo_theme::bold(30.0))
             .color(colour::IVORY),
     );
-    ui.add_space(6.0);
+    ui.add_space(4.0);
+    let (said, tone, about) = standing(app);
+    let line = ui
+        .horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 5.0, tone);
+            ui.label(
+                RichText::new(said)
+                    .font(tempo_theme::semibold(16.0))
+                    .color(tone),
+            );
+        })
+        .response;
+    if let Some(about) = about {
+        line.on_hover_text(about);
+    }
+    ui.add_space(8.0);
     game(app, ui, ctx);
     ui.add_space(18.0);
     start(app, ui, ctx);
+}
+
+/// How the run stands, in one line that says what holds Play back, its
+/// tone, and more on hover.
+fn standing(app: &App) -> (String, egui::Color32, Option<String>) {
+    if let State::Running { since } = &app.game.state {
+        let running = format!("Running · {}", crate::clock(since.elapsed()));
+        return (running, colour::AMBER, None);
+    }
+    if !app.tempo.is_file() {
+        let path = app.tempo.display().to_string();
+        return (
+            "No tempo.exe beside the launcher".to_owned(),
+            colour::ERROR,
+            Some(path),
+        );
+    }
+    if app.precompile.running() {
+        let said = match crate::pages::shaders::progress_now(app) {
+            Some((made, of)) => format!(
+                "Precompiling shaders · {}%: Play waits for it",
+                made * 100 / of.max(1)
+            ),
+            None => "Precompiling shaders: Play waits for it".to_owned(),
+        };
+        let about = "The precompile and the game would compile the same pipelines: stop it on the Shaders page to play now.";
+        return (said, colour::AMBER, Some(about.to_owned()));
+    }
+    match app.choices.game.as_deref() {
+        None => ("Choose the game to play".to_owned(), colour::SAND, None),
+        Some(game) if !game.is_file() => (
+            "The game chosen is not there".to_owned(),
+            colour::ERROR,
+            Some(game.display().to_string()),
+        ),
+        Some(_) => ("Ready to play".to_owned(), colour::OK, None),
+    }
+}
+
+/// How the shaders stand (`crate::pages::shaders::summary`), with the
+/// precompile's button where it would help and the way to its page.
+fn shaders(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    caption(ui, "Shaders", colour::DIM);
+    ui.add_space(8.0);
+    let Some(summary) = crate::pages::shaders::summary(app) else {
+        ui.label(RichText::new("No cache directory.").color(colour::DIM));
+        return;
+    };
+    ui.label(
+        RichText::new(&summary.headline)
+            .font(tempo_theme::bold(18.0))
+            .color(summary.tone),
+    );
+    ui.add_space(2.0);
+    ui.label(RichText::new(&summary.about).color(colour::TEXT));
+    let running = app.precompile.running();
+    if running {
+        ui.add_space(10.0);
+        crate::pages::shaders::progress_bar(app, ui);
+    }
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        if running || summary.suggest {
+            crate::pages::shaders::precompile_button(app, ui, ctx, [130.0, 32.0]);
+            ui.add_space(6.0);
+        }
+        if ui.link("Shaders page").clicked() {
+            app.page = crate::Page::Shaders;
+        }
+    });
 }
 
 /// The profile chosen: its gamertag.
@@ -355,7 +436,6 @@ fn budget(ui: &mut egui::Ui, value: &mut Option<u64>, label: &str, about: &str, 
 /// The button that starts or stops the run, the one that changes the
 /// profile, and what went wrong with the last run.
 fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    let tempo_there = app.tempo.is_file();
     let ready = ready(app);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
@@ -401,15 +481,6 @@ fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
         ui.add_enabled_ui(!app.game.running(), |ui| profile(app, ui));
     });
-    if !tempo_there {
-        ui.colored_label(
-            colour::ERROR,
-            format!(
-                "No tempo.exe beside the launcher ({}).",
-                app.tempo.display()
-            ),
-        );
-    }
     if let State::Failed(why) = &app.game.state {
         ui.colored_label(colour::ERROR, why);
     }
