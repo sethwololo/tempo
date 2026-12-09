@@ -410,7 +410,9 @@ pub(crate) struct State {
     /// The lists of the title's persistent tables, by the table's index in
     /// its array (`crate::tablefill`): a persistent table is bound again
     /// at whatever slot with no fill, and its list stands while nothing
-    /// wrote into it.
+    /// wrote into it. Boxed: a list is swapped out and back by its pointer
+    /// ([`Self::lent`]) at every bind of a table, not moved whole.
+    #[allow(clippy::vec_box)]
     persistent: Vec<Box<Built>>,
     /// What stands in a list's place while [`State::stand`] has it: a list
     /// is taken out and put back by its pointer, at every bind of a table.

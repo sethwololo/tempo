@@ -15,8 +15,7 @@ facts still hold. [docs/architecture.md](docs/architecture.md) and
 the shape of this tree, until they are rewritten.
 
 While the base is being taken in, the process rules are relaxed: a fact may enter the code before
-its note, an inherited file need not pass `cargo fmt` or clippy before it is touched for its own
-reasons, and commits may be larger. The rules of provenance below are not relaxed.
+its note, and commits may be larger. The rules of provenance below are not relaxed.
 
 Machine-specific paths and rules for unpublished sources live in `CLAUDE.local.md` (untracked):
 @CLAUDE.local.md
@@ -73,8 +72,7 @@ ignored.
 
 ## Checks
 
-A change is done when these pass with no warnings in what it touches (the inherited tree does not
-pass them yet: see Code base):
+A change is done when these pass, with no warnings, over the whole tree (they do since 2026-12-08):
 
 ```
 cargo fmt --all --check

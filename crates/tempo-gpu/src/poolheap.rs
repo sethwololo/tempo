@@ -496,7 +496,7 @@ fn lay_out(
             );
             return Err(Why::NoHeap);
         };
-        crate::hostmem::heap(crate::hostmem::Pool::AliasPool, &heap);
+        crate::hostmem::heap(crate::hostmem::Pool::Aliased, &heap);
         crate::host::name(&heap, || {
             format!(
                 "the alias pool {:#x}+{:#x}, heap {n}",
