@@ -64,7 +64,7 @@ mod memory;
 pub mod mips;
 #[cfg(feature = "diagnostics")]
 mod nullviews;
-mod nvprofile;
+pub mod nvprofile;
 pub mod object;
 pub mod overlay;
 pub mod pager;

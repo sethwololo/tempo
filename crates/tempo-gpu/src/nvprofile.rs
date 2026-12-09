@@ -22,6 +22,11 @@
 //!   program is gone, and is undone by deleting the profile (Profile
 //!   Inspector, or the driver's own settings program).
 //!
+//! - The driver takes the write only from a program run as administrator
+//!   (any other gets `NVAPI_INVALID_USER_PRIVILEGE`): a start tries it and
+//!   says so when refused, and `tempo nv-profile` ([`set`]), run once from
+//!   an administrator prompt, makes it for every later start.
+//!
 //! Not known: whether a write takes effect in the process that made it
 //! (the driver may have read the profile already), so the line of a write
 //! says that the next start has it for certain. Nothing is done under Wine,
@@ -52,6 +57,9 @@ const PROFILE: &str = "tempo";
 /// `NvAPI_Status` values with a meaning here.
 const SETTING_NOT_FOUND: i32 = -160;
 const PROFILE_NOT_FOUND: i32 = -163;
+/// A write of the driver's settings from a program not run as
+/// administrator (`NVAPI_INVALID_USER_PRIVILEGE`, `nvapi.h`).
+const INVALID_USER_PRIVILEGE: i32 = -137;
 const EXECUTABLE_NOT_FOUND: i32 = -166;
 
 /// `NvAPI_UnicodeString`.
@@ -234,10 +242,13 @@ fn load() -> Result<Api, String> {
 
 /// `Ok` for status 0, else the call and its status.
 fn ok(status: i32, call: &str) -> Result<(), String> {
-    if status == 0 {
-        Ok(())
-    } else {
-        Err(format!("{call}: status {status}"))
+    match status {
+        0 => Ok(()),
+        INVALID_USER_PRIVILEGE => Err(format!(
+            "{call}: status {status}, the driver takes a change of its profiles only from a program run as \
+             administrator: run `tempo nv-profile` once from an administrator prompt"
+        )),
+        _ => Err(format!("{call}: status {status}")),
     }
 }
 
@@ -367,29 +378,44 @@ pub(crate) fn apply() {
             return;
         }
     };
-    let setting = format_args!("{SETTING:#010x}");
     match write(&api) {
-        Ok(Done {
-            added: false,
-            before,
-            now,
-        }) if before == now => {
-            tracing::info!(%setting, value = format_args!("{now:#010x}"), "NVIDIA driver profile: the shader heap setting is set");
-        }
-        Ok(Done { added, before, now }) => tracing::info!(
-            %setting,
-            before = format_args!("{before:#010x}"),
-            now = format_args!("{now:#010x}"),
-            program_added_to_profile = added.then_some(PROFILE),
-            "NVIDIA driver profile: the shader heap setting was written for this program; the driver may have read \
-             the profile before this, the next start has it for certain"
-        ),
+        Ok(done) => tracing::info!("NVIDIA driver profile: {}", said(&done)),
         Err(why) => tracing::warn!(
-            %setting,
+            setting = format_args!("{SETTING:#010x}"),
             bit = format_args!("{BIT:#010x}"),
             why,
-            "NVIDIA driver profile: the shader heap setting could not be written; set it by hand in this program's \
-             profile (NVIDIA Profile Inspector)"
+            "NVIDIA driver profile: the shader heap setting could not be written, and the driver's heap for \
+             shaders stays at its default size: the device is removed once the pipelines made fill it"
         ),
     }
+}
+
+/// `tempo nv-profile`: the write [`apply`] makes at each start, made once
+/// on its own, so that it can be run as administrator (the driver takes a
+/// change of its profiles from no other program). Says what was found or
+/// done.
+pub fn set() -> Result<String, String> {
+    if crate::host::on_wine() {
+        return Err("under Wine: its driver has no profiles".to_owned());
+    }
+    let api = load().map_err(|why| format!("no NVAPI driver settings here: {why}"))?;
+    write(&api).map(|done| said(&done))
+}
+
+/// What a write found or did, in one sentence.
+fn said(done: &Done) -> String {
+    let Done { added, before, now } = *done;
+    let setting = format!("{SETTING:#010x}");
+    if !added && before == now {
+        return format!("the shader heap setting {setting} is set ({now:#010x})");
+    }
+    let into = if added {
+        format!(", the program put into the profile \"{PROFILE}\"")
+    } else {
+        String::new()
+    };
+    format!(
+        "the shader heap setting {setting} was written for this program ({before:#010x} -> {now:#010x}{into}); \
+         a start after this one has it"
+    )
 }
