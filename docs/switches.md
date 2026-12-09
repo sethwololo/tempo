@@ -1,7 +1,7 @@
 # Switches
 
 > The switches below belong to the earlier base (`main`) and are not in the current tree, whose
-> `LARP_*` switches come with CNF's larp (see CLAUDE.md, Code base).
+> `TEMPO_*` switches came with CNF's larp (as `LARP_*`) (see CLAUDE.md, Code base).
 
 Every `TEMPO_*` environment switch that exists right now. A switch is an experiment: it has an
 owner and a date by which it becomes the default behaviour or is deleted, along with its row here.
