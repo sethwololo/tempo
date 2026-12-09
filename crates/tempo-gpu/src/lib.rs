@@ -12,8 +12,9 @@
 //! descriptor heaps, [`root`] root signatures, [`query`] query heaps,
 //! [`signature`] command signatures, [`pipeline`] pipeline states,
 //! [`frame`] frame pacing, [`object`] what all console graphics objects
-//! share, [`console`] which console model the title sees. Planned:
-//! `present` (swap chain).
+//! share, [`console`] which console model the title sees. The host side,
+//! the host device, its queues and the swap chain the title's frames are
+//! presented to, is `host`; [`overlay`] draws the layer's panels over them.
 
 #[cfg(feature = "aftermath")]
 mod aftermath;
