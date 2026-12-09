@@ -25,6 +25,8 @@ pub struct Play {
     shader_heap: Option<Arc<OnceLock<Result<(), String>>>>,
     /// Why the last one did not set the heap.
     shader_heap_failed: Option<String>,
+    /// The animation shown while the precompile runs, once looked for.
+    clip: Option<Option<crate::clip::Clip>>,
 }
 
 struct Check {
@@ -197,6 +199,16 @@ fn shaders(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     ui.label(RichText::new(&summary.about).color(colour::TEXT));
     let running = app.precompile.running();
     if running {
+        if let Ok(data) = &app.data {
+            let clip = app
+                .play
+                .clip
+                .get_or_insert_with(|| crate::clip::Clip::load(ctx, data));
+            if let Some(clip) = clip {
+                ui.add_space(10.0);
+                clip.show(ui, colour::LINE_STRONG);
+            }
+        }
         ui.add_space(10.0);
         crate::pages::shaders::progress_bar(app, ui);
     }

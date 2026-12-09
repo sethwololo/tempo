@@ -10,6 +10,7 @@
 #![windows_subsystem = "windows"]
 
 mod choices;
+mod clip;
 mod components;
 mod jobs;
 mod pages;
