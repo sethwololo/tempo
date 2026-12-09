@@ -20,13 +20,18 @@ Requirements: Rust (pinned in `rust-toolchain.toml`), the MSVC toolchain with a 
 `dxc` (the one `DXC` names, else the newest of the Windows Kits, else `dxc` on the path).
 
 ```
-cargo build --release -p tempo
+cargo build --release -p tempo -p tempo-launcher
 cargo test --workspace
 ```
 
 The build also compiles `shaders/replace/` into `target/shader-replace`, where the program finds them.
 
 ## Run
+
+`target\release\tempo-launcher.exe` is the launcher: choose the title's executable (its build is
+checked against the ones the layer knows), the profile and the console, and press Play. The run's
+output is on its Logs page and in `logs\` in the data folder; its choices are kept in
+`launcher.ini` there. It runs `tempo.exe` from its own folder, which can also be run by hand:
 
 ```
 target\release\tempo.exe run <the title's folder>\<its executable> --execute

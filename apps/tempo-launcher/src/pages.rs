@@ -1,0 +1,5 @@
+//! The launcher's pages.
+
+pub mod logs;
+pub mod play;
+pub mod profiles;
