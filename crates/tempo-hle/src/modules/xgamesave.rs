@@ -1,6 +1,6 @@
 //! XGameSave: the user's game saves, kept on the host under the title's
-//! data directory, next to persistent local storage (`runtime::Title::
-//! saves`), never in the cache. A provider is a folder per user and
+//! data directory, next to persistent local storage (`tempo_core::title::
+//! Title::saves`), never in the cache. A provider is a folder per user and
 //! service configuration, a container a folder in it.
 //!
 //! An update is all or nothing, as documented: each one writes a complete

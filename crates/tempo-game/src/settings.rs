@@ -9,6 +9,8 @@
 //! at +0x4E0 and its video part at +0x628. Offsets here are of the
 //! block, as read in the title's code.
 
+pub mod file;
+
 /// The size of a settings block.
 pub const BLOCK_SIZE: usize = 0x6F8;
 

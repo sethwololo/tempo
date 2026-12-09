@@ -1,6 +1,6 @@
 [package]
 name = "tempo-core"
-description = "Shared plumbing: paths, the guard that keeps game data out of the source tree, logging."
+description = "Shared plumbing: paths, the guard that keeps game data out of the source tree, logging, profiles, the title's manifest."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

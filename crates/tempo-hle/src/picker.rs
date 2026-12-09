@@ -18,7 +18,7 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, vec2};
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 use tempo_gpu::overlay::{self, Picture};
 
-use crate::profiles::{self, Profile};
+use tempo_core::profiles::{self, Profile};
 use crate::settings::{BACK, CONFIRM, DOWN, LEFT, RIGHT, UP};
 
 /// The picker's own actions, beside the settings menu's bits: a pad's X

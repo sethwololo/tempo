@@ -1,6 +1,6 @@
 //! The players a title can see, one at a time: each a profile with its own
-//! XUID and gamertag, so its saves are its own (`xgamesave` keeps them under
-//! the XUID). The list is `<data>/profiles.txt`, one profile per line, its
+//! XUID and gamertag, so its saves are its own (`tempo_hle` `xgamesave` keeps
+//! them under the XUID). The list is `<data>/profiles.txt`, one profile per line, its
 //! XUID in hex, a tab, its gamertag; the first is the default, `Player`,
 //! with the XUID every save made before profiles existed is under.
 
@@ -26,7 +26,7 @@ pub fn default_profile() -> Profile {
 /// The file the list lives in, under the data directory.
 const FILE: &str = "profiles.txt";
 
-/// The data directory of this run, for the picker (`crate::picker`).
+/// The data directory of this run, for the picker (`tempo_hle::picker`).
 static FOLDER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 /// Remembers the data directory the list is in. Called once, at the
