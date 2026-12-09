@@ -137,7 +137,12 @@ enum Command {
     /// process's own memory (committed, write-watched, section views,
     /// aliases), their speed beside the card's memory, and a reserved buffer
     /// over their tiles. Runs no title.
-    ProbeMemory,
+    ProbeMemory {
+        /// A compiled form of the probe's shader to run in place of FXC's
+        /// (DXIL from `dxc -T cs_6_0`).
+        #[arg(long, value_name = "FILE")]
+        shader: Option<PathBuf>,
+    },
     /// Make the host pipelines of every creation earlier runs listed, into
     /// the cache, so that the next start does not wait for them (after a
     /// driver update, or a cleared cache).
@@ -228,8 +233,9 @@ fn main() -> Result<()> {
         ),
         Command::Precompile => precompile::run(),
         Command::Check => check::run(),
-        Command::ProbeMemory => {
-            for line in tempo_gpu::memprobe::run() {
+        Command::ProbeMemory { shader } => {
+            let shader = shader.map(std::fs::read).transpose()?;
+            for line in tempo_gpu::memprobe::run(shader) {
                 println!("{line}");
             }
             Ok(())
