@@ -116,6 +116,10 @@ fn place(near_to: usize, code: &[u8]) -> Result<usize> {
             std::io::Error::last_os_error()
         );
     }
+    // The page now contains executable code; make the generated thunk visible to the CPU.
+    unsafe {
+        FlushInstructionCache(GetCurrentProcess(), page as _, code.len());
+    }
     Ok(page as usize)
 }
 
