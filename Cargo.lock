@@ -518,6 +518,7 @@ dependencies = [
 name = "tempo-hle"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "blake3",
  "opus-pure",
  "tempo-formats",

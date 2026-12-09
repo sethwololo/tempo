@@ -359,7 +359,7 @@ impl Provider {
     fn open(saves: &Path, config: Option<&str>) -> Result<Provider, HRESULT> {
         let config = config.filter(|c| !c.is_empty()).unwrap_or("default");
         let root = saves
-            .join(format!("{:016X}", xuser::XUID))
+            .join(format!("{:016X}", xuser::xuid()))
             .join(file_name(config));
         std::fs::create_dir_all(&root).map_err(|_| NO_ACCESS)?;
         let _saves = saves_lock();
