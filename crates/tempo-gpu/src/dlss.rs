@@ -649,8 +649,9 @@ pub fn prepare() -> Result<String, String> {
             std::mem::transmute::<usize, ReleaseFeature>(release),
         )
     };
-    // The model's folder, searched after the program's own.
-    let model = std::env::var("TEMPO_DLSS_PATH").ok().filter(|p| !p.trim().is_empty());
+    // The model's folder (`dlss` beside the program, or `TEMPO_DLSS_PATH`),
+    // searched after the program's own.
+    let model = tempo_core::vendor::DLSS.of_this_run().map(|p| p.to_string_lossy().into_owned());
     // Kept for the run: NGX may look in the folder after init returns.
     let paths: &'static [*const u16] = Box::leak(
         model.as_deref().map(|p| Box::leak(wide(p).into_boxed_slice()).as_ptr()).into_iter().collect(),
@@ -704,7 +705,7 @@ pub fn prepare() -> Result<String, String> {
         return Err(format!(
             "DLSS is not available (SuperSampling.Available {available:?}, FeatureInitResult {init_result:?}; \
              model folder {})",
-            model.as_deref().unwrap_or("none: TEMPO_DLSS_PATH unset")
+            model.as_deref().unwrap_or("none")
         ));
     }
     let preset = preset();

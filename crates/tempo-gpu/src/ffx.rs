@@ -1,7 +1,8 @@
 //! AMD's FidelityFX runtime on the host: the loader
 //! `amd_fidelityfx_loader_dx12.dll` and the effect libraries beside it
 //! (`amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`),
-//! from the folder `TEMPO_FSR_PATH` names. FSR upscaling ([`crate::dlss`])
+//! from the folder `fsr` beside the program, or the one `TEMPO_FSR_PATH`
+//! names ([`tempo_core::vendor::FSR`]). FSR upscaling ([`crate::dlss`])
 //! and FSR frame generation ([`crate::dlssfg`]) call it through [`api`].
 //!
 //! The runtime is loaded and called by function pointer, not linked:
@@ -315,7 +316,7 @@ pub fn provider(context: &mut Context) -> Option<String> {
     Some(unsafe { std::ffi::CStr::from_ptr(q.name.cast()) }.to_string_lossy().into_owned())
 }
 
-/// Loads the runtime from `TEMPO_FSR_PATH` once the host device is made.
+/// Loads the runtime from its folder once the host device is made.
 /// Ok: the line to print, with the versions offered on this device; Err:
 /// why FSR is not there. Calling again returns the first answer.
 pub fn prepare() -> Result<String, String> {
@@ -326,11 +327,8 @@ pub fn prepare() -> Result<String, String> {
 fn load() -> Result<String, String> {
     use windows_sys::Win32::System::LibraryLoader::{LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
     crate::host::host().ok_or("no host D3D12 device")?;
-    let folder = std::env::var("TEMPO_FSR_PATH")
-        .ok()
-        .filter(|p| !p.trim().is_empty())
-        .ok_or("TEMPO_FSR_PATH unset (the folder of amd_fidelityfx_loader_dx12.dll)")?;
-    let path = format!(r"{}\amd_fidelityfx_loader_dx12.dll", folder.trim_end_matches(['\\', '/']));
+    let folder = tempo_core::vendor::FSR.of_this_run().ok_or("no folder for its files")?;
+    let path = folder.join("amd_fidelityfx_loader_dx12.dll").to_string_lossy().into_owned();
     let w = wide(&path);
     // SAFETY: a terminated path. The altered search finds the effect
     // libraries the loader loads from its own folder.

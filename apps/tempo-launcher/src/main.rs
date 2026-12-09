@@ -10,6 +10,7 @@
 #![windows_subsystem = "windows"]
 
 mod choices;
+mod components;
 mod jobs;
 mod pages;
 mod system;
@@ -39,15 +40,17 @@ enum Page {
     Profiles,
     Settings,
     Shaders,
+    Components,
     Logs,
 }
 
 impl Page {
-    const ALL: [Page; 5] = [
+    const ALL: [Page; 6] = [
         Page::Play,
         Page::Profiles,
         Page::Settings,
         Page::Shaders,
+        Page::Components,
         Page::Logs,
     ];
 
@@ -57,6 +60,7 @@ impl Page {
             Page::Profiles => "Profiles",
             Page::Settings => "Settings",
             Page::Shaders => "Shaders",
+            Page::Components => "Components",
             Page::Logs => "Logs",
         }
     }
@@ -77,6 +81,7 @@ pub struct App {
     play: pages::play::Play,
     profiles_page: pages::profiles::ProfilesPage,
     shaders: pages::shaders::ShadersPage,
+    components: pages::components::ComponentsPage,
     /// The cache directory, if there is one.
     cache: Option<PathBuf>,
     /// `tempo check`'s answer, once asked.
@@ -107,6 +112,7 @@ impl App {
             play: Default::default(),
             profiles_page: Default::default(),
             shaders: Default::default(),
+            components: Default::default(),
             cache,
             system: None,
             closing: false,
@@ -262,6 +268,7 @@ impl eframe::App for App {
                 Page::Profiles => pages::profiles::ui(self, ui),
                 Page::Settings => pages::settings::ui(self, ui),
                 Page::Shaders => pages::shaders::ui(self, ui),
+                Page::Components => pages::components::ui(self, ui),
                 Page::Logs => pages::logs::ui(self, ui),
             }
             if let Some(note) = &self.note {

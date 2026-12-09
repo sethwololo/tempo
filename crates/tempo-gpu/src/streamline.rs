@@ -17,7 +17,7 @@
 //! offered.
 //!
 //! The files are looked for in `TEMPO_STREAMLINE_DIR`, else in the folder
-//! `streamline` beside the program: `sl.interposer.dll` (its signature is
+//! `streamline` beside the program ([`tempo_core::vendor::STREAMLINE`]): `sl.interposer.dll` (its signature is
 //! checked before it is loaded; it checks its plugins' itself), `sl.common`,
 //! `sl.dlss_g`, `sl.reflex`, `sl.pcl` and the model `nvngx_dlssg.dll`.
 //!
@@ -343,14 +343,6 @@ pub(crate) fn init(device: &ID3D12Device) {
     }
 }
 
-/// The folder of Streamline's files.
-fn folder() -> Option<std::path::PathBuf> {
-    if let Some(dir) = std::env::var_os("TEMPO_STREAMLINE_DIR").filter(|d| !d.is_empty()) {
-        return Some(dir.into());
-    }
-    Some(std::env::current_exe().ok()?.parent()?.join("streamline"))
-}
-
 fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     s.encode_wide().chain(Some(0)).collect()
@@ -372,12 +364,12 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
 
 fn load(device: &ID3D12Device) -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    let dir = folder().ok_or("no folder for its files")?;
+    let dir = tempo_core::vendor::STREAMLINE.of_this_run().ok_or("no folder for its files")?;
     let interposer = dir.join("sl.interposer.dll");
     if !interposer.is_file() {
         return Err(format!("no {}", interposer.display()));
     }
-    verify_signature(&interposer)?;
+    tempo_core::signature::verify(&interposer)?;
     let path = wide(interposer.as_os_str());
     // SAFETY: a terminated full path to a signed library.
     let module = unsafe { LoadLibraryW(path.as_ptr()) };
@@ -518,68 +510,6 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
         unsafe { shutdown() };
     }
     api
-}
-
-/// Checks the Authenticode signature of `path` (`WinVerifyTrust`, no
-/// prompt, no revocation lookup).
-fn verify_signature(path: &std::path::Path) -> Result<(), String> {
-    #[repr(C)]
-    struct FileInfo {
-        size: u32,
-        path: *const u16,
-        file: *mut c_void,
-        subject: *const Guid,
-    }
-    #[repr(C)]
-    struct TrustData {
-        size: u32,
-        policy_callback_data: *mut c_void,
-        sip_client_data: *mut c_void,
-        ui_choice: u32,
-        revocation_checks: u32,
-        union_choice: u32,
-        file: *mut FileInfo,
-        state_action: u32,
-        state_data: *mut c_void,
-        url_reference: *const u16,
-        provider_flags: u32,
-        ui_context: u32,
-        signature_settings: *mut c_void,
-    }
-    #[link(name = "wintrust")]
-    unsafe extern "system" {
-        fn WinVerifyTrust(window: *mut c_void, action: *const Guid, data: *mut TrustData) -> i32;
-    }
-    const GENERIC_VERIFY_V2: Guid = Guid(0x00aac56b, 0xcd44, 0x11d0, [0x8c, 0xc2, 0x00, 0xc0, 0x4f, 0xc2, 0x95, 0xee]);
-    let name = wide(path.as_os_str());
-    let mut file = FileInfo { size: size_of::<FileInfo>() as u32, path: name.as_ptr(), file: std::ptr::null_mut(), subject: std::ptr::null() };
-    let mut data = TrustData {
-        size: size_of::<TrustData>() as u32,
-        policy_callback_data: std::ptr::null_mut(),
-        sip_client_data: std::ptr::null_mut(),
-        ui_choice: 2,        // WTD_UI_NONE
-        revocation_checks: 0, // WTD_REVOKE_NONE
-        union_choice: 1,     // WTD_CHOICE_FILE
-        file: &mut file,
-        state_action: 1, // WTD_STATEACTION_VERIFY
-        state_data: std::ptr::null_mut(),
-        url_reference: std::ptr::null(),
-        provider_flags: 0x10, // WTD_REVOCATION_CHECK_NONE
-        ui_context: 0,
-        signature_settings: std::ptr::null_mut(),
-    };
-    // SAFETY: structures of the layouts `wintrust.h` gives, alive for the
-    // calls; the state is closed again.
-    let status = unsafe {
-        let status = WinVerifyTrust(std::ptr::null_mut(), &GENERIC_VERIFY_V2, &mut data);
-        data.state_action = 2; // WTD_STATEACTION_CLOSE
-        WinVerifyTrust(std::ptr::null_mut(), &GENERIC_VERIFY_V2, &mut data);
-        status
-    };
-    if status != 0 {
-        return Err(format!("{} is not validly signed (WinVerifyTrust {:#010x})", path.display(), status as u32));
-    }
-    Ok(())
 }
 
 /// `factory` as Streamline's proxy, through which the swap chain is made;

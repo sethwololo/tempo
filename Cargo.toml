@@ -33,6 +33,13 @@ egui_software_backend = { version = "0.0.3", default-features = false, features 
 eframe = { version = "0.34", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
 # The launcher's file dialogs (MIT).
 rfd = "0.18"
+# The launcher's downloads of the vendors' runtimes (MIT OR Apache-2.0),
+# over Windows' own TLS and certificate store.
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
+# Their pinned hashes (MIT OR Apache-2.0).
+sha2 = "0.11"
+# Their archives (MIT).
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 thiserror = "2.0.21"
 clap = { version = "4.6.9", features = ["derive"] }
 tracing = "0.1.44"
