@@ -62,7 +62,7 @@ pub const DEVICE_IID: Guid = Guid::new(
 /// The documented "no such user" error.
 pub const USER_NOT_FOUND: HRESULT = 0x8924_5104_u32 as i32;
 
-/// A player the title has been given: a profile ([`crate::profiles`]) at
+/// A player the title has been given: a profile ([`tempo_core::profiles`]) at
 /// a fixed address, which is its handle. Users live as long as the
 /// process; duplicating and closing a handle are free.
 pub struct User {

@@ -419,7 +419,7 @@ impl Timed {
         self.0[0].load(Relaxed)
     }
 
-    /// "<n> in <total> ms, longest <longest> ms".
+    /// `<n> in <total> ms, longest <longest> ms`.
     fn text(&self) -> String {
         let ms = |i: usize| self.0[i].load(Relaxed) as f64 / 1e3;
         format!("{} in {:.1} ms, longest {:.1} ms", self.n(), ms(1), ms(2))

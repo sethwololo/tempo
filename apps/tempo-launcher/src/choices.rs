@@ -37,7 +37,7 @@ pub struct Choices {
     pub profile: Option<String>,
     pub console: Console,
     /// The layer's own picture options off for the run, whatever the
-    /// settings file says ([`crate::game::SAFE_MODE`]).
+    /// settings file says ([`crate::jobs::SAFE_MODE`]).
     pub safe_mode: bool,
     /// `tempo run --stream-budget`, in MB.
     pub stream_budget: Option<u64>,
