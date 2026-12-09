@@ -1,6 +1,7 @@
 //! This computer against what the layer needs, as `tempo check` answers
 //! (run once, when the launcher opens): the card and its driver, the
-//! Direct3D 12 runtime, the processor and Windows.
+//! Direct3D 12 runtime, the vendors' runtimes a run finds, the processor
+//! and Windows. Asked again once a component is installed or removed.
 
 use std::collections::BTreeMap;
 use std::os::windows::process::CommandExt;
@@ -120,7 +121,16 @@ impl System {
         {
             out.push((
                 Weight::Notes,
-                "Windows' own Direct3D 12 runtime is used: the layer prefers the Agility SDK runtime in a D3D12 folder beside tempo.exe.".to_owned(),
+                "Windows' own Direct3D 12 runtime is used: the layer prefers the Agility SDK's (Components installs it).".to_owned(),
+            ));
+        }
+        if let Some(why) = self.get("dlss").and_then(|v| v.strip_prefix("no: ")) {
+            out.push((Weight::Notes, format!("No DLSS upscaling: {why}.")));
+        }
+        if let Some(why) = self.get("streamline").and_then(|v| v.strip_prefix("no: ")) {
+            out.push((
+                Weight::Notes,
+                format!("No DLSS frame generation, which needs NVIDIA Streamline (Components installs it): {why}."),
             ));
         }
         out
@@ -173,6 +183,9 @@ runtime        Agility SDK 620 (D3D12\\D3D12Core.dll)
 device         yes
 barriers       yes
 mesh           yes
+dlss           yes
+streamline     yes
+fsr            no: no FidelityFX loader at x
 windows        26300
 processor      AMD Ryzen 7 9800X3D 8-Core Processor
 threads        16

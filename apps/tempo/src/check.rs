@@ -5,7 +5,8 @@
 //!
 //! - The card: the default adapter (the one a run's device is made on),
 //!   its driver, and whether a device there has what the layer requires
-//!   (`tempo_gpu::check`).
+//!   (`tempo_gpu::check`); then, on the device a run makes, the vendors'
+//!   runtimes it finds: DLSS, Streamline, FidelityFX.
 //! - The processor: the instructions of the console's processor that it
 //!   lacks, which a run then does in software, more slowly
 //!   (`tempo_loader` `console_insn`).
@@ -31,6 +32,9 @@ pub fn run() -> Result<()> {
     }
     println!("barriers       {}", yes(host.enhanced_barriers));
     println!("mesh           {}", yes(host.mesh_shaders));
+    if host.device.is_ok() {
+        upscalers();
+    }
     println!("windows        {}", windows_build());
     println!("processor      {}", brand());
     println!(
@@ -47,6 +51,24 @@ pub fn run() -> Result<()> {
         }
     );
     Ok(())
+}
+
+/// The vendors' runtimes as a run finds them (`tempo_core::vendor`), on the
+/// host device a run makes: DLSS upscaling, Streamline's frame generation
+/// (set up with the device) and AMD's FidelityFX.
+fn upscalers() {
+    let answer = |found: Result<String, String>| match found {
+        Ok(_) => "yes".to_owned(),
+        Err(why) => format!("no: {why}"),
+    };
+    println!("dlss           {}", answer(tempo_gpu::dlss::prepare()));
+    let streamline = match tempo_gpu::streamline::status() {
+        _ if tempo_gpu::streamline::active() => Ok(String::new()),
+        Some(why) => Err(why),
+        None => Err("no host device".to_owned()),
+    };
+    println!("streamline     {}", answer(streamline));
+    println!("fsr            {}", answer(tempo_gpu::fsr::prepare()));
 }
 
 /// The instructions of the console's processor the title uses that this

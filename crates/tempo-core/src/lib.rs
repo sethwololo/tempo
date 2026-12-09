@@ -8,12 +8,16 @@
 //!   launcher.
 //! * [`title`]: what a title's manifest says, and its folder under the data
 //!   directory.
+//! * [`vendor`]: where the vendors' runtimes go, and [`signature`]:
+//!   whether a vendor's file is validly signed.
 
 pub mod config;
 pub mod logging;
 pub mod policy;
 pub mod profiles;
+pub mod signature;
 pub mod title;
+pub mod vendor;
 
 pub use config::Config;
 pub use policy::{PolicyError, ensure_outside_repo};

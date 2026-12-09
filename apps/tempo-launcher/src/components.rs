@@ -1,0 +1,509 @@
+//! The vendors' runtimes the layer loads and does not ship
+//! ([`tempo_core::vendor`]): what each is, where it comes from, and its
+//! install. Nothing is fetched until the player asks; each file is
+//! checked against the SHA-256 pinned here and against its Authenticode
+//! signature before it is put beside `tempo.exe`.
+//!
+//! The hashes were measured on the vendors' own downloads (2026-12-08);
+//! the Streamline archive's matches the digest GitHub publishes for it.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use sha2::{Digest, Sha256};
+use tempo_core::vendor::{self, Folder};
+
+/// A file of a component.
+pub struct File {
+    /// Its name in the component's folder.
+    pub name: &'static str,
+    /// Where it is: its URL, or its path in the component's archive.
+    pub from: &'static str,
+    pub sha256: &'static str,
+}
+
+/// How a component is downloaded.
+pub enum Source {
+    /// One archive (a zip) holding the files.
+    Archive {
+        url: &'static str,
+        sha256: &'static str,
+        bytes: u64,
+    },
+    /// Each file on its own.
+    Files { bytes: u64 },
+}
+
+pub struct Component {
+    pub label: &'static str,
+    pub version: &'static str,
+    /// What the layer does with it, and without it.
+    pub about: &'static str,
+    /// Where its licence is.
+    pub licence: &'static str,
+    pub folder: Folder,
+    pub source: Source,
+    pub files: &'static [File],
+}
+
+impl Component {
+    /// The bytes its install downloads.
+    pub fn download_bytes(&self) -> u64 {
+        match self.source {
+            Source::Archive { bytes, .. } | Source::Files { bytes } => bytes,
+        }
+    }
+
+    /// The host it is downloaded from.
+    pub fn host(&self) -> &'static str {
+        let url = match self.source {
+            Source::Archive { url, .. } => url,
+            Source::Files { .. } => self.files[0].from,
+        };
+        let rest = url.split_once("://").map_or(url, |(_, r)| r);
+        rest.split('/').next().unwrap_or(rest)
+    }
+}
+
+pub const ALL: [Component; 4] = [
+    Component {
+        label: "DirectX 12 Agility SDK",
+        version: "1.620.2",
+        about: "Microsoft's Direct3D 12 runtime, newer than Windows' own: the layer needs it for buffer views by byte offset. Without it, Windows' runtime is used and those views are made by element.",
+        licence: "https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2/License",
+        folder: vendor::AGILITY,
+        source: Source::Archive {
+            url: "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
+            sha256: "70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc",
+            bytes: 35_006_223,
+        },
+        files: &[
+            File {
+                name: "D3D12Core.dll",
+                from: "build/native/bin/x64/D3D12Core.dll",
+                sha256: "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313a3aeaa0",
+            },
+            File {
+                name: "d3d12SDKLayers.dll",
+                from: "build/native/bin/x64/d3d12SDKLayers.dll",
+                sha256: "3140822f550003d322b0a0681e0c40af7364c561296a1d7eeb96b3258c9cd32d",
+            },
+        ],
+    },
+    Component {
+        label: "NVIDIA Streamline",
+        version: "2.14.16",
+        about: "DLSS frame generation, and Reflex through it. Without it, no frame generation, and Reflex is the driver's own.",
+        licence: "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/license.txt",
+        folder: vendor::STREAMLINE,
+        source: Source::Archive {
+            url: "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+            sha256: "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b",
+            bytes: 276_016_170,
+        },
+        files: &[
+            File {
+                name: "sl.interposer.dll",
+                from: "bin/x64/sl.interposer.dll",
+                sha256: "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf",
+            },
+            File {
+                name: "sl.common.dll",
+                from: "bin/x64/sl.common.dll",
+                sha256: "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
+            },
+            File {
+                name: "sl.dlss_g.dll",
+                from: "bin/x64/sl.dlss_g.dll",
+                sha256: "3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f",
+            },
+            File {
+                name: "sl.reflex.dll",
+                from: "bin/x64/sl.reflex.dll",
+                sha256: "443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122",
+            },
+            File {
+                name: "sl.pcl.dll",
+                from: "bin/x64/sl.pcl.dll",
+                sha256: "5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770",
+            },
+            File {
+                name: "nvngx_dlssg.dll",
+                from: "bin/x64/nvngx_dlssg.dll",
+                sha256: "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
+            },
+        ],
+    },
+    Component {
+        label: "NVIDIA DLSS",
+        version: "310.9.16",
+        about: "The DLSS upscaling model of this version. Without it, DLSS uses the model the driver keeps, where it keeps one.",
+        licence: "https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt",
+        folder: vendor::DLSS,
+        source: Source::Files { bytes: 58_956_912 },
+        files: &[File {
+            name: "nvngx_dlss.dll",
+            from: "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlss.dll",
+            sha256: "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+        }],
+    },
+    Component {
+        label: "AMD FidelityFX",
+        version: "2.4.0",
+        about: "FSR upscaling and frame generation, in place of DLSS. Without it, FSR is not offered.",
+        licence: "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md",
+        folder: vendor::FSR,
+        source: Source::Files { bytes: 87_382_832 },
+        files: &[
+            File {
+                name: "amd_fidelityfx_loader_dx12.dll",
+                from: "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll",
+                sha256: "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb",
+            },
+            File {
+                name: "amd_fidelityfx_upscaler_dx12.dll",
+                from: "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll",
+                sha256: "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+            },
+            File {
+                name: "amd_fidelityfx_framegeneration_dx12.dll",
+                from: "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_dx12.dll",
+                sha256: "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6",
+            },
+        ],
+    },
+];
+
+/// What a component's folder holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    /// None of its files.
+    Missing,
+    /// All of them, the versions pinned here.
+    Installed,
+    /// Some or all of them, not all the versions pinned here: these
+    /// missing, these others.
+    Other {
+        missing: Vec<&'static str>,
+        changed: Vec<&'static str>,
+    },
+}
+
+/// What `dir` holds of `c`'s files.
+pub fn found(c: &Component, dir: &Path) -> Found {
+    let (mut missing, mut changed) = (Vec::new(), Vec::new());
+    for f in c.files {
+        match hash_file(&dir.join(f.name)) {
+            Err(_) => missing.push(f.name),
+            Ok(h) if h != f.sha256 => changed.push(f.name),
+            Ok(_) => {}
+        }
+    }
+    if missing.len() == c.files.len() {
+        Found::Missing
+    } else if missing.is_empty() && changed.is_empty() {
+        Found::Installed
+    } else {
+        Found::Other { missing, changed }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hash_file(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            return Ok(hex(&hasher.finalize()));
+        }
+        hasher.update(&buffer[..n]);
+    }
+}
+
+/// The outcome of an install the player cancelled.
+pub const CANCELLED: &str = "Cancelled.";
+
+/// An install's progress, shared with the page.
+#[derive(Default)]
+pub struct Progress {
+    /// Bytes downloaded, of how many.
+    pub done: u64,
+    pub total: u64,
+    /// What it is doing, in words.
+    pub step: String,
+}
+
+/// An install under way, or done with its outcome.
+pub struct Install {
+    pub progress: Mutex<Progress>,
+    pub cancel: AtomicBool,
+    pub outcome: OnceLock<Result<(), String>>,
+}
+
+/// Installs `c` into `dir` on a thread: downloads, checks each file's hash
+/// and signature in a folder of its own, then moves them in.
+pub fn install(
+    c: &'static Component,
+    dir: PathBuf,
+    repaint: impl Fn() + Send + 'static,
+) -> Arc<Install> {
+    let job = Arc::new(Install {
+        progress: Mutex::new(Progress {
+            total: c.download_bytes(),
+            ..Default::default()
+        }),
+        cancel: AtomicBool::new(false),
+        outcome: OnceLock::new(),
+    });
+    let out = job.clone();
+    std::thread::spawn(move || {
+        let staging = dir.join(".download");
+        let result = run(c, &dir, &staging, &out, &repaint);
+        let _ = std::fs::remove_dir_all(&staging);
+        // A folder the install made and left empty goes too.
+        let _ = std::fs::remove_dir(&dir);
+        let _ = out.outcome.set(result);
+        repaint();
+    });
+    job
+}
+
+fn run(
+    c: &Component,
+    dir: &Path,
+    staging: &Path,
+    job: &Install,
+    repaint: &dyn Fn(),
+) -> Result<(), String> {
+    let _ = std::fs::remove_dir_all(staging);
+    std::fs::create_dir_all(staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+    let agent = agent();
+    match c.source {
+        Source::Archive { url, sha256, .. } => {
+            let archive = staging.join("archive");
+            download(&agent, url, &archive, sha256, job, repaint)?;
+            step(job, "unpacking", repaint);
+            unpack(&archive, c.files, staging)?;
+        }
+        Source::Files { .. } => {
+            for f in c.files {
+                download(
+                    &agent,
+                    f.from,
+                    &staging.join(f.name),
+                    f.sha256,
+                    job,
+                    repaint,
+                )?;
+            }
+        }
+    }
+    step(job, "checking the signatures", repaint);
+    for f in c.files {
+        tempo_core::signature::verify(&staging.join(f.name))?;
+    }
+    for f in c.files {
+        let to = dir.join(f.name);
+        std::fs::rename(staging.join(f.name), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    Ok(())
+}
+
+fn step(job: &Install, what: &str, repaint: &dyn Fn()) {
+    job.progress.lock().unwrap().step = what.to_owned();
+    repaint();
+}
+
+/// Windows' own TLS and certificate store.
+fn agent() -> ureq::Agent {
+    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .user_agent("tempo-launcher")
+        .build()
+        .into()
+}
+
+/// Downloads `url` to `to`, refusing it unless its SHA-256 is `sha256`.
+fn download(
+    agent: &ureq::Agent,
+    url: &str,
+    to: &Path,
+    sha256: &str,
+    job: &Install,
+    repaint: &dyn Fn(),
+) -> Result<(), String> {
+    let name = url.rsplit('/').next().unwrap_or(url);
+    step(job, &format!("downloading {name}"), repaint);
+    let response = agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let mut body = response.into_body().into_reader();
+    let mut file = std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut last = std::time::Instant::now();
+    loop {
+        if job.cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.to_owned());
+        }
+        let n = body.read(&mut buffer).map_err(|e| format!("{url}: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+        file.write_all(&buffer[..n])
+            .map_err(|e| format!("{}: {e}", to.display()))?;
+        job.progress.lock().unwrap().done += n as u64;
+        if last.elapsed().as_millis() >= 100 {
+            last = std::time::Instant::now();
+            repaint();
+        }
+    }
+    let got = hex(&hasher.finalize());
+    if got != sha256 {
+        return Err(format!(
+            "{name} is not the file pinned (SHA-256 {got}, expected {sha256})"
+        ));
+    }
+    Ok(())
+}
+
+/// Takes `files` out of the zip `archive` into `to`, each checked against
+/// its pinned hash.
+fn unpack(archive: &Path, files: &[File], to: &Path) -> Result<(), String> {
+    let open = std::fs::File::open(archive).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(open).map_err(|e| format!("the archive: {e}"))?;
+    for f in files {
+        let mut entry = zip
+            .by_name(f.from)
+            .map_err(|e| format!("the archive has no {}: {e}", f.from))?;
+        let path = to.join(f.name);
+        let mut out =
+            std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| format!("{}: {e}", f.from))?;
+        drop(out);
+        let got = hash_file(&path).map_err(|e| e.to_string())?;
+        if got != f.sha256 {
+            return Err(format!("{} is not the file pinned (SHA-256 {got})", f.name));
+        }
+    }
+    Ok(())
+}
+
+/// Removes `c`'s files from `dir`, and the folder if that leaves it empty.
+pub fn remove(c: &Component, dir: &Path) -> Result<(), String> {
+    for f in c.files {
+        match std::fs::remove_file(dir.join(f.name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: {e}", f.name));
+            }
+            _ => {}
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_pin_is_a_sha256() {
+        let pins = ALL.iter().flat_map(|c| {
+            let archive = match c.source {
+                Source::Archive { sha256, .. } => Some(sha256),
+                Source::Files { .. } => None,
+            };
+            c.files.iter().map(|f| f.sha256).chain(archive)
+        });
+        for pin in pins {
+            assert_eq!(pin.len(), 64, "{pin}");
+            assert!(
+                pin.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                "{pin}"
+            );
+        }
+    }
+
+    #[test]
+    fn files_downloaded_on_their_own_are_urls() {
+        for c in &ALL {
+            if let Source::Files { .. } = c.source {
+                assert!(
+                    c.files.iter().all(|f| f.from.starts_with("https://")),
+                    "{}",
+                    c.label
+                );
+            }
+        }
+        assert_eq!(ALL[2].host(), "raw.githubusercontent.com");
+        assert_eq!(ALL[0].host(), "api.nuget.org");
+    }
+
+    #[test]
+    fn a_folder_is_read_as_missing_installed_or_other() {
+        const FILES: &[File] = &[
+            File {
+                name: "a.dll",
+                from: "a",
+                // SHA-256 of "a".
+                sha256: "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            },
+            File {
+                name: "b.dll",
+                from: "b",
+                // SHA-256 of "b".
+                sha256: "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+            },
+        ];
+        let c = Component {
+            label: "test",
+            version: "1",
+            about: "",
+            licence: "",
+            folder: Folder {
+                name: "test",
+                variable: None,
+            },
+            source: Source::Files { bytes: 2 },
+            files: FILES,
+        };
+        let dir =
+            std::env::temp_dir().join(format!("tempo-launcher-components-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(found(&c, &dir), Found::Missing);
+        std::fs::write(dir.join("a.dll"), b"a").unwrap();
+        assert_eq!(
+            found(&c, &dir),
+            Found::Other {
+                missing: vec!["b.dll"],
+                changed: vec![]
+            }
+        );
+        std::fs::write(dir.join("b.dll"), b"b").unwrap();
+        assert_eq!(found(&c, &dir), Found::Installed);
+        std::fs::write(dir.join("b.dll"), b"c").unwrap();
+        assert_eq!(
+            found(&c, &dir),
+            Found::Other {
+                missing: vec![],
+                changed: vec!["b.dll"]
+            }
+        );
+        remove(&c, &dir).unwrap();
+        assert!(!dir.exists());
+    }
+}

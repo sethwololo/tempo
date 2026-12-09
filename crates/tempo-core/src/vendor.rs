@@ -1,0 +1,56 @@
+//! The vendors' runtimes the layer loads, none of which it ships: each from
+//! a folder of its own beside `tempo.exe`, which a variable may name
+//! elsewhere. The runtime looks there; the launcher installs there.
+
+use std::path::{Path, PathBuf};
+
+/// A vendor's folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Folder {
+    /// Its name beside `tempo.exe`.
+    pub name: &'static str,
+    /// The variable that names another folder, where one may.
+    pub variable: Option<&'static str>,
+}
+
+/// Microsoft's Agility SDK runtime: where `D3D12SDKPath` points, so never
+/// elsewhere.
+pub const AGILITY: Folder = Folder {
+    name: "D3D12",
+    variable: None,
+};
+/// NVIDIA Streamline with DLSS frame generation and Reflex.
+pub const STREAMLINE: Folder = Folder {
+    name: "streamline",
+    variable: Some("TEMPO_STREAMLINE_DIR"),
+};
+/// NVIDIA's DLSS model, `nvngx_dlss.dll`.
+pub const DLSS: Folder = Folder {
+    name: "dlss",
+    variable: Some("TEMPO_DLSS_PATH"),
+};
+/// AMD's FidelityFX runtime, its loader and effects.
+pub const FSR: Folder = Folder {
+    name: "fsr",
+    variable: Some("TEMPO_FSR_PATH"),
+};
+
+impl Folder {
+    /// The folder beside the program in `dir`.
+    pub fn beside(self, dir: &Path) -> PathBuf {
+        dir.join(self.name)
+    }
+
+    /// The folder this run uses: the variable's, else the one beside the
+    /// running program.
+    pub fn of_this_run(self) -> Option<PathBuf> {
+        if let Some(named) = self
+            .variable
+            .and_then(std::env::var_os)
+            .filter(|v| !v.is_empty())
+        {
+            return Some(named.into());
+        }
+        Some(self.beside(std::env::current_exe().ok()?.parent()?))
+    }
+}

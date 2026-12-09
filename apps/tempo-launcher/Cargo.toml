@@ -14,6 +14,9 @@ anyhow.workspace = true
 blake3.workspace = true
 eframe.workspace = true
 rfd.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+zip.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
 
 [lints]

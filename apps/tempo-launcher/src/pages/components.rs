@@ -1,0 +1,256 @@
+//! Components: the vendors' runtimes beside `tempo.exe`, whether each is
+//! there in the version pinned, and its install or removal. Downloads
+//! happen only on the player's click; nothing changes while the game or
+//! the precompile runs, which load these files.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
+
+use eframe::egui;
+
+use crate::App;
+use crate::components::{self, ALL, Component, Found, Install};
+
+#[derive(Default)]
+pub struct ComponentsPage {
+    /// What each folder holds, being read or read, in [`ALL`]'s order.
+    found: Option<Arc<OnceLock<Vec<Found>>>>,
+    /// Each component's install, under way or done.
+    installs: [Option<Arc<Install>>; ALL.len()],
+    /// An install ran at the last frame.
+    was_installing: bool,
+    /// The component the player asked to remove, until it is confirmed.
+    asked_remove: Option<usize>,
+    /// The last removal's failure.
+    failed_remove: Option<String>,
+}
+
+/// Reads the folders on a thread: hashing them reads some 200 MB.
+fn look(tempo_dir: &Path, ctx: &egui::Context) -> Arc<OnceLock<Vec<Found>>> {
+    let out = Arc::new(OnceLock::new());
+    let (dir, found, ctx) = (tempo_dir.to_owned(), out.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let _ = found.set(
+            ALL.iter()
+                .map(|c| components::found(c, &c.folder.beside(&dir)))
+                .collect(),
+        );
+        ctx.request_repaint();
+    });
+    out
+}
+
+pub fn ui(app: &mut App, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    ui.heading("Components");
+    ui.add_space(4.0);
+    let Some(tempo_dir) = app.tempo.parent().map(Path::to_owned) else {
+        return;
+    };
+    ui.weak("Runtimes from Microsoft, NVIDIA and AMD that tempo loads but does not ship. Each is downloaded from its vendor only when you ask, under the vendor's licence, and checked against the version pinned here and its signature before it is put beside tempo.exe.");
+    ui.add_space(10.0);
+    let installing = app
+        .components
+        .installs
+        .iter()
+        .flatten()
+        .any(|i| i.outcome.get().is_none());
+    if app.components.was_installing && !installing {
+        app.components.found = None;
+        // What a run finds has changed: `tempo check` is asked again.
+        app.system = None;
+    }
+    app.components.was_installing = installing;
+    if app.components.found.is_none() && !installing {
+        app.components.found = Some(look(&tempo_dir, &ctx));
+    }
+    let found = app.components.found.as_ref().and_then(|f| f.get()).cloned();
+    let busy = app.game.running() || app.precompile.running();
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for (i, c) in ALL.iter().enumerate() {
+            let state = found.as_ref().map(|f| &f[i]);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                component(app, ui, &ctx, i, c, state, &tempo_dir, busy || installing);
+            });
+            ui.add_space(6.0);
+        }
+        if let Some(why) = &app.components.failed_remove {
+            ui.colored_label(ui.visuals().error_fg_color, why);
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.weak(tempo_dir.display().to_string());
+            if ui.small_button("Open its folder").clicked() {
+                crate::open_folder(&tempo_dir);
+            }
+            if ui
+                .add_enabled(!installing, egui::Button::new("Look again").small())
+                .clicked()
+            {
+                app.components.found = None;
+            }
+        });
+    });
+    if let Some(i) = app.components.asked_remove {
+        confirm_remove(app, &ctx, i, &ALL[i].folder.beside(&tempo_dir));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn component(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    i: usize,
+    c: &'static Component,
+    state: Option<&Found>,
+    tempo_dir: &Path,
+    busy: bool,
+) {
+    let folder = c.folder.beside(tempo_dir);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(c.label).strong().size(15.0));
+        ui.weak(c.version);
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| match state {
+                None => {
+                    ui.spinner();
+                }
+                Some(Found::Installed) => {
+                    ui.colored_label(egui::Color32::from_rgb(90, 180, 90), "Installed");
+                }
+                Some(Found::Missing) => {
+                    ui.weak("Not installed");
+                }
+                Some(Found::Other { .. }) => {
+                    ui.colored_label(ui.visuals().warn_fg_color, "Another version");
+                }
+            },
+        );
+    });
+    ui.label(c.about);
+    if let Some(Found::Other { missing, changed }) = state {
+        let mut parts = Vec::new();
+        if !changed.is_empty() {
+            parts.push(format!("not the version pinned: {}", changed.join(", ")));
+        }
+        if !missing.is_empty() {
+            parts.push(format!("missing: {}", missing.join(", ")));
+        }
+        ui.colored_label(ui.visuals().warn_fg_color, parts.join("; "));
+    }
+    if let Some(var) = c.folder.variable
+        && let Some(named) = std::env::var_os(var).filter(|v| !v.is_empty())
+    {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!(
+                "{var} names {}: runs use that folder, not this one.",
+                PathBuf::from(named).display()
+            ),
+        );
+    }
+    ui.horizontal(|ui| {
+        ui.weak(format!(
+            "From {}, {:.0} MB.",
+            c.host(),
+            c.download_bytes() as f64 / 1e6
+        ));
+        ui.hyperlink_to("Licence", c.licence);
+    });
+    let install = app.components.installs[i].clone();
+    let under_way = install.as_ref().is_some_and(|j| j.outcome.get().is_none());
+    ui.horizontal(|ui| {
+        if let Some(job) = install.as_ref().filter(|_| under_way) {
+            if ui.button("Cancel").clicked() {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
+            let p = job.progress.lock().unwrap();
+            let bar = egui::ProgressBar::new(p.done as f32 / p.total.max(1) as f32)
+                .text(format!(
+                    "{}: {:.0} of {:.0} MB",
+                    p.step,
+                    p.done as f64 / 1e6,
+                    p.total as f64 / 1e6
+                ))
+                .desired_width(420.0);
+            ui.add(bar);
+            return;
+        }
+        let ready = !busy && state.is_some();
+        let label = match state {
+            Some(Found::Other { .. }) => format!("Install {}", c.version),
+            _ => "Install".to_owned(),
+        };
+        if state != Some(&Found::Installed) {
+            let button = ui
+                .add_enabled(ready, egui::Button::new(label))
+                .on_disabled_hover_text(
+                    "Not while the game, the precompile or another install runs.",
+                );
+            if button.clicked() {
+                let ctx = ctx.clone();
+                app.components.installs[i] =
+                    Some(components::install(c, folder.clone(), move || {
+                        ctx.request_repaint()
+                    }));
+                app.components.failed_remove = None;
+            }
+        }
+        if matches!(state, Some(Found::Installed | Found::Other { .. })) {
+            let button = ui
+                .add_enabled(ready, egui::Button::new("Remove"))
+                .on_disabled_hover_text("Not while the game, the precompile or an install runs.");
+            if button.clicked() {
+                app.components.asked_remove = Some(i);
+            }
+            if ui.small_button("Open its folder").clicked() {
+                crate::open_folder(&folder);
+            }
+        }
+        match install.as_ref().and_then(|j| j.outcome.get()) {
+            Some(Err(why)) if why == components::CANCELLED => {
+                ui.weak(why);
+            }
+            Some(Err(why)) => {
+                ui.colored_label(ui.visuals().error_fg_color, why);
+            }
+            _ => {}
+        }
+    });
+}
+
+/// Asks before a component's files are removed.
+fn confirm_remove(app: &mut App, ctx: &egui::Context, i: usize, folder: &Path) {
+    let c = &ALL[i];
+    let modal = egui::Modal::new(egui::Id::new("remove component")).show(ctx, |ui| {
+        ui.set_width(400.0);
+        ui.heading(format!("Remove {}?", c.label));
+        ui.add_space(6.0);
+        let names: Vec<_> = c.files.iter().map(|f| f.name).collect();
+        ui.label(format!(
+            "Deletes {} from {}.",
+            names.join(", "),
+            folder.display()
+        ));
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button("Remove").clicked() {
+                app.components.failed_remove = components::remove(c, folder).err();
+                app.components.installs[i] = None;
+                app.components.found = None;
+                app.system = None;
+                app.components.asked_remove = None;
+            }
+            if ui.button("Cancel").clicked() {
+                app.components.asked_remove = None;
+            }
+        });
+    });
+    if modal.should_close() {
+        app.components.asked_remove = None;
+    }
+}
