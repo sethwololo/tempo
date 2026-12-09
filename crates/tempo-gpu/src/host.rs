@@ -1604,6 +1604,8 @@ fn create() -> windows::core::Result<Host> {
         let mut device: Option<ID3D12Device> = None;
         D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
         let device = device.ok_or_else(windows::core::Error::empty)?;
+        // Before anything else has a static sampler.
+        crate::pipeline::samplers::prime(&device);
         // Before any swap chain is made.
         crate::streamline::init(&device);
         #[cfg(feature = "aftermath")]
