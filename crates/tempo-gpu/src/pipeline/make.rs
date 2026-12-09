@@ -1028,8 +1028,8 @@ fn finished() {
     }
 }
 
-/// Starts the thread that shows the queue's progress across the top of
-/// the picture while pipelines are being made, a bar and "made / of" for
+/// Starts the thread that shows the queue's progress in the top right
+/// corner of the picture while pipelines are being made, "made / of" for
 /// the batch since the queue was last empty (while the title is held, and
 /// later for a batch of [`SHOWN_FROM`] or more), and that ends the hold.
 fn progress() {
@@ -1042,9 +1042,13 @@ fn progress() {
             // What was finished when the batch began, and since when the queue is empty.
             let mut batch_from = FINISHED.load(Ordering::Relaxed);
             let mut empty_since: Option<Instant> = None;
-            let mut shown: Option<(u64, u64)> = None;
+            let mut shown: Option<(u64, u64, Option<usize>)> = None;
+            // The easter egg's loop runs from the thread's start.
+            let egg = tempo_theme::easter_egg::on().then(Instant::now);
+            let mut tick = Duration::from_millis(250);
             loop {
-                std::thread::sleep(Duration::from_millis(250));
+                std::thread::sleep(tick);
+                tick = Duration::from_millis(250);
                 let waiting = WAITING.load(Ordering::Relaxed);
                 let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
                 let of = made + waiting;
@@ -1064,60 +1068,30 @@ fn progress() {
                     if !HOLD.load(Ordering::Relaxed) {
                         batch_from = FINISHED.load(Ordering::Relaxed);
                         if shown.take().is_some() {
-                            crate::overlay::hide_top();
+                            crate::overlay::progress::hide();
                         }
                         continue;
                     }
                 } else {
                     empty_since = None;
                 }
-                if (hold || of >= SHOWN_FROM) && shown != Some((made, of)) {
-                    shown = Some((made, of));
-                    crate::overlay::show_at_top(progress_panel(made, of));
+                if hold || of >= SHOWN_FROM {
+                    // The loop's frame for now, and the wait for the next.
+                    let frame = egg.map(|from| {
+                        let (n, next) = tempo_theme::easter_egg::clip().at(from.elapsed());
+                        tick = tick.min(next);
+                        n
+                    });
+                    if shown != Some((made, of, frame)) {
+                        shown = Some((made, of, frame));
+                        crate::overlay::progress::show(made, of, frame);
+                    }
                 }
             }
         });
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread for their progress, the title is not held at its menu");
         HOLD.store(false, Ordering::Relaxed);
-    }
-}
-
-/// The progress panel: the count, and a bar under it.
-fn progress_panel(made: u64, of: u64) -> crate::overlay::Panel {
-    use crate::overlay::{Band, Panel, Row, Span, Tone};
-    const COLUMNS: u16 = 40;
-    let count = format!("{made} / {of}");
-    let filled = (made * u64::from(u16::MAX))
-        .checked_div(of)
-        .map_or(u16::MAX, |f| f as u16);
-    Panel {
-        columns: COLUMNS,
-        rows: vec![
-            Row {
-                band: Band::Plain,
-                spans: vec![
-                    Span {
-                        column: 0,
-                        text: "Compiling pipelines".into(),
-                        tone: Tone::Text,
-                    },
-                    Span {
-                        column: COLUMNS - count.len() as u16,
-                        text: count,
-                        tone: Tone::Value,
-                    },
-                ],
-            },
-            Row {
-                band: Band::Meter {
-                    parts: vec![(filled, [120, 170, 255])],
-                    mark: None,
-                    thick: 4,
-                },
-                spans: Vec::new(),
-            },
-        ],
     }
 }
 

@@ -34,8 +34,8 @@ egui_software_backend = { version = "0.0.3", default-features = false, features 
 eframe = { version = "0.34", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
 # The launcher's file dialogs (MIT).
 rfd = "0.18"
-# The launcher's own animation shown while it precompiles, a GIF of the
-# user's (MIT OR Apache-2.0); eframe already builds it.
+# The easter egg's animation, a GIF (MIT OR Apache-2.0); eframe already
+# builds it.
 image = { version = "0.25", default-features = false, features = ["gif"] }
 # The launcher's downloads of the vendors' runtimes (MIT OR Apache-2.0),
 # over Windows' own TLS and certificate store.

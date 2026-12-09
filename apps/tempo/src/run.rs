@@ -101,6 +101,8 @@ pub fn run(
     tempo_hle::console::set(match console {
         Console::SeriesX => tempo_hle::console::Console::SeriesX,
         Console::SeriesS => tempo_hle::console::Console::SeriesS,
+        Console::Pc => tempo_hle::console::Console::Pc,
+        Console::Devkit => tempo_hle::console::Console::Devkit,
     });
     println!("console        {}", tempo_hle::console::current().name());
     tempo_hle::cardmem::ask(card_budget.map(|mb| mb << 20));

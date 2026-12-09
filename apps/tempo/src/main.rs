@@ -166,6 +166,10 @@ enum Unimplemented {
 enum Console {
     SeriesX,
     SeriesS,
+    /// Experimental: the title takes itself for a PC.
+    Pc,
+    /// Experimental: the title takes itself for a devkit.
+    Devkit,
 }
 
 fn main() -> Result<()> {

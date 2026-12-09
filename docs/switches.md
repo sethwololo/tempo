@@ -119,3 +119,4 @@ start.
 | Switch | What it is |
 |---|---|
 | `TEMPO_RELAUNCHED_FROM` | In a relaunched `tempo`: an inherited handle of the process it replaces. |
+| `TEMPO_EASTER_EGG=1` | Set by the launcher when its Easter egg toggle is on: a short loop beside the pipelines' progress over the game (`tempo_theme::easter_egg`). |

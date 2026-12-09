@@ -159,11 +159,14 @@ mod device_type {
         (&raw const OEM).cast_mut().cast()
     }
 
-    /// What the title's code maps to each model's device type.
-    pub(super) fn console_mode(console: Console) -> u32 {
+    /// What the title's code maps to each model's device type; none (the
+    /// value missing) for a PC (docs/notes/hle-registry.md).
+    pub(super) fn console_mode(console: Console) -> Option<u32> {
         match console {
-            Console::SeriesX => 0x64,
-            Console::SeriesS => 0x60,
+            Console::SeriesX => Some(0x64),
+            Console::SeriesS => Some(0x60),
+            Console::Devkit => Some(0x68),
+            Console::Pc => None,
         }
     }
 
@@ -230,9 +233,10 @@ mod device_type {
                 Key, *const u16, *mut u32, *mut u32, *mut u8, *mut u32,
             ) -> u32)(key, name, reserved, kind, data, size);
         }
-        if !is(name, VALUE) {
+        let mode = console_mode(console::current());
+        let Some(mode) = mode.filter(|_| is(name, VALUE)) else {
             return FILE_NOT_FOUND;
-        }
+        };
         if !data.is_null() && size.is_null() {
             return INVALID_PARAMETER;
         }
@@ -252,8 +256,7 @@ mod device_type {
             if room < 4 {
                 return MORE_DATA;
             }
-            data.cast::<u32>()
-                .write_unaligned(console_mode(console::current()));
+            data.cast::<u32>().write_unaligned(mode);
         }
         tracing::debug!(console = console::current().name(), "device type: read");
         SUCCESS
