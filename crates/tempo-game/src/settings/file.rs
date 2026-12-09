@@ -1,19 +1,22 @@
 //! The settings file: an ini of `key = value` lines under `[section]`
 //! headers, with `;` or `#` comments. Kept as its lines, so that a value
-//! changed from the menu replaces its one line and every comment stays.
+//! changed from the menu or the launcher replaces its one line and every
+//! comment stays. The layer reads it at the start (`tempo_hle::settings`).
 
-use tempo_game::settings::{Page, SETTINGS, Setting, When};
+use std::path::Path;
 
-pub(super) struct File {
+use super::{Page, SETTINGS, Setting, When};
+
+pub struct File {
     lines: Vec<String>,
 }
 
 /// One `key = value` line: its number (from 1), the key and the value,
 /// trimmed, without an inline comment.
-pub(super) struct Entry<'a> {
-    pub(super) line: usize,
-    pub(super) key: &'a str,
-    pub(super) value: &'a str,
+pub struct Entry<'a> {
+    pub line: usize,
+    pub key: &'a str,
+    pub value: &'a str,
 }
 
 /// A line's key and value, if it is a `key = value` line.
@@ -28,7 +31,7 @@ fn entry(line: &str) -> Option<(&str, &str)> {
 }
 
 /// The section a page's options are in.
-pub(super) fn section(page: Page) -> &'static str {
+pub fn section(page: Page) -> &'static str {
     match page {
         Page::Picture => "picture",
         Page::Untested => "untested",
@@ -36,14 +39,14 @@ pub(super) fn section(page: Page) -> &'static str {
 }
 
 impl File {
-    pub(super) fn parse(text: &str) -> File {
+    pub fn parse(text: &str) -> File {
         File {
             lines: text.lines().map(str::to_owned).collect(),
         }
     }
 
     /// Lines that are not entries, comments, blank or a section header.
-    pub(super) fn strays(&self) -> impl Iterator<Item = usize> + '_ {
+    pub fn strays(&self) -> impl Iterator<Item = usize> + '_ {
         self.lines.iter().enumerate().filter_map(|(i, l)| {
             let t = l.trim();
             let plain = t.is_empty()
@@ -53,7 +56,7 @@ impl File {
         })
     }
 
-    pub(super) fn entries(&self) -> impl Iterator<Item = Entry<'_>> {
+    pub fn entries(&self) -> impl Iterator<Item = Entry<'_>> {
         self.lines.iter().enumerate().filter_map(|(i, l)| {
             entry(l).map(|(key, value)| Entry {
                 line: i + 1,
@@ -66,7 +69,7 @@ impl File {
     /// `key = value` in place of the key's last line; a key the file does
     /// not have goes at the end of its section, a section it does not have
     /// at the end of the file.
-    pub(super) fn set(&mut self, key: &str, value: &str, page: Page) {
+    pub fn set(&mut self, key: &str, value: &str, page: Page) {
         let line = format!("{key} = {value}");
         if let Some(i) = self
             .lines
@@ -98,15 +101,43 @@ impl File {
         }
     }
 
-    pub(super) fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let mut text = self.lines.join("\n");
         text.push('\n');
         text
     }
 }
 
+/// The choice of `s` whose text is `value` (any case) or whose number it
+/// is; `Some(None)` for `default`, `None` if it is neither.
+pub fn pick(s: &Setting, value: &str) -> Option<Option<usize>> {
+    if value.eq_ignore_ascii_case("default") {
+        return Some(None);
+    }
+    if let Some(i) = s
+        .choices
+        .iter()
+        .position(|c| c.text.eq_ignore_ascii_case(value))
+    {
+        return Some(Some(i));
+    }
+    let n = value.parse::<f64>().ok()?;
+    s.choices
+        .iter()
+        .position(|c| (c.value - n).abs() < 1e-4)
+        .map(Some)
+}
+
+/// Writes the file's text at `path`, through a new file put in its place,
+/// so a crash leaves the old file or the new one.
+pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
+    let new = path.with_extension("ini.new");
+    std::fs::write(&new, text)?;
+    std::fs::rename(&new, path)
+}
+
 /// The values an option takes, for its comment and for a warning.
-pub(super) fn values(setting: &Setting) -> String {
+pub fn values(setting: &Setting) -> String {
     let numbers: Vec<Option<i64>> = setting
         .choices
         .iter()
@@ -133,17 +164,19 @@ pub(super) fn values(setting: &Setting) -> String {
 }
 
 /// When a change takes effect, as the file's comments and the menu say it.
-pub(super) fn when(when: When) -> String {
+pub fn when(when: When) -> String {
     match when {
         When::Now => "Takes effect at once.".into(),
-        When::Reset => "Takes effect at once: the title makes its renderer's resources again.".into(),
+        When::Reset => {
+            "Takes effect at once: the title makes its renderer's resources again.".into()
+        }
         When::Start(why) => format!("Takes effect at the next start ({why})."),
     }
 }
 
 /// The file as it is written when there is none: every option at its
 /// default, which leaves the title's own values.
-pub(super) fn default_text() -> String {
+pub fn default_text() -> String {
     let mut out = String::from(
         "; The compatibility layer's settings for this title: the title's graphics settings, which the
 ; console build has no menu for, and the layer's own options.

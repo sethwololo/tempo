@@ -7,10 +7,10 @@
 
 use std::time::{Duration, Instant};
 
-use tempo_game::settings::{Page, When};
+use tempo_game::settings::{Page, When, file};
 use tempo_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
-use super::{Pick, QUEUED, State, file, save, state};
+use super::{Pick, QUEUED, State, state};
 
 /// The menu's actions, as bits of what is held.
 pub const UP: u32 = 1;
@@ -200,7 +200,7 @@ fn change(s: &mut State, o: usize, to: Pick) {
     opt.wanted = to;
     let text = to.map_or("default", |i| def.choices[i].text);
     s.file.set(def.key, text, def.page);
-    let saved = match save(&s.path, &s.file.text()) {
+    let saved = match file::write(&s.path, &s.file.text()) {
         Ok(()) => format!("written to {}", s.path.display()),
         Err(e) => format!("not written to {} ({e})", s.path.display()),
     };

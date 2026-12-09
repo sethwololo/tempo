@@ -31,8 +31,8 @@ pub fn run(
     // A title that relaunched itself: the old process must be gone first.
     tempo_hle::modules::lifecycle::wait_for_previous();
     let cfg = tempo_core::Config::load()?;
-    let profile = tempo_hle::profiles::open(&cfg.data_dir, profile)?;
-    tempo_hle::profiles::set_folder(cfg.data_dir.clone());
+    let profile = tempo_core::profiles::open(&cfg.data_dir, profile)?;
+    tempo_core::profiles::set_folder(cfg.data_dir.clone());
     println!("profile        {} ({:016X})", profile.gamertag, profile.xuid);
     tempo_hle::modules::xuser::set_profile(profile);
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
@@ -76,11 +76,8 @@ pub fn run(
     });
     let wanted = |dll: &str| title_dll(&resolver.host, dll);
     let title_dir = exe.parent().unwrap_or(Path::new("."));
-    // A missing manifest leaves id 0 and no storage quota.
-    let manifest =
-        std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
-    let title = tempo_hle::runtime::Title::from_manifest(&manifest);
-    let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id))?;
+    let title = tempo_core::title::Title::beside(title_dir);
+    let storage = cfg.data_subdir(&format!("{}/storage", title.folder_name()))?;
     println!(
         "title          {:08X}, storage {} ({} MB)",
         title.id,
@@ -89,9 +86,9 @@ pub fn run(
     );
     // The console's fixed drives: the package as `G:`, temporary files `T:`.
     tempo_hle::modules::files::mount_at('G', title_dir);
-    let temp = cfg.data_subdir(&format!("{:08X}/temp", title.id))?;
+    let temp = cfg.data_subdir(&format!("{}/temp", title.folder_name()))?;
     tempo_hle::modules::files::mount_at('T', &temp);
-    tempo_hle::runtime::set_title(tempo_hle::runtime::Title { storage, ..title });
+    tempo_hle::runtime::set_title(tempo_core::title::Title { storage, ..title });
     tempo_hle::console::set(match console {
         Console::SeriesX => tempo_hle::console::Console::SeriesX,
         Console::SeriesS => tempo_hle::console::Console::SeriesS,

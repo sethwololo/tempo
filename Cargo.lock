@@ -886,6 +886,7 @@ dependencies = [
  "egui",
  "egui_software_backend",
  "opus-pure",
+ "tempo-core",
  "tempo-formats",
  "tempo-game",
  "tempo-gpu",

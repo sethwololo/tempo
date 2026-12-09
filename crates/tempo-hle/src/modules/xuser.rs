@@ -14,7 +14,7 @@ use super::xasync::{self, AsyncBlock};
 use super::xgameruntime::{
     Guid, HRESULT, Interface, Methods, Object, S_OK, add_ref, missing, put, put_string, text, token,
 };
-use crate::profiles::Profile;
+use tempo_core::profiles::Profile;
 
 /// The call was given up (the player backed out of the picker).
 const E_ABORT: HRESULT = 0x8000_4004_u32 as i32;
@@ -110,7 +110,7 @@ fn current() -> &'static User {
     if let Some(user) = *current {
         return user;
     }
-    let user = user_for(crate::profiles::default_profile());
+    let user = user_for(tempo_core::profiles::default_profile());
     *current = Some(user);
     user
 }
