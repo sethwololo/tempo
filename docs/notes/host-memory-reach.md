@@ -52,10 +52,11 @@ opened heaps is not possible this way.
 - The card reaches the PC's memory at the bus's speed, ~25 GB/s, about 40 times slower than its
   own.
 - The exception is a shader's 16-byte stores into the PC's memory, which run at 0.1 GB/s whatever
-  heap holds them: the runtime's own custom heaps and opened heaps alike. The shader was compiled by
-  FXC (`cs_5_1`, `RWByteAddressBuffer::Store4`). The same stores into the card's memory run at full
-  speed, and 4-byte stores into the PC's memory reach the bus's speed. Whether DXIL's 16-byte raw
-  stores behave the same is not yet measured.
+  heap holds them: the runtime's own custom heaps and opened heaps alike. The same stores into the
+  card's memory run at full speed, and 4-byte stores into the PC's memory reach the bus's speed. It
+  holds for FXC's code (`cs_5_1`, `RWByteAddressBuffer::Store4`) and for DXIL's (`dxc -T cs_6_0`,
+  `tempo probe-memory --shader`: `dx.op.bufferStore.i32` with mask 15), the store the translator
+  makes of a 16-byte buffer store (`rawBufferStore.i32`, mask 15).
 - A GPU upload heap is the card's memory at the card's speed. But the CPU reads it at 10 MB/s, its
   mapping lay above 2^40 (0x1e0'9d23'0000 and others), and `VirtualProtect` on it fails. So it cannot
   hold memory the title's CPU reads or that must lie below 2^40, and it cannot be guarded.

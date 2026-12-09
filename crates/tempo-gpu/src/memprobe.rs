@@ -103,10 +103,15 @@ void main(uint3 id : SV_DispatchThreadID) {
 /// Elements (16 bytes) per slice of the pass: one per thread.
 const STRIDE: usize = SIZE / 16 / 16;
 
-/// Runs the probe; one line per finding.
-pub fn run() -> Vec<String> {
+/// Runs the probe; one line per finding. `shader`: a compiled form of
+/// [`SHADER`] to run in place of FXC's (DXIL from `dxc -T cs_6_0`, for the
+/// stores of another compiler).
+pub fn run(shader: Option<Vec<u8>>) -> Vec<String> {
     let mut out = Vec::new();
-    match Gpu::new() {
+    if shader.is_some() {
+        out.push("shader: the one given, not FXC's".to_owned());
+    }
+    match Gpu::new(shader) {
         Ok(gpu) => gpu.all(&mut out),
         Err(e) => out.push(format!("no device to probe with: {e}")),
     }
@@ -306,7 +311,7 @@ fn written(at: *const u8, mark: u32) -> Option<String> {
 }
 
 impl Gpu {
-    fn new() -> Res<Gpu> {
+    fn new(shader: Option<Vec<u8>>) -> Res<Gpu> {
         let mut device: Option<ID3D12Device> = None;
         // SAFETY: plain creations and queries on a device of our own; each
         // description lives through its call.
@@ -356,7 +361,10 @@ impl Gpu {
                     ),
                 )
                 .map_err(w)?;
-            let code = crate::host::compile(SHADER, s!("main"), s!("cs_5_1")).map_err(w)?;
+            let code = match shader {
+                Some(code) => code,
+                None => crate::host::compile(SHADER, s!("main"), s!("cs_5_1")).map_err(w)?,
+            };
             let pipeline: ID3D12PipelineState = device
                 .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
                     pRootSignature: std::mem::transmute_copy(&root),
