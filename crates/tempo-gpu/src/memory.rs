@@ -161,6 +161,17 @@ pub(crate) struct Ready {
     pub(crate) base: u32,
 }
 
+/// A directory offset that fits the entry's 32 bits, or `None` where the
+/// page lies past them in its copy: sections and 4 MiB windows keep real
+/// offsets inside, so this guards a larger copy rather than changing
+/// reachable behaviour: such a page stays unmapped (the fault path) instead
+/// of wrapping to a wrong offset in its copy.
+///
+/// From LarpCity's open PR #4974 (GPL-3.0-or-later).
+fn directory_offset(offset: u64) -> Option<u32> {
+    u32::try_from(offset).ok()
+}
+
 impl Memory {
     fn new() -> Option<Memory> {
         let host = host()?;
@@ -309,8 +320,12 @@ impl Memory {
                 };
                 let mut at = first.next_multiple_of(PAGE);
                 while at + PAGE <= first + len && at / PAGE < u64::from(MEMORY_PAGES) - 1 {
-                    if self.entry(at / PAGE).0 == 0 {
-                        self.fill(at / PAGE, n as u32 + 1, (at - first) as u32);
+                    // Past the directory's 32 bits the page stays unmapped
+                    // instead of wrapping to a wrong offset.
+                    if self.entry(at / PAGE).0 == 0
+                        && let Some(off) = directory_offset(at - first)
+                    {
+                        self.fill(at / PAGE, n as u32 + 1, off);
                         pages.push((at / PAGE) as u32);
                     }
                     at += PAGE;
@@ -327,7 +342,17 @@ impl Memory {
         };
         let offset = shadow.offset_in(start).unwrap_or(0) - section.map_or(0, |s| s.0);
         if self.entry(page).0 == 0 {
-            self.fill(page, n as u32 + 1, offset as u32);
+            let Some(off) = directory_offset(offset) else {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    tracing::warn!(
+                        offset,
+                        "title memory by address: a page past the directory's 32-bit offsets is left unmapped"
+                    )
+                });
+                return Err("past the directory's 32-bit offsets");
+            };
+            self.fill(page, n as u32 + 1, off);
             if let Some(Some(c)) = self.copies.get_mut(n) {
                 c.pages.push(page as u32);
             }
@@ -735,4 +760,17 @@ pub(crate) fn ready(
         faults: m.faults.2,
         base,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directory_offsets_fit_or_stay_unmapped() {
+        assert_eq!(directory_offset(0), Some(0));
+        assert_eq!(directory_offset(u64::from(u32::MAX)), Some(u32::MAX));
+        assert_eq!(directory_offset(1 << 32), None);
+        assert_eq!(directory_offset(u64::MAX), None);
+    }
 }
