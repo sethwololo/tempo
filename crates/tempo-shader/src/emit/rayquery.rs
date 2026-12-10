@@ -29,8 +29,9 @@
 //! ```
 
 use super::super::sites::{
-    self, Kind, Meaning, RTAS_VIEWS, SAMPLE_DWORDS, SAMPLE_SITES, SAMPLES_AT, SAMPLES_KEPT,
-    SITE_SAMPLES, SLOT_RT_COUNTS, SLOT_RTAS, SPARES, Synthetic, Tmin, USER_RTAS,
+    self, Kind, Meaning, NO_COPY, RTAS_VIEWS, SAMPLE_DWORDS, SAMPLE_SITES, SAMPLES_AT,
+    SAMPLES_KEPT, SITE_SAMPLES, SLOT_INSTANCES, SLOT_POOL, SLOT_RT_COUNTS, SLOT_RTAS, SPARES,
+    Synthetic, Tmin, USER_RTAS,
 };
 use super::{Attr, Bin, Cast, Inst, Lower, Reg, Term, V, Why, pred};
 use crate::native::RootType;
@@ -81,6 +82,11 @@ impl<'a> Lower<'a> {
                 for k in 0..SPARES {
                     self.write_placed(inst, Reg::V(s.spare + k), zero, None);
                 }
+                // (no triangle, rows of 0)
+                let none = self.s.m.i32(NO_COPY);
+                for (k, reg) in s.position_regs().into_iter().enumerate() {
+                    self.write_placed(inst, reg, if k == 0 { none } else { zero }, None);
+                }
                 Ok(())
             }
             Kind::Query => {
@@ -97,6 +103,7 @@ impl<'a> Lower<'a> {
             Kind::Candidate => self.ray_candidate(inst, b, i, s, site),
             Kind::Commit => self.ray_commit(inst, b, i, s, site),
             Kind::Committed => self.ray_committed(inst, b, i, s, site),
+            Kind::Fetch => self.ray_fetch(inst, b, i, s),
         }
     }
 
@@ -167,7 +174,7 @@ impl<'a> Lower<'a> {
             178,
             &[flags],
         );
-        let mask = self.s.m.i32(site.mask);
+        let mask = self.site_mask(inst, site, trace)?;
         emit_trace_ray_inline(
             &mut self.s,
             trace,
@@ -226,6 +233,18 @@ impl<'a> Lower<'a> {
     }
 
     /// The structure site `s` traces against and its ray, as `inst` (at E) reads them.
+    /// The site's instance mask (in `block`): its constant, or the low byte of the scalar
+    /// the walk takes it from ([`sites::Site::mask_from`]).
+    fn site_mask(&mut self, inst: &Inst, site: &sites::Site, block: usize) -> Result<V, Why> {
+        let Some(m) = site.mask_from else {
+            return Ok(self.s.m.i32(site.mask));
+        };
+        let v = inst.read(Reg::S(m)).ok_or("an unread mask register")?;
+        let v = self.i32_of(v)?;
+        let byte = self.s.m.i32(0xff);
+        Ok(self.s.m.bin(block, Bin::And, v, byte))
+    }
+
     fn site_ray(&mut self, inst: &Inst, s: Synthetic, site: &sites::Site) -> Result<Ray, Why> {
         let k = sites::view_slot(s.site).ok_or("a ray-query site not in the table")?;
         if k >= u32::from(RTAS_VIEWS) {
@@ -356,7 +375,7 @@ impl<'a> Lower<'a> {
         };
         let (trace, join) = (self.s.m.new_block(), self.s.m.new_block());
         self.s.m.terminate(c, Term::CondBr(traced, trace, join));
-        let mask = self.s.m.i32(site.mask);
+        let mask = self.site_mask(inst, site, c)?;
         emit_trace_ray_inline(
             &mut self.s,
             trace,
@@ -445,6 +464,141 @@ impl<'a> Lower<'a> {
             out.push(v);
         }
         out
+    }
+
+    /// The position registers' values for the committed hit, from the current block (where
+    /// the lane traced) on: the pool offset of the hit triangle in the copy of its
+    /// instance's bottom level ([`NO_COPY`] on a miss, without a copy, or where the copy
+    /// does not hold the hit's geometry and primitive), then the rows of the hit's
+    /// ObjectToWorld3x4 as bits (0 where there is no triangle).
+    fn query_positions(
+        &mut self,
+        s: Synthetic,
+        rq: V,
+        hit: V,
+        instance: V,
+        geometry: V,
+        primitive: V,
+    ) -> Result<Vec<V>, Why> {
+        let k = sites::view_slot(s.site).ok_or("a ray-query site not in the table")?;
+        let f32t = self.s.t.f32;
+        let (none, zero) = (self.s.m.i32(NO_COPY), self.s.m.i32(0));
+        let (two, four) = (self.s.m.i32(2), self.s.m.i32(4));
+        let array = self.s.root_uav_handle(SLOT_INSTANCES + k as u8);
+        let pool = self.s.root_uav_handle(SLOT_POOL);
+        let on_hit = self.begin_guarded(Some(hit));
+        let c = self.cur;
+        let at = self.s.m.bin(c, Bin::Shl, instance, two);
+        let copy = self.pool_words(array, at, 1)[0];
+        let has = self.s.m.cmp(c, pred::NE, copy, none);
+        let with_copy = self.begin_guarded(Some(has));
+        let c = self.cur;
+        let geometries = self.pool_words(pool, copy, 1)[0];
+        let holds = self.s.m.cmp(c, pred::IULT, geometry, geometries);
+        let with_geometry = self.begin_guarded(Some(holds));
+        let c = self.cur;
+        // (dwords 1 + g and 2 + g: the geometry's first triangle and the next one's)
+        let at = self.s.m.bin(c, Bin::Shl, geometry, two);
+        let at = self.s.m.bin(c, Bin::Add, at, four);
+        let at = self.s.m.bin(c, Bin::Add, at, copy);
+        let first = self.pool_words(pool, at, 2);
+        let count = self.s.m.bin(c, Bin::Sub, first[1], first[0]);
+        let holds = self.s.m.cmp(c, pred::IULT, primitive, count);
+        // copy + 4 (G + 2) + 36 (first + primitive)
+        let head = self.s.m.bin(c, Bin::Add, geometries, two);
+        let head = self.s.m.bin(c, Bin::Shl, head, two);
+        let n = self.s.m.bin(c, Bin::Add, first[0], primitive);
+        let k36 = self.s.m.i32(36);
+        let n = self.s.m.bin(c, Bin::Mul, n, k36);
+        let triangle = self.s.m.bin(c, Bin::Add, copy, head);
+        let triangle = self.s.m.bin(c, Bin::Add, triangle, n);
+        let triangle = self.s.m.select(c, holds, triangle, none);
+        let triangle = self.end_guarded(with_geometry, &[(triangle, none)])[0];
+        let triangle = self.end_guarded(with_copy, &[(triangle, none)])[0];
+        let c = self.cur;
+        let has = self.s.m.cmp(c, pred::NE, triangle, none);
+        let mut values = vec![(triangle, none)];
+        for row in 0..3 {
+            for column in 0..4 {
+                let (r, col) = (self.s.m.i32(row), self.s.m.i8(column));
+                // (CommittedObjectToWorld3x4)
+                let v = self.s.op(
+                    c,
+                    "rayQuery_StateMatrix.f32",
+                    Attr::ReadOnly,
+                    f32t,
+                    188,
+                    &[rq, r, col],
+                );
+                let v = self.as_int(v);
+                values.push((self.s.m.select(c, has, v, zero), zero));
+            }
+        }
+        Ok(self.end_guarded(on_hit, &values))
+    }
+
+    /// `count` (at most 4) dwords of the raw buffer `handle` from byte `at`, in the current
+    /// block.
+    fn pool_words(&mut self, handle: V, at: V, count: u32) -> Vec<V> {
+        let c = self.cur;
+        let (undef, align) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
+        let mask = self.s.m.i8((1u8 << count) - 1);
+        let r = self.s.op(
+            c,
+            "rawBufferLoad.f32",
+            Attr::ReadOnly,
+            self.s.t.res_ret,
+            139,
+            &[handle, at, undef, mask, align],
+        );
+        (0..count)
+            .map(|k| {
+                let f = self.s.m.extract(c, r, k);
+                self.as_int(f)
+            })
+            .collect()
+    }
+
+    /// In place of a listed load of several dwords after X ([`sites::Field::wide`]): a
+    /// vertex of the hit triangle from the pool (where the hit has none, of the triangle
+    /// (0, 0, 0), (1, 0, 0), (0, 1, 0), whose normal the zero rows then take to 0), or a
+    /// row of the hit's transform from its registers.
+    fn ray_fetch(&mut self, inst: &Inst, b: usize, i: usize, s: Synthetic) -> Result<(), Why> {
+        let guard = self.guard(b, i)?;
+        let (writes, reads) = s.fetch();
+        let mut from = Vec::with_capacity(reads.len());
+        for r in reads {
+            let v = inst.read(r).ok_or("an unread position register")?;
+            from.push(self.i32_of(v)?);
+        }
+        let values = if s.what < 3 {
+            let c = self.cur;
+            let none = self.s.m.i32(NO_COPY);
+            let has = self.s.m.cmp(c, pred::NE, from[0], none);
+            let run = match guard {
+                Some(g) => self.s.m.bin(c, Bin::And, g, has),
+                None => has,
+            };
+            let gate = self.begin_guarded(Some(run));
+            let k = self.s.m.i32(12 * u32::from(s.what));
+            let at = self.s.m.bin(self.cur, Bin::Add, from[0], k);
+            let pool = self.s.root_uav_handle(SLOT_POOL);
+            let words = self.pool_words(pool, at, 3);
+            let fixed: [f32; 3] =
+                [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]][usize::from(s.what)];
+            let pairs: Vec<(V, V)> = words
+                .into_iter()
+                .zip(fixed)
+                .map(|(w, f)| (w, self.s.m.i32(f.to_bits())))
+                .collect();
+            self.end_guarded(gate, &pairs)
+        } else {
+            from
+        };
+        for (reg, v) in writes.into_iter().zip(values) {
+            self.write_placed(inst, reg, v, guard);
+        }
+        Ok(())
     }
 
     /// The triangle's barycentrics (`committed`: the committed hit's), in block `c`.
@@ -669,6 +823,16 @@ impl<'a> Lower<'a> {
         let mut values = vec![(hit, fls), (t, no_t), (front, fls), (geometry, zero)];
         values.extend(bary.iter().flatten().map(|&v| (v, no_t)));
         values.extend(fields.iter().map(|&v| (v, zero)));
+        if s.positions != 0 {
+            let none = self.s.m.i32(NO_COPY);
+            let positions = self.query_positions(s, rq, hit, fields[2], geometry, fields[4])?;
+            values.extend(
+                positions
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, v)| (v, if k == 0 { none } else { zero })),
+            );
+        }
         let out = self.end_guarded(gate, &values);
         let j = self.cur;
         let (hit, t, front, geometry) = (out[0], self.as_int(out[1]), out[2], out[3]);
@@ -676,7 +840,9 @@ impl<'a> Lower<'a> {
             .iter()
             .map(|&v| self.as_int(v))
             .collect();
-        let fields: Vec<V> = out[4 + 2 * usize::from(needs_bary)..]
+        let after = 4 + 2 * usize::from(needs_bary);
+        let positions = out[after + fields.len()..].to_vec();
+        let fields: Vec<V> = out[after..after + fields.len()]
             .iter()
             .map(|&v| self.s.m.select(j, hit, v, zero))
             .collect();
@@ -710,6 +876,8 @@ impl<'a> Lower<'a> {
         }
         regs.extend(s.committed_fields());
         vals.extend(fields.iter().copied());
+        regs.extend(s.position_regs());
+        vals.extend(positions);
         if sites::counted() {
             let (count, after) = (self.s.m.new_block(), self.s.m.new_block());
             self.s.m.terminate(j, Term::CondBr(hit, count, after));

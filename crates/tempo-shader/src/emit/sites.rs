@@ -137,7 +137,8 @@ pub(crate) enum Field {
     /// Instance +52: the contribution to the hit group index in bits 0-23. The instance
     /// flags in bits 24-31 likewise.
     Contribution,
-    /// Instance +56 or +60: only a base for further listed loads; 0.
+    /// Instance +56 or +60, or triangle +60 (where its vertices lie among the node's
+    /// slots): only a base for further listed loads; 0.
     Base,
     /// Instance +112: InstanceIndex.
     InstanceIndex,
@@ -147,7 +148,34 @@ pub(crate) enum Field {
     /// Triangle +52 or +56, chosen by the node pointer's kind (`& 7`): PrimitiveIndex (the
     /// query's hit is one triangle, whichever of a node's two the console's pointer named).
     Primitive,
+    /// Bottom level +60: the scale and the frame of its quantised vertices; 0, neither
+    /// (the vertices the host gives are plain floats in the bottom level's space).
+    Frame,
+    /// A `global_load_dwordx3` of one vertex of the hit triangle: vertex 0, 1 or 2 in the
+    /// order of the triangle's indices, from the host's copy of the bottom level's
+    /// positions ([`SLOT_POOL`]). The console's node holds them rotated; the load that
+    /// reads the slot after the first vertex's is vertex 1, and so on. Where the hit's
+    /// bottom level has no copy, the vertices of a fixed triangle, and the rows are 0.
+    Vertex(u8),
+    /// A `global_load_dwordx4` of a row of the instance's first 48 bytes: row 0, 1 or 2 of
+    /// the hit's ObjectToWorld3x4 (0 where the hit's bottom level has no copy).
+    Row(u8),
 }
+
+/// The root UAV `u<SLOT_POOL>` in the root views' space: the host's copies of the bottom
+/// levels' positions. A copy: dword 0 the geometries G, dwords 1 to G the first triangle
+/// of each geometry, dword G + 1 the triangles; from byte 4 (G + 2) 36 bytes a triangle,
+/// three float3 in the order of its indices.
+pub const SLOT_POOL: u8 = 254;
+/// The root UAV `u<SLOT_INSTANCES + k>`: one dword an instance of the top level at
+/// `t<SLOT_RTAS + k>`, by InstanceIndex: the pool offset of the copy of the instance's
+/// bottom level, or [`NO_COPY`].
+pub const SLOT_INSTANCES: u8 = SLOT_RTAS;
+/// An instance without a copy in its [`SLOT_INSTANCES`] array.
+pub const NO_COPY: u32 = u32::MAX;
+/// Registers of a site whose committed hit gives positions ([`Site::positions`]): the pool
+/// offset of the hit triangle's 36 bytes (or [`NO_COPY`]), then the three rows.
+pub(crate) const POSITION_REGS: u8 = 13;
 
 /// Field registers per query ([`Field::slot`]).
 pub(crate) const FIELD_REGS: u8 = 5;
@@ -161,7 +189,17 @@ impl Field {
             Field::InstanceIndex => Some(2),
             Field::Geometry => Some(3),
             Field::Primitive => Some(4),
-            Field::Base => None,
+            Field::Base | Field::Frame | Field::Vertex(_) | Field::Row(_) => None,
+        }
+    }
+
+    /// A load of several dwords a [`Kind::Fetch`] replaces: its instruction, its dwords
+    /// and the fetch's code.
+    fn wide(self) -> Option<(&'static str, u8, u8)> {
+        match self {
+            Field::Vertex(n @ 0..=2) => Some(("global_load_dwordx3", 3, n)),
+            Field::Row(r @ 0..=2) => Some(("global_load_dwordx4", 4, 3 + r)),
+            _ => None,
         }
     }
 
@@ -197,6 +235,10 @@ pub(crate) struct Body {
     /// at one instance and the console keeps it in SGPRs; the host's lanes are each at their
     /// own candidate, and the edge into the body writes these per lane ([`own_lane_bodies`]).
     pub scalars: &'static [(u8, Meaning)],
+    /// The 64-bit form: the body's first-lane reads and scalar loads are waterfall loops
+    /// over the lanes' descriptors, which the lowering takes per lane as it does a 32-bit
+    /// form's body ([`own_lane_bodies`]): each lane's own descriptor, one pass.
+    pub own: bool,
     /// The loads through the candidate pointers inside the body.
     pub loads: &'static [(usize, Field)],
 }
@@ -240,6 +282,10 @@ pub(crate) struct Site {
     pub roots: &'static [usize],
     pub flags: u32,
     pub mask: u32,
+    /// The instance mask from a scalar: the SGPR whose low byte the walk ANDs with an
+    /// instance's mask (`s_lshl_b32 sX, sN, 24`), which the walk does not write; the query
+    /// reads it at E. `mask` is then unused (0).
+    pub mask_from: Option<u8>,
     pub tmin: Tmin,
     pub outputs: &'static [(u8, Meaning)],
     /// The loads of committed fields after X. For a pair, those after both
@@ -277,6 +323,17 @@ impl Site {
         }
     }
 
+    /// Whether a load after X reads the hit triangle's vertices or the instance's rows: the
+    /// committed hit then gives the position registers ([`POSITION_REGS`]).
+    fn positions(&self) -> bool {
+        self.loads.iter().any(|l| l.1.wide().is_some())
+    }
+
+    /// Whether the lowering takes the body's scalar code per lane ([`own_lane_bodies`]).
+    fn own_lanes(&self) -> bool {
+        self.bottom.is_some() || self.body.as_ref().is_some_and(|b| b.own)
+    }
+
     /// The register the query reads the ray's `r` from at E.
     pub(crate) fn ray_reg(&self, r: u8) -> Reg {
         match self.uniform.iter().find(|u| u.0 == r) {
@@ -288,6 +345,7 @@ impl Site {
     /// The registers the query's trace reads besides EXEC: the ray and t min's register.
     fn ray_inputs(&self) -> Vec<Reg> {
         let mut regs: Vec<Reg> = self.ray.iter().map(|&r| self.ray_reg(r)).collect();
+        regs.extend(self.mask_from.map(Reg::S));
         if let Tmin::Reg { reg, .. } = self.tmin {
             regs.push(Reg::V(reg));
         }
@@ -353,7 +411,7 @@ pub fn own_lane_bodies(hash: u64) -> Vec<(usize, usize)> {
         .iter()
         .filter(|e| e.hash == hash)
         .flat_map(|e| e.sites)
-        .filter(|s| s.bottom.is_some())
+        .filter(|s| s.own_lanes())
         .filter_map(|s| s.body.as_ref().map(|b| (b.c, b.j)))
         .collect()
 }
@@ -518,6 +576,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
         roots,
         flags,
         mask,
+        mask_from,
         tmin,
         outputs,
         loads,
@@ -549,6 +608,9 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
         Field::InstanceIndex => 3,
         Field::Geometry => 4,
         Field::Primitive => 5,
+        Field::Frame => 6,
+        Field::Vertex(n) => 7 + u64::from(n),
+        Field::Row(r) => 0x10 + u64::from(r),
     };
     f.usize(*entry);
     f.usize(*exit);
@@ -563,6 +625,13 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
     f.list(roots, |f, &r| f.usize(r));
     f.u32(*flags);
     f.u32(*mask);
+    match mask_from {
+        None => f.u64(0),
+        Some(s) => {
+            f.u64(1);
+            f.u8(*s);
+        }
+    }
     match *tmin {
         Tmin::Const(t) => {
             f.u64(0);
@@ -591,6 +660,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
             commit,
             candidates,
             scalars,
+            own,
             loads,
         }) => {
             f.u64(1);
@@ -615,6 +685,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
                 f.u8(r);
                 f.u64(meaning(m));
             });
+            f.u64(u64::from(*own));
             f.list(loads, |f, &(at, x)| {
                 f.usize(at);
                 f.u64(field(x));
@@ -645,8 +716,12 @@ pub(crate) enum Kind {
     /// value, under J's guard.
     Commit,
     /// At X', the edge out of the loop to X: the committed outputs and the committed
-    /// field registers (from [`Synthetic::fields`]).
+    /// field registers (from [`Synthetic::fields`]), and the position registers of a site
+    /// that gives positions.
     Committed,
+    /// In place of a listed load of several dwords ([`Field::wide`]): its destination
+    /// registers from the position registers, a vertex through the pool.
+    Fetch,
 }
 
 /// The `v_nop` word and the mark after it: an instruction of ours, never decoded from code.
@@ -668,9 +743,15 @@ pub(crate) struct Synthetic {
     pub site: u32,
     pub spare: u8,
     pub fields: u8,
+    /// The first position register ([`POSITION_REGS`]); 0: the site gives none.
+    pub positions: u8,
+    /// [`Kind::Fetch`]: the first destination register, and what is fetched (0 to 2 a
+    /// vertex, 3 to 5 a row).
+    pub dst: u8,
+    pub what: u8,
 }
 
-const KINDS: [Kind; 7] = [
+const KINDS: [Kind; 8] = [
     Kind::Query,
     Kind::Init,
     Kind::Trace,
@@ -678,13 +759,14 @@ const KINDS: [Kind; 7] = [
     Kind::Candidate,
     Kind::Commit,
     Kind::Committed,
+    Kind::Fetch,
 ];
 
 impl Synthetic {
     /// The synthetic instruction `inst` is, if it is one.
     pub(crate) fn of(inst: &Instruction) -> Option<Synthetic> {
         let w = &inst.words;
-        if w.len() != 6 || w[0] != VNOP || w[1] != MARK {
+        if w.len() != 9 || w[0] != VNOP || w[1] != MARK {
             return None;
         }
         let kind = *KINDS.get(w[2] as usize)?;
@@ -693,6 +775,9 @@ impl Synthetic {
             site: w[3],
             spare: w[4] as u8,
             fields: w[5] as u8,
+            positions: w[6] as u8,
+            dst: w[7] as u8,
+            what: w[8] as u8,
         })
     }
 
@@ -709,6 +794,9 @@ impl Synthetic {
                 self.site,
                 u32::from(self.spare),
                 u32::from(self.fields),
+                u32::from(self.positions),
+                u32::from(self.dst),
+                u32::from(self.what),
             ],
         }
     }
@@ -730,10 +818,39 @@ impl Synthetic {
         (0..FIELD_REGS).map(|k| Reg::V(self.fields + k)).collect()
     }
 
+    /// The position registers ([`POSITION_REGS`]), if the site gives positions.
+    pub(crate) fn position_regs(self) -> Vec<Reg> {
+        let n = if self.positions == 0 {
+            0
+        } else {
+            POSITION_REGS
+        };
+        (0..n).map(|k| Reg::V(self.positions + k)).collect()
+    }
+
+    /// [`Kind::Fetch`]: the registers it writes, and the position registers it reads.
+    pub(crate) fn fetch(self) -> (Vec<Reg>, Vec<Reg>) {
+        let (count, from) = match self.what {
+            0..=2 => (3, self.positions..self.positions + 1),
+            r => {
+                let first = self.positions + 1 + 4 * (r - 3);
+                (4, first..first + 4)
+            }
+        };
+        (
+            (0..count).map(|k| Reg::V(self.dst + k)).collect(),
+            from.map(Reg::V).collect(),
+        )
+    }
+
     /// The spare registers ([`SPARES`] from [`Self::spare`]): the proceed flag and the
-    /// candidate's fields ([`PROCEED`], [`CANDIDATE_FIELDS`]), then the committed hit's.
+    /// candidate's fields ([`PROCEED`], [`CANDIDATE_FIELDS`]), then the committed hit's;
+    /// and the position registers.
     fn spares(self) -> Vec<Reg> {
-        (0..SPARES).map(|k| Reg::V(self.spare + k)).collect()
+        (0..SPARES)
+            .map(|k| Reg::V(self.spare + k))
+            .chain(self.position_regs())
+            .collect()
     }
 
     /// Registers read and written (the IR's effects; a VGPR written is read too, for the
@@ -759,6 +876,7 @@ impl Synthetic {
             .iter()
             .copied()
             .chain(self.committed_fields())
+            .chain(self.position_regs())
             .collect();
         let reads_and = |w: &[Reg]| -> Vec<Reg> {
             self.operand_reads(lanes)
@@ -780,6 +898,10 @@ impl Synthetic {
             Kind::Proceed => (reads_and(&[self.proceed()]), vec![self.proceed()]),
             Kind::Candidate => (reads_and(&candidates), candidates),
             Kind::Committed => (reads_and(&committed), committed),
+            Kind::Fetch => {
+                let (writes, _) = self.fetch();
+                (reads_and(&writes), writes)
+            }
         };
         (dedup(reads), writes)
     }
@@ -801,6 +923,7 @@ impl Synthetic {
                 dedup(decision.into_iter().chain(exec).collect())
             }
             Kind::Committed => dedup(site.entry_outputs().into_iter().chain(exec).collect()),
+            Kind::Fetch => dedup(self.fetch().1.into_iter().chain(exec).collect()),
         }
     }
 
@@ -827,6 +950,8 @@ struct Planned {
     /// The first committed field register it writes: its own, or for the second site of a
     /// pair the first site's.
     fields: u8,
+    /// The first position register it writes (0: none), shared as `fields` is.
+    positions: u8,
     /// Its E and X blocks and its body, in the program as decoded.
     e: usize,
     x: usize,
@@ -842,6 +967,9 @@ impl Planned {
             site: self.ordinal,
             spare: self.spare,
             fields: self.fields,
+            positions: self.positions,
+            dst: 0,
+            what: 0,
         }
     }
 }
@@ -951,6 +1079,19 @@ fn check_all(entry: &Entry, native: &crate::NativeProgram, p: &Program) -> Resul
             Some(m) if m < k => sites[m].fields,
             _ => spare as u8 + COMMITTED_FIELDS,
         };
+        let own = spare as u8;
+        spare += u16::from(SPARES);
+        let positions = match site.pair {
+            Some(m) if m < k => sites[m].positions,
+            _ if site.positions() => {
+                if spare + u16::from(POSITION_REGS) > 256 {
+                    return Err("no spare VGPR for the positions".into());
+                }
+                spare += u16::from(POSITION_REGS);
+                (spare - u16::from(POSITION_REGS)) as u8
+            }
+            _ => 0,
+        };
         let (e, x) = (
             block_at(p, site.entry).unwrap_or(0),
             block_at(p, site.exit).unwrap_or(0),
@@ -958,14 +1099,14 @@ fn check_all(entry: &Entry, native: &crate::NativeProgram, p: &Program) -> Resul
         sites.push(Planned {
             ordinal: first + k as u32,
             site,
-            spare: spare as u8,
+            spare: own,
             fields,
+            positions,
             e,
             x,
             body: range,
             vcc,
         });
-        spare += u16::from(SPARES);
     }
     // Two sites must not share blocks.
     for a in 0..walks.len() {
@@ -1007,7 +1148,7 @@ fn check_all(entry: &Entry, native: &crate::NativeProgram, p: &Program) -> Resul
     // The first-lane reads in the bodies the lowering takes per lane ([`own_lane_bodies`]):
     // each lane's own value there, not another lane's.
     for (site, range) in entry.sites.iter().zip(&ranges) {
-        let (Some(_), Some(body), Some(range)) = (site.bottom, &site.body, range) else {
+        let (true, Some(body), Some(range)) = (site.own_lanes(), &site.body, range) else {
             continue;
         };
         for (b, block) in p.blocks.iter().enumerate() {
@@ -1312,7 +1453,7 @@ fn check_body(site: &Site, body: &Body, p: &Program, w: &[bool]) -> Result<Range
         // (on the host the lanes in a body need not share a candidate, as the console's
         // did; in the 32-bit form the lowering takes its scalar code per lane,
         // [`own_lane_bodies`], so long as the body is the code from C to J)
-        let own = site.bottom.is_some();
+        let own = site.own_lanes();
         if own && !(body.c..body.j).contains(&inst.machine.offset) {
             return Err(format!(
                 "body: an instruction at {:#x} outside C to J (32-bit form)",
@@ -1789,6 +1930,25 @@ fn check_site(site: &Site, p: &Program) -> Result<Vec<bool>, String> {
     if regs.len() != node_dwords + 10 || regs[node_dwords..node_dwords + 7] != site.ray {
         return Err("ray: the node test names other registers than the listed ones".into());
     }
+    // The mask from a scalar: the walk reads it only shifted to an instance's mask byte, and
+    // does not write it.
+    if let Some(m) = site.mask_from {
+        if walk().any(|i| i.write(Reg::S(m)).is_some()) {
+            return Err(format!("mask: the walk writes s{m}, listed as the mask"));
+        }
+        let from = Operand::Scalar { code: m, dwords: 1 };
+        let mut reads = walk().filter(|i| i.read(Reg::S(m)).is_some()).peekable();
+        if reads.peek().is_none()
+            || reads.any(|i| {
+                i.name() != "s_lshl_b32"
+                    || !matches!(&i.fields, Fields::Sop { src, .. } if src[..] == [from, Operand::Const(128 + 24)])
+            })
+        {
+            return Err(format!(
+                "mask: the walk does not read s{m} only as `s_lshl_b32 _, s{m}, 24`"
+            ));
+        }
+    }
     // A ray register from a scalar: the value the test reads is a plain copy of the scalar
     // made in the walk, which does not write the scalar.
     for &(v, s) in site.uniform {
@@ -1985,6 +2145,59 @@ fn status_test(inst: &Inst, r: Reg) -> bool {
     v.src[..] == [c, this] || v.src[..] == [this, c]
 }
 
+/// Whether `inst` reads `r` only as the triangle test reads a node pointer's kind: the
+/// compare `4 > r`, `r` made by `pointer & 7` (the instruction and the pointer's register
+/// returned). A committed pointer's kind is a triangle's, below 4, as the kind of the
+/// query's 1 is: the same for the walk's pointer and the query's value, where the AND
+/// reads the pointer itself.
+fn kind_test(p: &Program, inst: &Inst, r: Reg) -> Option<(usize, usize, Reg)> {
+    let plain = |i: &Inst| match &i.fields {
+        Fields::Valu(v) => {
+            v.abs == 0
+                && v.neg == 0
+                && v.opsel == 0
+                && !v.clamp
+                && v.omod == 0
+                && v.sdwa.is_none()
+                && v.dpp.is_none()
+        }
+        _ => false,
+    };
+    let Reg::V(reg) = r else { return None };
+    let Fields::Valu(v) = &inst.fields else {
+        return None;
+    };
+    let this = Operand::Vector { reg, dwords: 1 };
+    if !matches!(inst.name(), "v_cmp_gt_u32" | "v_cmpx_gt_u32")
+        || !plain(inst)
+        || v.src[..] != [Operand::Const(128 + 4), this]
+    {
+        return None;
+    }
+    let value = inst.read(r)?;
+    let (b, i) = p.blocks.iter().enumerate().find_map(|(b, block)| {
+        let i = block
+            .insts
+            .iter()
+            .position(|d| d.writes.iter().any(|w| w.1 == value))?;
+        Some((b, i))
+    })?;
+    let made = &p.blocks[b].insts[i];
+    let Fields::Valu(m) = &made.fields else {
+        return None;
+    };
+    let seven = Operand::Const(128 + 7);
+    let pointer = match m.src[..] {
+        [c, Operand::Vector { reg, dwords: 1 }] | [Operand::Vector { reg, dwords: 1 }, c]
+            if c == seven =>
+        {
+            Reg::V(reg)
+        }
+        _ => return None,
+    };
+    (made.name() == "v_and_b32" && plain(made)).then_some((b, i, pointer))
+}
+
 /// Why a check gave up: a condition outgrew the table of [`Bools`], after which every
 /// condition built is wrong.
 const TOO_LARGE: &str = "lane conditions too large";
@@ -2039,6 +2252,8 @@ struct Lanes<'a> {
     walk_of: Vec<Option<usize>>,
     /// Per site: its walk's blocks, by reverse-postorder index.
     walk_sets: Vec<Vec<bool>>,
+    /// What holds in every lane besides the conditions' own structure ([`flag_facts`]).
+    facts: Vec<(Bool, bool)>,
 }
 
 impl<'a> Lanes<'a> {
@@ -2174,6 +2389,7 @@ impl<'a> Lanes<'a> {
             own,
             walk_of: vec![None; n],
             walk_sets: Vec::new(),
+            facts: Vec::new(),
         })
     }
 
@@ -2372,6 +2588,14 @@ impl<'a> Lanes<'a> {
         }
         let mut all = vec![(self.reach[blk], true), (c, true)];
         all.extend(self.guards[blk][i].map(|g| (g, true)));
+        if !self.b.meet(&all) {
+            return false;
+        }
+        // (the facts only where they are needed: a search with them may give up sooner)
+        if self.facts.is_empty() {
+            return true;
+        }
+        all.extend(self.facts.iter().copied());
         self.b.meet(&all)
     }
 
@@ -3143,10 +3367,14 @@ fn memory_check(
             Listed::Root => {
                 !inside(b) && matches!(load.name(), "global_load_dword" | "s_load_dword")
             }
-            Listed::Committed(_) => !inside(b) && load.name() == "global_load_dword",
-            Listed::Candidate(_) => {
+            Listed::Committed(f) => {
+                !inside(b) && load.name() == f.wide().map_or("global_load_dword", |w| w.0)
+            }
+            Listed::Candidate(f) => {
                 ranges[k].as_ref().is_some_and(|r| r.contains(b, i))
                     && load.name() == "global_load_dword"
+                    && f.wide().is_none()
+                    && f != Field::Frame
             }
         };
         if !ok {
@@ -3154,18 +3382,30 @@ fn memory_check(
                 Listed::Root => format!(
                     "the root load at {o:#x} is not a global_load_dword or s_load_dword outside the walk"
                 ),
-                Listed::Committed(_) => {
-                    format!("the field load at {o:#x} is not a global_load_dword outside the walks")
-                }
+                Listed::Committed(f) => format!(
+                    "the field load at {o:#x} is not a {} outside the walks",
+                    f.wide().map_or("global_load_dword", |w| w.0)
+                ),
                 Listed::Candidate(_) => format!(
-                    "the candidate's field load at {o:#x} is not a global_load_dword in its body"
+                    "the candidate's field load at {o:#x} is not a global_load_dword of a field a candidate has, in its body"
                 ),
             });
         }
-        if what != Listed::Root && !matches!(load.writes[..], [(Reg::V(_), _)]) {
-            return Err(format!(
-                "the field load at {o:#x} writes other than one VGPR"
-            ));
+        if let Some(field) = what.field() {
+            let n = field.wide().map_or(1, |w| usize::from(w.1));
+            let first = match load.writes.first() {
+                Some(&(Reg::V(v), _)) => u16::from(v),
+                _ => 256,
+            };
+            let run = load.writes.len() == n
+                && (0..n).all(
+                    |k| matches!(load.writes[k].0, Reg::V(v) if u16::from(v) == first + k as u16),
+                );
+            if !run {
+                return Err(format!(
+                    "the field load at {o:#x} writes other than its {n} VGPRs in a row"
+                ));
+            }
         }
         if at.insert(o, (k, what, b, i)).is_some() {
             return Err(format!("the load at {o:#x} is listed twice"));
@@ -3298,8 +3538,127 @@ fn memory_check(
             });
         }
     }
+    lanes.facts = flag_facts(p, &kept, lanes);
+    if lanes.b.overflowed() {
+        return Err(TOO_LARGE.into());
+    }
     pointer_uses(p, &kept, lanes, &at, &committed, &candidate, &bases)?;
     unknown_bits(p, &kept, lanes, &at)
+}
+
+/// What the compares of a flag register say about the lanes: for each kept
+/// `v_cmp_eq_u32` or `v_cmpx_eq_u32` of a VGPR with a constant K, that a lane whose bit of
+/// the result is set is one where the register may hold K: where the value it reads was
+/// written by other than a `v_mov_b32` of another constant, a guarded write keeping the
+/// old value in the lanes outside its guard. The title marks with such a register the
+/// lanes that ran a block (0 before it, all ones at its end) and tests it afterwards: the
+/// code under the test then runs only in lanes that ran the block.
+fn flag_facts(p: &Program, kept: &Kept, lanes: &mut Lanes) -> Vec<(Bool, bool)> {
+    let plain = |i: &Inst| matches!(&i.fields, Fields::Valu(v) if v.abs == 0 && v.neg == 0 && v.opsel == 0 && v.omod == 0 && !v.clamp && v.sdwa.is_none() && v.dpp.is_none());
+    let moved = |i: &Inst| match &i.fields {
+        Fields::Valu(v) if i.name() == "v_mov_b32" && plain(i) => match &v.src[..] {
+            [c] => constant(c),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut mays: HashMap<(u8, u32), HashMap<Value, Bool>> = HashMap::new();
+    let mut facts = Vec::new();
+    let tests: Vec<(usize, usize)> = kept.insts().map(|(b, i, _)| (b, i)).collect();
+    for (b, i) in tests {
+        let inst = &p.blocks[b].insts[i];
+        if !matches!(inst.name(), "v_cmp_eq_u32" | "v_cmpx_eq_u32") || !plain(inst) {
+            continue;
+        }
+        let Fields::Valu(v) = &inst.fields else {
+            continue;
+        };
+        let (k, reg) = match v.src[..] {
+            [c, Operand::Vector { reg, dwords: 1 }] | [Operand::Vector { reg, dwords: 1 }, c] => {
+                match constant(&c) {
+                    Some(k) => (k, reg),
+                    None => continue,
+                }
+            }
+            _ => continue,
+        };
+        // (the lane atom of a compare names the low dword of the mask it writes)
+        let mask = if inst.name().starts_with("v_cmpx") {
+            inst.write(Reg::S(EXEC))
+        } else {
+            inst.writes
+                .iter()
+                .find(|w| matches!(w.0, Reg::S(_)))
+                .map(|w| w.1)
+        };
+        let Some(bit) = mask.and_then(|m| lanes.b.var(Atom::Lane(m))) else {
+            continue;
+        };
+        let r = Reg::V(reg);
+        let may = mays.entry((reg, k)).or_insert_with(|| {
+            // Values of the register the kept code does not write: any value.
+            let mut written: HashSet<Value> = HashSet::new();
+            for &b in &kept.order {
+                if kept.phis(b) {
+                    written.extend(
+                        p.blocks[b]
+                            .phis
+                            .iter()
+                            .filter(|ph| ph.reg == r)
+                            .map(|ph| ph.value),
+                    );
+                }
+            }
+            written.extend(kept.insts().filter_map(|(_, _, inst)| inst.write(r)));
+            let mut may: HashMap<Value, Bool> = HashMap::new();
+            for block in &p.blocks {
+                let read = block
+                    .phis
+                    .iter()
+                    .filter(|ph| ph.reg == r)
+                    .flat_map(|ph| ph.args.iter().copied())
+                    .chain(block.insts.iter().filter_map(|inst| inst.read(r)));
+                for v in read {
+                    if !written.contains(&v) {
+                        may.insert(v, Bool::TRUE);
+                    }
+                }
+            }
+            let mut changed = true;
+            while changed && !lanes.b.overflowed() {
+                changed = false;
+                for &b in &kept.order {
+                    let block = &p.blocks[b];
+                    if kept.phis(b) {
+                        for ph in block.phis.iter().filter(|ph| ph.reg == r) {
+                            let c = lanes.phi(&may, b, ph);
+                            changed |= raise(lanes, &mut may, ph.value, c);
+                        }
+                    }
+                    for (i, inst) in block.insts.iter().enumerate() {
+                        if !kept.inst(b, i) {
+                            continue;
+                        }
+                        let Some(w) = inst.write(r) else { continue };
+                        let new = match moved(inst) {
+                            Some(c) if c != k => Bool::FALSE,
+                            _ => Bool::TRUE,
+                        };
+                        let c = lanes.written(&may, inst, b, i, r, new);
+                        changed |= raise(lanes, &mut may, w, c);
+                    }
+                }
+            }
+            may
+        });
+        let holds = lanes
+            .used(may, inst, b, &[r])
+            .first()
+            .map_or(Bool::FALSE, |u| u.1);
+        let not = lanes.b.not(bit);
+        facts.push((lanes.b.or(not, holds), true));
+    }
+    facts
 }
 
 /// The uses of the node pointers' values (committed and candidate) and of the bases loaded
@@ -3370,7 +3729,9 @@ fn pointer_uses(
                 let (mut new_made, mut new_inexact) = (Bool::FALSE, Bool::FALSE);
                 if !read.is_empty()
                     && compare(inst)
-                    && !read.iter().all(|&(r, _)| status_test(inst, r))
+                    && !read
+                        .iter()
+                        .all(|&(r, _)| status_test(inst, r) || kind_test(p, inst, r).is_some())
                 {
                     // (a compare's lane bit, where it runs)
                     let c = union(lanes, &read);
@@ -3436,6 +3797,17 @@ fn pointer_uses(
         for (r, c) in lanes.used(&made, inst, b, &operands) {
             if !lanes.runs(b, i, c) {
                 continue;
+            }
+            if let Some((kb, ki, pointer)) = kind_test(p, inst, r) {
+                let c = lanes
+                    .used(&inexact, &p.blocks[kb].insts[ki], kb, &[pointer])
+                    .first()
+                    .map_or(Bool::FALSE, |u| u.1);
+                if lanes.runs(kb, ki, c) {
+                    return Err(format!(
+                        "the triangle test at {o:#x} takes the kind of other than a node pointer itself"
+                    ));
+                }
             }
             let ok = if status_test(inst, r) {
                 let c = lanes
@@ -3547,7 +3919,44 @@ fn unknown_bits(
                     && valu.opsel == 0
                     && valu.sdwa.is_none()
                     && valu.dpp.is_none();
+                let guard = lanes.guards[blk][k];
                 let k = |n: usize| valu.src.get(n).and_then(constant);
+                // Whether every reader of `value` (this instruction's result) is a plain
+                // AND of it with a constant `fits` accepts, or a write over its register
+                // in the same lanes (which keeps none of it), and no phi takes it.
+                let guards = &lanes.guards;
+                let masked = |value: Value, fits: &dyn Fn(u32) -> bool| {
+                    let phi = p
+                        .blocks
+                        .iter()
+                        .any(|bl| bl.phis.iter().any(|ph| ph.args.contains(&value)));
+                    !phi && insts.iter().all(|&(bb, kk)| {
+                        let user = &p.blocks[bb].insts[kk];
+                        let mut readers = user.reads.iter().filter(|r| r.1 == value);
+                        let Some(&(reg, _)) = readers.next() else {
+                            return true;
+                        };
+                        if !reads_of(p, user).contains(&reg) {
+                            return bb == blk && guards[bb][kk] == guard;
+                        }
+                        let Fields::Valu(u) = &user.fields else {
+                            return false;
+                        };
+                        let masks = |c: &Operand, a: &Operand| {
+                            constant(c).is_some_and(fits) && matches!(a, Operand::Vector { .. })
+                        };
+                        user.name() == "v_and_b32"
+                            && u.abs == 0
+                            && u.neg == 0
+                            && u.opsel == 0
+                            && u.sdwa.is_none()
+                            && u.dpp.is_none()
+                            && match &u.src[..] {
+                                [x, y] => masks(x, y) || masks(y, x),
+                                _ => false,
+                            }
+                    })
+                };
                 let drops = plain
                     && match (inst.name(), &valu.src[..]) {
                         ("v_and_b32", [a, c]) if this(a) => {
@@ -3557,7 +3966,13 @@ fn unknown_bits(
                             constant(c).is_some_and(|c| c & unknown == 0)
                         }
                         ("v_lshrrev_b32", [_, a]) if this(a) => {
-                            k(0).is_some_and(|s| s < 32 && unknown >> s == 0)
+                            // (or leaves some of them, which every reader of its result
+                            // masks off)
+                            k(0).is_some_and(|s| {
+                                s < 32
+                                    && (unknown >> s == 0
+                                        || masked(inst.writes[0].1, &|c| c & (unknown >> s) == 0))
+                            })
                         }
                         ("v_bfe_u32", [a, _, _]) if this(a) => match (k(1), k(2)) {
                             (Some(off), Some(width)) if off < 32 && width < 32 => {
@@ -3569,34 +3984,7 @@ fn unknown_bits(
                         // every reader masks it below the unknown bits drops them)
                         ("v_add_nc_u32", [a, b]) if this(a) || this(b) => {
                             let low = unknown & unknown.wrapping_neg();
-                            let sum = inst.writes[0].1;
-                            let phi = p
-                                .blocks
-                                .iter()
-                                .any(|bl| bl.phis.iter().any(|ph| ph.args.contains(&sum)));
-                            !phi && insts.iter().all(|&(bb, kk)| {
-                                let user = &p.blocks[bb].insts[kk];
-                                if !user.reads.iter().any(|r| r.1 == sum) {
-                                    return true;
-                                }
-                                let Fields::Valu(u) = &user.fields else {
-                                    return false;
-                                };
-                                let masks = |c: &Operand, a: &Operand| {
-                                    constant(c).is_some_and(|c| c < low)
-                                        && matches!(a, Operand::Vector { .. })
-                                };
-                                user.name() == "v_and_b32"
-                                    && u.abs == 0
-                                    && u.neg == 0
-                                    && u.opsel == 0
-                                    && u.sdwa.is_none()
-                                    && u.dpp.is_none()
-                                    && match &u.src[..] {
-                                        [x, y] => masks(x, y) || masks(y, x),
-                                        _ => false,
-                                    }
-                            })
+                            masked(inst.writes[0].1, &|c| c < low)
                         }
                         _ => false,
                     };
@@ -3711,6 +4099,37 @@ fn replace_load(
     if found { Ok(()) } else { Err("listed load") }
 }
 
+/// The listed load of several dwords at `offset` (in every block holding it) replaced by
+/// the fetch of `what` into its destination registers.
+fn replace_fetch(
+    blocks: &mut [Block],
+    offset: usize,
+    planned: &Planned,
+    what: u8,
+    wave64: bool,
+) -> Result<(), &'static str> {
+    let mut found = false;
+    for block in blocks.iter_mut() {
+        for inst in block
+            .insts
+            .iter_mut()
+            .filter(|i| i.machine.offset == offset)
+        {
+            found = true;
+            let Some(&(Reg::V(dst), _)) = inst.writes.first() else {
+                return Err("listed load destination");
+            };
+            let fetch = Synthetic {
+                dst,
+                what,
+                ..planned.synthetic(Kind::Fetch)
+            };
+            *inst = fetch.inst(offset, wave64);
+        }
+    }
+    if found { Ok(()) } else { Err("listed load") }
+}
+
 /// An instruction we encode, checked to decode as `name`.
 fn encoded(
     words: Vec<u32>,
@@ -3753,6 +4172,10 @@ fn body_loop(
     let (e, x) = (planned.e, planned.x);
     let s = planned.synthetic(Kind::Candidate);
     for &(o, field) in site.loads {
+        if let Some((_, _, what)) = field.wide() {
+            replace_fetch(blocks, o, planned, what, wave64)?;
+            continue;
+        }
         let from = field
             .slot()
             .map_or(Source::Const(0), |k| Source::Reg(planned.fields + k));
