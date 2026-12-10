@@ -1,7 +1,8 @@
 # tempo-core
 
 Runs a console title's x86-64 code natively on Windows 11, implementing the console's system APIs and
-its D3D12 variant on host D3D12, NVIDIA only. The goal is a complete layer: the title runs whole and
+its D3D12 variant on host D3D12. It is developed on NVIDIA; fixes for other GPUs and CPUs are
+welcome when they act only on their own vendor. The goal is a complete layer: the title runs whole and
 stable, as a PC game would.
 
 ## Code base
@@ -14,8 +15,9 @@ base taught. History starts at the import (rewritten 2026-12-09); that base live
 the earlier base: read that part for its decisions, not for the shape of this tree.
 [docs/switches.md](docs/switches.md) lists this tree's switches.
 
-While the base is being taken in, the process rules are relaxed: a fact may enter the code before
-its note, and commits may be larger. The rules of provenance below are not relaxed.
+This is not a from-scratch project: code from larp's forks is taken in whole or by feature, and
+the process follows from that (decided 2026-12-10). The legal floor of the provenance rules below
+is never relaxed.
 
 Machine-specific paths and rules for unpublished sources live in `CLAUDE.local.md` (untracked):
 @CLAUDE.local.md
@@ -39,19 +41,28 @@ a Cargo dependency pinned by revision. Part of its tables come, by its own docum
 table file VIctory shipped, whose origin is not clean; none of its tables or code is copied into
 this repository, and [CREDITS.md](CREDITS.md) says where they come from.
 
-Adapted code answers to the same rules as ours: what it relies on must be justifiable, and a fact
-it encodes that only an unpublished source gives is handled as below. A table or constant whose
-origin is unknown stays out, even inside an item we adapt: the clean base comes first.
+Code ported from larp's forks (LarpCity, bandaid, Darner and the forks they carry) is its own
+source for the facts it encodes: its file header names the project and path it came from (and the
+upstream it names), and [CREDITS.md](CREDITS.md) lists the project and its contributors. What stays
+out, whatever brings it in:
+
+- data blobs whose origin is not clean (the BCPack table file VIctory shipped, and code that
+  needs it);
+- the title's own code: decompiled programs, rewritten or not, are a derivative of it. A change to a
+  title program is a patch applied at translation (the program's hash, an offset, the words written)
+  or a pass of our own, never the program's text;
+- the title's executable and file names (shader and pass names learned from its programs may stay in
+  comments);
+- text, layouts or names that only the GDKX gives (`CLAUDE.local.md`).
 
 Facts we find ourselves (what a value means, what the title does, what the hardware does) enter as
-a note in [docs/notes/](docs/notes/) with their source (public, observed or measured) before the
-code that uses them; the code then cites the note. Running another implementation to observe
-behaviour is a source.
+a note in [docs/notes/](docs/notes/) with their source (public, observed or measured), and the code
+cites the note. Running another implementation to observe behaviour is a source.
 
-A commit that relies on a fact whose public or observed source is still missing carries the trailer
-`Justification: pending` and a row in the local ledger (see `CLAUDE.local.md`). The pre-push hook
-refuses those commits; before the first push they are rewritten once the fact is justified, or
-dropped. The repo has no remote yet: nothing is pushed anywhere.
+A commit that relies on a fact only the GDKX gives carries the trailer `Justification: pending` and
+a row in the local ledger (see `CLAUDE.local.md`). The pre-push hook refuses those commits; before
+the first push they are rewritten once the fact is justified, or dropped. The repo has no remote
+yet: nothing is pushed anywhere.
 
 Anything from the title (binaries, programs, dumps, captures, screenshots) lives in `local/`, which is
 ignored.
@@ -61,14 +72,15 @@ ignored.
 - **Fail loudly** on the CPU side: an unimplemented import traps naming `dll!function`; an unexpected
   state panics with the values that made it unexpected. The GPU side is tolerant: work it cannot
   make is skipped and counted, and the frame goes on.
-- **One way per thing**: the base's `TEMPO_*` switches are inherited; a new switch exists only for an
-  experiment, and the refactor folds the old ones into defaults or settings.
+- **One way per thing**: a feature a player chooses is a row of `tempo_game::settings` (the F10 menu and
+  the launcher show it), not a new `TEMPO_*` variable; a new switch exists only for an experiment,
+  and the inherited ones are folded into defaults or settings over time.
 - **Concrete types**: one function per console API method; a trait, generic or new crate needs a
-  second real user first.
+  second real user first. Ported code may keep its own shape until it is simplified.
 - **No network**: nothing reaches an external server on the title's behalf; network imports are
   offline, never passed through to the host.
 - **Known crates** over our own code where a maintained, fast one fits (architecture principle 7).
-- **Measure** before optimizing, and record the numbers in the commit message.
+- **Measure** a performance change before and after, and record the numbers in the commit message.
 
 ## Checks
 
@@ -84,4 +96,4 @@ cargo test --workspace
 
 Commit only when the user asks. The message's subject is `crate: <what is now true>`, a present-tense
 sentence about behaviour ("loader: an import missing from the table traps with its dll and name"),
-followed by why and, for performance, the measurement.
+followed by why and, for performance, the measurement. A ported feature may be one large commit.
