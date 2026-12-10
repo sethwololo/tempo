@@ -66,10 +66,9 @@ pub struct Choices {
     pub stream_budget: Option<u64>,
     /// `tempo run --card-budget`, in MB.
     pub card_budget: Option<u64>,
-    /// The options the title takes only at its start, by their keys
-    /// (`tempo_game::settings::Setting::at_launch`): the choice's text,
-    /// given to the run in the option's variable. An option left out is the
-    /// title's own.
+    /// The options read only at the start as an earlier launcher kept them here (`launch.<key>`
+    /// lines), by their keys: moved into the title's settings file, where they are now kept
+    /// ([`Choices::move_launch_options`]), and no longer written here.
     pub at_launch: std::collections::BTreeMap<String, String>,
 }
 
@@ -86,6 +85,32 @@ impl Choices {
         std::fs::read_to_string(data.join(FILE))
             .map(|text| Choices::parse(&text))
             .unwrap_or_default()
+    }
+
+    /// Moves the options an earlier launcher kept here into the title's settings file `path`,
+    /// where a value it already has stays; true if there were any (the choices are then to be
+    /// saved without them).
+    pub fn move_launch_options(&mut self, path: &Path) -> std::io::Result<bool> {
+        use tempo_game::settings::{SETTINGS, file};
+        if self.at_launch.is_empty() {
+            return Ok(false);
+        }
+        let text = std::fs::read_to_string(path).unwrap_or_else(|_| file::default_text());
+        let mut parsed = file::File::parse(&text);
+        for (key, value) in &self.at_launch {
+            let Some(def) = SETTINGS.iter().find(|s| s.key == key) else {
+                continue;
+            };
+            if crate::pages::settings::current(&parsed, def) == Ok(None) {
+                parsed.set(def.key, value, def.page);
+            }
+        }
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        file::write(path, &parsed.text())?;
+        self.at_launch.clear();
+        Ok(true)
     }
 
     /// Writes them to `data`, through a new file put in the old one's place.
@@ -147,9 +172,6 @@ impl Choices {
         );
         put("stream_budget", self.stream_budget.map(|v| v.to_string()));
         put("card_budget", self.card_budget.map(|v| v.to_string()));
-        for (key, value) in &self.at_launch {
-            put(&format!("{LAUNCH}{key}"), Some(value.clone()));
-        }
         out
     }
 }
@@ -168,9 +190,15 @@ mod tests {
             easter_egg: true,
             stream_budget: Some(6000),
             card_budget: None,
-            at_launch: [("resolution".to_owned(), "2560x1440".to_owned())].into(),
+            at_launch: Default::default(),
         };
         assert_eq!(Choices::parse(&c.text()), c);
+        // An earlier launcher's options read at the start are read, to be moved.
+        let old = Choices::parse("launch.resolution = 2560x1440\n");
+        assert_eq!(
+            old.at_launch.get("resolution").map(String::as_str),
+            Some("2560x1440")
+        );
         for console in Console::ALL {
             let c = Choices {
                 console,

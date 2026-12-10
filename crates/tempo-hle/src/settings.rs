@@ -452,20 +452,14 @@ pub fn load(path: PathBuf) {
             );
             continue;
         };
-        if o.def.at_launch() {
-            // Not read from the file; `default` there asks for nothing.
-            if !e.value.eq_ignore_ascii_case("default") {
-                tracing::warn!(
-                    "settings: {} line {}: {} is given at the launch ({}), not in this file; ignored",
-                    path.display(),
-                    e.line,
-                    e.key,
-                    o.def.env.unwrap_or_default()
-                );
-            }
-            continue;
-        }
         match file::pick(o.def, e.value) {
+            // One given at the launch: the launcher read this same value from the file and
+            // gave it in the option's variable, which its own reader takes; here it is what the
+            // menu shows and changes, for the next start.
+            Some(pick) if o.def.at_launch() => {
+                o.wanted = pick;
+                o.running = pick;
+            }
             Some(pick) => o.wanted = pick,
             None => tracing::warn!(
                 "settings: {} line {}: `{}` is not a value of {} ({}), ignored",
@@ -987,6 +981,14 @@ pub unsafe fn applying(block: *mut u8) {
                 }
             }
         }
+    }
+    // The frames are paced by the cap the block now holds (`tempo_gpu::frame::cap`): the
+    // interval the title asks after this apply is the cap's before it.
+    if let Some(o) = s.opts.iter().find(|o| o.def.key == "frame_rate")
+        // SAFETY: the caller's block.
+        && let Some(fps) = unsafe { get(block, o.def.target) }
+    {
+        tempo_gpu::frame::cap(fps);
     }
     // SAFETY: the caller's block, writable.
     unsafe { ui_layout(block, first) };

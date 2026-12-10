@@ -6,6 +6,12 @@
 //! with "token on time-out" (starting its next frame at once) and is paced
 //! by a blocking wait for the flip before each present.
 //!
+//! The rate is the title's settings' frame-rate cap where one is known ([`cap`]): the title
+//! asks its interval again after each settings apply, but from the cap before the change (a
+//! change from 60 to 30 asked 16.667 ms, from 30 to 40 asked 33.333 ms, while its game clock took
+//! the new cap's step at once, so a lower cap ran the game fast; observed in the run's log,
+//! 2026-12-10).
+//!
 //! shortcut: event offsets are ignored (every event is at the tick); tie
 //! the clock to presentation if a title paces by them.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -33,6 +39,8 @@ struct Clock {
 }
 
 static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
+/// The interval the title's frame-rate cap makes, in microseconds; 0 before one is known.
+static CAP_US: AtomicU64 = AtomicU64::new(0);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
@@ -49,12 +57,40 @@ pub(crate) extern "system" fn set_interval(
     _period: u32,
     _flags: u32,
 ) -> HRESULT {
-    let interval = match length {
+    let asked = match length {
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
-    tracing::info!(?interval, "frame interval: asked by the title");
-    // A new interval starts from now, after the last tick handed out.
+    let interval = match CAP_US.load(Ordering::Relaxed) {
+        0 => asked,
+        us => Duration::from_micros(us),
+    };
+    tracing::info!(?asked, ?interval, "frame interval: asked by the title");
+    restart(interval);
+    S_OK
+}
+
+/// The title's settings now hold a frame-rate cap of `fps` frames a second (`tempo-hle`
+/// `settings`, at each settings apply): frames are paced by it from now on, whatever interval
+/// the title asks.
+pub fn cap(fps: f64) {
+    if !(fps.is_finite() && fps >= 1.0) {
+        return;
+    }
+    let us = (1_000_000.0 / fps).round() as u64;
+    if CAP_US.swap(us, Ordering::Relaxed) == us {
+        return;
+    }
+    let interval = Duration::from_micros(us);
+    tracing::info!(fps, ?interval, "frame interval: the title's frame-rate cap");
+    // Before the title set any interval the clock is not running yet: it starts at its first.
+    if clock().is_some() {
+        restart(interval);
+    }
+}
+
+/// The clock ticks every `interval` from now on, after the last tick handed out.
+fn restart(interval: Duration) {
     let first = LAST
         .iter()
         .map(|t| t.load(Ordering::Relaxed))
@@ -65,7 +101,6 @@ pub(crate) extern "system" fn set_interval(
         interval,
         first,
     });
-    S_OK
 }
 
 /// The clock's interval now (a sixtieth before the title set one).

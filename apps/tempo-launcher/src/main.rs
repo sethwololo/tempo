@@ -199,7 +199,28 @@ impl App {
             note: None,
         };
         app.reload_profiles();
+        app.move_launch_options();
         app
+    }
+
+    /// The options read at the start that an earlier launcher kept in its own file, moved
+    /// into the chosen title's settings file, where the game's menu shows them too.
+    pub(crate) fn move_launch_options(&mut self) {
+        let (Ok(data), Some(game)) = (&self.data, &self.choices.game) else {
+            return;
+        };
+        let Some(path) = jobs::settings_file(data, game) else {
+            return;
+        };
+        match self.choices.move_launch_options(&path) {
+            Ok(false) => {}
+            Ok(true) => {
+                if let Err(e) = self.choices.save(data) {
+                    self.note = Some(format!("{}: {e}", data.display()));
+                }
+            }
+            Err(e) => self.note = Some(format!("{}: {e}", path.display())),
+        }
     }
 
     /// Reads the profiles again; the profile chosen falls back to the
