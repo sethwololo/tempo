@@ -298,6 +298,32 @@ fn options(app: &mut App, ui: &mut egui::Ui) {
                 8_000,
             );
         });
+    ui.add_space(8.0);
+    shortcut(app, ui);
+}
+
+/// The button that puts a shortcut to the launcher on the desktop
+/// (`crate::shortcut`), or makes it again where one is.
+fn shortcut(app: &mut App, ui: &mut egui::Ui) {
+    let there = crate::shortcut::exists();
+    ui.horizontal(|ui| {
+        let label = if there {
+            "Make the desktop shortcut again"
+        } else {
+            "Add a shortcut to the desktop"
+        };
+        if ui.button(label).clicked() {
+            let made = std::env::current_exe()
+                .map_err(|e| format!("the launcher's own path: {e}"))
+                .and_then(|exe| crate::shortcut::create(&exe));
+            if let Err(e) = made {
+                app.note = Some(format!("Desktop shortcut not made: {e}"));
+            }
+        }
+        if there {
+            ui.label(RichText::new("On the desktop.").color(colour::DIM));
+        }
+    });
 }
 
 /// This computer against what the layer needs (`crate::system`).

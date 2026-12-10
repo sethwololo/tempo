@@ -36,6 +36,8 @@ egui_software_backend = { version = "0.0.3", default-features = false, features 
 eframe = { version = "0.34", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
 # The launcher's file dialogs (MIT).
 rfd = "0.18"
+# The launcher's icon put in its executable, a Windows resource (MIT).
+embed-resource = "3.0"
 # The easter egg's animation, a GIF (MIT OR Apache-2.0); eframe already
 # builds it.
 image = { version = "0.25", default-features = false, features = ["gif"] }

@@ -18,6 +18,11 @@ rfd.workspace = true
 sha2.workspace = true
 ureq.workspace = true
 zip.workspace = true
+# The desktop shortcut, a Shell link made through COM (`shortcut`).
+windows = { workspace = true, features = [
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_System_Registry",
@@ -26,6 +31,9 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]  }
+
+[build-dependencies]
+embed-resource.workspace = true
 
 [lints]
 workspace = true

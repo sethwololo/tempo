@@ -229,18 +229,21 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
     ui.add_space(8.0);
     let blocked = busy(app);
     for (i, c) in Cache::ALL.iter().enumerate() {
-        row(ui, i, 40.0, |ui| {
-            let gaps = 4.0 * ui.spacing().item_spacing.x;
+        // The cache's name, and what it holds under it, wrapped: two lines
+        // of it fit the row.
+        row(ui, i, 60.0, |ui| {
+            let gaps = 3.0 * ui.spacing().item_spacing.x;
             let width = ui.available_width() - gaps;
-            let [w_name, w_about, w_size, w_files] = [0.22, 0.42, 0.12, 0.12].map(|f| width * f);
+            let [w_name, w_size, w_files] = [0.60, 0.13, 0.13].map(|f| width * f);
             cell(ui, w_name, |ui| {
-                ui.label(RichText::new(c.label()).color(colour::IVORY));
-            });
-            cell(ui, w_about, |ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(c.about()).size(12.5).color(colour::DIM))
-                        .truncate(),
-                );
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(c.label()).color(colour::IVORY));
+                    ui.add(
+                        egui::Label::new(RichText::new(c.about()).size(12.5).color(colour::DIM))
+                            .wrap(),
+                    );
+                });
             });
             match &sizes {
                 Some(sizes) => {

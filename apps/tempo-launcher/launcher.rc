@@ -1,0 +1,2 @@
+// The launcher's icon: the first icon of the executable is the one Windows shows for it.
+1 ICON "../../crates/tempo-theme/assets/tempo.ico"

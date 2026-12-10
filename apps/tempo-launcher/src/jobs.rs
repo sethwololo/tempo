@@ -58,13 +58,29 @@ pub fn command(launch: &Launch) -> Command {
     if c.easter_egg {
         cmd.env(tempo_theme::easter_egg::VAR, "1");
     }
-    // What the title takes only at its start, in each option's variable.
+    // What the title takes only at its start, in each option's variable:
+    // what the choice gives it (`Choice::variable`; a choice whose
+    // variable is left out leaves the run's default), or the text as it is.
     for (key, text) in &c.at_launch {
-        let def = tempo_game::settings::SETTINGS
+        let Some(def) = tempo_game::settings::SETTINGS
             .iter()
-            .find(|s| s.key == key && s.at_launch());
-        if let Some(var) = def.and_then(|s| s.env) {
-            cmd.env(var, text);
+            .find(|s| s.key == key && s.at_launch())
+        else {
+            continue;
+        };
+        let Some(var) = def.env else { continue };
+        let choice = def
+            .choices
+            .iter()
+            .find(|ch| ch.text.eq_ignore_ascii_case(text));
+        match choice.map(|ch| ch.variable()) {
+            Some(Some(value)) => {
+                cmd.env(var, value);
+            }
+            Some(None) => {}
+            None => {
+                cmd.env(var, text);
+            }
         }
     }
     piped(&mut cmd, launch.data);
@@ -314,6 +330,25 @@ mod tests {
             data: Path::new("."),
         });
         assert_eq!(env(&cmd, "TEMPO_RESOLUTION").as_deref(), Some("2560x1440"));
+        // A choice gives its variable what the runtime reads, or leaves it out.
+        let switches = Choices {
+            at_launch: [
+                ("vignette".to_owned(), "off".to_owned()),
+                ("movies".to_owned(), "skip intros".to_owned()),
+                ("hdr".to_owned(), "off".to_owned()),
+            ]
+            .into(),
+            ..choices.clone()
+        };
+        let cmd = command(&Launch {
+            tempo: Path::new("tempo.exe"),
+            game: Path::new("game.exe"),
+            choices: &switches,
+            data: Path::new("."),
+        });
+        assert_eq!(env(&cmd, "TEMPO_NO_VIGNETTE").as_deref(), Some("1"));
+        assert_eq!(env(&cmd, "TEMPO_SKIP_BINK").as_deref(), Some("1"));
+        assert_eq!(env(&cmd, "TEMPO_HDR"), None);
         let launch = Launch {
             tempo: Path::new("tempo.exe"),
             game: Path::new(r"C:\Games\title\game.exe"),

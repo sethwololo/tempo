@@ -57,6 +57,11 @@ pub mod colour {
 /// Corners, in points.
 pub const RADIUS: u8 = 3;
 
+/// The mark on the launcher's body colour, 256 pixels square: the window's
+/// icon (`assets/make-icons.py` draws it, and `assets/tempo.ico` for the
+/// executable).
+pub const ICON_PNG: &[u8] = include_bytes!("../assets/tempo-256.png");
+
 /// The families besides egui's two: Work Sans at weights 600 and 700.
 pub const SEMIBOLD: &str = "semibold";
 pub const BOLD: &str = "bold";
