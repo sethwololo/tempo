@@ -226,7 +226,7 @@ Each is a recommendation; contest it before the phase it enters.
 | 6. Boot sequence | input (a gamepad), the intro, the studio logo, textures in the console's layouts, streaming | the title reaches its loading screen, which matches a reference screenshot, at 30 frames a second with flat memory |
 | 7. The world | mesh programs, the 3D renderer's passes, ray tracing by emulation (decision 6), its streaming and audio as its scenes need them | the title's first 3D scene renders whole and correct (checked against the oracle), with input playable |
 | 8. Performance | pipeline precompilation and cache (decision 4), queues running ahead (decision 5), texture detiling on the GPU, memory measured under gameplay, host DXR if ray tracing needs it (decision 6) | gameplay at the title's frame rate on the development machine, no compile stutter, flat memory |
-| 9. Clean for publication | every ledger row justified (public link or recorded observation) or its code rewritten; history rewritten without `Justification: pending`; a clean BCPack decoder or none | the repository holds nothing of GDKX, of the title, or of unknown origin, and can be published |
+| 9. Clean for publication | every ledger row justified (public link or recorded observation) or its code rewritten; history rewritten without `Justification: pending` (done 2026-12-09: history starts at the larp import); a clean BCPack decoder or none | the repository holds nothing from an unpublished source, of the title, or of unknown origin, and can be published |
 
 ### What phase 5 replaces
 
