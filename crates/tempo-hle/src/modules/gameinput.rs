@@ -676,10 +676,10 @@ static CHORD_STATE: Mutex<Chord> = Mutex::new(Chord::Idle);
 /// input the title gets a pad at rest and no keys.
 fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
     use crate::settings as menu;
-    // Virtual keys: F10, the arrows, Enter, Escape, Tab, Page Up, Page Down,
-    // Q and E for the pages, as the series' own menus have them, R to reset the page, and
-    // Delete and Backspace to put an option back to its default.
-    const KEYS: [(u8, u32); 15] = [
+    // Virtual keys: F10, the arrows, Enter, Escape, Tab, Q and E for the tabs, as the
+    // series' own menus have them, Z and C, Page Up and Page Down for Advanced's pages, R to
+    // reset the page, and Delete and Backspace to put an option back to its default.
+    const KEYS: [(u8, u32); 17] = [
         (0x79, menu::TOGGLE),
         (0x26, menu::UP),
         (0x28, menu::DOWN),
@@ -688,8 +688,10 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
         (0x0D, menu::CONFIRM),
         (0x1B, menu::BACK),
         (0x09, menu::NEXT_PAGE),
-        (0x21, menu::PREV_PAGE),
-        (0x22, menu::NEXT_PAGE),
+        (0x21, menu::PREV_SUB),
+        (0x22, menu::NEXT_SUB),
+        (0x5A, menu::PREV_SUB),
+        (0x43, menu::NEXT_SUB),
         (0x51, menu::PREV_PAGE),
         (0x45, menu::NEXT_PAGE),
         (0x52, menu::RESET_PAGE),
@@ -726,8 +728,10 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
     if first_person_key().is_some_and(|vk| keys.iter().any(|k| k.virtual_key == vk)) {
         held |= menu::FIRST_PERSON;
     }
-    // The left stick as a d-pad.
+    // The left stick as a d-pad; the triggers turn Advanced's pages.
     for (on, action) in [
+        (pad.left_trigger > 0.5, menu::PREV_SUB),
+        (pad.right_trigger > 0.5, menu::NEXT_SUB),
         (pad.left_y > 0.5, menu::UP),
         (pad.left_y < -0.5, menu::DOWN),
         (pad.left_x < -0.5, menu::LEFT),

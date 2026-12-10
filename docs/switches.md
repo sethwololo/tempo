@@ -39,6 +39,7 @@ start.
 | `TEMPO_FRAME_GENERATOR` | `dlss` (through Streamline) or `fsr`. |
 | `TEMPO_REFLEX` | NVIDIA Reflex: `off`, `on` or `boost`. |
 | `TEMPO_TEXTURE_DETAIL` | Streamed textures 0, 1 or 2 levels coarser. |
+| `TEMPO_ULTIMATE` | `1`: the player owns the Ultimate Edition, whose add-on's licence the store then finds valid (`tempo_hle` `xstore`). |
 
 ## What the layer does
 

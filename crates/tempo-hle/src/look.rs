@@ -78,6 +78,8 @@ pub(crate) enum Button {
     Y,
     LeftShoulder,
     RightShoulder,
+    LeftTrigger,
+    RightTrigger,
     View,
     Menu,
     /// The d-pad, its up and down arms lit.
@@ -263,6 +265,43 @@ pub(crate) fn button(painter: &egui::Painter, at: Pos2, button: Button, marks: M
             painter.rect_stroke(bar, outer, round, egui::StrokeKind::Inside);
             painter.galley(bar.center() - text.size() / 2.0, text, INK);
             bar.right()
+        }
+        Button::LeftTrigger | Button::RightTrigger => {
+            let name = match (button, marks) {
+                (Button::LeftTrigger, Marks::Xbox) => "LT",
+                (Button::RightTrigger, Marks::Xbox) => "RT",
+                (Button::LeftTrigger, Marks::PlayStation) => "L2",
+                _ => "R2",
+            };
+            let text = painter.layout_no_wrap(name.to_owned(), tempo_theme::bold(12.0), INK);
+            let body = Rect::from_min_size(
+                pos2(at.x, at.y - MARK / 2.0),
+                vec2(text.size().x + 14.0, MARK),
+            );
+            // A trigger: taller than a shoulder, swept on its outer top
+            // corner.
+            let outer = if button == Button::LeftTrigger {
+                egui::CornerRadius {
+                    nw: 11,
+                    ne: 4,
+                    sw: 4,
+                    se: 4,
+                }
+            } else {
+                egui::CornerRadius {
+                    nw: 4,
+                    ne: 11,
+                    sw: 4,
+                    se: 4,
+                }
+            };
+            painter.rect_stroke(body, outer, round, egui::StrokeKind::Inside);
+            painter.galley(
+                body.center() - text.size() / 2.0 + vec2(0.0, 1.0),
+                text,
+                INK,
+            );
+            body.right()
         }
         Button::View | Button::Menu => match marks {
             Marks::Xbox => {

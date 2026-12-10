@@ -928,6 +928,15 @@ pub const SETTINGS: &[Setting] = &[
     ),
     launch(
         Page::Game,
+        "ultimate_edition",
+        "Ultimate Edition content",
+        "For a player who owns the Ultimate Edition: the game finds its add-on's licence valid, as a console signed in to that account would. Off, it runs as the base game.",
+        "TEMPO_ULTIMATE",
+        "off",
+        &[v("off", 0.0, ""), v("on", 1.0, "1")],
+    ),
+    launch(
+        Page::Game,
         "warm_up",
         "Pipelines made at the start",
         "Used: those earlier runs drew with, about 5,000 (a quick start; others are made the first time they are drawn, which can stutter once). All: every pipeline the game is known to make, about 100,000 (a longer start, no compiling in play).",

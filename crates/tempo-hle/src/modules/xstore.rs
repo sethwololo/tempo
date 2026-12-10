@@ -1,5 +1,7 @@
 //! XStore as an offline console answers it: the game's own licence is
-//! local and active (a full, owned game); the user owns no add-ons; what
+//! local and active (a full, owned game); the user owns no add-ons, but for
+//! the Ultimate Edition's where the player says they own it
+//! (`TEMPO_ULTIMATE`, the launcher's Game > Ultimate Edition content); what
 //! needs the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
@@ -89,14 +91,22 @@ extern "system" fn associated_products_async(
     offline(block, "associated products")
 }
 
-/// The user owns no add-ons: an empty query.
+/// The user owns no add-ons: an empty query. (Said once: whether the
+/// title looks for the add-ons it owns this way too.)
 extern "system" fn entitled_products_async(
     _: This,
     _: Handle,
-    _kinds: u32,
+    kinds: u32,
     _per_page: u32,
     block: *mut AsyncBlock,
 ) -> HRESULT {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        tracing::info!(
+            kinds,
+            "store: the title asks for the products the user owns: none listed"
+        );
+    });
     xasync::finished_with(
         block,
         (&raw const QUERY_CALL).cast(),
@@ -141,18 +151,46 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-/// The user owns no durables: their licences are not valid.
+/// The Ultimate Edition as the store lists it: its upgrade add-on and the
+/// bundle of the game with it (their public store pages' ids).
+const ULTIMATE: [&str; 2] = ["9N90X83W585H", "9PN8DW2WTFF8"];
+
+/// Whether the player owns the Ultimate Edition (`TEMPO_ULTIMATE=1`).
+fn ultimate() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_ULTIMATE").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Whether the durable `store_id` is owned: the Ultimate Edition's, where
+/// the player owns it ([`ultimate`]); no other.
+fn owned(store_id: &str, ultimate: bool) -> bool {
+    ultimate
+        && ULTIMATE
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(store_id.trim()))
+}
+
+/// A durable's licence: valid for the Ultimate Edition's where the player
+/// owns it ([`owned`]), else not. Each one asked is said once.
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
     store_id: *const c_char,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    tracing::debug!(
-        store_id = text(store_id).unwrap_or_default(),
-        "store: durable not owned"
-    );
-    license_for(false, block)
+    let id = text(store_id).unwrap_or_default();
+    let owned = owned(&id, ultimate());
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.contains(&id) {
+        tracing::info!(
+            store_id = id.as_str(),
+            owned,
+            "store: the title asks for an add-on's licence"
+        );
+        said.push(id.clone());
+    }
+    license_for(owned, block)
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const LICENSE_CALL).cast(), out)
@@ -410,3 +448,19 @@ static VTABLE: Methods<76> = Methods([
     missing::<74> as *const (),              // 0x250
     product_page_ui_async as *const (),      // 0x258
 ]);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ultimate_edition_alone_is_owned_and_only_when_the_player_says_so() {
+        for id in ULTIMATE {
+            assert!(owned(id, true));
+            assert!(!owned(id, false));
+        }
+        assert!(owned(" 9n90x83w585h ", true));
+        assert!(!owned("9NBLGGH4R315", true));
+        assert!(!owned("", true));
+    }
+}
