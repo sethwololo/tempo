@@ -116,7 +116,6 @@ Over the code base and the forks it carries, for the player:
   profile is named with the pad or the keyboard.
 - **Components fetched safely**: the vendors' runtimes are downloaded on request from their
   vendors, checked against pinned SHA-256 sums and their signatures; nothing of theirs is shipped.
-- **The game's window** with a dark title bar and tempo's icon.
 
 And in the code:
 
