@@ -13,6 +13,7 @@
 //! device in use (`crate::look`); shown by `tempo_gpu::overlay` over the
 //! game's picture, blurred.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,9 @@ pub const NEXT_PAGE: u32 = 0x80;
 pub const RESET_PAGE: u32 = 0x400;
 /// The option the cursor is on back to its default.
 pub const RESET_ONE: u32 = 0x800;
+/// Advanced's pages, before and after the one shown (a pad's triggers).
+pub const PREV_SUB: u32 = 0x4000;
+pub const NEXT_SUB: u32 = 0x8000;
 /// How long after the first press of [`RESET_PAGE`] the second one resets.
 const RESET_WITHIN: Duration = Duration::from_secs(3);
 /// Not the menu's: F7 (`TEMPO_FIRST_PERSON_KEY`) switches the `first_person` option, menu open or not.
@@ -83,8 +87,15 @@ impl Swallow {
     }
 }
 
-/// Options shown at once; the list scrolls past them.
-const VISIBLE: usize = 10;
+/// Options shown at once, as the last picture had room for ([`rows_for`]);
+/// the list scrolls past them.
+static ROWS: AtomicUsize = AtomicUsize::new(10);
+/// The most rows a picture shows.
+const MOST_ROWS: usize = 30;
+
+fn visible() -> usize {
+    ROWS.load(Ordering::Relaxed).max(1)
+}
 
 #[derive(Default)]
 pub(super) struct Menu {
@@ -111,21 +122,50 @@ pub(super) struct Menu {
     note: Option<String>,
     /// The device the menu was drawn for.
     device: Device,
+    /// The advanced page shown last: the one Advanced's tab opens.
+    advanced: Option<usize>,
 }
 
 const PAGES: [Page; Page::ALL.len()] = Page::ALL;
 
-/// The page `step` pages on from `page` (`PAGES.len() - 1` is one back),
-/// past those with no option for the menu (all given at the launch).
-fn turn(s: &State, page: usize, step: usize) -> usize {
-    let mut next = page;
-    for _ in 0..PAGES.len() {
-        next = (next + step) % PAGES.len();
-        if !on_page(s, next).is_empty() {
-            return next;
-        }
+/// The page the tab before (`forward` false) or after the one shown opens,
+/// past pages with no option for the menu: Advanced's tab opens the
+/// advanced page shown last.
+fn turn_tab(s: &State, page: usize, forward: bool) -> usize {
+    let (tabs, _) = tabs_of(s, page);
+    let Some(at) = tabs.iter().position(|t| t.2) else {
+        return page;
+    };
+    let n = tabs.len();
+    let to = tabs[if forward {
+        (at + 1) % n
+    } else {
+        (at + n - 1) % n
+    }]
+    .1;
+    match s.menu.advanced {
+        Some(last) if PAGES[to].advanced() && !on_page(s, last).is_empty() => last,
+        _ => to,
     }
-    page
+}
+
+/// The advanced page before or after the one shown; `page` where it is not
+/// an advanced one.
+fn turn_sub(s: &State, page: usize, forward: bool) -> usize {
+    if !PAGES[page].advanced() {
+        return page;
+    }
+    let (_, subtabs) = tabs_of(s, page);
+    let Some(at) = subtabs.iter().position(|t| t.2) else {
+        return page;
+    };
+    let n = subtabs.len();
+    subtabs[if forward {
+        (at + 1) % n
+    } else {
+        (at + n - 1) % n
+    }]
+    .1
 }
 
 /// The options of page `page`, by index into the state's: not one given
@@ -334,9 +374,13 @@ fn act_on(s: &mut State, act: u32) {
     } else if act & DOWN != 0 {
         s.menu.cursor[page] = (at + 1) % list.len();
     } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = turn(s, page, PAGES.len() - 1);
+        s.menu.page = turn_tab(s, page, false);
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = turn(s, page, 1);
+        s.menu.page = turn_tab(s, page, true);
+    } else if act & PREV_SUB != 0 {
+        s.menu.page = turn_sub(s, page, false);
+    } else if act & NEXT_SUB != 0 {
+        s.menu.page = turn_sub(s, page, true);
     } else if act & CONFIRM != 0 {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
             Some(var) => {
@@ -350,14 +394,17 @@ fn act_on(s: &mut State, act: u32) {
         close(s);
         return;
     }
-    // The cursor's row stays in view.
+    // The cursor's row stays in view; Advanced's tab remembers its page.
     let page = s.menu.page;
+    if PAGES[page].advanced() {
+        s.menu.advanced = Some(page);
+    }
     let at = s.menu.cursor[page];
     let top = &mut s.menu.top[page];
     if at < *top {
         *top = at;
-    } else if at >= *top + VISIBLE {
-        *top = at + 1 - VISIBLE;
+    } else if at >= *top + visible() {
+        *top = at + 1 - visible();
     }
 }
 
@@ -525,7 +572,8 @@ struct View {
     /// Advanced's pages, under the tabs, when one of them is shown.
     subtabs: Vec<(&'static str, usize, bool)>,
     page_about: &'static str,
-    /// The rows shown, [`VISIBLE`] at most.
+    /// The rows from the first shown, [`MOST_ROWS`] at most: the picture
+    /// shows as many as it has room for.
     lines: Vec<Line>,
     /// "3 / 12": the cursor's option and how many.
     position: String,
@@ -632,7 +680,7 @@ fn view(s: &State) -> View {
         .iter()
         .enumerate()
         .skip(top)
-        .take(VISIBLE)
+        .take(MOST_ROWS)
         .map(|(n, &o)| {
             let opt = &s.opts[o];
             let selected = n == at;
@@ -729,6 +777,9 @@ pub fn click(fx: f32, fy: f32) -> bool {
     match hit {
         Hit::Page(p) => {
             s.menu.page = p;
+            if PAGES[p].advanced() {
+                s.menu.advanced = Some(p);
+            }
             s.menu.edit = None;
             s.menu.note = None;
         }
@@ -815,33 +866,47 @@ const EFFECT_H: f32 = 24.0;
 const STATE_H: f32 = 24.0;
 const HINTS_H: f32 = 32.0;
 
-fn height() -> f32 {
-    2.0 * PAD
-        + HEAD_H
-        + look::TAB
-        + 10.0
-        + SUBTABS_H
-        + PAGE_ABOUT_H
-        + VISIBLE as f32 * ROW
-        + 14.0
-        + ABOUT_H
-        + EFFECT_H
-        + STATE_H
-        + 10.0
-        + HINTS_H
+/// The menu's height around its rows, in points.
+const FRAME_H: f32 = 2.0 * PAD
+    + HEAD_H
+    + look::TAB
+    + 10.0
+    + SUBTABS_H
+    + PAGE_ABOUT_H
+    + 14.0
+    + ABOUT_H
+    + EFFECT_H
+    + STATE_H
+    + 10.0
+    + HINTS_H;
+
+/// The menu's share of the output's height.
+const TALL: f32 = 0.78;
+
+/// The menu's height with `rows` rows, in points.
+fn height(rows: usize) -> f32 {
+    FRAME_H + rows as f32 * ROW
+}
+
+/// The rows the menu has room for on an output `points` high: about
+/// [`TALL`] of it.
+fn rows_for(points: f32) -> usize {
+    (((points * TALL - FRAME_H) / ROW).floor().max(4.0) as usize).min(MOST_ROWS)
 }
 
 /// The picture of `view` for an output `width` x `height`: in points of one
 /// pixel each for each 1080 rows of the output.
 fn paint(view: &View, width: u32, height: u32) -> Picture {
     let scale = overlay::dialog_scale(height);
+    let rows = rows_for(height as f32 / scale);
+    ROWS.store(rows, Ordering::Relaxed);
     let (w, h) = (
         ((WIDTH * scale) as u32).min(width).max(1),
-        ((self::height() * scale) as u32).min(height).max(1),
+        ((self::height(rows) * scale) as u32).min(height).max(1),
     );
     let [r, g, b, _] = colour::BODY.to_array();
     let mut hits = Vec::new();
-    let picture = overlay::paint(w, h, scale, [r, g, b], |ui| hits = ui_of(ui, view));
+    let picture = overlay::paint(w, h, scale, [r, g, b], |ui| hits = ui_of(ui, view, rows));
     *HITS.lock().unwrap_or_else(|e| e.into_inner()) = hits;
     picture
 }
@@ -941,7 +1006,25 @@ fn shoulder_width(painter: &egui::Painter, device: Device, right: bool) -> f32 {
     shoulder(&away, pos2(0.0, 0.0), device, right)
 }
 
-fn ui_of(ui: &mut egui::Ui, view: &View) -> Vec<(Rect, Hit)> {
+/// A trigger's prompt (the pad's) or its key's, its left side's middle at
+/// `at`; where it ends.
+fn trigger(painter: &egui::Painter, at: Pos2, device: Device, right: bool) -> f32 {
+    match device {
+        Device::Pad(marks) => look::button(
+            painter,
+            at,
+            if right {
+                Button::RightTrigger
+            } else {
+                Button::LeftTrigger
+            },
+            marks,
+        ),
+        Device::Keys => look::key(painter, at, Key::Named(if right { "C" } else { "Z" })),
+    }
+}
+
+fn ui_of(ui: &mut egui::Ui, view: &View, rows: usize) -> Vec<(Rect, Hit)> {
     let whole = ui.max_rect();
     let painter = ui.painter();
     let mut hits = Vec::new();
@@ -1006,9 +1089,24 @@ fn ui_of(ui: &mut egui::Ui, view: &View) -> Vec<(Rect, Hit)> {
         hits.push((tab, Hit::Page(page)));
     }
     y += look::TAB + 10.0;
-    // Advanced's pages, as buttons.
+    // Advanced's pages, as buttons, the triggers that turn them at the
+    // row's ends.
     if !view.subtabs.is_empty() {
-        let mut x = inner.left();
+        let middle = y + look::SEGMENT / 2.0;
+        let left = trigger(painter, pos2(inner.left(), middle), view.device, false);
+        let away = painter.with_clip_rect(Rect::NOTHING);
+        let right_w = trigger(&away, pos2(0.0, 0.0), view.device, true);
+        let right_at = inner.right() - right_w;
+        trigger(painter, pos2(right_at, middle), view.device, true);
+        hits.push((
+            Rect::from_min_max(pos2(inner.left(), y), pos2(left, y + look::SEGMENT)),
+            Hit::Act(PREV_SUB),
+        ));
+        hits.push((
+            Rect::from_min_max(pos2(right_at, y), pos2(inner.right(), y + look::SEGMENT)),
+            Hit::Act(NEXT_SUB),
+        ));
+        let mut x = left + 12.0;
         for &(name, page, shown) in &view.subtabs {
             let end = look::segment(
                 painter,
@@ -1039,7 +1137,7 @@ fn ui_of(ui: &mut egui::Ui, view: &View) -> Vec<(Rect, Hit)> {
     y += SUBTABS_H + PAGE_ABOUT_H;
     // The options: the label, its default under it, the value's control.
     let value_x = inner.left() + inner.width() * 0.44;
-    for (n, line) in view.lines.iter().enumerate() {
+    for (n, line) in view.lines.iter().take(rows).enumerate() {
         let row = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), ROW - 4.0));
         hits.push((row, Hit::Row(line.at)));
         if line.selected {
@@ -1076,7 +1174,7 @@ fn ui_of(ui: &mut egui::Ui, view: &View) -> Vec<(Rect, Hit)> {
         + 10.0
         + SUBTABS_H
         + PAGE_ABOUT_H
-        + VISIBLE as f32 * ROW
+        + rows as f32 * ROW
         + 4.0;
     painter.hline(
         inner.left()..=inner.right(),
@@ -1372,7 +1470,7 @@ mod tests {
         assert!(has(Hit::Pick(1, 2)));
         assert!(hits.iter().any(|&(_, x)| matches!(x, Hit::Track(0, ..))));
         // Every hit is inside the picture.
-        let whole = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, height()));
+        let whole = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, height(rows_for(1080.0))));
         for (r, h) in &hits {
             assert!(whole.contains_rect(*r), "{h:?} at {r:?}");
         }

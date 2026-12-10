@@ -280,21 +280,30 @@ fn options(app: &mut App, ui: &mut egui::Ui) {
             .color(colour::DIM),
     );
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Memory budgets")
+    egui::CollapsingHeader::new("Video memory limits")
         .default_open(app.choices.stream_budget.is_some() || app.choices.card_budget.is_some())
         .show(ui, |ui| {
+            ui.label(
+                RichText::new(
+                    "Both are off by default; a card with memory to spare needs neither. Turn one on when the card's memory fills up: the performance panel's (F9) VRAM line nears its budget, and the game stutters or shows blurry textures for a while.",
+                )
+                .color(colour::DIM),
+            );
+            ui.add_space(6.0);
             budget(
                 ui,
                 &mut app.choices.stream_budget,
-                "Streaming budget",
-                "The title's budget for streamed textures and geometry, lower than the console's: for a card with less memory.",
+                "Limit the game's streaming",
+                "The most memory the game fills with the textures and models it loads as you move. It loads less detail to stay under it, as on a smaller console.",
+                "For a card with less memory than the game asks for, where the VRAM line reaches its budget.",
                 6_000,
             );
             budget(
                 ui,
                 &mut app.choices.card_budget,
-                "Card budget",
-                "The part of the card's memory the layer goes by, where it is lower than the system's: for a card other programs share.",
+                "Limit the video memory tempo uses",
+                "The most of the card's memory tempo lets the game use. Near it, tempo empties its caches and moves what it can to the PC's memory, before Windows does it more slowly.",
+                "When other programs use the card at the same time (a browser, a stream, a second game), or to try how the game runs on a smaller card.",
                 8_000,
             );
         });
@@ -480,7 +489,14 @@ fn game(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 }
 
 /// An optional number of MB: off, or the value.
-fn budget(ui: &mut egui::Ui, value: &mut Option<u64>, label: &str, about: &str, first: u64) {
+fn budget(
+    ui: &mut egui::Ui,
+    value: &mut Option<u64>,
+    label: &str,
+    does: &str,
+    when: &str,
+    first: u64,
+) {
     ui.horizontal(|ui| {
         let mut on = value.is_some();
         if ui.checkbox(&mut on, label).changed() {
@@ -493,10 +509,12 @@ fn budget(ui: &mut egui::Ui, value: &mut Option<u64>, label: &str, about: &str, 
                     .speed(64)
                     .suffix(" MB"),
             );
+            ui.label(RichText::new(format!("{:.1} GB", *mb as f64 / 1024.0)).color(colour::DIM));
         }
     });
-    ui.weak(about);
-    ui.add_space(4.0);
+    ui.label(RichText::new(does).color(colour::TEXT));
+    ui.label(RichText::new(format!("When: {when}")).color(colour::DIM));
+    ui.add_space(6.0);
 }
 
 /// The button that starts or stops the run, the one that changes the
