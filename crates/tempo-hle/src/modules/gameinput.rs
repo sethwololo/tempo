@@ -44,6 +44,12 @@ mod touchpad;
 pub(crate) use mnk::aim_settings;
 pub(crate) use mouse::{direct_aim, setting};
 
+/// A pad of the host's is the device in use ([`HOST_PAD_USED`]): the
+/// layer's dialogs draw its buttons in their prompts (`crate::look`).
+pub(crate) fn pad_in_use() -> bool {
+    HOST_PAD_USED.load(Ordering::Relaxed)
+}
+
 /// The F10 settings menu has the input.
 pub(crate) fn f10_open() -> bool {
     mnk::MENU_OPEN.load(Ordering::Relaxed)
@@ -361,6 +367,10 @@ impl Packets {
             );
             self.down[slot] = down;
         }
+        if taken_by_pad(before, down) {
+            // The prompts a movie loads from now on are a pad's.
+            tempo_game::prompts::follow_pad(true);
+        }
         if !HOST_PAD_USED.load(Ordering::Relaxed) && taken_by_pad(before, down) {
             HOST_PAD_USED.store(true, Ordering::Relaxed);
             tracing::debug!(
@@ -567,14 +577,109 @@ fn parse_key(text: &str) -> Option<u8> {
     }
 }
 
+/// View and Menu, pressed together on a pad, open and close the settings
+/// menu ([`Chord`]).
+const CHORD: u32 = VIEW | MENU;
+/// How long the first of the two is held from the title, waiting for the
+/// other.
+const CHORD_WINDOW: Duration = Duration::from_millis(120);
+/// How long a button let go within that time is then given to the title,
+/// so that a short press still reaches it.
+const CHORD_REPLAY: Duration = Duration::from_millis(60);
+
+/// The pad's way to the settings menu: View and Menu together. The title
+/// is given neither while the chord may still be made (a press of View
+/// alone reaches it [`CHORD_WINDOW`] late; one let go sooner is given to it
+/// after, for [`CHORD_REPLAY`]), so that making the chord neither changes
+/// the camera nor opens the title's own pause menu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Chord {
+    Idle,
+    /// One of the two is down since `since`; `seen` the ones seen down.
+    Waiting {
+        since: Instant,
+        seen: u32,
+    },
+    /// Let go before the other came: given to the title until `until`.
+    Replay {
+        bits: u32,
+        until: Instant,
+    },
+    /// Held past the window: the title has it, the chord is not made.
+    Passing,
+    /// The chord was made: held from the title until both are let go.
+    Taken,
+}
+
+impl Chord {
+    /// One poll of the pad, `buttons` held at `now`: the buttons the title
+    /// is given, and whether the chord was made at this poll.
+    fn step(&mut self, buttons: u32, now: Instant) -> (u32, bool) {
+        let held = buttons & CHORD;
+        let others = buttons & !CHORD;
+        match *self {
+            Chord::Replay { bits, until } if now < until => (buttons | bits, false),
+            Chord::Idle | Chord::Replay { .. } => {
+                *self = match held {
+                    0 => Chord::Idle,
+                    CHORD => Chord::Taken,
+                    _ => Chord::Waiting {
+                        since: now,
+                        seen: held,
+                    },
+                };
+                match *self {
+                    Chord::Idle => (buttons, false),
+                    Chord::Taken => (others, true),
+                    _ => (others, false),
+                }
+            }
+            Chord::Waiting { since, seen } => {
+                let seen = seen | held;
+                if seen == CHORD {
+                    *self = if held == 0 { Chord::Idle } else { Chord::Taken };
+                    (others, true)
+                } else if held == 0 {
+                    *self = Chord::Replay {
+                        bits: seen,
+                        until: now + CHORD_REPLAY,
+                    };
+                    (buttons | seen, false)
+                } else if now.duration_since(since) >= CHORD_WINDOW {
+                    *self = Chord::Passing;
+                    (buttons, false)
+                } else {
+                    *self = Chord::Waiting { since, seen };
+                    (others, false)
+                }
+            }
+            Chord::Passing => {
+                if held == 0 {
+                    *self = Chord::Idle;
+                }
+                (buttons, false)
+            }
+            Chord::Taken => {
+                if held == 0 {
+                    *self = Chord::Idle;
+                }
+                (others, false)
+            }
+        }
+    }
+}
+
+static CHORD_STATE: Mutex<Chord> = Mutex::new(Chord::Idle);
+
 /// The settings menu's share of a poll (`crate::settings`): the actions
 /// held on the host's pads (joined) and keyboard. While the menu takes the
 /// input the title gets a pad at rest and no keys.
 fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
     use crate::settings as menu;
     // Virtual keys: F10, the arrows, Enter, Escape, Tab, Page Up, Page Down,
-    // Q and E for the pages, as the series' own menus have them, and R to reset the page.
-    const KEYS: [(u8, u32); 13] = [
+    // Q and E for the pages, as the series' own menus have them, R to reset the page, and
+    // Delete and Backspace to put an option back to its default.
+    const KEYS: [(u8, u32); 15] = [
         (0x79, menu::TOGGLE),
         (0x26, menu::UP),
         (0x28, menu::DOWN),
@@ -588,8 +693,10 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
         (0x51, menu::PREV_PAGE),
         (0x45, menu::NEXT_PAGE),
         (0x52, menu::RESET_PAGE),
+        (0x2E, menu::RESET_ONE),
+        (0x08, menu::RESET_ONE),
     ];
-    const BUTTONS: [(u32, u32); 9] = [
+    const BUTTONS: [(u32, u32); 10] = [
         (UP, menu::UP),
         (DOWN, menu::DOWN),
         (LEFT, menu::LEFT),
@@ -599,6 +706,7 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
         (LEFT_SHOULDER, menu::PREV_PAGE),
         (RIGHT_SHOULDER, menu::NEXT_PAGE),
         (Y, menu::RESET_PAGE),
+        (X, menu::RESET_ONE),
     ];
     let mut held = KEYS
         .iter()
@@ -608,6 +716,13 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
         .iter()
         .filter(|(bit, _)| pad.buttons & bit != 0)
         .fold(0, |all, (_, action)| all | action);
+    let (title_buttons, chord) = CHORD_STATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .step(pad.buttons, Instant::now());
+    if chord {
+        held |= menu::TOGGLE;
+    }
     if first_person_key().is_some_and(|vk| keys.iter().any(|k| k.virtual_key == vk)) {
         held |= menu::FIRST_PERSON;
     }
@@ -640,7 +755,13 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
     if taken {
         (PadState::default(), Vec::new())
     } else {
-        (pad, keys)
+        (
+            PadState {
+                buttons: title_buttons,
+                ..pad
+            },
+            keys,
+        )
     }
 }
 
@@ -2002,6 +2123,48 @@ mod host {
             GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
             process == GetCurrentProcessId()
         }
+    }
+}
+
+#[cfg(test)]
+mod chord_tests {
+    use super::{A, CHORD_REPLAY, CHORD_WINDOW, Chord, MENU, VIEW};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn view_and_menu_together_make_the_chord_and_reach_the_title_neither() {
+        let t = Instant::now();
+        let ms = |n: u64| t + Duration::from_millis(n);
+        let mut c = Chord::Idle;
+        assert_eq!(c.step(VIEW | A, ms(0)), (A, false));
+        assert_eq!(c.step(VIEW | MENU, ms(30)), (0, true));
+        // Held after: still kept from the title, and made once.
+        assert_eq!(c.step(VIEW | MENU, ms(40)), (0, false));
+        assert_eq!(c.step(0, ms(50)), (0, false));
+        assert_eq!(c, Chord::Idle);
+        // Both at one poll.
+        assert_eq!(c.step(VIEW | MENU, ms(60)), (0, true));
+    }
+
+    #[test]
+    fn one_alone_reaches_the_title_late_or_after_it_is_let_go() {
+        let t = Instant::now();
+        let mut c = Chord::Idle;
+        // Held past the window: the title has it from then on.
+        assert_eq!(c.step(MENU, t), (0, false));
+        assert_eq!(c.step(MENU, t + CHORD_WINDOW), (MENU, false));
+        assert_eq!(
+            c.step(MENU | VIEW, t + CHORD_WINDOW * 2),
+            (MENU | VIEW, false)
+        );
+        assert_eq!(c.step(0, t + CHORD_WINDOW * 3), (0, false));
+        // A short press: given after it is let go, for a while.
+        let t = t + CHORD_WINDOW * 4;
+        assert_eq!(c.step(VIEW, t), (0, false));
+        let up = t + Duration::from_millis(20);
+        assert_eq!(c.step(0, up), (VIEW, false));
+        assert_eq!(c.step(0, up + CHORD_REPLAY / 2), (VIEW, false));
+        assert_eq!(c.step(0, up + CHORD_REPLAY), (0, false));
     }
 }
 

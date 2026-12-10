@@ -146,27 +146,41 @@ pub fn run(
         return Ok(());
     }
     // The title's button prompts as keyboard key caps or PlayStation symbols
-    // (`tempo_game::prompts`, from larpcity/larp), chosen once at start:
-    //   TEMPO_PROMPTS=auto (default): key caps with TEMPO_CONTROLS=mnk or no pad
-    //     connected, PlayStation symbols with a DualSense / DualShock 4,
-    //     else the title's own Xbox prompts
+    // (`tempo_game::prompts`, from larpcity/larp):
+    //   TEMPO_PROMPTS=auto (default): the device in use's, as a movie loads
+    //     them: key caps while the keyboard and mouse are in use (not with
+    //     TEMPO_CONTROLS=pad), and while a pad is, PlayStation symbols with a
+    //     DualSense / DualShock 4 connected at the start, else the title's
+    //     own; at the start, a pad's if one is connected
     //   TEMPO_PROMPTS=keys|keycaps|keyboard|kb: key caps
     //   TEMPO_PROMPTS=playstation|ps|dualsense: PlayStation symbols
     //   TEMPO_PROMPTS=xbox: the title's own prompts
     // Key caps name the keys controls.ini (or bindings.ini) binds, read once.
     {
-        use tempo_game::prompts::Style;
-        let style = match prompts_asked(std::env::var("TEMPO_PROMPTS").ok().as_deref()) {
-            PromptsAsked::Auto => auto_prompt_style(),
-            PromptsAsked::Xbox => None,
-            PromptsAsked::Forced(style) => Some(style),
+        use tempo_game::prompts::{Style, Styles};
+        let styles = match prompts_asked(std::env::var("TEMPO_PROMPTS").ok().as_deref()) {
+            PromptsAsked::Auto => auto_prompt_styles(),
+            PromptsAsked::Xbox => Styles {
+                pad: None,
+                keys: None,
+            },
+            PromptsAsked::Forced(style) => Styles {
+                pad: Some(style),
+                keys: Some(style),
+            },
         };
-        if let Some(style) = style {
-            let label = match style {
-                Style::PlayStation => "PlayStation symbols",
-                Style::KeyCaps => "Keyboard key caps",
+        if styles.pad.is_some() || styles.keys.is_some() {
+            let name = |style: Option<Style>| match style {
+                Some(Style::PlayStation) => "PlayStation symbols",
+                Some(Style::KeyCaps) => "key caps",
+                None => "the title's own",
             };
-            if style == Style::KeyCaps {
+            let label = format!(
+                "{} with a pad, {} with the keys",
+                name(styles.pad),
+                name(styles.keys)
+            );
+            if styles.pad == Some(Style::KeyCaps) || styles.keys == Some(Style::KeyCaps) {
                 let keys = tempo_hle::modules::gameinput::bound_keys();
                 if !keys.is_empty() {
                     tempo_game::prompts::use_bound_keys(keys);
@@ -175,7 +189,7 @@ pub fn run(
             match build {
                 // SAFETY: no title thread runs yet.
                 Some(b) => match unsafe {
-                    tempo_game::prompts::hook::install(&image, b.key_prompts, style)
+                    tempo_game::prompts::hook::install(&image, b.key_prompts, styles)
                 } {
                     Ok(()) => println!("prompts        {label}: hook placed"),
                     Err(refused) => println!("prompts        {label}: {refused}"),
@@ -643,46 +657,48 @@ fn prompts_asked(value: Option<&str>) -> PromptsAsked {
     }
 }
 
-/// The prompt style `TEMPO_PROMPTS=auto` picks, once at start.
-fn auto_prompt_style() -> Option<tempo_game::prompts::Style> {
+/// The prompt styles `TEMPO_PROMPTS=auto` picks at start, and the device
+/// the prompts start with (`tempo_game::prompts::follow_pad`).
+fn auto_prompt_styles() -> tempo_game::prompts::Styles {
     use tempo_hle::modules::gameinput;
     let mode = gameinput::controls_mode();
-    let style = pick_prompt_style(
+    let (styles, pad) = pick_prompt_styles(
         mode,
         gameinput::playstation_pad_present,
         gameinput::xinput_pad_present,
     );
-    tracing::info!(controls = ?mode, style = ?style, "prompts: TEMPO_PROMPTS=auto picked the button style");
-    style
+    tempo_game::prompts::follow_pad(pad);
+    tracing::info!(controls = ?mode, ?styles, start_with_pad = pad, "prompts: TEMPO_PROMPTS=auto picked the button styles");
+    styles
 }
 
-/// [`auto_prompt_style`]'s choice: key caps with the keyboard and mouse asked
-/// for (`TEMPO_CONTROLS=mnk`), PlayStation symbols with a PlayStation pad, the
-/// title's own (`None`) with `TEMPO_CONTROLS=pad` or an Xbox pad, else key caps
-/// (no pad at all). The pads are asked only when needed (an empty XInput slot
-/// is slow to answer).
-fn pick_prompt_style(
+/// [`auto_prompt_styles`]'s choice: with a pad in use, PlayStation symbols
+/// with a PlayStation pad connected, else the title's own (`None`); with the
+/// keyboard and mouse, key caps, unless only a pad is asked for
+/// (`TEMPO_CONTROLS=pad`). The prompts start with a pad's if one is
+/// connected (or only a pad is asked for); `TEMPO_CONTROLS=mnk`, which
+/// leaves the pad working, does not keep them from it. XInput is asked only
+/// when needed (an empty slot is slow to answer).
+fn pick_prompt_styles(
     mode: tempo_hle::modules::gameinput::ControlsMode,
     playstation_pad: impl FnOnce() -> bool,
     xinput_pad: impl FnOnce() -> bool,
-) -> Option<tempo_game::prompts::Style> {
-    use tempo_game::prompts::Style;
+) -> (tempo_game::prompts::Styles, bool) {
+    use tempo_game::prompts::{Style, Styles};
     use tempo_hle::modules::gameinput::ControlsMode;
-    if mode == ControlsMode::Mnk {
-        Some(Style::KeyCaps)
-    } else if playstation_pad() {
-        Some(Style::PlayStation)
-    } else if mode == ControlsMode::Pad || xinput_pad() {
-        None
-    } else {
-        Some(Style::KeyCaps)
-    }
+    let playstation = playstation_pad();
+    let styles = Styles {
+        pad: playstation.then_some(Style::PlayStation),
+        keys: (mode != ControlsMode::Pad).then_some(Style::KeyCaps),
+    };
+    let pad = mode == ControlsMode::Pad || playstation || xinput_pad();
+    (styles, pad)
 }
 
 #[cfg(test)]
 mod prompt_style_tests {
-    use super::{PromptsAsked, pick_prompt_style, prompts_asked};
-    use tempo_game::prompts::Style;
+    use super::{PromptsAsked, pick_prompt_styles, prompts_asked};
+    use tempo_game::prompts::{Style, Styles};
     use tempo_hle::modules::gameinput::ControlsMode;
 
     #[test]
@@ -709,24 +725,26 @@ mod prompt_style_tests {
     }
 
     #[test]
-    fn auto_follows_the_controls_and_the_pads() {
+    fn auto_follows_the_device_and_starts_with_a_connected_pad() {
         let never = || -> bool { panic!("the pad need not be asked") };
+        let styles = |pad, keys| Styles { pad, keys };
+        let keys = Some(Style::KeyCaps);
+        // The keyboard and mouse asked for still start with a connected pad.
         assert_eq!(
-            pick_prompt_style(ControlsMode::Mnk, never, never),
-            Some(Style::KeyCaps)
+            pick_prompt_styles(ControlsMode::Mnk, || false, || true),
+            (styles(None, keys), true)
         );
         assert_eq!(
-            pick_prompt_style(ControlsMode::Auto, || true, never),
-            Some(Style::PlayStation)
-        );
-        assert_eq!(pick_prompt_style(ControlsMode::Pad, || false, never), None);
-        assert_eq!(
-            pick_prompt_style(ControlsMode::Auto, || false, || true),
-            None
+            pick_prompt_styles(ControlsMode::Mnk, || false, || false),
+            (styles(None, keys), false)
         );
         assert_eq!(
-            pick_prompt_style(ControlsMode::Auto, || false, || false),
-            Some(Style::KeyCaps)
+            pick_prompt_styles(ControlsMode::Auto, || true, never),
+            (styles(Some(Style::PlayStation), keys), true)
+        );
+        assert_eq!(
+            pick_prompt_styles(ControlsMode::Pad, || false, never),
+            (styles(None, None), true)
         );
     }
 }

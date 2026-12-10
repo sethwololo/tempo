@@ -18,7 +18,7 @@ use std::path::Path;
 
 use eframe::egui;
 use egui::{RichText, Stroke};
-use tempo_game::settings::{Page, SETTINGS, Setting, When, file};
+use tempo_game::settings::{Control, Page, SETTINGS, Setting, When, capital, file, shown};
 use tempo_theme::colour;
 
 use crate::App;
@@ -37,11 +37,6 @@ const MAIN: [Page; 5] = [
 /// default, its value, and when a change reaches the game.
 const ROW: f32 = 50.0;
 const SHARES: [f32; 3] = [0.33, 0.45, 0.22];
-
-/// The most a row of buttons holds: its choices and Default, and their
-/// texts' letters in all.
-const SEGMENTS: usize = 4;
-const SEGMENT_LETTERS: usize = 34;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let about = if app.game.running() {
@@ -83,7 +78,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         }
     };
     ui.add_space(6.0);
-    ui.label(RichText::new(page_about(page)).color(colour::DIM));
+    ui.label(RichText::new(page.about()).color(colour::DIM));
     ui.add_space(8.0);
     let mut changed = None;
     let mut reset = None;
@@ -191,26 +186,6 @@ fn reset_buttons(ui: &mut egui::Ui, page: Page) -> Option<bool> {
     reset
 }
 
-/// What a tab's options are.
-fn page_about(page: Page) -> &'static str {
-    match page {
-        Page::Display => {
-            "The game's output: its size and rate, its window and monitor, HDR, and the HUD on an ultrawide screen."
-        }
-        Page::Upscaling => {
-            "The size the game renders at, its anti-aliasing, the upscaler that brings it to the output, and frame generation."
-        }
-        Page::Effects => {
-            "The finished picture: its brightness and colour, sharpening, and the title's own screen effects."
-        }
-        Page::Game => "How the game starts, and its view.",
-        Page::Controls => "The prompts, the mouse, and PlayStation pads.",
-        _ => {
-            "Settings the title reads whose effect on this host is not known: each may change the picture, or nothing."
-        }
-    }
-}
-
 /// The second row of tabs, under Advanced: smaller, the one shown in amber.
 fn subtabs(ui: &mut egui::Ui, shown: &mut usize, labels: &[&str]) {
     ui.horizontal_wrapped(|ui| {
@@ -257,14 +232,6 @@ fn widths(ui: &egui::Ui) -> [f32; 3] {
     SHARES.map(|share| (width * share).floor())
 }
 
-/// `text` with its first letter a capital.
-fn capital(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map_or_else(String::new, |f| f.to_uppercase().chain(chars).collect())
-}
-
 /// The option's name, its hover saying what it does, and under it what
 /// its default is.
 fn name(ui: &mut egui::Ui, width: f32, s: &Setting) {
@@ -286,78 +253,6 @@ fn name(ui: &mut egui::Ui, width: f32, s: &Setting) {
     });
 }
 
-/// How an option's value is chosen.
-#[derive(Debug, PartialEq)]
-enum Control {
-    /// A row of buttons, Default first: two to four short choices.
-    Segments,
-    /// A slider along a scale of numbers, the choices by their numbers'
-    /// order (indices into the choices).
-    Slider(Vec<usize>),
-    /// A list that drops down, Default first.
-    List,
-}
-
-/// A choice's text as a number: `off` as 0, a sign, a percentage or a
-/// fraction read; `None` for a name.
-fn number(text: &str) -> Option<f64> {
-    let t = text.trim().trim_start_matches('+').trim_end_matches('%');
-    if t.eq_ignore_ascii_case("off") {
-        return Some(0.0);
-    }
-    if let Some((a, b)) = t.split_once('/') {
-        return Some(a.trim().parse::<f64>().ok()? / b.trim().parse::<f64>().ok()?);
-    }
-    t.parse().ok()
-}
-
-/// The control for `s`'s choices: a slider for five or more numbers (a
-/// scale whose steps are many), buttons for up to four short choices (all
-/// seen at once), a list for the rest (names too many or too long for a
-/// row: sizes, upscalers, colours).
-fn control(s: &Setting) -> Control {
-    let numbers: Option<Vec<f64>> = s.choices.iter().map(|c| number(c.text)).collect();
-    if let Some(numbers) = numbers
-        && numbers.len() >= 5
-    {
-        let mut order: Vec<usize> = (0..numbers.len()).collect();
-        order.sort_by(|&a, &b| numbers[a].total_cmp(&numbers[b]));
-        return Control::Slider(order);
-    }
-    // Default has a button of its own unless a choice stands for it.
-    let own = if as_default(s).is_some() {
-        0
-    } else {
-        "Default".len()
-    };
-    let letters = own + s.choices.iter().map(|c| c.text.len()).sum::<usize>();
-    if s.choices.len() <= SEGMENTS && letters <= SEGMENT_LETTERS {
-        Control::Segments
-    } else {
-        Control::List
-    }
-}
-
-/// The choice that `default` gives, where one does: for an option given at
-/// the launch, the one that leaves its variable out; else the one whose
-/// text (or number) is the default's ([`Setting::default_text`]'s value).
-fn default_choice(s: &Setting) -> Option<usize> {
-    if let Some(i) = s.choices.iter().position(|c| c.sets == Some("")) {
-        return Some(i);
-    }
-    let text = s
-        .target
-        .layer_default()
-        .or_else(|| tempo_game::settings::title_default(s.key))?;
-    let first = text.split_whitespace().next().unwrap_or(text);
-    s.choices.iter().position(|c| {
-        c.text.eq_ignore_ascii_case(text)
-            || number(c.text)
-                .zip(number(first))
-                .is_some_and(|(a, b)| (a - b).abs() < 1e-6)
-    })
-}
-
 /// The option's control; the new value if it was changed (`None` for
 /// default).
 fn value(ui: &mut egui::Ui, width: f32, s: &Setting, now: &Current) -> Option<Option<usize>> {
@@ -365,7 +260,7 @@ fn value(ui: &mut egui::Ui, width: f32, s: &Setting, now: &Current) -> Option<Op
     let control = if now.is_err() {
         Control::List
     } else {
-        control(s)
+        s.control()
     };
     match control {
         Control::Segments => segments(ui, s, now),
@@ -389,38 +284,9 @@ fn segment(ui: &mut egui::Ui, label: &str, on: bool) -> egui::Response {
     ui.add(button.min_size(egui::vec2(0.0, 26.0)))
 }
 
-/// The choice of an option given at the launch that is its default (the
-/// one that leaves its variable out): it stands for Default in the
-/// controls, which then have no Default of their own.
-fn as_default(s: &Setting) -> Option<usize> {
-    s.choices.iter().position(|c| c.sets == Some(""))
-}
-
-/// `to` as it is kept: the choice that is the default kept as default.
-fn kept(s: &Setting, to: Option<usize>) -> Option<usize> {
-    to.filter(|&i| Some(i) != as_default(s))
-}
-
-/// A choice's text as the controls show it: names and acronyms as they
-/// are written, other words with a capital.
-fn shown(text: &str) -> String {
-    match text {
-        "dlss" => "DLSS".to_owned(),
-        "dlss-rr" => "DLSS Ray Reconstruction".to_owned(),
-        "fsr" => "FSR".to_owned(),
-        "dlaa" => "DLAA".to_owned(),
-        "mvfg" => "MVFG".to_owned(),
-        "dittosr" => "DittoSR".to_owned(),
-        "playstation" => "PlayStation".to_owned(),
-        "streamline" => "Streamline".to_owned(),
-        t if t.len() == 1 => t.to_uppercase(),
-        t => capital(t),
-    }
-}
-
 fn segments(ui: &mut egui::Ui, s: &Setting, now: &Current) -> Option<Option<usize>> {
     let now = now.clone().ok().flatten();
-    let stands = as_default(s);
+    let stands = s.as_default();
     let mut new = None;
     ui.spacing_mut().item_spacing.x = 4.0;
     if stands.is_none()
@@ -433,7 +299,7 @@ fn segments(ui: &mut egui::Ui, s: &Setting, now: &Current) -> Option<Option<usiz
     for (i, c) in s.choices.iter().enumerate() {
         let lit = now == Some(i) || (now.is_none() && stands == Some(i));
         if segment(ui, &shown(c.text), lit).clicked() {
-            new = Some(kept(s, Some(i)));
+            new = Some(s.kept(Some(i)));
         }
     }
     new.filter(|&to| to != now)
@@ -451,7 +317,7 @@ fn slider(
     // At default, the knob stands where the default is, if it is a choice.
     let at = |i: usize| order.iter().position(|&o| o == i);
     let mut place = now
-        .or_else(|| default_choice(s))
+        .or_else(|| s.default_choice())
         .and_then(at)
         .unwrap_or(last / 2);
     let mut new = None;
@@ -471,7 +337,7 @@ fn slider(
             .trailing_fill(true),
     );
     if moved.changed() {
-        new = Some(kept(s, Some(order[place])));
+        new = Some(s.kept(Some(order[place])));
     }
     match now {
         Some(i) => {
@@ -486,7 +352,7 @@ fn slider(
 }
 
 fn list(ui: &mut egui::Ui, width: f32, s: &Setting, now: &Current) -> Option<Option<usize>> {
-    let stands = as_default(s);
+    let stands = s.as_default();
     let default = capital(&s.default_text());
     let text_of = |i: usize| {
         if Some(i) == stands {
@@ -516,7 +382,7 @@ fn list(ui: &mut egui::Ui, width: f32, s: &Setting, now: &Current) -> Option<Opt
             for i in 0..s.choices.len() {
                 let lit = chosen == Some(Some(i)) || (chosen == Some(None) && stands == Some(i));
                 if ui.selectable_label(lit, text_of(i)).clicked() {
-                    new = Some(kept(s, Some(i)));
+                    new = Some(s.kept(Some(i)));
                 }
             }
         });
@@ -557,53 +423,4 @@ fn write(path: &Path, text: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(folder)?;
     }
     file::write(path, text)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn setting(key: &str) -> &'static Setting {
-        SETTINGS.iter().find(|s| s.key == key).unwrap()
-    }
-
-    #[test]
-    fn scales_of_numbers_are_sliders_and_few_short_choices_buttons() {
-        for key in [
-            "exposure",
-            "gamma",
-            "upscaler_sharpening",
-            "hud_scale",
-            "mouse_sensitivity",
-            "vibrance",
-            "lod_scale",
-        ] {
-            assert!(matches!(control(setting(key)), Control::Slider(_)), "{key}");
-        }
-        for key in ["motion_blur", "reflex", "taa", "lighting_quality", "movies"] {
-            assert_eq!(control(setting(key)), Control::Segments, "{key}");
-        }
-        for key in ["resolution", "upscaler", "upscaler_mode", "ds_lightbar"] {
-            assert_eq!(control(setting(key)), Control::List, "{key}");
-        }
-    }
-
-    #[test]
-    fn a_slider_goes_by_the_numbers_order() {
-        // 1/1 is listed first but is the largest.
-        let Control::Slider(order) = control(setting("scaling_mode")) else {
-            panic!("the render scale is a slider");
-        };
-        assert_eq!(order.first(), Some(&1));
-        assert_eq!(order.last(), Some(&0));
-    }
-
-    #[test]
-    fn the_default_is_a_choice_where_one_says_it() {
-        assert_eq!(default_choice(setting("gamma")), Some(15));
-        assert_eq!(default_choice(setting("upscaler_sharpening")), Some(0));
-        assert_eq!(default_choice(setting("exposure")), Some(6));
-        assert_eq!(default_choice(setting("mouse_sensitivity")), Some(4));
-        assert_eq!(default_choice(setting("lighting_quality")), None);
-    }
 }

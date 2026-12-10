@@ -10,6 +10,10 @@
 //! source is copied beside the output. A file that fails, or is misnamed,
 //! fails the build.
 //!
+//! It also puts tempo's icon (`tempo-theme`'s `assets/tempo.ico`) into the
+//! executable (`tempo.rc`), for Explorer and the game's window
+//! (`tempo_gpu::dress_window`).
+//!
 //! The compiler is dxc: the one `DXC` names, else on a Windows host the
 //! newest of the Windows Kits, else `dxc` on the path. Flags: `-O3` (dxc's
 //! default, stated); validation on, which also writes the container's hash
@@ -38,6 +42,11 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:d3d12.dll");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
+    println!("cargo:rerun-if-changed=tempo.rc");
+    println!("cargo:rerun-if-changed=../../crates/tempo-theme/assets/tempo.ico");
+    embed_resource::compile("tempo.rc", embed_resource::NONE)
+        .manifest_required()
+        .expect("tempo's icon resource");
     replacements();
 }
 

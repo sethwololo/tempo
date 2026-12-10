@@ -1,0 +1,3 @@
+// tempo's icon: the first icon of the executable is the one Windows shows for it, and the one
+// the game's window takes (`tempo_gpu::dress_window`, resource 1).
+1 ICON "../../crates/tempo-theme/assets/tempo.ico"

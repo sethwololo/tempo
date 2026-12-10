@@ -1,5 +1,6 @@
 //! Panels the layer draws over the frame it presents: the settings menu
-//! (`tempo_hle::settings`, painted there) high in the middle, the
+//! (`tempo_hle::settings`, painted there) in the middle, over the frame
+//! blurred ([`backdrop`]), the
 //! performance panel ([`perf`], rows of text drawn here) in the top left
 //! corner, and the pipelines' progress ([`progress`]) in the top right
 //! one, each shown and hidden on its own; and a dialog painted elsewhere
@@ -16,6 +17,7 @@
 //! shown, the present reads one flag and nothing else is done; nothing runs
 //! on the recording threads.
 
+mod backdrop;
 pub mod chain;
 pub(crate) mod feed;
 pub mod gpu;
@@ -98,7 +100,7 @@ pub struct Panel {
     pub rows: Vec<Row>,
 }
 
-/// A place a panel is drawn at, each with a panel of its own: high in the
+/// A place a panel is drawn at, each with a panel of its own: the
 /// middle of the output (the menu's, [`show`]), its top left corner
 /// ([`show_in_corner`]), its top right one ([`show_in_top_right`]), and a
 /// dialog in the middle over all of them ([`show_dialog`]).
@@ -155,6 +157,9 @@ fn put(place: Place, content: Content) {
 fn take_away(place: Place) {
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     SLOTS[place as usize].shown.store(false, Ordering::Release);
+    *PLACED[place as usize]
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
     SHOWN.store(
         SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)) || panels::any(),
         Ordering::Release,
@@ -171,10 +176,46 @@ fn panels_changed() {
     );
 }
 
-/// Shows what `paint` paints high in the middle (a sixth of the height
-/// down, or lower, in the middle, if it is too tall for that) from the
-/// next present on, in place of the one shown there. It is painted once
-/// for each size of the output.
+/// Where each place's picture was last copied into the output: its left,
+/// top, width and height, and the output's width and height, in pixels.
+static PLACED: [Mutex<Option<[u32; 6]>>; 4] = [const { Mutex::new(None) }; 4];
+
+/// The point of `place`'s picture, in points, under the point of the
+/// output at `fx`, `fy` (fractions of its width and height), if it is on
+/// the picture.
+fn point_in(place: Place, fx: f32, fy: f32) -> Option<Pos2> {
+    let [x, y, w, h, width, height] = (*PLACED[place as usize]
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()))?;
+    let scale = dialog_scale(height);
+    let (px, py) = (fx * width as f32 - x as f32, fy * height as f32 - y as f32);
+    (px >= 0.0 && py >= 0.0 && px < w as f32 && py < h as f32)
+        .then(|| Pos2::new(px / scale, py / scale))
+}
+
+/// The point of the menu's picture ([`show`]) under the output's point at
+/// `fx`, `fy` (fractions of its width and height), in the points it was
+/// painted in.
+pub fn menu_point(fx: f32, fy: f32) -> Option<Pos2> {
+    point_in(Place::Middle, fx, fy)
+}
+
+/// [`menu_point`] for the dialog ([`show_dialog`]).
+pub fn dialog_point(fx: f32, fy: f32) -> Option<Pos2> {
+    point_in(Place::Dialog, fx, fy)
+}
+
+/// Whether the menu or a dialog shows: what the picture behind them is
+/// blurred for.
+pub(crate) fn blurred() -> bool {
+    [Place::Middle, Place::Dialog]
+        .iter()
+        .any(|&p| SLOTS[p as usize].shown.load(Ordering::Acquire))
+}
+
+/// Shows what `paint` paints in the middle of the output from the next
+/// present on, in place of the one shown there. It is painted once for
+/// each size of the output.
 pub fn show(paint: Paint) {
     put(Place::Middle, Content::Painted(paint));
 }
@@ -731,6 +772,12 @@ mod copy {
         height: u32,
     ) -> Option<Vec<ID3D12Resource>> {
         let texel = texel(format)?;
+        // The game's picture blurred behind the menu and the picker.
+        let blurred = if super::blurred() {
+            super::backdrop::record(host, list, back, format, width, height)
+        } else {
+            Vec::new()
+        };
         let mut buffers: Vec<ID3D12Resource> = PLACES
             .iter()
             .filter(|&&place| {
@@ -741,6 +788,7 @@ mod copy {
             .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
             .collect();
         buffers.extend(super::panels::record(list, back, format, width, height));
+        buffers.extend(blurred);
         (!buffers.is_empty()).then_some(buffers)
     }
 
@@ -811,14 +859,13 @@ mod copy {
             return None;
         }
         let (x, y) = match place {
-            Place::Middle => (
-                (width - f.Width) / 2,
-                ((height - f.Height) / 2).min(height / 6),
-            ),
-            Place::Dialog => ((width - f.Width) / 2, (height - f.Height) / 2),
+            Place::Middle | Place::Dialog => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => (inset, inset),
             Place::TopRight => (width - f.Width - inset, inset),
         };
+        *super::PLACED[place as usize]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some([x, y, f.Width, f.Height, width, height]);
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
             pResource: unsafe { std::mem::transmute_copy(buffer) },

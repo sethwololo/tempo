@@ -9,7 +9,11 @@
 //! name is typed on the keyboard, or on a keyboard in the dialog with the
 //! pad (A types the key the cursor is on, X erases, Start is done). While
 //! the picker is open, and until everything is let go after it closes, the
-//! title is given no pad or keyboard input.
+//! title is given no pad or keyboard input. The mouse clicks its rows, its
+//! keys and its prompts ([`click`]).
+//!
+//! Drawn in the settings menu's look over the game blurred, its prompts
+//! those of the device in use (`crate::look`).
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -18,6 +22,7 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, vec2};
 use tempo_gpu::overlay::{self, Picture};
 use tempo_theme::colour;
 
+use crate::look::{self, Button, Device, Hint};
 use crate::settings::{BACK, CONFIRM, DOWN, LEFT, RIGHT, UP};
 use tempo_core::profiles::{self, Profile};
 
@@ -124,6 +129,8 @@ struct View {
     naming: Option<Naming>,
     /// A line under the rest (a name refused).
     note: Option<String>,
+    /// The device the prompts are drawn for.
+    device: Device,
 }
 
 struct Open {
@@ -169,12 +176,14 @@ pub fn pick(current: u64) -> Option<Profile> {
         None => vec![profiles::default_profile()],
     };
     let cursor = profiles.iter().position(|p| p.xuid == current).unwrap_or(0);
+    look::refresh();
     let view = View {
         profiles,
         current,
         cursor,
         naming: None,
         note: None,
+        device: look::device(),
     };
     let mut s = state();
     show(&view);
@@ -227,8 +236,21 @@ pub fn input(held: u32, keys: &[u8], anything: bool) -> bool {
         _ => {}
     }
     let shift = keys.iter().any(|&k| matches!(k, 0x10 | 0xA0 | 0xA1));
+    // The prompts follow the device in use.
+    let device = look::device();
+    let moved = device != open.view.device;
+    open.view.device = device;
+    let changed = act != 0 || !new_keys.is_empty() || moved;
+    apply(&mut s, act, &new_keys, shift, changed);
+    true
+}
+
+/// `act` and the keys `new_keys` pressed on the open picker: it answers
+/// and closes, or is shown again if `changed`.
+fn apply(s: &mut State, act: u32, new_keys: &[u8], shift: bool, changed: bool) {
+    let Some(open) = s.open.as_mut() else { return };
     let answer = if open.view.naming.is_some() {
-        name_input(&mut open.view, act, &new_keys, shift)
+        name_input(&mut open.view, act, new_keys, shift)
     } else {
         list_input(&mut open.view, act)
     };
@@ -238,9 +260,60 @@ pub fn input(held: u32, keys: &[u8], anything: bool) -> bool {
         s.answer = Some(answer);
         overlay::hide_dialog();
         ANSWERED.notify_all();
-    } else if act != 0 || !new_keys.is_empty() {
+    } else if changed {
         show(&open.view);
     }
+}
+
+/// What a click on the picker's picture does, by where it lands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hit {
+    /// A profile's row, or "New profile" past them.
+    Row(usize),
+    /// A key of the dialog's keyboard: its row and column of [`KEYS`].
+    Key(usize, usize),
+    /// A prompt: the actions it stands for.
+    Act(u32),
+}
+
+/// What the picture last painted has to click, in points.
+static HITS: Mutex<Vec<(Rect, Hit)>> = Mutex::new(Vec::new());
+
+/// A click on the output at `fx`, `fy` (fractions of its width and
+/// height): true if the picker is open (a click beside it does nothing to
+/// the title either).
+pub fn click(fx: f32, fy: f32) -> bool {
+    let mut s = state();
+    let Some(open) = s.open.as_mut() else {
+        return false;
+    };
+    let Some(at) = overlay::dialog_point(fx, fy) else {
+        return true;
+    };
+    let hit = HITS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .rev()
+        .find(|(r, _)| r.contains(at))
+        .map(|&(_, h)| h);
+    let act = match hit {
+        None => return true,
+        Some(Hit::Row(n)) if open.view.naming.is_none() && open.view.cursor != n => {
+            open.view.cursor = n;
+            show(&open.view);
+            return true;
+        }
+        Some(Hit::Row(_)) => CONFIRM,
+        Some(Hit::Key(r, c)) => {
+            if let Some(naming) = open.view.naming.as_mut() {
+                naming.key = (r, c);
+            }
+            CONFIRM
+        }
+        Some(Hit::Act(act)) => act,
+    };
+    apply(&mut s, act, &[], false, true);
     true
 }
 
@@ -381,7 +454,7 @@ fn show(view: &View) {
     overlay::show_dialog(Arc::new(move |width, height| paint(&view, width, height)));
 }
 
-const BACKGROUND: Color32 = colour::BLACK;
+const BACKGROUND: Color32 = colour::BODY;
 const BORDER: Color32 = colour::LINE;
 const SELECTED: Color32 = colour::RAISED;
 const FIELD: Color32 = colour::SURFACE;
@@ -408,7 +481,7 @@ fn height_of(view: &View) -> f32 {
         Some(_) => ROW + 16.0 + KEYS.len() as f32 * KEY,
         None => (view.profiles.len() + 1) as f32 * ROW,
     };
-    2.0 * MARGIN + 40.0 + body + if view.note.is_some() { 30.0 } else { 0.0 } + 44.0
+    2.0 * MARGIN + 40.0 + body + if view.note.is_some() { 30.0 } else { 0.0 } + 52.0
 }
 
 /// The picture of `view` for an output `width` x `height`: in points of
@@ -421,9 +494,77 @@ fn paint(view: &View, width: u32, height: u32) -> Picture {
         ((height_of(view) * scale) as u32).min(height).max(1),
     );
     let [r, g, b, _] = BACKGROUND.to_array();
-    overlay::paint(w, h, scale, [r, g, b], |ui| ui_of(ui, view))
+    let mut hits = Vec::new();
+    let picture = overlay::paint(w, h, scale, [r, g, b], |ui| hits = ui_of(ui, view));
+    *HITS.lock().unwrap_or_else(|e| e.into_inner()) = hits;
+    picture
 }
-fn ui_of(ui: &mut egui::Ui, view: &View) {
+
+/// The prompts of the list and of naming, with the actions a click on
+/// each stands for.
+const LIST: [(Hint, u32); 3] = [
+    (
+        Hint {
+            pad: &[Button::UpDown],
+            keys: &[look::Key::Up, look::Key::Down],
+            what: "move",
+        },
+        0,
+    ),
+    (
+        Hint {
+            pad: &[Button::A],
+            keys: &[look::Key::Named("Enter")],
+            what: "choose",
+        },
+        CONFIRM,
+    ),
+    (
+        Hint {
+            pad: &[Button::B],
+            keys: &[look::Key::Named("Esc")],
+            what: "back",
+        },
+        BACK,
+    ),
+];
+const NAMING: [(Hint, u32); 4] = [
+    (
+        Hint {
+            pad: &[Button::A],
+            keys: &[look::Key::Named("A\u{2013}Z")],
+            what: "type",
+        },
+        0,
+    ),
+    (
+        Hint {
+            pad: &[Button::X],
+            keys: &[look::Key::Named("Backspace")],
+            what: "erase",
+        },
+        ERASE,
+    ),
+    (
+        Hint {
+            pad: &[Button::Menu],
+            keys: &[look::Key::Named("Enter")],
+            what: "done",
+        },
+        DONE,
+    ),
+    (
+        Hint {
+            pad: &[Button::B],
+            keys: &[look::Key::Named("Esc")],
+            what: "back",
+        },
+        BACK,
+    ),
+];
+
+fn ui_of(ui: &mut egui::Ui, view: &View) -> Vec<(Rect, Hit)> {
+    let mut hits = Vec::new();
     let whole = ui.max_rect();
     let painter = ui.painter();
     // (rounded as the overlay's copy cuts the corners)
@@ -448,14 +589,14 @@ fn ui_of(ui: &mut egui::Ui, view: &View) {
         HEADING,
     );
     let mut at = inner.top() + 40.0;
-    let footer = match &view.naming {
+    let prompts: &[(Hint, u32)] = match &view.naming {
         Some(naming) => {
-            at = naming_ui(painter, inner, at, naming);
-            "A  type    X  erase    Start  done    B  back"
+            at = naming_ui(painter, &mut hits, inner, at, naming, view.device);
+            &NAMING
         }
         None => {
-            at = list_ui(painter, inner, at, view);
-            "A  choose        B  back"
+            at = list_ui(painter, &mut hits, inner, at, view);
+            &LIST
         }
     };
     if let Some(note) = &view.note {
@@ -467,18 +608,38 @@ fn ui_of(ui: &mut egui::Ui, view: &View) {
             WARN,
         );
     }
-    painter.text(
-        Pos2::new(inner.right(), inner.bottom()),
-        Align2::RIGHT_BOTTOM,
-        footer,
-        FontId::proportional(18.0),
-        DIM,
+    let hints: Vec<Hint> = prompts
+        .iter()
+        .map(|(h, _)| Hint {
+            pad: h.pad,
+            keys: h.keys,
+            what: h.what,
+        })
+        .collect();
+    let extents = look::hints(
+        painter,
+        inner.left(),
+        inner.bottom() - look::MARK / 2.0,
+        &hints,
+        view.device,
     );
+    for (extent, &(_, act)) in extents.into_iter().zip(prompts) {
+        if act != 0 {
+            hits.push((extent, Hit::Act(act)));
+        }
+    }
     ui.allocate_rect(whole, Sense::hover());
+    hits
 }
 
 /// The profiles and "New profile", from `at` down; where they end.
-fn list_ui(painter: &egui::Painter, inner: Rect, mut at: f32, view: &View) -> f32 {
+fn list_ui(
+    painter: &egui::Painter,
+    hits: &mut Vec<(Rect, Hit)>,
+    inner: Rect,
+    mut at: f32,
+    view: &View,
+) -> f32 {
     let texts = view
         .profiles
         .iter()
@@ -495,13 +656,11 @@ fn list_ui(painter: &egui::Painter, inner: Rect, mut at: f32, view: &View) -> f3
         .chain([("+ New profile", "")]);
     for (n, (text, hint)) in texts.enumerate() {
         let rect = Rect::from_min_size(Pos2::new(inner.left(), at), vec2(inner.width(), ROW - 4.0));
+        hits.push((rect, Hit::Row(n)));
         if n == view.cursor {
-            painter.rect_filled(rect, RADIUS, SELECTED);
-            painter.rect_filled(
-                Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
-                RADIUS,
-                VALUE,
-            );
+            look::selected(painter, rect, view.device);
+        } else if n % 2 == 1 {
+            painter.rect_filled(rect, RADIUS, FIELD);
         }
         let colour = if n == view.profiles.len() {
             VALUE
@@ -531,7 +690,14 @@ fn list_ui(painter: &egui::Painter, inner: Rect, mut at: f32, view: &View) -> f3
 
 /// The name typed so far and the dialog's keyboard, from `at` down; where
 /// they end.
-fn naming_ui(painter: &egui::Painter, inner: Rect, mut at: f32, naming: &Naming) -> f32 {
+fn naming_ui(
+    painter: &egui::Painter,
+    hits: &mut Vec<(Rect, Hit)>,
+    inner: Rect,
+    mut at: f32,
+    naming: &Naming,
+    device: Device,
+) -> f32 {
     let field = Rect::from_min_size(Pos2::new(inner.left(), at), vec2(inner.width(), ROW - 4.0));
     painter.rect(
         field,
@@ -561,11 +727,13 @@ fn naming_ui(painter: &egui::Painter, inner: Rect, mut at: f32, naming: &Naming)
                 Pos2::new(inner.left() + c as f32 * (key_w + gap), at),
                 vec2(key_w, KEY - gap),
             );
-            let on = naming.key == (r, c);
+            hits.push((rect, Hit::Key(r, c)));
+            // The pad's cursor: on the keyboard, the keys are typed.
+            let on = naming.key == (r, c) && device != Device::Keys;
             let edge = if on {
-                Stroke::new(1.5_f32, VALUE)
+                Stroke::new(2.0_f32, VALUE)
             } else {
-                Stroke::NONE
+                Stroke::new(1.0_f32, colour::LINE_STRONG)
             };
             let fill = if on { SELECTED } else { FIELD };
             painter.rect(rect, RADIUS, fill, edge, egui::StrokeKind::Inside);
@@ -617,6 +785,7 @@ mod tests {
             cursor: 1,
             naming: None,
             note: None,
+            device: Device::Keys,
         }
     }
 

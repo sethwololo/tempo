@@ -3218,6 +3218,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "clap",
+ "embed-resource",
  "memchr",
  "mimalloc",
  "tempo-core",

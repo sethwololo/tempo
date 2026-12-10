@@ -15584,7 +15584,7 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | bandaid {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let text = format!(" | tempo {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
@@ -16973,6 +16973,73 @@ extern "system" fn window_proc(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
+/// Dresses a window the picture is shown in as tempo's: its title bar dark
+/// while the system's apps are (Settings, Personalisation, Colours), and
+/// tempo's icon (the executable's first). Called as the window is made and
+/// again when the system's colours change (`WM_SETTINGCHANGE`), from the
+/// window's thread. `hwnd` is the window's handle, as a number.
+pub fn dress_window(hwnd: usize) {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON,
+        SM_CXSMICON, SendMessageW, WM_SETICON,
+    };
+    if hwnd == 0 {
+        return;
+    }
+    let hwnd = hwnd as *mut std::ffi::c_void;
+    let key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
+    let value: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+    let mut light: u32 = 1;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: NUL-terminated names and a DWORD to fill, its size given.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut light).cast(),
+            &mut size,
+        )
+    };
+    let dark: i32 = i32::from(read == 0 && light == 0);
+    // SAFETY: a window of this process and a BOOL of the attribute's size.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&raw const dark).cast(),
+            size_of::<i32>() as u32,
+        );
+    }
+    // The icons, once: the executable's first icon resource at the
+    // system's two sizes.
+    static ICONS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+    let (big, small) = *ICONS.get_or_init(|| {
+        // SAFETY: this executable's module and its icon resource 1 (none: null).
+        unsafe {
+            let module = GetModuleHandleW(std::ptr::null());
+            let load = |metric| {
+                let side = GetSystemMetrics(metric);
+                LoadImageW(module, 1 as _, IMAGE_ICON, side, side, LR_DEFAULTCOLOR) as usize
+            };
+            (load(SM_CXICON), load(SM_CXSMICON))
+        }
+    });
+    for (which, icon) in [(ICON_BIG, big), (ICON_SMALL, small)] {
+        if icon != 0 {
+            // SAFETY: a window of this process and an icon that lives as long as it.
+            unsafe { SendMessageW(hwnd, WM_SETICON, which as usize, icon as isize) };
+        }
+    }
+}
+
 /// For the procedure of a window (the title's, through `tempo-hle`, or
 /// ours), before anything else sees `message`: true if it is Alt+Enter in
 /// the window the picture is shown in, which then goes no further. The key
@@ -17279,7 +17346,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             }
             None => (CW_USEDEFAULT, CW_USEDEFAULT),
         };
-        CreateWindowExW(
+        let made = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
             w!("tempo"),
@@ -17292,7 +17359,9 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             None,
             Some(instance.into()),
             None,
-        )
+        )?;
+        dress_window(made.0 as usize);
+        Ok(made)
     }
 }
 

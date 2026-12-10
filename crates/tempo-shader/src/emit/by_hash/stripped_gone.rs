@@ -45,17 +45,14 @@
     0x03e3e26783a5799b, // CS_RayBudgeting_Cull_RayBinning (without early-outs; 3 branches left out)
     0xd2b169b82f67ec5b, // CS_RayPrePass_Alpha (without skips, scalars followed; 20 branches left out)
     0x7168dd781ca7efb9, // CS_RayPrePass_Opaque_SSR (without skips; 54 branches left out)
-    // The tiled shadow programs that took lane pairs (`Rule::LanePairs`) before: the wave-wide
-    // values they steer their filtering by came out tile by tile in dark blocks on foliage,
-    // fences and clothes. The stripped form keeps the 64 console lanes of a wave together.
-    // PR #432 by Bruno Magalhaes (brunofgmag), gamingwithhomie/larp 4f98d8ec0, GPL-3.0, as
-    // carried in larp-dilih 1.1.
-    0xf133e35efed2a48a, // CS_ShadowRenderTiledCascadesAlphaCBPPPC
-    0x20b78ee12ecdb57d, // CS_ShadowRenderTiledCascadesCBPPPC
-    0xce79e9eba7ae0348, // CS_ShadowRenderTiledCascadesPPPC
-    0xfa0bd10a35bfef3c, // CS_ShadowRenderTiledMiscAlphaPPPC
-    0x922e1d0ee1e19a85, // CS_ShadowRenderTiledCascadesAlphaCB
-    0xbe6ce5d849d51127, // CS_ShadowRenderTiledCascadesCB
+    // Not here: the six tiled shadow programs bandaid strips (PR #432 by Bruno Magalhaes,
+    // gamingwithhomie/larp 4f98d8ec0, as carried in larp-dilih 1.1). Their stripped form needs
+    // bandaid's IR (the lane pairs of `ir.rs` from its commit 077f9da, and its early-out
+    // continuation), which is not merged; with this IR CS_ShadowRenderTiledCascadesAlphaCBPPPC
+    // did not translate ("a lane mask exchanged where not every lane runs"), its dispatches were
+    // dropped, and the indirect executions after it ran on unwritten records: the card took
+    // 200 ms a frame (measured 2026-12-10, 4 fps). They take lane pairs in `whole.rs` until the
+    // IR is merged.
     0xd7db57731ada919b, // CS_ShadowRenderTiledCascadesAlphaPPPC (without skips, scalars followed; 316 branches left out)
     0xab5455fc6abb804f, // CS_ShadowRenderTiledCascadesAlpha (without skips, scalars followed; 163 branches left out)
     0x191ecaed66eea3b1, // CS_ShadowRenderTiledCascades (without skips, scalars followed; 161 branches left out)

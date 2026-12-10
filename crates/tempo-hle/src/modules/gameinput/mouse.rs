@@ -400,6 +400,40 @@ fn set_capture(hwnd: *mut c_void, capture: bool) {
 
 /// A window message (through `mnk::window_message`, only while `bindings.ini`
 /// is off): true when it was taken (the click that captures the cursor).
+/// A click or the wheel over the window while the settings menu or the
+/// profile picker is open: given to the one it lands on (the click's
+/// place as fractions of the client area, which the output fills). True
+/// if it was the menu's or the picker's.
+pub(super) fn dialog_mouse(hwnd: *mut c_void, message: u32, wparam: usize, lparam: isize) -> bool {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{self as wm, GetClientRect};
+
+    match message {
+        wm::WM_LBUTTONDOWN => {
+            let mut client = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: a window handle the message came with and a rectangle to fill.
+            if unsafe { GetClientRect(hwnd, &mut client) } == 0
+                || client.right <= 0
+                || client.bottom <= 0
+            {
+                return false;
+            }
+            let x = f32::from(lparam as u16 as i16);
+            let y = f32::from((lparam >> 16) as u16 as i16);
+            let (fx, fy) = (x / client.right as f32, y / client.bottom as f32);
+            crate::picker::click(fx, fy) || crate::settings::click(fx, fy)
+        }
+        wm::WM_LBUTTONUP | wm::WM_LBUTTONDBLCLK => true,
+        wm::WM_MOUSEWHEEL => crate::settings::wheel(i32::from((wparam >> 16) as u16 as i16)),
+        _ => false,
+    }
+}
+
 pub(super) fn handle_window_message(
     hwnd: *mut c_void,
     message: u32,
@@ -408,10 +442,9 @@ pub(super) fn handle_window_message(
 ) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
-    if !mnk_enabled() || hwnd.is_null() {
+    if hwnd.is_null() {
         return false;
     }
-    register_raw_mouse(hwnd);
     // A key or a mouse button hands control back to the keyboard and mouse (a pad takes it again
     // with its next press).
     if matches!(
@@ -422,10 +455,17 @@ pub(super) fn handle_window_message(
             | wm::WM_RBUTTONDOWN
             | wm::WM_MBUTTONDOWN
             | wm::WM_XBUTTONDOWN
-    ) && super::HOST_PAD_USED.swap(false, Ordering::Relaxed)
-    {
-        tracing::debug!("input: the keyboard and mouse are in use again");
+    ) {
+        // The prompts a movie loads from now on are the keys'.
+        tempo_game::prompts::follow_pad(false);
+        if super::HOST_PAD_USED.swap(false, Ordering::Relaxed) {
+            tracing::debug!("input: the keyboard and mouse are in use again");
+        }
     }
+    if !mnk_enabled() {
+        return false;
+    }
+    register_raw_mouse(hwnd);
     let pad_used = super::HOST_PAD_USED.load(Ordering::Relaxed);
     // With a pad in the user's hands the mouse presses nothing: the cursor is theirs again.
     if pad_used && CAPTURED.load(Ordering::Relaxed) {

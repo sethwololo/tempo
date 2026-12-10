@@ -46,5 +46,9 @@ aftermath = ["tempo-hle/aftermath"]
 # bandaid: writes the profile counts at a set time (`main.rs` `pgo_writer`), for a `-Cprofile-generate` build only.
 pgo-gen = []
 
+# tempo's icon in the executable (`build.rs`, `tempo.rc`).
+[build-dependencies]
+embed-resource.workspace = true
+
 [lints]
 workspace = true

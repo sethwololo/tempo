@@ -186,8 +186,11 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink(false)
         .stick_to_bottom(page.follow);
     if page.follow {
-        // Past the end: the area keeps the offset within its content.
-        area = area.vertical_scroll_offset(f32::MAX);
+        // The content's height, so the area shows its end. (Not `f32::MAX`:
+        // egui reads the first row shown from the offset, and an offset that
+        // large gave a first row of `usize::MAX`, past the lines.)
+        let spacing = ui.spacing().item_spacing.y;
+        area = area.vertical_scroll_offset(page.shown.len() as f32 * (row + spacing));
     }
     egui::Frame::new()
         .fill(colour::BLACK)
@@ -196,7 +199,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
             let out = area.show_rows(ui, row, page.shown.len(), |ui, rows| {
-                for &n in &page.shown[rows] {
+                // The rows asked for, within the lines there are.
+                let end = rows.end.min(page.shown.len());
+                for &n in &page.shown[rows.start.min(end)..end] {
                     if let Some(line) = log.lines.get(n - log.dropped) {
                         ui.add(egui::Label::new(coloured(line, &font)).extend());
                     }

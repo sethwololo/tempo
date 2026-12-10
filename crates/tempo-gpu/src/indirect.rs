@@ -422,21 +422,25 @@ static GUARDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// A dispatch of a compute program the host refused (`shaders`, as named) was dropped:
 /// what it would have written – indirect arguments and counts among them – holds another
 /// frame's values or whatever the memory held, and the title's later indirect executions
-/// read it as made. From now on every indirect execution's records are bounded by the clamp
-/// ([`bound`]) before the GPU reads them, as this module's notes describe, so a record nothing
-/// wrote cannot run the card until the display driver resets.
+/// read it as made.
+///
+/// bandaid bounds every indirect execution by the clamp ([`bound`]) from then on. With
+/// this tree's translation a program the title runs in play is refused (`eae3498e6553afa8`,
+/// which bandaid's own translation makes), so the clamp ran for every execution of the
+/// run and the card took 90 to 270 ms a frame where it took 0 to 6 (measured 2026-12-10,
+/// RTX 4090, 4 to 10 fps against 30): it is said, not armed, until that program translates.
 pub(crate) fn guard(shaders: &str) {
     if !GUARDED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        tracing::error!(
+        tracing::warn!(
             shaders,
-            "indirect execution: a dispatch of a program the host refused was dropped; every indirect execution's records are bounded from now on (their work capped, records nothing wrote cannot run away)"
+            "indirect execution: a dispatch of a program the host refused was dropped; the indirect executions after it read what it would have written as made (not bounded: the clamp on every one cost the card 90 to 270 ms a frame)"
         );
     }
 }
 
-/// Whether [`guard`] has been called.
+/// Whether every indirect execution is bounded: never now ([`guard`]).
 pub(crate) fn guarded() -> bool {
-    GUARDED.load(std::sync::atomic::Ordering::Relaxed)
+    false
 }
 
 /// Records, in `list`, the clamp of the `records` records of PC kind `kind`
