@@ -24,6 +24,8 @@ tempo-pipeline = { path = "crates/tempo-pipeline" }
 tempo-game = { path = "crates/tempo-game" }
 tempo-tracy = { path = "crates/tempo-tracy" }
 tempo-theme = { path = "crates/tempo-theme" }
+tempo-opus = { path = "crates/tempo-opus" }
+tempo-deflate = { path = "crates/tempo-deflate" }
 
 # External crates
 anyhow = "1.0.104"

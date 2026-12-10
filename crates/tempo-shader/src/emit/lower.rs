@@ -31,6 +31,9 @@ pub(super) mod intersect;
 #[path = "rayquery.rs"]
 mod rayquery;
 
+#[path = "levers.rs"]
+mod levers;
+
 type Why = &'static str;
 
 /// How an interpolation evaluates an input channel.
@@ -355,6 +358,9 @@ struct Lower<'a> {
     tail: Vec<Option<usize>>,
     /// The program writes UAVs: barriers fence them too.
     writes_uavs: bool,
+    /// With `TEMPO_BARRIER_UAV=1`, the barriers that keep the UAV fence
+    /// (`levers::uav_fences`); `None`: every one when `writes_uavs`.
+    uav_fences: Option<HashSet<(usize, usize)>>,
     /// src0 of the current instruction as DPP fetched it.
     src0: Option<V>,
     /// Compute code that reads other lanes: thread ids follow the host
@@ -2472,7 +2478,7 @@ thread_local! {
 }
 
 /// Runs `f` with eight-dword descriptor loads no instruction uses taken for 2D images
-/// whose size the program reads (Trexies/VIwork c62ce6f6, 5b18c7ed: the title's
+/// whose size the program reads (Trexies c62ce6f6, 5b18c7ed: the title's
 /// PS_PuddleDetect programs). Only for programs refused otherwise: a refused load is
 /// harmless where nothing needs its dwords, and those programs must keep translating as
 /// they did.
@@ -3169,6 +3175,7 @@ impl<'a> Lower<'a> {
             rpo: vec![usize::MAX; p.blocks.len()],
             tail: vec![None; p.blocks.len()],
             writes_uavs,
+            uav_fences: levers::uav_fences(p, writes_uavs, &no_barrier),
             src0: None,
             console_lanes,
             split_lds,
@@ -5225,6 +5232,9 @@ impl<'a> Lower<'a> {
     fn max_min(&mut self, max: bool, a: V, b: V) -> V {
         let c = self.cur;
         let r = self.binary(if max { 35 } else { 36 }, a, b);
+        if levers::minmax_skips(&self.s.m, a, b) {
+            return r;
+        }
         let (ia, ib) = (self.as_int(a), self.as_int(b));
         let either = self.s.m.bin(c, Bin::Or, ia, ib);
         let magnitude = self.s.m.i32(0x7FFF_FFFF);
@@ -5416,6 +5426,9 @@ impl<'a> Lower<'a> {
     /// to a zero either way); an overflow is infinity to nearest, the largest half toward
     /// zero; a NaN keeps the top of its payload, quieted (as RDNA2 converts).
     fn f16_bits(&mut self, f: V, rtz: bool) -> V {
+        if super::f16native::f16_native_live() {
+            return self.f16_short(f, rtz);
+        }
         let c = self.cur;
         let x = self.as_int(f);
         let k = |l: &mut Self, v: u32| l.s.m.i32(v);
@@ -5487,11 +5500,78 @@ impl<'a> Lower<'a> {
         self.s.m.bin(c, Bin::Or, r, sign)
     }
 
+    /// `TEMPO_F16_NATIVE=1`: [`Self::f16_bits`]'s result by a shorter sequence of operations
+    /// D3D fixes exactly (integers, bit casts, `Round_ne`/`Round_z` to an integer, `fptoui`
+    /// of an integer under 2^11): the normal halves as there; below the smallest normal half
+    /// `fptoui(round(|x| * 2^24))`, the product made exactly by adding 24 to the exponent
+    /// field; the NaN as there. Proof: [`super::f16native`]'s tests (every half, a sample
+    /// of f32, every f32 behind `--ignored`).
+    fn f16_short(&mut self, f: V, rtz: bool) -> V {
+        let c = self.cur;
+        let x = self.as_int(f);
+        let k = |l: &mut Self, v: u32| l.s.m.i32(v);
+        let (k13, k16) = (k(self, 13), k(self, 16));
+        let t = self.s.m.bin(c, Bin::LShr, x, k16);
+        let m = k(self, 0x8000);
+        let sign = self.s.m.bin(c, Bin::And, t, m);
+        let m = k(self, 0x7FFF_FFFF);
+        let a = self.s.m.bin(c, Bin::And, x, m);
+        // Normal halves: the exponent rebased, the mantissa rounded.
+        let bias = k(self, 0x3800_0000);
+        let rebased = self.s.m.bin(c, Bin::Sub, a, bias);
+        let normal = if rtz {
+            self.s.m.bin(c, Bin::LShr, rebased, k13)
+        } else {
+            let one = k(self, 1);
+            let lsb = self.s.m.bin(c, Bin::LShr, rebased, k13);
+            let lsb = self.s.m.bin(c, Bin::And, lsb, one);
+            let half = k(self, 0xFFF);
+            let up = self.s.m.bin(c, Bin::Add, rebased, half);
+            let up = self.s.m.bin(c, Bin::Add, up, lsb);
+            self.s.m.bin(c, Bin::LShr, up, k13)
+        };
+        let inf = k(self, 0x7C00);
+        let over = self.s.m.cmp(c, pred::IUGE, normal, inf);
+        let infinity = k(self, 0x7F80_0000);
+        let normal = if rtz {
+            // An overflow is the largest half toward zero; an infinity stays one.
+            let big = k(self, 0x7BFF);
+            let normal = self.s.m.select(c, over, big, normal);
+            let is_inf = self.s.m.cmp(c, pred::EQ, a, infinity);
+            self.s.m.select(c, is_inf, inf, normal)
+        } else {
+            // (to nearest an infinity is past the largest half too)
+            self.s.m.select(c, over, inf, normal)
+        };
+        // Below the smallest normal half: |x| * 2^24 (exact: the exponent field moved up by
+        // 24), rounded to an integer, is the half's bits; an f32 denormal gives 0.
+        let scale = k(self, 0x0C00_0000);
+        let scaled = self.s.m.bin(c, Bin::Add, a, scale);
+        let scaled = self.as_float(scaled);
+        // (DXIL unary 29 Round_z, 26 Round_ne)
+        let scaled = self.unary(if rtz { 29 } else { 26 }, scaled);
+        let den = self.s.m.cast(c, Cast::FpToUi, scaled, self.s.t.i32);
+        let min_normal = k(self, 0x3880_0000);
+        let small = self.s.m.cmp(c, pred::IULT, a, min_normal);
+        let r = self.s.m.select(c, small, den, normal);
+        // NaN: the top of its payload, quieted (as the emulation, as RDNA2 converts).
+        let is_nan = self.s.m.cmp(c, pred::IUGT, a, infinity);
+        let payload = self.s.m.bin(c, Bin::LShr, a, k13);
+        let (low10, quiet) = (k(self, 0x3FF), k(self, 0x7E00));
+        let payload = self.s.m.bin(c, Bin::And, payload, low10);
+        let nan = self.s.m.bin(c, Bin::Or, payload, quiet);
+        let r = self.s.m.select(c, is_nan, nan, r);
+        self.s.m.bin(c, Bin::Or, r, sign)
+    }
+
     /// `(a >> off[4:0]) & ((1 << width) - 1)`, sign-extended from the field's
     /// top bit when `signed`; widths from 32 on take every bit. A signed
     /// field that runs past bit 31 extends from bit 31, as the hardware
     /// does: the shift is arithmetic then.
     fn bfe(&mut self, a: V, off: V, width: V, signed: bool) -> V {
+        if levers::bfe_native_on() {
+            return self.bfe_native(a, off, width, signed);
+        }
         let c = self.cur;
         let (k31, k32, zero, one, ones) = (
             self.s.m.i32(31),
@@ -5618,6 +5698,9 @@ impl<'a> Lower<'a> {
         let c = self.cur;
         if self.same_fsrc(inst, 0, 1) {
             return self.s.m.bin(c, Bin::Mul, a, a);
+        }
+        if let Some(r) = self.legacy_mul_lever(a, b) {
+            return r;
         }
         let m = self.s.m.bin(c, Bin::Mul, a, b);
         let zero = self.s.m.f32(0);
@@ -8006,6 +8089,16 @@ impl<'a> Lower<'a> {
             }
             return Ok(());
         }
+        if (name.starts_with("buffer_atomic") || name.starts_with("global_atomic"))
+            && super::bvh_fences()
+            && crate::spill::is_spilled(self.x.native)
+        {
+            // a device memory fence first (`super::bvh_fences`, AMD)
+            let mode = self.s.m.i32(2);
+            let void = self.s.t.void;
+            self.s
+                .op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
+        }
         if let Some(s) = super::sites::Synthetic::of(&inst.machine) {
             return self
                 .synthetic(inst, b, i, s)
@@ -8024,7 +8117,9 @@ impl<'a> Lower<'a> {
                 // host, and NVIDIA's waits for every thread; the console's
                 // barrier is the wave's, and a wave that ended is not
                 // waited for.
-                let mode = if self.writes_uavs { 1 | 2 | 8 } else { 1 | 8 };
+                let fence = self.writes_uavs
+                    && self.uav_fences.as_ref().is_none_or(|f| f.contains(&(b, i)));
+                let mode = if fence { 1 | 2 | 8 } else { 1 | 8 };
                 self.meets.push(b);
                 let mode = self.s.m.i32(mode);
                 let void = self.s.t.void;
@@ -10924,11 +11019,21 @@ impl<'a> Lower<'a> {
                 let b = self.s.m.cast(c, Cast::ZExt, b, i64t);
                 let product = self.s.m.bin(c, Bin::Mul, a, b);
                 let r = self.s.m.bin(c, Bin::Add, product, x);
-                let carry = self.s.m.cmp(c, pred::IULT, r, x);
                 let Some(Operand::Vector { reg, .. }) = v.dst else {
                     return Err("a 64-bit result");
                 };
                 let (lo, hi) = self.split64(r);
+                let carry = if super::mad64_carry_dwords() {
+                    // dword by dword, high first (AMD's compiler: `super::mad64_carry_dwords`)
+                    let (xlo, xhi) = self.split64(x);
+                    let hi_lt = self.s.m.cmp(c, pred::IULT, hi, xhi);
+                    let hi_eq = self.s.m.cmp(c, pred::EQ, hi, xhi);
+                    let lo_lt = self.s.m.cmp(c, pred::IULT, lo, xlo);
+                    let lo_lt = self.s.m.bin(c, Bin::And, hi_eq, lo_lt);
+                    self.s.m.bin(c, Bin::Or, hi_lt, lo_lt)
+                } else {
+                    self.s.m.cmp(c, pred::IULT, r, x)
+                };
                 self.write(inst, Reg::V(reg), lo, guard);
                 self.write(inst, Reg::V(reg + 1), hi, guard);
                 if let Some(Operand::Scalar { code, .. }) = v.carry
@@ -11864,6 +11969,39 @@ impl<'a> Lower<'a> {
                 // Literals and the null register: zero-extended.
                 let x = self.operand(inst, &op)?;
                 Ok(self.s.m.cast(c, Cast::ZExt, x, i64t))
+            }
+        }
+    }
+
+    /// Operand `k` of a 64-bit instruction as its low and high dwords (i32),
+    /// as [`Self::src64`] reads it: register pairs, inline constants and
+    /// other literals and the null register zero-extended.
+    fn src64_dwords(&mut self, inst: &Inst, k: usize) -> Result<(V, V), Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        if v.abs >> k & 1 != 0 || v.neg >> k & 1 != 0 || v.sdwa.is_some() || v.dpp.is_some() {
+            return Err("64-bit operand modifiers");
+        }
+        let op = *v.src.get(k).ok_or("a missing operand")?;
+        let pair = |l: &mut Self, r: Reg, r1: Reg| -> Result<(V, V), Why> {
+            let lo = l.i32_of(inst.read(r).ok_or("an unread operand")?)?;
+            let hi = l.i32_of(inst.read(r1).ok_or("an unread operand")?)?;
+            Ok((lo, hi))
+        };
+        match op {
+            Operand::Vector { reg, .. } => pair(self, Reg::V(reg), Reg::V(reg + 1)),
+            Operand::Scalar { code, .. } if code != NULL => {
+                pair(self, Reg::S(code), Reg::S(code + 1))
+            }
+            Operand::Const(k @ 128..=208) => {
+                let x = crate::resource::inline(k).ok_or("a special operand")?;
+                let hi = if (x as i32) < 0 { u32::MAX } else { 0 };
+                Ok((self.s.m.i32(x), self.s.m.i32(hi)))
+            }
+            _ => {
+                let x = self.operand(inst, &op)?;
+                Ok((x, self.s.m.i32(0)))
             }
         }
     }
@@ -13130,7 +13268,7 @@ impl<'a> Lower<'a> {
                     self.s.m.cmp(c, p, a, b)
                 }
             }
-            "u64" | "i64" => {
+            "u64" | "i64" if !super::i64_compare_dwords() => {
                 let (a, b) = (self.src64(inst, 0)?, self.src64(inst, 1)?);
                 let signed = ty == "i64";
                 let p = match op {
@@ -13147,6 +13285,48 @@ impl<'a> Lower<'a> {
                     _ => return Err("a 64-bit compare"),
                 };
                 self.s.m.cmp(c, p, a, b)
+            }
+            "u64" | "i64" => {
+                // On the two dwords, not as i64 (`TEMPO_I64_COMPARE_DWORDS`): AMD's D3D12 shader compiler
+                // orders 64-bit integers as if their dwords were swapped
+                // when the operands share a dword (an RX 9070 and a gfx1036
+                // iGPU both do this; equality is unaffected), where WARP and
+                // NVIDIA compare them right. The high dwords decide, signed
+                // for i64; equal ones leave it to the low dwords, unsigned.
+                let (alo, ahi) = self.src64_dwords(inst, 0)?;
+                let (blo, bhi) = self.src64_dwords(inst, 1)?;
+                let signed = ty == "i64";
+                match op {
+                    "eq" | "ne" | "lg" => {
+                        let lo = self.s.m.cmp(c, pred::EQ, alo, blo);
+                        let hi = self.s.m.cmp(c, pred::EQ, ahi, bhi);
+                        let eq = self.s.m.bin(c, Bin::And, lo, hi);
+                        if op == "eq" {
+                            eq
+                        } else {
+                            let yes = self.s.m.bool(true);
+                            self.s.m.bin(c, Bin::Xor, eq, yes)
+                        }
+                    }
+                    "lt" | "le" | "gt" | "ge" => {
+                        let (hi_p, lo_p) = match (op, signed) {
+                            ("lt", true) => (pred::SLT, pred::IULT),
+                            ("le", true) => (pred::SLT, pred::IULE),
+                            ("gt", true) => (pred::SGT, pred::IUGT),
+                            ("ge", true) => (pred::SGT, pred::IUGE),
+                            ("lt", false) => (pred::IULT, pred::IULT),
+                            ("le", false) => (pred::IULT, pred::IULE),
+                            ("gt", false) => (pred::IUGT, pred::IUGT),
+                            _ => (pred::IUGT, pred::IUGE),
+                        };
+                        let hi = self.s.m.cmp(c, hi_p, ahi, bhi);
+                        let hi_eq = self.s.m.cmp(c, pred::EQ, ahi, bhi);
+                        let lo = self.s.m.cmp(c, lo_p, alo, blo);
+                        let lo = self.s.m.bin(c, Bin::And, hi_eq, lo);
+                        self.s.m.bin(c, Bin::Or, hi, lo)
+                    }
+                    _ => return Err("a 64-bit compare"),
+                }
             }
             "u32" | "i32" | "u16" | "i16" => {
                 let (a, b) = if ty.ends_with("16") {
@@ -15331,8 +15511,11 @@ impl<'a> Lower<'a> {
                     .op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
                 x = self.as_int(f);
             }
+            let pixel = self.s.pixel;
             let el = &mut elements(self, primitive)[id];
             el.usage |= 1 << col;
+            // A pixel program's float colour target (`TEMPO_COLOUR_GUARD`).
+            let target = !mesh && pixel && el.kind == 16 && el.comp == 9;
             let (suffix, x) = match el.comp {
                 9 if half.is_some() => (".f32", self.as_float(x)),
                 9 => {
@@ -15344,6 +15527,7 @@ impl<'a> Lower<'a> {
                 }
                 _ => (".i32", x),
             };
+            let x = if target { self.colour_guard(x) } else { x };
             let mut args = vec![
                 self.s.m.i32(id as u32),
                 self.s.m.i32(0),
@@ -15642,7 +15826,7 @@ impl<'a> Lower<'a> {
         let limit = match super::loop_limit() {
             LOOP_LIMIT if self.s.pixel => 1 << 7,
             LOOP_LIMIT if self.s.mesh.is_some() || self.s.threads.is_none() => 1 << 8,
-            LOOP_LIMIT => 1 << 12,
+            LOOP_LIMIT => levers::own_loop_limit(super::by_hash::current_hash()).unwrap_or(1 << 12),
             named => named,
         };
         let limit = self.s.m.i32(limit);
@@ -16514,6 +16698,7 @@ mod int_image_load_tests {
                 threads: [1, 1, 1],
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            postfx: Vec::new(),
         };
         let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
         let st = structure::structure(&p).expect("structure");
@@ -16635,6 +16820,7 @@ mod int_image_load_tests {
                 patches: Vec::new(),
             },
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            postfx: Vec::new(),
         };
         let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
         let st = structure::structure(&p).expect("structure");
@@ -17050,6 +17236,7 @@ mod int_image_load_tests {
                 patches: Vec::new(),
             },
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            postfx: Vec::new(),
         };
         let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
         let st = structure::structure(&p).expect("structure");

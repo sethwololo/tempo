@@ -49,6 +49,67 @@ pub fn constant_uploads(blake3_hex: &str, base: usize) {
     );
 }
 
+/// larpcity fd0e1aa (#3179; `TEMPO_SPATIAL_FALLBACK=0` leaves it out): the title's spatial audio setup
+/// (`tempo_game::hooks::SpatialAudioInit`) is wrapped. On a device where it works it runs untouched; where it
+/// fails (a virtual default device such as SteelSeries GG Sonar, or one that refuses spatial audio) the
+/// failing call is said and the setup is tried again in stereo, then on the other real outputs, so the title
+/// is not silent. Call before the title runs.
+pub fn spatial_audio_init(blake3_hex: &str, base: usize) {
+    if std::env::var("TEMPO_SPATIAL_FALLBACK").is_ok_and(|v| v.trim() == "0") {
+        return;
+    }
+    let Some(spec) =
+        tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.spatial_audio_init.as_ref())
+    else {
+        tracing::debug!("hook: none for this build (spatial audio fallback)");
+        return;
+    };
+    // SAFETY: `spec` is for this image (its hash), mapped at `base`, and no title thread runs yet.
+    match unsafe { tempo_hle::spatial_fallback::install(base, spec) } {
+        Ok(()) => tracing::debug!(
+            "hook: spatial audio setup at title+{:#x} wrapped for the endpoint fallback",
+            spec.init.rva
+        ),
+        Err(e) => tracing::warn!(
+            "hook: spatial audio setup at title+{:#x} not wrapped: {e}",
+            spec.init.rva
+        ),
+    }
+}
+
+/// Lets the title start at an output size other than its console's own
+/// (`tempo_game::hooks::OutputBudgetCheck`): the `int3` of its check that its
+/// output-sized targets left no more than 2 MiB of their budget becomes a
+/// `nop`. Without it a Series X title stops at start with any `resolution`
+/// below 3840x2160. Call before the title runs.
+pub fn output_budget_check(blake3_hex: &str, base: usize) {
+    let Some(p) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.output_budget_check.as_ref())
+    else {
+        return;
+    };
+    // SAFETY: the table is for this exact image (its hash), mapped at
+    // `base`, and no title code runs yet; `patch` checks the bytes, and the
+    // one changed is a whole one-byte instruction.
+    match unsafe { tempo_loader::patch(base + p.rva, &p.bytes, &p.patched()) } {
+        Ok(()) => tracing::info!(
+            "hook: the title may start at an output size other than its console's own (its budget check's break is off)"
+        ),
+        Err(e) => tracing::warn!(
+            "hook: output budget check at title+{:#x} not patched: {e}",
+            p.rva
+        ),
+    }
+    // bandaid (`TEMPO_BACKBUFFER_BUDGET=fit`, off by default; larp-dilih 1.2.3's `backbuffer_budget`): both consoles'
+    // budgets sized for this run's output.
+    // (Before: only for outputs wider than 16:9, `run.rs`; a 16:9 one past the console's own, 2560x1440 as a Series
+    // S, broke in the pool's allocator, title+0x56A2A60, exit 0x80000003.) Once a run: an ultrawide output's is set.
+    if std::env::var("TEMPO_BACKBUFFER_BUDGET").is_ok_and(|v| v.trim() == "fit")
+        && let Some((w, h)) = tempo_hle::settings::output_size()
+    {
+        backbuffer_budget(blake3_hex, base, w, h);
+    }
+}
+
 /// The write-combined heap's size given to the title in place of the
 /// console's: the most its allocator's u32 offsets hold, on the heap's
 /// 2 MiB pages.
@@ -183,7 +244,6 @@ pub fn capacities(blake3_hex: &str, base: usize) {
         return;
     };
     tempo_hle::title_wc_heap(base + c.wc_heap_allocator);
-    backbuffer_budget(c, base);
     // The heap committed as it is used: both entries hooked, or the heap
     // stays the title's own commit (at the size patched below).
     let entries = [
@@ -329,71 +389,91 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     );
 }
 
-/// The budget of the block the title's back buffers are carved from, sized
-/// for this run's output where it is not 4K. `tex_backbuffers_create_q`
-/// (title+0x247AD10; once, from the render thread's device init) hands a
-/// budget by console class to an allocation hook, which takes one block of
-/// that size and carves every back buffer from it; the title then breaks
-/// unless under 2 MiB of the block is left. So the budget is the use
-/// rounded up to 2 MiB, not a most, and the stock Series X one (two 4K
-/// buffers) starts at no other output.
-///
-/// The use here: two back buffers of the output's size and two of the UI
-/// plane's, which `tempo_hle::settings` `ui_layout` turns on at 4K for every
-/// other output; each is this layer's own footprint of an RGBA8 target
-/// (`tempo_gpu` `resource.rs` `footprint`: 64 KiB tiles of 128x128).
-/// 1920x1080 0x5200000, 2560x1440 0x5E00000, 1664x936 0x4E00000, 1280x720
-/// 0x4800000. Patched now where the run's size is known (the environment),
-/// else at the title's first settings apply, which names it and comes
-/// before the device is made.
-// shortcut: two buffers a set (the title makes three with triple buffering
-// on) of four bytes a pixel, at the size asked for (the title takes the
-// nearest of its listed modes).
-fn backbuffer_budget(c: &tempo_game::hooks::Capacities, base: usize) {
-    let sites = c.backbuffer_budget;
-    if let Some((w, h)) = tempo_hle::settings::output_size() {
-        patch_backbuffer_budget(&sites, base, w, h);
+// ---- Upstream PR #466 (by vMohammad24, GPL-3.0-or-later; ported via larp-dilih 1.1): issue #395 ----
+
+/// `slot_ensure(this, size, slot)` as it was.
+static SLOT_ENSURE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+/// The allocator's recursive critical section, as the image has it: the object, the lock and the unlock.
+static ALLOCATOR_LOCK_OBJECT: AtomicUsize = AtomicUsize::new(0);
+static ALLOCATOR_LOCK: AtomicUsize = AtomicUsize::new(0);
+static ALLOCATOR_UNLOCK: AtomicUsize = AtomicUsize::new(0);
+
+type SlotEnsureFn = unsafe extern "system" fn(usize, u32, usize) -> usize;
+type AllocatorLockFn = unsafe extern "system" fn(usize);
+
+/// In place of the range allocator's slot ensure: the slot's sizes are read, the free and alloc helpers are
+/// called and the tail call runs as one step under the allocator's own lock (recursive: the helpers' own lock and
+/// unlock nest).
+unsafe extern "system" fn slot_ensure_locked(this: usize, size: u32, slot: usize) -> usize {
+    // SAFETY: all three are stored before the detour is placed and never change.
+    let (lock, unlock, original) = unsafe {
+        (
+            std::mem::transmute::<usize, AllocatorLockFn>(ALLOCATOR_LOCK.load(Ordering::Relaxed)),
+            std::mem::transmute::<usize, AllocatorLockFn>(ALLOCATOR_UNLOCK.load(Ordering::Relaxed)),
+            std::mem::transmute::<usize, SlotEnsureFn>(
+                SLOT_ENSURE_ORIGINAL.load(Ordering::Acquire),
+            ),
+        )
+    };
+    let object = ALLOCATOR_LOCK_OBJECT.load(Ordering::Relaxed);
+    // SAFETY: the allocator's own object and entry points, and the body as it was with its own arguments.
+    unsafe {
+        lock(object);
+        let out = original(this, size, slot);
+        unlock(object);
+        out
     }
-    tempo_hle::settings::on_output(move |w, h| patch_backbuffer_budget(&sites, base, w, h));
 }
 
-/// The budget for a `w` x `h` output, or `None` at 4K (the stock).
-fn backbuffer_budget_for(w: u32, h: u32) -> Option<u32> {
-    if (w, h) == (3840, 2160) || w == 0 || h == 0 {
-        return None;
-    }
-    let surface =
-        |w: u32, h: u32| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
-    u32::try_from((2 * surface(3840, 2160) + 2 * surface(w, h)).next_multiple_of(0x20_0000)).ok()
-}
-
-/// The back-buffer block's budget patched for a `w` x `h` output, once a run.
-fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u32, h: u32) {
-    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let Some(size) = backbuffer_budget_for(w, h) else {
+/// Upstream PR #466 (issue #395): wraps the title's 16-bit range allocator's slot ensure in the allocator's own
+/// lock and makes its free-node check reject the -1 link, in the image at `base`, if it is a build we have them for
+/// (`tempo_game::hooks::RangeAllocator`). Call before the title runs.
+pub fn range_allocator(blake3_hex: &str, base: usize) {
+    const WITHOUT: &str = "issue #395's freeze and its -1 crash are not fixed";
+    let Some(r) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.range_allocator.as_ref())
+    else {
+        tracing::warn!("hook: none for this build (range allocator): {WITHOUT}");
         return;
     };
-    if DONE.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let mut patched = 0;
-    for &(rva, opcode, stock) in sites {
-        let code = |n: u32| {
-            let mut code = [opcode; 5];
-            code[1..].copy_from_slice(&n.to_le_bytes());
-            code
-        };
-        // SAFETY: the table is for this exact image, mapped at `base`; the
-        // stock bytes are compared before the write; the back buffers'
-        // creation, the only code that runs these, has not run yet.
-        match unsafe { tempo_loader::patch(base + rva, &code(stock), &code(size)) } {
-            Ok(()) => patched += 1,
-            Err(e) => tracing::warn!("hook: back-buffer budget at title+{rva:#x} not patched: {e}"),
+    ALLOCATOR_LOCK_OBJECT.store(base + r.lock_object, Ordering::Relaxed);
+    ALLOCATOR_LOCK.store(base + r.lock, Ordering::Relaxed);
+    ALLOCATOR_UNLOCK.store(base + r.unlock, Ordering::Relaxed);
+    let f = &r.slot_ensure;
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`; the entry bytes are whole
+    // instructions with no rip-relative operand and no branch into them, and no title code runs yet.
+    match unsafe {
+        tempo_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            slot_ensure_locked as *const () as usize,
+            &SLOT_ENSURE_ORIGINAL,
+        )
+    } {
+        Ok(()) => tracing::info!(
+            "hook: range allocator's slot ensure at title+{:#x} runs under the allocator's lock",
+            f.rva
+        ),
+        Err(e) => {
+            tracing::warn!(
+                "hook: range allocator's slot ensure at title+{:#x} not placed: {e}; {WITHOUT}",
+                f.rva
+            );
+            return;
         }
     }
-    tracing::info!(
-        "hook: back-buffer block of {size:#x} bytes for a {w}x{h} output (the UI plane at 4K), {patched} of 2 budgets patched"
-    );
+    let p = &r.is_free_node_head;
+    // SAFETY: as above; the patch replaces bytes it compares first with as many.
+    match unsafe { tempo_loader::patch(base + p.rva, p.old, p.new) } {
+        Ok(()) => tracing::info!(
+            "hook: range allocator's free-node check at title+{:#x} rejects the -1 link",
+            p.rva
+        ),
+        Err(e) => tracing::warn!(
+            "hook: range allocator's free-node check at title+{:#x} not patched: {e}; {WITHOUT}",
+            p.rva
+        ),
+    }
 }
 
 /// The title's functions as they were, for the detours below, and where
@@ -1243,9 +1323,14 @@ fn global_table_bound<const N: usize>(context: u64, block: u64) -> u64 {
     let written = index < GLOBAL_TABLE_WRITTEN[1].load(Ordering::Relaxed)
         // SAFETY: the title's array of a byte per block, in its image.
         && unsafe { ((GLOBAL_TABLE_WRITTEN[0].load(Ordering::Relaxed) + index) as *const u8).read_volatile() } & 1 != 0;
+    if global_table_locks_per_block() {
+        return global_table_bound_block(original, context, block, index, written, N == 1);
+    }
     if written || GLOBAL_TABLE_INSIDE.get() {
         return original(context, block);
     }
+    // bandaid: the take and, where the lock was held, the time stood are counted (`tempo_tracy::locks`).
+    tempo_tracy::locks::called(tempo_tracy::locks::TABLE_ONE);
     let held = match GLOBAL_TABLE_LOCK.try_lock() {
         Ok(held) => held,
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
@@ -1258,13 +1343,163 @@ fn global_table_bound<const N: usize>(context: u64, block: u64) -> u64 {
                     GLOBAL_TABLE_COUNTS[0].load(Ordering::Relaxed) + 1
                 );
             }
-            GLOBAL_TABLE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+            // bandaid: which block's bind holds it now (a hint for the count).
+            let holder = tempo_tracy::locks::table_holder();
+            let since = std::time::Instant::now();
+            let held = GLOBAL_TABLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            tempo_tracy::locks::stood(tempo_tracy::locks::TABLE_ONE, since);
+            tempo_tracy::locks::table_stood_behind(holder, since);
+            held
         }
     };
     GLOBAL_TABLE_COUNTS[0].fetch_add(1, Ordering::Relaxed);
     GLOBAL_TABLE_INSIDE.set(true);
+    // bandaid: the hold is timed by block (`tempo_tracy::locks`, TEMPO_PAR_WAITS=1).
+    let taken = tempo_tracy::locks::table_taken(index);
     let result = original(context, block);
     GLOBAL_TABLE_INSIDE.set(false);
+    tempo_tracy::locks::table_let_go(index, N == 1, taken);
+    drop(held);
+    result
+}
+
+/// bandaid, `TEMPO_TABLE_LOCKS=block` (off by default): a lock per block
+/// in place of [`GLOBAL_TABLE_LOCK`].
+fn global_table_locks_per_block() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("TEMPO_TABLE_LOCKS").is_ok_and(|v| v.trim() == "block");
+        if on {
+            tracing::info!("global tables: a lock per block (TEMPO_TABLE_LOCKS=block)");
+        }
+        on
+    })
+}
+
+/// The locks of [`global_table_bound_block`], one per block (blocks past
+/// them share the last).
+const GLOBAL_TABLE_BLOCKS: usize = 128;
+static GLOBAL_TABLE_BLOCK_LOCKS: [std::sync::Mutex<()>; GLOBAL_TABLE_BLOCKS] =
+    [const { std::sync::Mutex::new(()) }; GLOBAL_TABLE_BLOCKS];
+/// Per-block locks: first binds that took a block's lock, those that found
+/// another thread holding it, binds inside another block's bind that took
+/// a lock, and those of them that gave up waiting for it.
+static GLOBAL_TABLE_BLOCK_COUNTS: [std::sync::atomic::AtomicU64; 4] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+thread_local! {
+    /// The blocks whose locks this thread holds (a bit per lock).
+    static GLOBAL_TABLE_HELD: std::cell::Cell<u128> = const { std::cell::Cell::new(0) };
+}
+
+/// [`global_table_bound`] with a lock per block (`TEMPO_TABLE_LOCKS=block`).
+///
+/// What the lock is for (see [`global_table_bound`]): while a block's byte
+/// is clear, one thread at a time is in the title's bind OF THAT BLOCK, so
+/// that the thread that comes second finds the byte set and binds the
+/// address alone instead of rewriting a table the first already records
+/// draws from; and a thread's draw reads a block's entries only after its
+/// own bind of that block returned, which is after whichever thread
+/// rewrote it had written the last entry. Both are statements about one
+/// block. The single lock also kept threads apart that rewrite DIFFERENT
+/// blocks, which nothing needs: each block has its own table and its own
+/// byte, the title itself takes no lock here at all (on the console any
+/// number of threads are in these functions at once, on the same block
+/// even), and what the layer's hooks do inside a rewrite (views made and
+/// copied) is called from any title thread already.
+///
+/// A block's setter may bind another block. Under the single lock that
+/// inner rewrite was covered by the lock already held. Here the inner bind
+/// takes the inner block's lock too, so that no other thread rewrites that
+/// block meanwhile. The title's setters cannot bind each other in a ring
+/// (with the byte clear that would never return on the console either), so
+/// threads take the locks in one order along those chains and cannot hold
+/// each other up for good; all the same an inner bind does not wait for
+/// ever: after [`INNER_WAIT`] it goes on without the lock (counted, and
+/// said), which is what the title does by itself.
+fn global_table_bound_block(
+    original: extern "system" fn(u64, u64) -> u64,
+    context: u64,
+    block: u64,
+    index: usize,
+    written: bool,
+    compute: bool,
+) -> u64 {
+    const INNER_WAIT: std::time::Duration = std::time::Duration::from_millis(4);
+    let slot = index.min(GLOBAL_TABLE_BLOCKS - 1);
+    let bit = 1u128 << slot;
+    let mine = GLOBAL_TABLE_HELD.get();
+    if written || mine & bit != 0 {
+        return original(context, block);
+    }
+    let lock = &GLOBAL_TABLE_BLOCK_LOCKS[slot];
+    // bandaid: counted as the one lock is (`tempo_tracy::locks`).
+    tempo_tracy::locks::called(tempo_tracy::locks::TABLE_BLOCK);
+    let held = match lock.try_lock() {
+        Ok(held) => Some(held),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) if mine == 0 => {
+            GLOBAL_TABLE_BLOCK_COUNTS[1].fetch_add(1, Ordering::Relaxed);
+            let since = std::time::Instant::now();
+            let held = lock.lock().unwrap_or_else(|e| e.into_inner());
+            tempo_tracy::locks::stood(tempo_tracy::locks::TABLE_BLOCK, since);
+            tempo_tracy::locks::table_stood_behind(
+                tempo_tracy::locks::on().then_some(index),
+                since,
+            );
+            Some(held)
+        }
+        Err(std::sync::TryLockError::WouldBlock) => {
+            // Inside another block's bind: wait, but not for ever.
+            let since = std::time::Instant::now();
+            loop {
+                std::thread::yield_now();
+                match lock.try_lock() {
+                    Ok(held) => {
+                        tempo_tracy::locks::stood(tempo_tracy::locks::TABLE_BLOCK, since);
+                        tempo_tracy::locks::table_stood_behind(
+                            tempo_tracy::locks::on().then_some(index),
+                            since,
+                        );
+                        break Some(held);
+                    }
+                    Err(std::sync::TryLockError::Poisoned(e)) => break Some(e.into_inner()),
+                    Err(std::sync::TryLockError::WouldBlock) if since.elapsed() < INNER_WAIT => {}
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        let n = GLOBAL_TABLE_BLOCK_COUNTS[3].fetch_add(1, Ordering::Relaxed) + 1;
+                        if n.is_power_of_two() {
+                            tracing::warn!(
+                                "global tables: a bind of block {index} inside another block's bind went on without the block's lock after {INNER_WAIT:?} ({n} so far)"
+                            );
+                        }
+                        tempo_tracy::locks::stood(tempo_tracy::locks::TABLE_BLOCK, since);
+                        break None;
+                    }
+                }
+            }
+        }
+    };
+    let first =
+        GLOBAL_TABLE_BLOCK_COUNTS[usize::from(mine != 0) * 2].fetch_add(1, Ordering::Relaxed) + 1;
+    if mine == 0 && first.is_power_of_two() && first >= 1024 {
+        tracing::info!(
+            "global tables (a lock per block): {first} first binds, {} found another thread in the same block; inside another block's bind {}, without the lock {}",
+            GLOBAL_TABLE_BLOCK_COUNTS[1].load(Ordering::Relaxed),
+            GLOBAL_TABLE_BLOCK_COUNTS[2].load(Ordering::Relaxed),
+            GLOBAL_TABLE_BLOCK_COUNTS[3].load(Ordering::Relaxed),
+        );
+    }
+    if held.is_some() {
+        GLOBAL_TABLE_HELD.set(mine | bit);
+    }
+    // bandaid: the hold is timed by block, the outermost hold of a thread only (an inner bind's time is in it).
+    let taken = if held.is_some() && mine == 0 {
+        tempo_tracy::locks::table_taken(index)
+    } else {
+        None
+    };
+    let result = original(context, block);
+    GLOBAL_TABLE_HELD.set(mine);
+    tempo_tracy::locks::table_let_go(index, compute, taken);
     drop(held);
     result
 }
@@ -1780,7 +2015,10 @@ extern "system" fn upscaler_mode_picked() -> u32 {
     let picked = original();
     // SAFETY: the title's global, a byte in its mapped image.
     let caps = unsafe { (UPSCALER_CAPS.load(Ordering::Relaxed) as *const u8).read_volatile() };
-    let answered = if picked == 6 && caps & 0x40 != 0 && tempo_hle::dlss::answers() {
+    let answered = if UPSCALER_OWN.load(Ordering::Relaxed) {
+        // No DLSS or FSR ([`upscaler_own`]): the title's own temporal upscaler.
+        if picked == 7 { 6 } else { picked }
+    } else if picked == 6 && caps & 0x40 != 0 && tempo_hle::dlss::answers() {
         7
     } else {
         picked
@@ -1924,6 +2162,32 @@ extern "system" fn fsr_render_size(
 /// FidelityFX path is taken (`TEMPO_UPSCALER`), and that path's render size;
 /// false if not placed, which leaves the pick as it was. Call before the
 /// title runs.
+/// Set by [`upscaler_own`]: the title's FidelityFX pick is answered with its own temporal upscaler.
+static UPSCALER_OWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// No DLSS or FSR to answer the title's FidelityFX path (they are optional), or the upscaler switched off: as a
+/// Series S (device class 6) the title picks FidelityFX itself (7), the AMD library built for the Xbox, whose
+/// programs do not translate, so nothing would upscale the frame and the world would be drawn black. Only the
+/// pick is detoured, and 7 is answered with 6, the title's own temporal upscaler, as a Series X picks it.
+pub fn upscaler_own(base: usize, mode: &tempo_game::hooks::UpscalerMode) {
+    UPSCALER_CAPS.store(base + mode.caps, Ordering::Relaxed);
+    UPSCALER_OWN.store(true, Ordering::Relaxed);
+    let f = &mode.pick;
+    let entry = upscaler_mode_picked as *const () as usize;
+    // SAFETY: the table is for this exact image (its hash), mapped at
+    // `base`, and no title code runs yet.
+    match unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &PICK_MODE) }
+    {
+        Ok(()) => println!(
+            "dlss           the title's own temporal upscaler, in place of its FidelityFX path built for the Xbox"
+        ),
+        Err(e) => println!(
+            "dlss           frame_upscaler_pick_mode at title+{:#x} not placed: {e} (as a Series S the world may be black)",
+            f.rva
+        ),
+    }
+}
+
 pub fn upscaler_mode(base: usize, mode: &tempo_game::hooks::UpscalerMode) -> bool {
     UPSCALER_CAPS.store(base + mode.caps, Ordering::Relaxed);
     // The render size first: the path is not taken without it.
@@ -2918,5 +3182,269 @@ pub fn speech(blake3_hex: &str, base: usize) {
                 f.rva
             ),
         }
+    }
+}
+
+/// The title's camera selector as it was, the accessor of the object that
+/// holds the view mode, and the mode's offset in it
+/// (`tempo_game::hooks::FirstPerson`).
+static FIRST_PERSON_SELECT: AtomicUsize = AtomicUsize::new(0);
+static FIRST_PERSON_STATE: AtomicUsize = AtomicUsize::new(0);
+static FIRST_PERSON_MODE_AT: AtomicUsize = AtomicUsize::new(0);
+
+/// At the entry of the title's camera selector, on its camera thread: the
+/// view mode is held at first person or given back
+/// (`tempo_hle::firstperson`).
+extern "C" fn first_person_selecting() {
+    // SAFETY: the title's own accessor, which takes no arguments, called on the camera thread
+    // as the title calls it.
+    let state = unsafe {
+        std::mem::transmute::<usize, extern "C" fn() -> usize>(
+            FIRST_PERSON_STATE.load(Ordering::Acquire),
+        )
+    }();
+    if state != 0 {
+        // SAFETY: the live object whose view mode the title's own test reads.
+        unsafe {
+            tempo_hle::firstperson::selecting(
+                (state + FIRST_PERSON_MODE_AT.load(Ordering::Acquire)) as *mut u32,
+            )
+        };
+    }
+}
+
+/// In place of the camera selector, whose arguments are not known: the
+/// flags and every register a caller may pass something in are kept over
+/// [`first_person_selecting`] (called with its shadow space, the stack on
+/// 16 bytes), then the selector as it was runs with them.
+#[unsafe(naked)]
+extern "C" fn first_person_select() {
+    core::arch::naked_asm!(
+        "pushfq",
+        "push rax",
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "push r10",
+        "push r11",
+        "sub rsp, 0x88",
+        "movups [rsp + 0x20], xmm0",
+        "movups [rsp + 0x30], xmm1",
+        "movups [rsp + 0x40], xmm2",
+        "movups [rsp + 0x50], xmm3",
+        "movups [rsp + 0x60], xmm4",
+        "movups [rsp + 0x70], xmm5",
+        "call {selecting}",
+        "movups xmm0, [rsp + 0x20]",
+        "movups xmm1, [rsp + 0x30]",
+        "movups xmm2, [rsp + 0x40]",
+        "movups xmm3, [rsp + 0x50]",
+        "movups xmm4, [rsp + 0x60]",
+        "movups xmm5, [rsp + 0x70]",
+        "add rsp, 0x88",
+        "pop r11",
+        "pop r10",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "pop rax",
+        "popfq",
+        "jmp qword ptr [rip + {original}]",
+        selecting = sym first_person_selecting,
+        original = sym FIRST_PERSON_SELECT,
+    )
+}
+
+/// Detours the title's camera selector in the image at `base`, if it is a
+/// build we have it for: the `first_person` option (the settings file, the
+/// menu's row, F7) then switches the title's first-person view. Call
+/// before the title runs.
+pub fn first_person(blake3_hex: &str, base: usize) {
+    let Some(p) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.first_person.as_ref()) else {
+        tracing::warn!(
+            "hook: none for this build (camera selector): the first-person option does nothing"
+        );
+        return;
+    };
+    FIRST_PERSON_STATE.store(base + p.view_state, Ordering::Release);
+    FIRST_PERSON_MODE_AT.store(p.view_mode_at, Ordering::Release);
+    let f = &p.select;
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
+    // code runs yet; the hook keeps the selector's registers and stack.
+    match unsafe {
+        tempo_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            first_person_select as *const () as usize,
+            &FIRST_PERSON_SELECT,
+        )
+    } {
+        Ok(()) => tracing::debug!(
+            "hook: the camera selector at title+{:#x} (first-person view, F7 or the menu)",
+            f.rva
+        ),
+        Err(e) => tracing::warn!(
+            "hook: the camera selector at title+{:#x} not placed: {e}; the first-person option does nothing",
+            f.rva
+        ),
+    }
+}
+
+const RETAIL_BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+
+/// The settings collection's copy (`0x1D70750`), which every settings store
+/// goes through (the init's apply, the runtime updates, the backups): its
+/// last store of the video block and the `vzeroupper` after it (11 bytes).
+/// The video settings start at collection `+0x450`, so the legacy UI flag is
+/// at `+0x638` (settings `+0x1E8`, byte), the legacy UI size at
+/// `+0x63C/+0x640` (`+0x1EC/+0x1F0`) and the output size at `+0x654/+0x658`
+/// (`+0x204/+0x208`).
+const SETTINGS_COPY: u32 = 0x01d7_0b98;
+const STOCK_SETTINGS_COPY: &str =
+    "9d8829e6720f7624fd7004b8905ccfd6e1d9c6610ec186100f8350e091344038";
+const SETTINGS_COPY_LEN: usize = 11;
+/// Padding (`int3`, 60 bytes from `0x55FF284`) between two functions, inside
+/// the mapped code.
+const SETTINGS_CAVE: u32 = 0x055f_f285;
+const SETTINGS_CAVE_LEN: usize = 59;
+
+/// Our code for the cave: the copy's store (as `vmovdqu`, the same store),
+/// then the three settings as Series S has them, with `output` as the output,
+/// and the jump back after the patched site.
+fn settings_cave_bytes(output: (u32, u32)) -> anyhow::Result<Vec<u8>> {
+    let pair = |w: u32, h: u32| (u64::from(h) << 32 | u64::from(w)).to_le_bytes();
+    let mut cave = Vec::with_capacity(SETTINGS_CAVE_LEN);
+    cave.extend_from_slice(&[0xc5, 0xfe, 0x7f, 0x86, 0x38, 0x06, 0, 0]); // vmovdqu [rsi+0x638], ymm0
+    cave.extend_from_slice(&[0xc6, 0x86, 0x38, 0x06, 0, 0, 0x01]); // mov byte [rsi+0x638], 1
+    cave.extend_from_slice(&[0x48, 0xb8]); // mov rax, legacy size
+    cave.extend_from_slice(&pair(3840, 2160));
+    cave.extend_from_slice(&[0x48, 0x89, 0x86, 0x3c, 0x06, 0, 0]); // mov [rsi+0x63c], rax
+    cave.extend_from_slice(&[0x48, 0xb8]); // mov rax, output size
+    cave.extend_from_slice(&pair(output.0, output.1));
+    cave.extend_from_slice(&[0x48, 0x89, 0x86, 0x54, 0x06, 0, 0]); // mov [rsi+0x654], rax
+    cave.extend_from_slice(&[0xc5, 0xf8, 0x77]); // vzeroupper
+    let back = i64::from(SETTINGS_COPY) + SETTINGS_COPY_LEN as i64
+        - (i64::from(SETTINGS_CAVE) + cave.len() as i64 + 5);
+    cave.push(0xe9); // jmp back
+    cave.extend_from_slice(&i32::try_from(back)?.to_le_bytes());
+    anyhow::ensure!(
+        cave.len() <= SETTINGS_CAVE_LEN,
+        "settings cave code too long"
+    );
+    Ok(cave)
+}
+
+/// `jmp cave` and NOPs over the copy's last store.
+fn settings_copy_bytes() -> anyhow::Result<[u8; SETTINGS_COPY_LEN]> {
+    let mut site = [0x90; SETTINGS_COPY_LEN];
+    site[0] = 0xe9;
+    let to = i64::from(SETTINGS_CAVE) - (i64::from(SETTINGS_COPY) + 5);
+    site[1..5].copy_from_slice(&i32::try_from(to)?.to_le_bytes());
+    Ok(site)
+}
+
+/// Darner's native output profile (GPL-3.0-or-later), from gamingwithhomie/larp
+/// 8e0097f14 (by j). Verify the mode, scale and settings copy together before
+/// changing the mapped image or starting title threads. The UI pool (the
+/// back-buffer block) is [`backbuffer_budget`]'s: the same two sites, sized the
+/// same way (two 4K UI-plane buffers and two of the output's size).
+///
+/// # Safety
+/// `base` must be the mapped image of `hash`, before any title thread runs.
+pub unsafe fn ultrawide_output(hash: &str, base: usize, output: (u32, u32)) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        hash == RETAIL_BUILD,
+        "unsupported build for native ultrawide output"
+    );
+    let mode = base + 0x0615_c100;
+    let scale = base + 0x028f_1e7e;
+    // SAFETY: the caller holds the mapped retail image, identified above.
+    unsafe {
+        let stock_mode = (mode as *const [u8; 16]).read_unaligned();
+        anyhow::ensure!(
+            blake3::hash(&stock_mode).to_hex().as_str()
+                == "abfb5438d8153b6a0b8d08f33f4f0066e5383925b55aacc5f669131f3f51d4cf",
+            "unexpected SDR mode"
+        );
+        let stock_scale = (2.0f32 / 3.0).to_le_bytes();
+        anyhow::ensure!(
+            (scale as *const [u8; 4]).read_unaligned() == stock_scale,
+            "unexpected temporal scale"
+        );
+        let copy = base + SETTINGS_COPY as usize;
+        let cave = base + SETTINGS_CAVE as usize;
+        let stock_copy = (copy as *const [u8; SETTINGS_COPY_LEN]).read_unaligned();
+        anyhow::ensure!(
+            blake3::hash(&stock_copy).to_hex().as_str() == STOCK_SETTINGS_COPY,
+            "unexpected settings copy"
+        );
+        let code = settings_cave_bytes(output)?;
+        let jump = settings_copy_bytes()?;
+        anyhow::ensure!(
+            (cave as *const [u8; SETTINGS_CAVE_LEN]).read_unaligned() == [0xcc; SETTINGS_CAVE_LEN],
+            "unexpected settings padding"
+        );
+        let mut new_mode = stock_mode;
+        new_mode[..4].copy_from_slice(&output.0.to_le_bytes());
+        new_mode[4..8].copy_from_slice(&output.1.to_le_bytes());
+        tempo_loader::patch(cave, &[0xcc; SETTINGS_CAVE_LEN][..code.len()], &code)?;
+        tempo_loader::patch(copy, &stock_copy, &jump)?;
+        tempo_loader::patch(mode, &stock_mode, &new_mode)?;
+        tempo_loader::patch(scale, &stock_scale, &1.0f32.to_le_bytes())?;
+    }
+    Ok(())
+}
+
+/// The budget for a `w` x `h` output, or `None` at 4K (the stock).
+fn backbuffer_budget_for(w: u32, h: u32) -> Option<u32> {
+    if (w, h) == (3840, 2160) || w == 0 || h == 0 {
+        return None;
+    }
+    let surface =
+        |w: u32, h: u32| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
+    u32::try_from((2 * surface(3840, 2160) + 2 * surface(w, h)).next_multiple_of(0x20_0000)).ok()
+}
+
+/// The back-buffer block's budget patched for a `w` x `h` output, once a run.
+pub fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u32, h: u32) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(size) = backbuffer_budget_for(w, h) else {
+        return;
+    };
+    if DONE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let mut patched = 0;
+    for &(rva, opcode, stock) in sites {
+        let code = |n: u32| {
+            let mut code = [opcode; 5];
+            code[1..].copy_from_slice(&n.to_le_bytes());
+            code
+        };
+        // SAFETY: the table is for this exact image, mapped at `base`; the
+        // stock bytes are compared before the write; the back buffers'
+        // creation, the only code that runs these, has not run yet.
+        match unsafe { tempo_loader::patch(base + rva, &code(stock), &code(size)) } {
+            Ok(()) => patched += 1,
+            Err(e) => tracing::warn!("hook: back-buffer budget at title+{rva:#x} not patched: {e}"),
+        }
+    }
+    if patched == 2 {
+        // Room for the 4K UI plane: the settings turn it on (`tempo_hle::settings` `ui_layout`).
+        tempo_hle::settings::ui_plane_room();
+    }
+    tracing::info!(
+        "hook: back-buffer block of {size:#x} bytes for a {w}x{h} output (the UI plane at 4K), {patched} of 2 budgets patched"
+    );
+}
+
+/// The back-buffer block's budget patched for a `w` x `h` output in the image
+/// at `base`, if it is a build we have the sites for (`backbuffer_budget`).
+pub fn backbuffer_budget(blake3_hex: &str, base: usize, w: u32, h: u32) {
+    if let Some(c) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.capacities.as_ref()) {
+        patch_backbuffer_budget(&c.backbuffer_budget, base, w, h);
     }
 }

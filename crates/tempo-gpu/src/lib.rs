@@ -19,13 +19,43 @@
 #[cfg(feature = "aftermath")]
 mod aftermath;
 mod allocators;
+mod behind;
+mod defer;
+pub mod framewaits;
+mod front;
+mod noteprobe;
+mod parwaits;
+mod submitzones;
+mod tparts;
+pub use front::{
+    DEMAND_RAISED, background_section, background_thread, demand_on, smt_title_place,
+    throughput_thread, waited_thread,
+};
 mod askwhy;
 mod barriers;
+mod bufahead;
+mod byteviews;
+pub mod cardmem;
+mod copyslab;
+mod heapahead;
+mod heapcopies;
+mod heaps;
+mod hostmem;
+mod hoststall;
+mod made;
+mod pix;
+mod sparse;
+mod texheap;
+// bandaid (`TEMPO_THREADS_AUTO=1`): pool sizes from the host's topology, from larp-dilih 1.1 (DropItLikeItsHot's `cpu_budget`).
+pub mod cpus;
+mod poolheap;
+// bandaid (`TEMPO_DRIVER_CACHE_TRIM`): NVIDIA's mapped shader cache out of our working set, from larp-dilih 1.1.
+mod drivercache;
+pub mod heapfeed;
+// bandaid: the fed heap's copies read from title memory in place (`TEMPO_INPLACE`, off by default).
 mod bufobj;
 pub mod bvh;
-mod byteviews;
 pub mod capture;
-pub mod cardmem;
 pub mod cardzones;
 pub mod check;
 pub mod console;
@@ -38,6 +68,8 @@ mod copystat;
 /// own in.
 #[cfg(feature = "diagnostics")]
 pub use copystat::Counting;
+/// `TEMPO_CULL_FIRST` (on): the title's culling chain is never skipped (larp-dilih 1.2.3, from DILIH).
+pub(crate) mod cullfirst;
 pub mod descriptor;
 pub mod device;
 pub mod dlss;
@@ -50,27 +82,30 @@ mod fillclose;
 mod finals;
 mod formatviews;
 pub mod frame;
-pub mod framewaits;
 pub mod fsr;
 mod fsrfg;
+mod gbuffer;
 mod halves;
-pub mod heapfeed;
-mod heaps;
+pub mod hdr;
 mod host;
-mod hostmem;
+mod hotcount;
+pub mod hud_layout;
 mod indirect;
+pub mod inplace;
 pub mod list;
 #[cfg(feature = "diagnostics")]
 mod loopreport;
-mod made;
 mod memory;
 pub mod memprobe;
 /// Streamed mip levels on the card, under handles (in the title's memory's place).
 pub mod mips;
 #[cfg(feature = "diagnostics")]
 mod nullviews;
+/// `TEMPO_CVV=1`: card memory the CPU maps through NVAPI where Windows offers no GPU upload heaps (larp-dilih 1.2.3, by feng).
+pub mod nvapi;
 pub mod nvprofile;
 pub mod object;
+mod output_mode;
 pub mod overlay;
 pub mod pager;
 /// What ends the host's render passes, counted.
@@ -82,9 +117,8 @@ pub mod passrec;
 mod pickwatch;
 pub mod pieces;
 pub mod pipeline;
-mod pix;
-mod planes;
-mod poolheap;
+pub mod planes;
+mod postfx;
 mod primitive;
 pub mod query;
 pub mod queue;
@@ -95,6 +129,7 @@ mod residency;
 pub mod resource;
 pub mod root;
 pub mod rootsize;
+mod rrdecode;
 mod rt;
 mod safecopy;
 mod sampler;
@@ -109,22 +144,26 @@ pub mod signature;
 mod skinstat;
 /// The title's freed view slots, held back from its pool while lists in flight can name them.
 pub mod slotfree;
-mod sparse;
 mod staging;
-mod stall;
-pub mod streamed;
-pub mod streamline;
-mod submitzones;
-pub mod tablefill;
 /// Diagnostics: the slots a material's texture-index table names, by what each names.
 #[cfg(feature = "diagnostics")]
 pub mod tableslots;
 pub mod texevents;
-mod texheap;
 #[cfg(feature = "diagnostics")]
 mod texlevels;
 mod texture;
 mod titleviews;
+// Frame generation from larp-dilih 1.2.3 (GPL-3.0-or-later): MVFG, the layer's own from the title's motion
+// vectors; Skodar, DLSS frame generation through NVIDIA Streamline; the title's picture without its interface; the
+// card's maker for what only NVIDIA's cards have.
+pub(crate) mod hudless;
+mod mvfg;
+pub mod skodar;
+mod stall;
+pub mod streamed;
+pub mod streamline;
+pub mod tablefill;
+pub mod vendor;
 mod vmcalls;
 mod watch;
 pub mod wcdemand;
@@ -133,10 +172,14 @@ pub mod wcheap;
 mod writers;
 
 pub use host::{
-    alt_enter, on_every_report, on_failure, on_frame_thread, on_report, on_window_input,
-    window_input,
+    alt_enter, on_defer_workers, on_every_report, on_failure, on_frame_thread, on_report,
+    on_window_input, window_input,
 };
 pub use hostmem::title_wc_heap;
+pub use output_mode::set_present_size;
+pub use parwaits::{
+    WAIT_EXEC_XLATE, WAIT_STORAGE, extra as par_extra, thread_role, wait_by_thread,
+};
 pub use titleviews::title_memory_view;
 /// For the runtime's changes of mapping (`tempo-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,
@@ -213,3 +256,24 @@ pub use watch::{
     title_memory_remapping, title_memory_view_again, title_memory_view_call, title_memory_view_cut,
     title_memory_view_short,
 };
+
+/// bandaid (test runs only): draws a frame in the last frame line's stretch, for the input
+/// script's `TEMPO_PAR_INPUT_UNTIL_DRAWS` (after tempo-rec's helper of the same kind).
+/// bandaid: frames since its lines were last written (`crate::host`).
+pub(crate) static PAR_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static PAR_DRAWS_A_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// bandaid: a storage request of `bytes` destination bytes finished (counted per frame with `TEMPO_PAR_WAITS=1`).
+pub fn par_storage(bytes: u64) {
+    parwaits::storage(bytes);
+}
+
+/// bandaid: the input script did `n` steps (1000: the world reached) in this frame (`TEMPO_PAR_WAITS=1`).
+pub fn par_input(n: u64) {
+    parwaits::input(n);
+}
+
+/// A switch that is on unless set to `0` (larp-dilih 1.2.3's defaults-on switches).
+pub(crate) fn switch_on(name: &str) -> bool {
+    std::env::var(name).map_or(true, |v| v.trim() != "0")
+}

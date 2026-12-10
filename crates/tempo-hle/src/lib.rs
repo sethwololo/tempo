@@ -11,6 +11,25 @@
 //! Resolution order for every import: an implementation in [`modules`],
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
 
+/// Asserts a struct's size and field offsets against the Xbox console ABI.
+#[cfg(test)]
+macro_rules! assert_layout {
+    ($t:ty, $size:expr, { $($field:ident: $offset:expr),* $(,)? }) => {{
+        assert_eq!(::core::mem::size_of::<$t>(), $size, "size of {}", stringify!($t));
+        $(
+            assert_eq!(
+                ::core::mem::offset_of!($t, $field),
+                $offset,
+                "{}.{}",
+                stringify!($t),
+                stringify!($field)
+            );
+        )*
+    }};
+}
+
+mod census;
+pub mod firstperson;
 mod host;
 pub mod modules;
 pub mod mouselook;
@@ -19,6 +38,8 @@ pub mod rainrange;
 mod registry;
 pub mod runtime;
 pub mod settings;
+pub mod spatial_fallback;
+pub mod vehicle;
 
 pub use host::HostPolicy;
 pub use modules::xmem::alias_pool_pages;
@@ -80,13 +101,18 @@ impl ImportResolver for HleResolver {
         // Ordinal imports look up `#n`.
         if let Some(address) = registry::lookup(dll, &symbol.to_string()) {
             return Resolution::Found {
-                address,
+                // bandaid (`TEMPO_HLE_CENSUS=1`): counted.
+                address: census::bound(dll, &symbol.to_string(), address),
                 provenance: Provenance::Hle,
             };
         }
         match self.host.resolve(dll, symbol) {
             Some(address) => Resolution::Found {
-                address,
+                address: census::bound(
+                    dll,
+                    &symbol.to_string(),
+                    modules::chainwaits::bound(dll, &symbol.to_string(), address),
+                ),
                 provenance: Provenance::Host,
             },
             None => Resolution::Missing,

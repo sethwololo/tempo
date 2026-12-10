@@ -73,7 +73,10 @@ fn upscalers() {
         None => Err("no host device".to_owned()),
     };
     println!("streamline     {}", answer(streamline));
-    println!("fsr            {}", answer(tempo_gpu::fsr::prepare()));
+    println!(
+        "fsr            {}",
+        answer(tempo_gpu::fsr::prepare(tempo_gpu::ffx::Library::Amd))
+    );
 }
 
 /// The size this program's NVIDIA driver profile gives the shader heap:

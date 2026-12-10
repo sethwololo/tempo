@@ -590,7 +590,15 @@ fn log_memory_map() {
         // SAFETY: plain data filled in by the query.
         let mut m: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: a valid out pointer of the right size.
-        if unsafe { VirtualQuery(at as *const _, &mut m, size_of_val(&m)) } == 0 {
+        let vq = tempo_tracy::vq::begin();
+        let got = unsafe { VirtualQuery(at as *const _, &mut m, size_of_val(&m)) };
+        tempo_tracy::vq::end(
+            vq,
+            tempo_tracy::vq::COPYSTAT_WALK,
+            at as usize,
+            m.RegionSize,
+        );
+        if got == 0 {
             break;
         }
         if m.State != MEM_FREE {
@@ -861,7 +869,7 @@ fn log_memory() {
         mb(own[3]),
         own[7],
     );
-    // Round 2: what the view table still holds and what goes around it,
+    // Then: what the view table still holds and what goes around it,
     // what host lists cost, the card's share that is the layer's own or
     // the title's no more, and which big blocks are ours.
     let lists: Vec<u64> = crate::host::LISTS.iter().map(|l| l.load(Relaxed)).collect();
@@ -886,7 +894,7 @@ fn log_memory() {
         mb(census[9]),
         big_blocks(),
     );
-    // Round 3: whether windows hold the same memory more than once (they
+    // And: whether windows hold the same memory more than once (they
     // can, once they are cut finer than 4 MiB), and how many host lists
     // the title made and never used.
     tracing::debug!(
@@ -1514,6 +1522,7 @@ pub(crate) fn log(frames: f64) {
     crate::bvh::report(frames);
     crate::dlss::report(frames);
     crate::sharpen::report(frames);
+    crate::postfx::report(frames);
     crate::dlssfg::report(frames);
     crate::rt::report(frames);
     crate::loopreport::report();
@@ -1628,7 +1637,14 @@ pub(crate) fn log(frames: f64) {
         // SAFETY: plain data filled in by the query.
         let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: a valid out pointer of the right size.
+        let vq = tempo_tracy::vq::begin();
         unsafe { VirtualQuery(src as *const _, &mut info, size_of_val(&info)) };
+        tempo_tracy::vq::end(
+            vq,
+            tempo_tracy::vq::COPYSTAT_KIND,
+            src as usize,
+            info.RegionSize,
+        );
         let kind = info.Type;
         tracing::debug!(
             "  copied from {src:#x}+{len:#x} (memory {kind:#x}): {:.1}x/frame, {:.2} MB/frame, {:.2} ms/frame",

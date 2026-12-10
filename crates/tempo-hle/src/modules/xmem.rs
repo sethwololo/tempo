@@ -58,6 +58,73 @@ const MEM_WRITE_WATCH: u32 = 0x20_0000;
 /// windows-sys' memory module).
 const MEM_COALESCE_PLACEHOLDERS: u32 = 0x1;
 
+/// Address space reserved below 4 GiB before the host device is made (`TEMPO_LOW4G_CUSHION=1`, larpcity
+/// 151d91f): AMD's driver can fill the low 4 GiB first, and then the title's 32-bit heap (185 MiB) has no
+/// room and the start ends out of memory. A reservation only (no memory committed), given back the moment a
+/// 32-bit `XMemVirtualAlloc` finds no room.
+static LOW4G_CUSHION: Mutex<Option<usize>> = Mutex::new(None);
+
+/// Reserves the cushion (512 MiB, else 384 or 256), when `TEMPO_LOW4G_CUSHION=1`; before the host device.
+pub fn reserve_low4g_cushion() {
+    if !std::env::var("TEMPO_LOW4G_CUSHION").is_ok_and(|v| v.trim() == "1") {
+        return;
+    }
+    let mut slot = LOW4G_CUSHION.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_some() {
+        return;
+    }
+    let mut requirements = MEM_ADDRESS_REQUIREMENTS {
+        LowestStartingAddress: std::ptr::null_mut(),
+        HighestEndingAddress: u32::MAX as usize as *mut c_void,
+        Alignment: 0,
+    };
+    let mut parameter = MEM_EXTENDED_PARAMETER::default();
+    parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
+    parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
+    for mb in [512usize, 384, 256] {
+        // SAFETY: reserves address space only (no commit), below 4 GiB.
+        let at = unsafe {
+            VirtualAlloc2(
+                GetCurrentProcess(),
+                std::ptr::null(),
+                mb * MIB,
+                MEM_RESERVE,
+                PAGE_NOACCESS,
+                &mut parameter,
+                1,
+            )
+        };
+        if !at.is_null() {
+            *slot = Some(at as usize);
+            tracing::info!(
+                at = format_args!("{at:p}"),
+                size_mb = mb,
+                "xmem: low-4GiB cushion reserved for the title's 32-bit memory (TEMPO_LOW4G_CUSHION=1)"
+            );
+            return;
+        }
+    }
+    tracing::warn!("xmem: no low-4GiB cushion could be reserved (TEMPO_LOW4G_CUSHION=1)");
+}
+
+/// Gives the cushion back, if it is held; true if it was.
+fn release_low4g_cushion() -> bool {
+    let Some(at) = LOW4G_CUSHION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    else {
+        return false;
+    };
+    // SAFETY: the reservation `reserve_low4g_cushion` made.
+    unsafe { VirtualFree(at as *mut c_void, 0, MEM_RELEASE) };
+    tracing::info!(
+        at = format_args!("{at:#x}"),
+        "xmem: low-4GiB cushion given back for a 32-bit title allocation"
+    );
+    true
+}
+
 /// The addresses XMem `flags` allow, first and last: the low 4 GiB for
 /// 32-bit memory; else from 4 GiB (kept for 32-bit requests, which the
 /// title's big pools would otherwise crowd out) up to 46 down to 40 bits
@@ -144,7 +211,7 @@ pub extern "system" fn XMemVirtualAlloc(
     }
     // SAFETY: the title's own arguments, cleaned of console bits; the
     // parameter points at `requirements`, which outlives the call.
-    let at = unsafe {
+    let mut at = unsafe {
         VirtualAlloc2(
             GetCurrentProcess(),
             base,
@@ -159,6 +226,21 @@ pub extern "system" fn XMemVirtualAlloc(
             constrained.into(),
         )
     };
+    // No room below 4 GiB: the cushion (`TEMPO_LOW4G_CUSHION`), if held, is given back and the call made again.
+    if at.is_null() && constrained && flags & ADDRESS_32BIT != 0 && release_low4g_cushion() {
+        // SAFETY: as above.
+        at = unsafe {
+            VirtualAlloc2(
+                GetCurrentProcess(),
+                base,
+                size,
+                kind,
+                protect,
+                &mut parameter,
+                1,
+            )
+        };
+    }
     if base.is_null() {
         tracing::debug!(
             size,
@@ -177,6 +259,20 @@ pub extern "system" fn XMemVirtualAlloc(
             asked_protect,
             !base.is_null(),
         );
+    }
+    // bandaid: the record of writable memory (`tempo_tracy::writable`) hears of the reservation (not
+    // of a placeholder, whose views tempo guards and remaps) and of what the call committed.
+    if !at.is_null() && kind & MEM_RESERVE_PLACEHOLDER == 0 {
+        if kind & MEM_RESERVE != 0 {
+            tempo_tracy::writable::reserved(at as usize, size);
+        }
+        if kind & MEM_COMMIT != 0 {
+            if crate::modules::vmem::writes(protect) {
+                tempo_tracy::writable::writable(at as usize, size);
+            } else {
+                tempo_tracy::writable::changed(at as usize, size.max(1));
+            }
+        }
     }
     if on_demand && !at.is_null() {
         tempo_gpu::wcdemand::reserved(at as usize, size, protect);
@@ -212,7 +308,20 @@ pub extern "system" fn XMemVirtualQuery(
     // SAFETY: the title passes room for the whole structure; the host
     // fails on a null one.
     unsafe {
-        if VirtualQueryEx(process, address, out.cast(), size) == 0 {
+        let vq = tempo_tracy::vq::begin();
+        let got = VirtualQueryEx(process, address, out.cast(), size);
+        // (The region's size: the structure's fourth 8-byte field.)
+        tempo_tracy::vq::end(
+            vq,
+            tempo_tracy::vq::XMEM_TITLE,
+            address as usize,
+            if got == 0 {
+                0
+            } else {
+                out.cast::<usize>().add(3).read_unaligned()
+            },
+        );
+        if got == 0 {
             return 0;
         }
         let info = &mut *out;
@@ -359,6 +468,7 @@ pub extern "system" fn XMemFreeDefault(address: *mut c_void, attributes: u64) {
     unsafe {
         if attributes & ALLOC_32BIT != 0 {
             VirtualFree(address, 0, MEM_RELEASE);
+            tempo_tracy::writable::released(address as usize);
             return;
         }
         let user = address.cast::<u8>();
@@ -460,6 +570,7 @@ pub fn alias_pool_pages(count: usize) {
         // SAFETY: MEMORY_BASIC_INFORMATION is plain data.
         let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: queries the process's own address space into `info`.
+        let vq = tempo_tracy::vq::begin();
         let known = unsafe {
             VirtualQuery(
                 page as *const c_void,
@@ -467,6 +578,7 @@ pub fn alias_pool_pages(count: usize) {
                 size_of::<MEMORY_BASIC_INFORMATION>(),
             )
         } != 0;
+        tempo_tracy::vq::end(vq, tempo_tracy::vq::XMEM_PAGE, page, info.RegionSize);
         if !known || info.Type != MEM_MAPPED || info.State != MEM_RESERVE {
             return EXCEPTION_CONTINUE_SEARCH;
         }
@@ -539,6 +651,9 @@ unsafe impl Sync for Section {}
 
 impl Drop for Section {
     fn drop(&mut self) {
+        // bandaid (`TEMPO_INPLACE`): the GPU layer lets go of what it opened of the section before the handle
+        // can name another.
+        tempo_gpu::inplace::section_gone(self.0 as usize);
         // SAFETY: our handle; views keep the section alive on their own.
         unsafe { CloseHandle(self.0) };
     }
@@ -753,6 +868,9 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     let committed = (0..n.div_ceil(64))
         .map(|_| std::sync::atomic::AtomicU64::new(if whole { u64::MAX } else { 0 }))
         .collect();
+    // bandaid (`TEMPO_INPLACE`): the GPU layer learns which sections are committed whole, the ones
+    // its copies may read in place (`tempo_gpu::inplace`).
+    tempo_gpu::inplace::section_made(handle as usize, size as u64, whole);
     let section = Arc::new(Section(handle, committed, size, Mutex::default(), pool));
     let mut physical = physical();
     let first = physical.next_page;

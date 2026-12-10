@@ -141,6 +141,8 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
             // (`crate::host::late`) the signal may be behind them: settle
             // them without holding `fence.waiters` before blocking.
             if crate::host::late() {
+                // bandaid (`crate::behind`): the signal may still be in the line.
+                crate::behind::drain();
                 crate::host::settle_for_fence();
             }
         });
@@ -170,9 +172,11 @@ pub(crate) fn set(this: This, value: u64) {
     let previous = fence.value.fetch_max(value, Ordering::AcqRel);
     let effective = previous.max(value);
     crate::framewaits::reached(this as usize, effective);
+    crate::overlay::chain::fence_reached(this as usize);
     waiters.retain(|&(wanted, event)| {
         let reached = wanted <= effective;
         if reached {
+            crate::overlay::chain::card_set(event);
             set_event(event);
             #[cfg(feature = "diagnostics")]
             crate::copystat::fence_set(event);

@@ -10,14 +10,23 @@
 //!   directory.
 //! * [`vendor`]: where the vendors' runtimes go, and [`signature`]:
 //!   whether a vendor's file is validly signed.
+//! * [`pad`]: gamepad controls and the keyboard keys that stand in for them
+//!   (the key-cap button prompts).
+//! * [`switch`]: on/off and word-valued environment variables (larpcity
+//!   174ff25).
 
 pub mod config;
 pub mod logging;
+pub mod pad;
 pub mod policy;
 pub mod profiles;
 pub mod signature;
+pub mod switch;
 pub mod title;
 pub mod vendor;
 
 pub use config::Config;
 pub use policy::{PolicyError, ensure_outside_repo};
+
+/// Native ultrawide output selected and verified by the runner before GPU startup.
+pub static NATIVE_OUTPUT: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();

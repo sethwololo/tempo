@@ -172,9 +172,109 @@ struct Noted {
     fresh_shaders: Vec<(String, Vec<u8>)>,
     quads: HashSet<String>,
     fresh_quads: Vec<String>,
+    /// bandaid (`TEMPO_PIPE_PRELOAD`): keys of pipelines a draw or dispatch asked for, seen this run and not yet
+    /// written.
+    used: HashSet<String>,
+    fresh_used: Vec<String>,
 }
 
 static NOTED: Mutex<Option<Noted>> = Mutex::new(None);
+
+// ---------------------------------------------------------------- bandaid: TEMPO_PIPE_PRELOAD
+//
+// `TEMPO_PIPE_PRELOAD=<file>` (off by default): the key of every pipeline a draw or dispatch first asks for in a run
+// is appended to `<file>` (a line each, with the blobs' writer's saves); at the next start the listed creations
+// whose key is in the file are made at the menu's hold and kept (as if asked: `make::listed`), not passed over as
+// "made only for its blob". Their first draw in play then finds them made: no load on a translating thread in the
+// frame (23 to 370 ms each in the longest lists). The same `Pending`, key and blob: only when it is made
+// moves. The file is the switch's, outside the pipeline cache.
+
+/// The file of `TEMPO_PIPE_PRELOAD`, if set.
+pub(crate) fn preload_file() -> Option<&'static std::path::PathBuf> {
+    static FILE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    FILE.get_or_init(|| {
+        std::env::var_os("TEMPO_PIPE_PRELOAD")
+            .filter(|v| !v.is_empty() && v != "0")
+            .map(std::path::PathBuf::from)
+    })
+    .as_ref()
+}
+
+/// The keys in the preload file (empty without one).
+pub(crate) fn used() -> HashSet<String> {
+    let Some(file) = preload_file() else {
+        return HashSet::new();
+    };
+    std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A draw or dispatch asked for the pipeline with `key` for the first time this run.
+pub(crate) fn note_used(key: &str) {
+    if preload_file().is_none() {
+        return;
+    }
+    let mut noted = NOTED.lock().unwrap_or_else(|e| e.into_inner());
+    let noted = noted.get_or_insert_with(Noted::default);
+    if noted.used.insert(key.to_owned()) {
+        noted.fresh_used.push(key.to_owned());
+    }
+}
+
+/// Appends the keys noted since the last save that the file lacks.
+fn save_used() {
+    let Some(file) = preload_file() else { return };
+    let fresh = {
+        let mut noted = NOTED.lock().unwrap_or_else(|e| e.into_inner());
+        match noted.as_mut() {
+            Some(n) => std::mem::take(&mut n.fresh_used),
+            None => return,
+        }
+    };
+    if fresh.is_empty() {
+        return;
+    }
+    static ON_DISK: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let mut disk = ON_DISK.lock().unwrap_or_else(|e| e.into_inner());
+    let disk = disk.get_or_insert_with(used);
+    let new: Vec<String> = fresh.into_iter().filter(|k| !disk.contains(k)).collect();
+    if new.is_empty() {
+        return;
+    }
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+        .and_then(|mut f| {
+            f.write_all(
+                new.iter()
+                    .map(|k| {
+                        format!(
+                            "{k}
+"
+                        )
+                    })
+                    .collect::<String>()
+                    .as_bytes(),
+            )
+        });
+    match written {
+        Ok(()) => {
+            tracing::info!(
+                new = new.len(),
+                "pipelines: keys asked for in play written for the next start (TEMPO_PIPE_PRELOAD)"
+            );
+            disk.extend(new);
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "pipelines: the keys asked for in play are not written (TEMPO_PIPE_PRELOAD)")
+        }
+    }
+}
 
 /// The title created the pipeline with `key`, described by `record`, of
 /// `shaders`: put aside for the next save, with the containers of its
@@ -217,7 +317,10 @@ pub(crate) fn waiting() -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .is_some_and(|n| {
-            !n.fresh.is_empty() || !n.fresh_shaders.is_empty() || !n.fresh_quads.is_empty()
+            !n.fresh.is_empty()
+                || !n.fresh_shaders.is_empty()
+                || !n.fresh_quads.is_empty()
+                || !n.fresh_used.is_empty()
         })
 }
 
@@ -268,6 +371,7 @@ fn append(
 /// or nothing put aside. What a failed write leaves unwritten is put aside
 /// again.
 pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
+    save_used();
     let dir = super::blobs::dir()?;
     // Held over the writes: one save at a time.
     let mut disk = DISK.lock().unwrap_or_else(|e| e.into_inner());

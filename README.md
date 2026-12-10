@@ -65,6 +65,18 @@ says which of them a run finds.
 
 After cloning, enable the repository's hooks once: `git config core.hooksPath .githooks`.
 
+Then run `configure.cmd` and `series-x.cmd` (see "Running").
+
+The build also compiles the replacement shaders in `shaders\replace\` into
+`target\shader-replace\`, where bandaid finds them. `TEMPO_SHADERS_DIR` names
+another folder holding `replace\` to build from.
+
+The sources of libopus 1.5.2, libdeflate 1.27 and Dear ImGui 1.93.1, and the
+Inter 4.1 font, are included, unmodified, under `third-party/`, and built by
+`crates/larp-opus`, `crates/larp-deflate` and `crates/larp-imgui`. To build
+from another copy, point `TEMPO_OPUS_SRC` or
+`TEMPO_DEFLATE_SRC` at its folder.
+
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE).

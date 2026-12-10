@@ -471,7 +471,7 @@ pub(crate) fn committed(at: *const u8, len: usize) -> bool {
 // The two questions above and below are not put to `VirtualQuery`, which
 // answers with the length of the run of pages in the same state, found by
 // walking the page tables to the run's end: 8.8 ms for one question in the
-// title's 1.1 GB block (round 6). Asked three or more times for each of
+// title's 1.1 GB block. Asked three or more times for each of
 // 3,000 textures a frame, the walks took 208-264 ms a frame, and
 // the submitting thread's write-watch askings waited behind them (one run:
 // 8-22 askings a frame of 6-21 ms each, 46-172 ms).

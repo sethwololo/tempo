@@ -147,6 +147,11 @@ pub(crate) fn entries(described: Described, out: &mut Vec<u32>) -> Option<u32> {
     } else {
         [(SRV, byte(11)), (UAV, byte(13)), (CBV, byte(15))]
     };
+    crate::noteprobe::read(
+        crate::noteprobe::LAYOUT,
+        layout as usize,
+        24 + 4 * runs.iter().map(|r| r.1 as usize).sum::<usize>(),
+    );
     let mut at = layout + 24;
     out.reserve(runs.iter().map(|r| r.1 as usize).sum());
     for (class, n) in runs {
@@ -292,6 +297,36 @@ fn persistent() -> Option<&'static Persistent> {
         p.high
     );
     Some(p)
+}
+
+/// bandaid (`crate::defer`): the index of the persistent table that begins at `table`.
+pub(crate) fn persistent_at(table: u64) -> Option<u32> {
+    let p = persistent()?;
+    if table < p.low || table >= p.high {
+        return None;
+    }
+    p.at(table)
+}
+
+/// bandaid (`crate::defer`): `f` for each persistent table the view descriptors
+/// `[dst, dst + len)` meet (as [`written`] finds them).
+pub(crate) fn persistent_in(dst: u64, len: u64, mut f: impl FnMut(u32)) {
+    let Some(p) = PERSISTENT.get() else {
+        return;
+    };
+    let end = dst + len;
+    if end <= p.low || dst >= p.high {
+        return;
+    }
+    let from = p
+        .tables
+        .partition_point(|t| t.start <= dst)
+        .saturating_sub(1);
+    for t in p.tables[from..].iter().take_while(|t| t.start < end) {
+        if t.end > dst {
+            f(t.index);
+        }
+    }
 }
 
 /// The count of writes into persistent table `i` so far.

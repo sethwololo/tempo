@@ -102,19 +102,56 @@ use windows::core::Interface;
 /// its first draw or dispatch there (clears, copies, barriers).
 pub(crate) const START: &str = "list start, before a draw or dispatch";
 
-/// Whether the card's time is summed by what ran (`TEMPO_CARD_TIMES`
-/// set and not 0).
+/// Whether the card's time is summed by what ran: `TEMPO_CARD_TIMES` set
+/// and not 0, or the GPU panel shown (`crate::overlay::feed`, which turns
+/// this at run time: a list recorded across a turn keeps what it had, and
+/// one whose marks were left by a recording made while on is cleared at
+/// its next reset whatever this says, [`OnList::reset`]).
+#[inline(always)]
 pub(crate) fn times() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("TEMPO_CARD_TIMES").is_ok_and(|value| !value.is_empty() && value != "0")
-    })
+    crate::overlay::feed::gate() & crate::overlay::feed::CARD != 0
 }
+
+/// The sums start afresh: the GPU panel turned them on at run time
+/// (`crate::overlay::feed::want`). What an earlier stretch of them left
+/// unreported goes, and the time between lists counts from the next list
+/// landed.
+pub(crate) fn started() {
+    for queue in 0..2 {
+        *SUMS[queue].lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let mut spans = SPANS[queue].lock().unwrap_or_else(|e| e.into_inner());
+        (spans.spans, spans.reach, spans.submission) = (Vec::new(), 0, 0);
+        *READ_BACKS[queue].lock().unwrap_or_else(|e| e.into_inner()) = Sum::default();
+    }
+    FULL.store(0, Ordering::Relaxed);
+    FRAMES.store(0, Ordering::Relaxed);
+    pool::prime(limit() as u32 + 2);
+    crate::framewaits::drain();
+}
+
+/// The sums as the GPU panel reads them (`crate::overlay::gpu`).
+pub(crate) mod tap;
 
 /// Whether lists take timestamps at all in this run.
 #[inline(always)]
 fn on() -> bool {
     tempo_tracy::ON || times()
+}
+
+/// bandaid, `TEMPO_CARD_MARKS=lists` (off by default): no mark at a draw or dispatch (the translators
+/// spent a few per cent of their time on the marks): the lists' own stamps alone, which give the
+/// card's time a list and its idle between lists (the per-pipeline kinds of the card's time are then not told).
+pub(crate) fn lists_only() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("TEMPO_CARD_MARKS").is_ok_and(|v| v.trim() == "lists");
+        if on {
+            tracing::info!(
+                "card times: the lists' own stamps only, no mark at a draw (TEMPO_CARD_MARKS=lists)"
+            );
+        }
+        on
+    })
 }
 
 /// Whether a draw is marked by its pipeline and not by its targets.
@@ -171,6 +208,92 @@ struct Stamps {
     count: u32,
 }
 
+// SAFETY: the pointer is into a mapped buffer the struct owns.
+unsafe impl Send for Stamps {}
+
+/// bandaid (always on): the timestamp heaps and read-back buffers of lists, made ahead on a thread of
+/// their own ("tempo-stamps") while the card's time is summed. A host list takes one at its first mark; a burst of new
+/// host lists (CreateQueryHeap and CreateCommittedResource on the translators, milliseconds of their processor a
+/// frame in slow frames) takes them from here and never makes one on a translator. The pool is kept at half
+/// of all handed out so far (at least 192, at most 512 free); a list that finds it empty is not measured.
+mod pool {
+    use super::Stamps;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::sync::{Condvar, Mutex, OnceLock};
+
+    static FREE: Mutex<Vec<Stamps>> = Mutex::new(Vec::new());
+    static WAKE: Condvar = Condvar::new();
+    static HANDED: AtomicU64 = AtomicU64::new(0);
+    pub(super) static EMPTY: AtomicU64 = AtomicU64::new(0);
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+
+    fn target() -> usize {
+        (HANDED.load(Relaxed) as usize / 2).clamp(192, 512)
+    }
+
+    /// Starts the maker (once) for heaps of `count` timestamps and wakes it.
+    pub(super) fn prime(count: u32) {
+        static STARTED: OnceLock<()> = OnceLock::new();
+        COUNT.store(u64::from(count), Relaxed);
+        STARTED.get_or_init(|| {
+            let _ = std::thread::Builder::new()
+                .name("tempo-stamps".into())
+                .spawn(maker);
+        });
+        WAKE.notify_one();
+    }
+
+    fn maker() {
+        loop {
+            let need = {
+                let free = FREE.lock().unwrap_or_else(|e| e.into_inner());
+                let free = WAKE
+                    .wait_while(free, |f| f.len() >= target() * 3 / 4)
+                    .unwrap_or_else(|e| e.into_inner());
+                target().saturating_sub(free.len())
+            };
+            let count = COUNT.load(Relaxed) as u32;
+            for _ in 0..need {
+                let Some(s) = super::stamps(count) else {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    break;
+                };
+                MADE.fetch_add(1, Relaxed);
+                FREE.lock().unwrap_or_else(|e| e.into_inner()).push(s);
+            }
+        }
+    }
+
+    /// A heap of `count` timestamps from the pool, or none (the pool is empty: the list goes unmeasured).
+    pub(super) fn take(count: u32) -> Option<Stamps> {
+        prime(count);
+        let got = {
+            let mut free = FREE.lock().unwrap_or_else(|e| e.into_inner());
+            free.retain(|s| s.count == count);
+            let got = free.pop();
+            if free.len() < target() * 3 / 4 {
+                WAKE.notify_one();
+            }
+            got
+        };
+        match got {
+            Some(_) => HANDED.fetch_add(1, Relaxed),
+            None => EMPTY.fetch_add(1, Relaxed),
+        };
+        got
+    }
+
+    /// For the report: handed out, made, and found empty since the start.
+    pub(super) fn counts() -> (u64, u64, u64) {
+        (
+            HANDED.load(Relaxed),
+            MADE.load(Relaxed),
+            EMPTY.load(Relaxed),
+        )
+    }
+}
+
 /// A place in a list where its work became another kind.
 struct Mark {
     scope: Option<&'static str>,
@@ -209,9 +332,12 @@ impl OnList {
         self.marks.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// For a list taken into use again.
+    /// For a list taken into use again. Marks are cleared whenever a mark
+    /// was taken since the last reset ([`Self::key`] set), whether or not
+    /// the sums are on now: they turn at run time, and a list left with a
+    /// recording's marks must not take its next recording's after them.
     pub(crate) fn reset(&self) {
-        if !on() {
+        if self.key.load(Ordering::Relaxed) == 0 {
             return;
         }
         self.key.store(0, Ordering::Relaxed);
@@ -249,6 +375,7 @@ fn stamps(count: u32) -> Option<Stamps> {
     // SAFETY: plain object creation; a read-back buffer may stay mapped.
     unsafe {
         device
+            .par_made(9)
             .CreateQueryHeap(
                 &D3D12_QUERY_HEAP_DESC {
                     Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP,
@@ -259,6 +386,7 @@ fn stamps(count: u32) -> Option<Stamps> {
             )
             .ok()?;
         device
+            .par_made(2)
             .CreateCommittedResource(
                 &readback,
                 D3D12_HEAP_FLAG_NONE,
@@ -313,15 +441,25 @@ fn marked(
     if m.marks.is_empty() {
         m.on = times() || tempo_tracy::connected();
         if m.on && m.stamps.is_none() {
-            m.stamps = stamps(limit() as u32 + 2);
+            let want = limit() as u32 + 2;
+            // While the card's time is summed, from the pool made ahead ([`pool`]); the profiler's alone, made here.
+            m.stamps = if times() {
+                pool::take(want)
+            } else {
+                stamps(want)
+            };
             m.on = m.stamps.is_some();
         }
     }
     if !m.on {
         return;
     }
-    if m.marks.len() == limit() {
+    // The heap's room as well as the limit: one made while the limit was
+    // lower (the profiler's, before the sums were turned on) holds fewer.
+    let room = m.stamps.as_ref().map_or(0, |s| s.count as usize - 2);
+    if m.marks.len() >= limit().min(room) {
         FULL.fetch_add(1, Ordering::Relaxed);
+        tap::full();
         return;
     }
     let at = m.marks.len() as u32;
@@ -509,6 +647,9 @@ pub(crate) const WAIT_COPY: u8 = 1;
 pub(crate) const WAIT_OTHER: u8 = 2;
 /// The compute queue's, for the relay's fetch of card copies.
 pub(crate) const WAIT_FETCH: u8 = 4;
+/// bandaid: not a wait but a tile mapping sent to the queue, which the queue does in its order before what is
+/// sent after it. Only in `crate::parwaits`' split by the millisecond; the sums here are by the three waits.
+pub(crate) const WAIT_TILES: u8 = 8;
 
 /// The waits (`WAIT_`) put on each host queue since a submission's first
 /// lists were last sent to it.
@@ -717,27 +858,32 @@ fn landed_on(queue: usize, zones: &OnList, sent: Sending) {
     let t = unsafe { std::slice::from_raw_parts(stamps.at, m.closed + usize::from(m.probed)) };
     if times() {
         sum(queue, &m.marks, t);
+        tap::sum(queue, &m.marks, t);
         // The list's end: its close, or behind the read-back a close that
         // measured it took first, so that the time to the next list holds
         // one read-back as any list's does.
         let mut end = t[m.closed - 1];
         if m.probed {
+            let read = t[m.closed].saturating_sub(end);
             READ_BACKS[queue]
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .add(t[m.closed].saturating_sub(end));
+                .add(read);
+            tap::read_back(queue, read);
             end = end.max(t[m.closed]);
         }
+        let span = Span {
+            start: t[0],
+            end,
+            sent,
+            last: m.marks[m.marks.len() - 1].name.clone(),
+        };
+        tap::span(queue, &span);
         SPANS[queue]
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .spans
-            .push(Span {
-                start: t[0],
-                end,
-                sent,
-                last: m.marks[m.marks.len() - 1].name.clone(),
-            });
+            .push(span);
     }
     if !tempo_tracy::ON || !tempo_tracy::connected() {
         return;
@@ -800,6 +946,7 @@ const BETWEEN: &str = "between lists";
 
 /// A list landed on a host queue: its first and last timestamp, how it was
 /// sent, and the name of its last mark.
+#[derive(Clone)]
 struct Span {
     start: u64,
     end: u64,
@@ -877,7 +1024,16 @@ const SENT_LATE_MS: u64 = 1;
 /// queueing of the call takes counts as time the queue had the list.
 /// `late`: [`SENT_LATE_MS`] in the queue's ticks.
 fn between(queue: usize, late: u64) -> Gaps {
-    let mut spans = SPANS[queue].lock().unwrap_or_else(|e| e.into_inner());
+    between_in(
+        queue,
+        &mut SPANS[queue].lock().unwrap_or_else(|e| e.into_inner()),
+        late,
+    )
+}
+
+/// [`between`] of the lists landed in `spans`.
+/// `queue`: for bandaid's per-millisecond card lines (`crate::parwaits`).
+fn between_in(queue: usize, spans: &mut Spans, late: u64) -> Gaps {
     let mut landed = std::mem::take(&mut spans.spans);
     landed.sort_unstable_by_key(|s| s.start);
     let mut gaps = Gaps::default();
@@ -887,12 +1043,25 @@ fn between(queue: usize, late: u64) -> Gaps {
             gaps.all.add(gap);
             let had = if s.sent.submission != 0 && s.sent.submission == spans.submission {
                 gaps.inside.add(gap);
+                crate::parwaits::card(queue, 2, spans.reach, s.start);
+                crate::parwaits::card_stood(queue, 0, spans.reach, s.start);
                 gap
             } else if s.sent.clock == 0 {
                 gaps.unknown.add(gap);
                 0
             } else {
                 let cut = s.sent.clock.clamp(spans.reach, s.start);
+                crate::parwaits::card(queue, 1, spans.reach, cut);
+                crate::parwaits::card(queue, 2, cut, s.start);
+                let cause = match s.sent.behind {
+                    b if b & WAIT_TILES != 0 => 5,
+                    0 => 1,
+                    WAIT_COPY => 2,
+                    WAIT_OTHER => 3,
+                    b if b == WAIT_COPY | WAIT_OTHER => 4,
+                    _ => 6,
+                };
+                crate::parwaits::card_stood(queue, cause, cut, s.start);
                 gaps.unsent.add(cut - spans.reach);
                 gaps.sent.add(s.start - cut);
                 let behind = usize::from(s.sent.behind & 7);
@@ -915,6 +1084,7 @@ fn between(queue: usize, late: u64) -> Gaps {
                 }
             }
         }
+        crate::parwaits::card(queue, 0, s.start.max(spans.reach), s.end);
         if s.end >= spans.reach {
             (spans.reach, spans.last, spans.submission) = (s.end, s.last, s.sent.submission);
         }
@@ -1077,6 +1247,39 @@ pub(crate) fn report() {
         last_stage.len(),
         draws.join("; ")
     );
+    {
+        let (handed, made, empty) = pool::counts();
+        tracing::info!(
+            "card time stamps made ahead (tempo-stamps): {handed} handed to host lists, {made} made, {empty} lists found              the pool empty and went unmeasured (since the start)"
+        );
+    }
+    // `TEMPO_CARD_WATCH=<hash>,<hash>,...` (measuring): the kinds whose name holds one of these, however light.
+    static WATCH: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let watch = WATCH.get_or_init(|| {
+        std::env::var("TEMPO_CARD_WATCH")
+            .map(|v| {
+                v.split(',')
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    if !watch.is_empty() {
+        let seen: Vec<String> = all
+            .iter()
+            .filter(|(_, _, _, name)| watch.iter().any(|w| name.contains(w.as_str())))
+            .map(|(ms, n, longest, name)| format!("{name} {ms:.3} ({n:.1}, {longest:.3})"))
+            .collect();
+        tracing::info!(
+            "card time watched (TEMPO_CARD_WATCH), ms a frame over {frames:.0} frames: {}",
+            if seen.is_empty() {
+                "none ran".to_string()
+            } else {
+                seen.join("; ")
+            }
+        );
+    }
     crate::framewaits::report(frames);
     crate::tablefill::report(frames);
     crate::descriptor::stage::ways::report(frames);
@@ -1136,3 +1339,7 @@ pub(crate) fn program(stage: &str, hash: &str) -> Cow<'static, str> {
         None => Cow::Owned(format!("{stage} {hash}")),
     }
 }
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;

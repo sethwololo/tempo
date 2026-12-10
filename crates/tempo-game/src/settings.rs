@@ -49,6 +49,16 @@ pub enum Target {
     /// The levels below the title's choice every streamed texture is asked
     /// for (`tempo_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
+    /// The title's first-person view (`tempo_hle::firstperson`): 0 off,
+    /// 1 on.
+    FirstPerson,
+    /// The finished picture's brightness offset in EV (`tempo_gpu::planes`): -2.0 to +2.0.
+    Exposure,
+    /// The radar on a native ultrawide output (`tempo_gpu::hud_layout`): 0 centered with the rest of
+    /// the HUD, 1 at the screen's left edge.
+    HudPlacement,
+    /// The radar's size there (`tempo_gpu::hud_layout`): 0.5 to 1.5.
+    HudScale,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
@@ -69,6 +79,10 @@ impl Target {
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
+            Target::FirstPerson => Some("off"),
+            Target::Exposure => Some("0.0 EV"),
+            Target::HudPlacement => Some("centered"),
+            Target::HudScale => Some("100%"),
         }
     }
 
@@ -83,7 +97,11 @@ impl Target {
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator
-            | Target::TextureDetail => false,
+            | Target::TextureDetail
+            | Target::FirstPerson
+            | Target::Exposure
+            | Target::HudPlacement
+            | Target::HudScale => false,
         }
     }
 }
@@ -121,8 +139,7 @@ pub enum When {
     /// effect at once.
     Reset,
     /// At the next start, for the reason given: the field's only reader
-    /// runs once. An option declared so is given at the launch alone
-    /// ([`Setting::at_launch`]).
+    /// runs once.
     Start(&'static str),
 }
 
@@ -132,8 +149,60 @@ pub enum Page {
     /// Fields whose effect was read in the title's code, and the layer's
     /// own option.
     Picture,
-    /// Fields the title reads whose effect on this host is not known.
-    Untested,
+    /// The title's other graphics fields, by topic.
+    Shadows,
+    RayTracing,
+    Lighting,
+    Textures,
+    TextureDistance,
+    Detail,
+    Water,
+    Other,
+}
+
+impl Page {
+    /// Every page, in the order of the menu's tabs and the file's sections.
+    pub const ALL: [Page; 9] = [
+        Page::Picture,
+        Page::Shadows,
+        Page::RayTracing,
+        Page::Lighting,
+        Page::Textures,
+        Page::TextureDistance,
+        Page::Detail,
+        Page::Water,
+        Page::Other,
+    ];
+
+    /// The page's name, as its tab shows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Page::Picture => "Picture",
+            Page::Shadows => "Shadows",
+            Page::RayTracing => "Ray tracing",
+            Page::Lighting => "Lighting",
+            Page::Textures => "Textures",
+            Page::TextureDistance => "Texture distance",
+            Page::Detail => "Detail",
+            Page::Water => "Water",
+            Page::Other => "Other",
+        }
+    }
+
+    /// The settings file's section of the page's options.
+    pub fn section(self) -> &'static str {
+        match self {
+            Page::Picture => "picture",
+            Page::Shadows => "shadows",
+            Page::RayTracing => "ray_tracing",
+            Page::Lighting => "lighting",
+            Page::Textures => "textures",
+            Page::TextureDistance => "texture_distance",
+            Page::Detail => "detail",
+            Page::Water => "water",
+            Page::Other => "other",
+        }
+    }
 }
 
 /// One value offered: its text in the file and the menu, and the number
@@ -149,7 +218,7 @@ pub struct Choice {
 /// ([`Setting::at_launch`]).
 #[derive(Debug, Clone, Copy)]
 pub struct Setting {
-    /// The file's key (ours, not the title's); the option's name in the log.
+    /// The file's key (ours, not the title's).
     pub key: &'static str,
     pub page: Page,
     pub label: &'static str,
@@ -196,12 +265,16 @@ const QUALITY: &[Choice] = &[
     c("high", 2.0),
     c("ultra", 3.0),
 ];
+/// Ray-traced sun shadows: their Low gave blocky tiles (`tempo_hle::settings::floor`).
+const QUALITY_MEDIUM_UP: &[Choice] = &[c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
 
 const fn field(at: usize, kind: Kind) -> Target {
     Target::Field { at, kind }
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn untested(
+    page: Page,
     key: &'static str,
     label: &'static str,
     about: &'static str,
@@ -212,7 +285,7 @@ const fn untested(
 ) -> Setting {
     Setting {
         key,
-        page: Page::Untested,
+        page,
         label,
         about,
         target: field(at, kind),
@@ -222,8 +295,7 @@ const fn untested(
     }
 }
 
-/// Every option: those of the file and the menu in their order there, and
-/// the one given at the launch alone. Left out of the
+/// Every option, in the order of the file and the menu. Left out of the
 /// title's graphics, advanced graphics and video parts: what the layer's
 /// presentation decides on this host (adapter and output, the other
 /// resolutions, refresh rate, the window, triple buffering) and the HDR
@@ -245,9 +317,15 @@ pub const SETTINGS: &[Setting] = &[
             width_at: 0x654,
             height_at: 0x658,
         },
+        // Sizes wider than 16:9 (these and any other `WxH` of the file or the
+        // environment) are made the title's own mode by `apps/larp`
+        // `ultrawide_output` (larp-dilih 1.2.3); the 16:9 ones are the title's own.
         choices: &[
             c("3840x2160", size(3840, 2160)),
+            c("5120x1440", size(5120, 1440)),
+            c("3440x1440", size(3440, 1440)),
             c("2560x1440", size(2560, 1440)),
+            c("2560x1080", size(2560, 1080)),
             c("1920x1080", size(1920, 1080)),
             c("1664x936", size(1664, 936)),
             c("1280x720", size(1280, 720)),
@@ -274,9 +352,15 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off).",
+        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off); dlss-rr is DLSS Ray Reconstruction (NVIDIA RTX only). DLSS and dlss-rr on an AMD or Intel card give FSR. dittosr: DittoSR (its folder dittosr beside the program, or TEMPO_DITTOSR_PATH; not included).",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0)],
+        choices: &[
+            c("off", 0.0),
+            c("dlss", 1.0),
+            c("fsr", 2.0),
+            c("dlss-rr", 3.0),
+            c("dittosr", 4.0),
+        ],
         when: When::Reset,
         env: Some("TEMPO_UPSCALER"),
     },
@@ -284,9 +368,11 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_mode",
         page: Page::Picture,
         label: "Upscaler mode",
-        about: "Render size while DLSS or FSR upscales, each side as a part of the output's: quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
+        about: "Render size while DLSS or FSR upscales, each side as a part of the output's: DLAA 1.0 (the output's size, anti-aliasing only), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
         target: Target::UpscalerScale,
         choices: &[
+            c("dlaa", 1.0),
+            c("ultra quality", 0.77),
             c("quality", 2.0 / 3.0),
             c("balanced", 0.58),
             c("performance", 0.5),
@@ -318,6 +404,56 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("TEMPO_SHARPENING"),
     },
     Setting {
+        key: "exposure",
+        page: Page::Picture,
+        label: "Exposure",
+        about: "Brightness of the finished picture, in EV steps (-2.0 to +2.0); 0.0 leaves it as the title makes it.",
+        target: Target::Exposure,
+        choices: &[
+            c("-2.0", -2.0),
+            c("-1.5", -1.5),
+            c("-1.0", -1.0),
+            c("-0.75", -0.75),
+            c("-0.5", -0.5),
+            c("-0.25", -0.25),
+            c("0.0", 0.0),
+            c("+0.25", 0.25),
+            c("+0.5", 0.5),
+            c("+0.75", 0.75),
+            c("+1.0", 1.0),
+            c("+1.5", 1.5),
+            c("+2.0", 2.0),
+        ],
+        when: When::Now,
+        env: Some("TEMPO_EXPOSURE"),
+    },
+    Setting {
+        key: "hud_placement",
+        page: Page::Picture,
+        label: "HUD placement (ultrawide)",
+        about: "Where the radar goes on a native ultrawide output: centered with the rest of the HUD, or at the screen's left edge. Nothing on a 16:9 output.",
+        target: Target::HudPlacement,
+        choices: &[c("centered", 0.0), c("screen edges", 1.0)],
+        when: When::Now,
+        env: Some("TEMPO_HUD_PLACEMENT"),
+    },
+    Setting {
+        key: "hud_scale",
+        page: Page::Picture,
+        label: "HUD scale (ultrawide)",
+        about: "The radar's size on a native ultrawide output, held at the bottom left. Nothing on a 16:9 output.",
+        target: Target::HudScale,
+        choices: &[
+            c("50%", 0.5),
+            c("75%", 0.75),
+            c("100%", 1.0),
+            c("125%", 1.25),
+            c("150%", 1.5),
+        ],
+        when: When::Now,
+        env: Some("TEMPO_HUD_SCALE"),
+    },
+    Setting {
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
@@ -331,9 +467,15 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Picture,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (through NVIDIA Streamline, which shows and paces them; RTX 40 and 50 cards) or AMD FSR's (any card; shown by the layer). Either works with either upscaler.",
+        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (RTX 40 and 50; 3x and 4x on RTX 50), AMD FSR's (any card), MVFG, the layer's own from the title's motion vectors (any card, up to 4x), Ditto (DittoSR's runtime, not included), or Skodar: DLSS frame generation through NVIDIA Streamline, whose swap chain shows and paces the frames (RTX 40 and 50; Streamline's files in a streamline folder beside the program; taken at the next start). Each works with either upscaler; DLSS on an AMD or Intel card gives FSR's.",
         target: Target::FrameGenerator,
-        choices: &[c("dlss", 1.0), c("fsr", 2.0)],
+        choices: &[
+            c("dlss", 1.0),
+            c("fsr", 2.0),
+            c("mvfg", 3.0),
+            c("ditto", 4.0),
+            c("skodar", 5.0),
+        ],
         when: When::Now,
         env: Some("TEMPO_FRAME_GENERATOR"),
     },
@@ -360,6 +502,16 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("TEMPO_TEXTURE_DETAIL"),
+    },
+    Setting {
+        key: "first_person",
+        page: Page::Picture,
+        label: "First-person view",
+        about: "The view from the character's eyes, on foot and driving (the title has it, no control of its reaches it). F7 switches it too (TEMPO_FIRST_PERSON_KEY names another key, or off). Game build 1.0.2.1 only.",
+        target: Target::FirstPerson,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("TEMPO_FIRST_PERSON"),
     },
     Setting {
         key: "scaling_mode",
@@ -499,6 +651,7 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     untested(
+        Page::Other,
         "desired_fps",
         "Desired frame rate",
         "A frame rate the title keeps beside the cap; no reader of it was found.",
@@ -508,6 +661,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Shadows,
         "directional_shadow_quality",
         "Sun shadow quality",
         "Quality of the sun's shadows.",
@@ -517,6 +671,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Lighting,
         "global_illumination_quality",
         "Global illumination quality",
         "Quality of the global illumination.",
@@ -526,6 +681,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Other,
         "graphics_quality_preset",
         "Graphics quality preset",
         "The title's graphics preset number; no reader of it was found.",
@@ -535,6 +691,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Lighting,
         "lighting_quality",
         "Lighting quality",
         "Quality of the lighting.",
@@ -544,6 +701,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Shadows,
         "local_shadow_quality",
         "Local shadow quality",
         "Quality of the shadows of local lights.",
@@ -553,6 +711,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Lighting,
         "mirror_quality",
         "Mirror quality",
         "Quality of mirror reflections.",
@@ -562,6 +721,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Lighting,
         "particle_quality",
         "Particle quality",
         "Quality of particles.",
@@ -571,6 +731,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Lighting,
         "reflection_quality",
         "Reflection quality",
         "Quality of reflections.",
@@ -580,6 +741,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Lighting,
         "subsurface_scatter_quality",
         "Subsurface scattering",
         "Quality of subsurface scattering (skin and the like).",
@@ -589,6 +751,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Detail,
         "tessellation",
         "Tessellation",
         "Tessellation level.",
@@ -598,6 +761,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Textures,
         "texture_quality",
         "Texture quality",
         "Texture quality; no reader of it was found.",
@@ -607,6 +771,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Lighting,
         "volumetrics_quality",
         "Volumetrics quality",
         "Quality of volumetric effects (fog, light shafts).",
@@ -616,6 +781,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Water,
         "water_quality",
         "Water quality",
         "Quality of water.",
@@ -625,6 +791,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Other,
         "async_compute_enabled",
         "Asynchronous compute",
         "Lets the title run work on its asynchronous compute queue.",
@@ -634,6 +801,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Lighting,
         "alpha_transmission",
         "Light through thin surfaces",
         "Quality of light through thin surfaces (leaves, cloth).",
@@ -643,15 +811,17 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::RayTracing,
         "bvh_quality",
         "Ray-tracing structure quality",
-        "Quality of the ray-tracing structures.",
+        "Quality of the ray-tracing structures; Low makes reflections blocky.",
         0x4f8,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
     untested(
+        Page::Detail,
         "damage_models_enabled",
         "Damage models",
         "Damage models of vehicles and objects.",
@@ -661,6 +831,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "decal_quality",
         "Decal quality",
         "Quality of decals.",
@@ -670,6 +841,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Textures,
         "decoration_resolution_shift",
         "Decoration texture shift",
         "Resolution of decoration textures, as a power-of-two shift down.",
@@ -679,6 +851,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Detail,
         "deepsurface_quality",
         "Deep surface quality",
         "Quality of deep surfaces (snow, mud, sand that deforms).",
@@ -688,6 +861,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Shadows,
         "directional_screen_space_shadow_quality",
         "Sun screen-space shadows",
         "Quality of the sun's screen-space shadows.",
@@ -697,6 +871,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "fur_display_quality",
         "Fur display quality",
         "Quality of fur.",
@@ -706,6 +881,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "grass_lod",
         "Grass detail distance",
         "Distance scale of grass detail.",
@@ -723,6 +899,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "hair_gpu_memory_budget",
         "Hair memory budget",
         "Memory budget of hair on the card.",
@@ -732,6 +909,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "hair_simulation_quality",
         "Hair simulation quality",
         "Quality of the hair simulation.",
@@ -741,6 +919,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "lod_scale",
         "Object detail distance",
         "Distance scale of object detail.",
@@ -758,6 +937,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_global",
         "Texture distance, all",
         "Texture detail distance scale, all textures.",
@@ -775,6 +955,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_mat_high",
         "Texture distance, high mat.",
         "Texture detail distance scale, high-detail materials.",
@@ -792,6 +973,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_mat_med",
         "Texture distance, medium mat.",
         "Texture detail distance scale, medium-detail materials.",
@@ -809,6 +991,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_mat_low",
         "Texture distance, low mat.",
         "Texture detail distance scale, low-detail materials.",
@@ -826,6 +1009,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_buildings",
         "Texture distance, buildings",
         "Texture detail distance scale, buildings.",
@@ -843,6 +1027,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_objects",
         "Texture distance, objects",
         "Texture detail distance scale, objects.",
@@ -860,6 +1045,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_hd",
         "Texture distance, HD models",
         "Texture detail distance scale, high-detail models.",
@@ -877,6 +1063,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_orphan_hd",
         "Texture distance, lone HD",
         "Texture detail distance scale, high-detail models without a parent.",
@@ -894,6 +1081,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_lod",
         "Texture distance, distant",
         "Texture detail distance scale, distant models.",
@@ -911,6 +1099,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_slod1",
         "Texture distance, far 1",
         "Texture detail distance scale, far models, level 1.",
@@ -928,6 +1117,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_slod2",
         "Texture distance, far 2",
         "Texture detail distance scale, far models, level 2.",
@@ -945,6 +1135,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_slod3",
         "Texture distance, far 3",
         "Texture detail distance scale, far models, level 3.",
@@ -962,6 +1153,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::TextureDistance,
         "tex_lod_scale_slod4",
         "Texture distance, far 4",
         "Texture detail distance scale, far models, level 4.",
@@ -979,6 +1171,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "small_cull_threshold",
         "Small object cull size",
         "Size under which small objects are not drawn.",
@@ -994,6 +1187,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Textures,
         "max_tex_upgrades_per_frame",
         "Texture upgrades a frame",
         "Texture detail upgrades the streamer makes a frame at most.",
@@ -1010,6 +1204,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Textures,
         "texture_streaming_quality",
         "Texture streaming quality",
         "Quality of texture streaming.",
@@ -1019,6 +1214,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Lighting,
         "lens_flares_screen_res_div_exponent",
         "Lens flare resolution shift",
         "Resolution of lens flares, as a power-of-two division of the screen.",
@@ -1034,6 +1230,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Textures,
         "ped_max_texture_quality",
         "People texture limit",
         "Highest texture quality of people.",
@@ -1043,6 +1240,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Textures,
         "ped_prop_max_texture_quality",
         "People props texture limit",
         "Highest texture quality of people's props.",
@@ -1052,6 +1250,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Textures,
         "pom_quality",
         "Parallax occlusion quality",
         "Quality of parallax occlusion mapping.",
@@ -1061,15 +1260,17 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::RayTracing,
         "rt_directional_shadows",
         "Ray-traced sun shadows",
-        "Ray-traced shadows of the sun.",
+        "Ray-traced shadows of the sun: Medium at least.",
         0x588,
         Kind::I32,
-        QUALITY,
+        QUALITY_MEDIUM_UP,
         When::Now,
     ),
     untested(
+        Page::RayTracing,
         "rt_local_shadows",
         "Ray-traced local shadows",
         "Ray-traced shadows of local lights.",
@@ -1079,6 +1280,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::RayTracing,
         "rt_lod_light_shadows",
         "Ray-traced distant lights",
         "Ray-traced shadows of distant lights.",
@@ -1088,6 +1290,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::RayTracing,
         "rt_dynamic_shadows",
         "Ray-traced moving shadows",
         "Ray-traced shadows of moving objects.",
@@ -1097,6 +1300,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Shadows,
         "shadow_alpha_shadow_quality",
         "See-through shadow quality",
         "Quality of shadows of see-through surfaces.",
@@ -1106,6 +1310,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Shadows,
         "shadow_alpha_tinted_shadows",
         "Tinted see-through shadows",
         "Tinted shadows of see-through surfaces.",
@@ -1115,6 +1320,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Shadows,
         "shadow_grass_shadows",
         "Grass shadows",
         "Quality of grass shadows.",
@@ -1124,6 +1330,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Shadows,
         "shadow_long_shadows",
         "Long shadows",
         "Long shadows.",
@@ -1133,6 +1340,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Shadows,
         "shadow_particle_shadows",
         "Particle shadows",
         "Shadows of particles.",
@@ -1142,6 +1350,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Shadows,
         "shadow_soft_shadows",
         "Soft shadows",
         "Soft shadows.",
@@ -1151,6 +1360,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Other,
         "sharpen_intensity",
         "Sharpening strength (adv.)",
         "A second sharpening strength, of the advanced part; no reader of it was found.",
@@ -1169,6 +1379,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Lighting,
         "ssro_sample_count",
         "Screen-space samples",
         "Samples of the screen-space reflection and occlusion.",
@@ -1178,6 +1389,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Other,
         "transfer_queues_enabled",
         "Transfer queues",
         "Lets the title use its transfer queues.",
@@ -1187,6 +1399,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "tree_quality",
         "Tree quality",
         "Quality of trees.",
@@ -1196,6 +1409,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "tree_tessellation_enabled",
         "Tree tessellation",
         "Tessellation of trees.",
@@ -1205,6 +1419,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "imposter_quality",
         "Imposter quality",
         "Quality of imposters (flat stand-ins for distant objects).",
@@ -1214,6 +1429,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "vehicle_lod_bias",
         "Vehicle detail bias",
         "Detail bias of vehicles.",
@@ -1229,6 +1445,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Textures,
         "vehicle_max_texture_quality",
         "Vehicle texture limit",
         "Highest texture quality of vehicles.",
@@ -1238,6 +1455,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Detail,
         "vehicle_hd_count",
         "High-detail vehicles",
         "Vehicles in high detail at once.",
@@ -1255,6 +1473,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Lighting,
         "volumetrics_lighting_quality",
         "Volumetric lighting quality",
         "Quality of the lighting of volumetric effects.",
@@ -1264,6 +1483,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Lighting,
         "volumetrics_raymarch_resolution_unclamped",
         "Volumetric full resolution",
         "Ray marching of volumetric effects at an unclamped resolution.",
@@ -1273,6 +1493,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Water,
         "water_lighting_quality",
         "Water lighting quality",
         "Quality of the lighting of water.",
@@ -1282,6 +1503,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Water,
         "water_reflection_res_x",
         "Water reflection width",
         "Width of the water reflection.",
@@ -1296,6 +1518,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Water,
         "water_reflection_res_y",
         "Water reflection height",
         "Height of the water reflection.",
@@ -1310,6 +1533,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Water,
         "water_reflection_ssr",
         "Water screen-space reflection",
         "Screen-space reflections on water.",
@@ -1319,6 +1543,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Water,
         "water_simulation_quality",
         "Water simulation quality",
         "Quality of the water simulation.",
@@ -1328,6 +1553,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Reset,
     ),
     untested(
+        Page::Water,
         "water_surface_wave_sim_quality",
         "Water wave simulation",
         "Quality of the water surface wave simulation.",
@@ -1337,6 +1563,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Water,
         "water_tessellation_quality",
         "Water tessellation",
         "Tessellation of water.",
@@ -1346,6 +1573,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Textures,
         "weapon_max_texture_quality",
         "Weapon texture limit",
         "Highest texture quality of weapons.",
@@ -1355,6 +1583,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Shadows,
         "world_height_shadow_quality",
         "Height-map shadow quality",
         "Quality of the world height-map shadows.",
@@ -1364,6 +1593,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Other,
         "map_msaa",
         "Map multisampling",
         "Multisampling of the map.",
@@ -1373,6 +1603,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Other,
         "vrs_enabled",
         "Variable-rate shading",
         "Variable-rate shading.",
@@ -1382,6 +1613,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Lighting,
         "timecycle_quality",
         "Time-of-day quality",
         "Quality of the time-of-day effects.",
@@ -1391,6 +1623,7 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
     untested(
+        Page::Textures,
         "manual_mip_bias",
         "Texture level bias",
         "Texture level bias added by hand (below 0 sharper, above 0 blurrier).",
@@ -1398,6 +1631,7 @@ pub const SETTINGS: &[Setting] = &[
         Kind::F32,
         &[
             c("-2", -2.0),
+            c("-1.5", -1.5),
             c("-1", -1.0),
             c("-0.5", -0.5),
             c("0", 0.0),

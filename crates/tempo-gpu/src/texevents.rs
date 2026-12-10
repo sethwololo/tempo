@@ -547,6 +547,38 @@ static RETIRED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 static MADE_BY: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static NOT_MADE: AtomicU64 = AtomicU64::new(0);
 static MADE_UNLIKE: AtomicU64 = AtomicU64::new(0);
+/// bandaid: the same by [`Maker`] for the `TEMPO_PAR_WAITS` line, and the
+/// time in the makings ([`par_report`]).
+static PAR_MADE: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static PAR_MADE_NS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// bandaid (`TEMPO_PAR_WAITS`, `crate::parwaits::report`): registry textures
+/// made a frame by who needed them first (ahead: the texture thread, or with
+/// `TEMPO_TEX_AHEAD=1` a mip handle's landing; inside a submission: a drain;
+/// a slot), with their ms.
+pub(crate) fn par_report(frames: f64) {
+    if frames <= 0.0 {
+        return;
+    }
+    let n: [f64; 3] = std::array::from_fn(|i| PAR_MADE[i].swap(0, Relaxed) as f64 / frames);
+    let ms: [f64; 3] =
+        std::array::from_fn(|i| PAR_MADE_NS[i].swap(0, Relaxed) as f64 / 1e6 / frames);
+    tracing::info!(
+        "bandaid host textures made (TEMPO_PAR_WAITS{}), a frame: ahead (texture thread or landing) {:.2} ({:.3} ms), \
+         inside a submission {:.2} ({:.3} ms), at a slot {:.2} ({:.3} ms)",
+        if crate::mips::tex_ahead() {
+            ", TEMPO_TEX_AHEAD=1"
+        } else {
+            ""
+        },
+        n[0],
+        ms[0],
+        n[1],
+        ms[1],
+        n[2],
+        ms[2],
+    );
+}
 
 /// Who needed a registry texture first and so made it.
 #[derive(Clone, Copy)]
@@ -636,6 +668,7 @@ impl Hosted {
         self.made
             .get_or_init(|| {
                 let _zone = tempo_tracy::zone!("texture events: a host texture for the placement");
+                let began = crate::parwaits::on().then(std::time::Instant::now);
                 let host = crate::host::host()?;
                 let Some(texture) = crate::resource::placed_host_texture(&self.title) else {
                     NOT_MADE.fetch_add(1, Relaxed);
@@ -666,6 +699,10 @@ impl Hosted {
                 sized[1].fetch_add(bytes, Relaxed);
                 MADE[self.kind].fetch_add(1, Relaxed);
                 MADE_BY[by as usize].fetch_add(1, Relaxed);
+                PAR_MADE[by as usize].fetch_add(1, Relaxed);
+                if let Some(began) = began {
+                    PAR_MADE_NS[by as usize].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
+                }
                 Some((texture, bytes))
             })
             .as_ref()
@@ -1098,6 +1135,7 @@ fn send_late(late: &Arc<Late>) {
         let (send, receive) = std::sync::mpsc::channel::<Arc<Late>>();
         let work = move || {
             crate::host::frame_thread();
+            crate::front::critical();
             for late in receive {
                 read_late(&late, false);
             }
@@ -1237,7 +1275,7 @@ fn upload_then<R>(
     then: impl FnOnce(&mut Queue, Cut) -> R,
 ) -> Option<R> {
     let want = {
-        let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = tempo_tracy::locks::Counted::lock_par(&QUEUE, tempo_tracy::locks::TEX_QUEUE);
         let q = g.get_or_insert_with(Queue::default);
         if !may(q) {
             return None;
@@ -1248,7 +1286,7 @@ fn upload_then<R>(
         }
     };
     let made = make_upload(want)?;
-    let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = tempo_tracy::locks::Counted::lock_par(&QUEUE, tempo_tracy::locks::TEX_QUEUE);
     let q = g.get_or_insert_with(Queue::default);
     if !may(q) {
         drop(g);
@@ -1265,7 +1303,7 @@ fn upload_then<R>(
 static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
 
 fn with_queue<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
-    let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = tempo_tracy::locks::Counted::lock_par(&QUEUE, tempo_tracy::locks::TEX_QUEUE);
     f(g.get_or_insert_with(Queue::default))
 }
 
@@ -1484,7 +1522,7 @@ pub(crate) fn placed(view: &View) {
     // (Thousands a second while the title streams: the profile's long
     // frames are runs of these.)
     let _zone = tempo_tracy::zone!("texture events: a view placed");
-    let _one = EVENT.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = tempo_tracy::locks::Counted::lock_par(&EVENT, tempo_tracy::locks::TEX_EVENT);
     #[cfg(feature = "diagnostics")]
     let began = std::time::Instant::now();
     let address = address(desc);
@@ -2163,8 +2201,8 @@ fn same_but_place(
 /// that picks its textures by index reads whatever slot its data names, and
 /// no list's binds show which. The new texture is a piece of a heap that
 /// stays (`crate::texheap`) and holds what the texture before it held, so
-/// read before its copy it shows that texture's texels: seen by the user as
-/// textures flashing garbage where they load in, in a driven run with
+/// read before its copy it shows that texture's texels: seen as
+/// textures flashing garbage where they load in, in a run with
 /// nothing kept and the heaps not growing (`crate::cardmem`), 1.8 such
 /// makings a frame, and not with them held. A slot that showed another
 /// texture, or a record copied into it, is made at once, as the console's
@@ -3169,14 +3207,14 @@ const KEPT_OPEN: u64 = 2;
 struct Objects {
     filled: BTreeMap<u64, Filled>,
     /// By resource.
-    fed: std::collections::HashMap<usize, Fed>,
+    fed: crate::host::FastMap<usize, Fed>,
     /// By resource: Maps not yet closed by an Unmap.
-    open: std::collections::HashMap<usize, Open>,
+    open: crate::host::FastMap<usize, Open>,
     /// Each video player's set at its last write-back.
-    last_set: std::collections::HashMap<usize, u32>,
+    last_set: crate::host::FastMap<usize, u32>,
     /// With diagnostics: what is known of each title texture, by resource.
     #[cfg(feature = "diagnostics")]
-    seen: std::collections::HashMap<usize, Seen>,
+    seen: crate::host::FastMap<usize, Seen>,
 }
 
 static OBJECTS: Mutex<Option<Objects>> = Mutex::new(None);
@@ -4077,6 +4115,11 @@ impl Upload {
             .collect();
         Some((buffer, copies))
     }
+}
+
+/// bandaid (`TEMPO_PRESEND`): whether anything waits for a submission's texture send.
+pub(crate) fn waiting() -> bool {
+    with_queue(|q| !(q.uploads.is_empty() && q.mirrors.is_empty() && q.unbind.is_empty()))
 }
 
 /// What a submission puts ahead of its lists ([`take`]).

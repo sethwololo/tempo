@@ -105,11 +105,14 @@ pub(crate) mod by_hash;
 pub use by_hash::{code_key, rules_for};
 mod container;
 mod counted;
+mod f16native;
 #[cfg(any(feature = "host", all(test, windows)))]
 pub mod host;
+mod interphigh;
 mod lower;
 mod made;
 mod own_bits;
+mod postfx;
 mod rect;
 mod sampler;
 mod shader;
@@ -122,6 +125,9 @@ use crate::dxbc::{Container, FourCC};
 use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
+pub use interphigh::{
+    InterpHigh, interp_high_half, interp_high_half_setting, summary as interp_high_half_summary,
+};
 pub use lower::{host_nvidia, host_uses_wave32, set_host_max_wave, set_host_nvidia};
 pub use rect::rect_list_gs;
 pub use sampler::StaticSampler;
@@ -177,6 +183,117 @@ pub fn loop_report() -> bool {
     })
 }
 
+/// Whether this process runs under Wine (ntdll exports `wine_get_version`), as `tempo-gpu`'s
+/// `host::on_wine` tells: the AMD switches below were measured on Windows only.
+fn on_wine() -> bool {
+    static WINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WINE.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+            // SAFETY: plain lookups in ntdll, always loaded.
+            unsafe {
+                let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+                !ntdll.is_null()
+                    && GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_some()
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    })
+}
+
+/// AMD's PCI vendor id.
+const AMD: u32 = 0x1002;
+
+/// The host GPU's PCI vendor id (0x1002 AMD, 0x10DE NVIDIA, 0x8086 Intel; 0 not known): set by
+/// `tempo-gpu` when the host device is made, before the first translation.
+static HOST_VENDOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Tells the translator the host GPU's PCI vendor id, for the AMD switches below.
+pub fn set_host_vendor(id: u32) {
+    HOST_VENDOR.store(id, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The default of a switch for AMD's D3D12 shader compiler: what is asked (`1` / `0`), else on
+/// where the host GPU is AMD's on Windows (never measured under vkd3d-proton), off elsewhere.
+fn amd_default(asked: Option<bool>, vendor: u32, wine: bool) -> bool {
+    asked.unwrap_or(vendor == AMD && !wine)
+}
+
+/// A switch for AMD's compiler ([`amd_default`]); `asked` keeps what the environment says.
+fn amd_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str) -> bool {
+    let asked = *asked.get_or_init(
+        || match std::env::var(name).ok().as_deref().map(str::trim) {
+            Some("1") => Some(true),
+            Some("0") => Some(false),
+            _ => None,
+        },
+    );
+    amd_default(
+        asked,
+        HOST_VENDOR.load(std::sync::atomic::Ordering::Relaxed),
+        on_wine(),
+    )
+}
+
+/// `TEMPO_JOIN_EDGES`: empty edge blocks are left out of the module
+/// ([`bitcode::Module::skip_empty_edges`]), so that a loop whose exits all lead to one join
+/// has one exit block, as DXC's code has, not one empty block per exit, which the AMD
+/// compiler joined behind per-lane flags (CS 8cb27ccf 144 -> 72 VGPRs, 57724872 96 -> 45).
+/// Exact: no instruction moves. On by default on AMD cards on Windows (measured on an RX
+/// 7900 XT; [`amd_default`]); `0` / `1` say otherwise. Part of the translation: the shader
+/// cache keys on it. Ported from cool_fox 1e316adbe (homie amd-test ca64b8f7f).
+pub fn join_edges() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    amd_switch(&ASKED, "TEMPO_JOIN_EDGES")
+}
+
+/// `TEMPO_MAD64_CARRY_DWORDS`: the carry out of `v_mad_u64_u32` (`r < c` unsigned, `r` the low
+/// 64 bits of `a * b + c`) compared dword by dword, high first. As one 64-bit compare AMD's
+/// D3D12 compiler answered wrong where the addend shares a register with the second factor
+/// (124 of 324 cases on an RX 7900 XT; WARP is right either way). Exact on every host; on by
+/// default on AMD cards ([`amd_default`]). Ported from DILIH 79c0c93f9.
+pub fn mad64_carry_dwords() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    amd_switch(&ASKED, "TEMPO_MAD64_CARRY_DWORDS")
+}
+
+/// `TEMPO_I64_COMPARE_DWORDS`: `v_cmp_*_u64`/`_i64` compared dword by dword (the high dwords
+/// decide, equal ones leave it to the low dwords, unsigned), not as one 64-bit compare, which
+/// AMD's D3D12 compiler orders as if the dwords were swapped when the operands share a dword
+/// (an RX 9070, a gfx1036 iGPU and an R9700; WARP and NVIDIA are right). Exact on every host;
+/// on by default on AMD cards ([`amd_default`]). Ported from tomasoft/larp 1c7f13e89 (Tom
+/// Stefanou).
+pub fn i64_compare_dwords() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    amd_switch(&ASKED, "TEMPO_I64_COMPARE_DWORDS")
+}
+
+/// `TEMPO_BVH_FENCES`: in the console's ray-tracing structure builder (the programs that read a
+/// spilled user-data table, `crate::spill::is_spilled`), a device memory fence before each
+/// buffer or global atomic, so the node writes before it are seen by other groups first. On by
+/// default on AMD cards ([`amd_default`]; Belobug's AMD fork 72e748ea, Darner
+/// `builder_fences`, homie amd-test 63a8adf4b).
+pub fn bvh_fences() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    amd_switch(&ASKED, "TEMPO_BVH_FENCES")
+}
+
+#[cfg(test)]
+#[test]
+fn amd_switches_default_on_amd_windows_only() {
+    assert!(amd_default(None, AMD, false));
+    assert!(!amd_default(None, AMD, true));
+    assert!(!amd_default(None, 0x10DE, false));
+    assert!(!amd_default(None, 0x8086, false));
+    assert!(!amd_default(None, 0, false));
+    assert!(amd_default(Some(true), 0x10DE, false));
+    assert!(!amd_default(Some(false), AMD, false));
+}
+
 /// The clean-up passes that run over a translated program before it is
 /// written (`bitcode::opt`): a set of that module's pass bits. Every pass
 /// is exact, so the switch is for telling a translator fault from a
@@ -196,7 +313,13 @@ pub fn loop_report() -> bool {
 /// does).
 pub fn shader_opt() -> u32 {
     static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *PASSES.get_or_init(|| parse_shader_opt(std::env::var("TEMPO_SHADER_OPT").ok().as_deref()))
+    let all =
+        *PASSES.get_or_init(|| parse_shader_opt(std::env::var("TEMPO_SHADER_OPT").ok().as_deref()));
+    // A program [`by_hash`]'s `OPT_PASSES` names: held to its entry's passes too.
+    match by_hash::opt_passes_of(by_hash::current_hash()) {
+        Some(passes) => all & passes,
+        None => all,
+    }
 }
 
 /// `TEMPO_SHADER_OPT`'s value; every pass when it is unset or
@@ -420,7 +543,7 @@ fn translated_program(c: &Container) -> Result<NativeProgram, ShaderError> {
     let dxil = c
         .part(FourCC::DXIL)
         .ok_or(ShaderError::Malformed("no DXIL part"))?;
-    crate::native_programs(dxil.data)?
+    let mut native = crate::native_programs(dxil.data)?
         .into_iter()
         .find(|p| {
             matches!(
@@ -431,7 +554,9 @@ fn translated_program(c: &Container) -> Result<NativeProgram, ShaderError> {
         .ok_or(ShaderError::Unsupported {
             offset: 0,
             what: "a container without a vertex, pixel, compute or mesh program",
-        })
+        })?;
+    native.postfx = postfx::words_for(c.raw, &native);
+    Ok(native)
 }
 
 /// Whether [`translate`] of `container` can differ between builds with and without the
@@ -562,6 +687,10 @@ pub fn emit(
     res: &resource::Resources,
 ) -> Result<HostShader, ShaderError> {
     let _zone = tempo_tracy::zone!("shader: emit");
+    // `TEMPO_INTERP_HIGH_HALF` (report or 1): the program's f16 interpolations counted once.
+    if interphigh::interp_high_half() != interphigh::InterpHigh::Off {
+        interphigh::scan(by_hash::hash(c), native.stage, p);
+    }
     ir::with_gone(by_hash::stripped_gone(c), || {
         let (rejoined, structured, tracked, raised);
         let (p, st, io, res) = if native.stage == HwStage::Cs
@@ -795,8 +924,8 @@ fn emit_forms(
         // Last of all: the per-lane branches around the places still stopped taken as the
         // console takes them, by the whole wave at once ([`widen`]), at two group barriers per
         // such branch, for a program every other form left at 64 lanes. It comes after every
-        // other form because it puts group barriers inside branches and loops, and four runs
-        // lost the card in a submission of two programs that had just moved to it
+        // other form because it puts group barriers inside branches and loops, and such
+        // programs lost the card in a submission of two programs that had just moved to it
         // (`ptfx_CS_lightAtlas_Sprite` and `_Trail`); those programs are taken by an earlier
         // form and never get here. A program left at 64 lanes is refused by a host of 32-lane
         // waves (its pipeline fails, E_INVALIDARG on an RTX 5070), so it never runs either
@@ -1493,6 +1622,7 @@ mod widen_tests {
                 threads: [threads, 1, 1],
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            postfx: Vec::new(),
         };
         let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
         let st = structure::structure(&p).expect("structure");

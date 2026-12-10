@@ -46,6 +46,14 @@ pub(crate) fn check() -> bool {
         })
 }
 
+/// `TEMPO_DSTORAGE_HIT_DIRECT=1` (bandaid: off by default; from DropItLikeItsHot's `DILIH_DSTORAGE_HIT_DIRECT`,
+/// 0d6870a78, as larp-dilih 1.1 carries it): a hit whose destination is a transient buffer of ours is read straight
+/// into it, its CRC checked on the bytes there, instead of into a buffer and copied.
+pub(crate) fn direct() -> bool {
+    static DIRECT: OnceLock<bool> = OnceLock::new();
+    *DIRECT.get_or_init(|| std::env::var_os("TEMPO_DSTORAGE_HIT_DIRECT").is_some_and(|v| v == "1"))
+}
+
 const MAGIC: &[u8; 16] = b"tempo dstorage\0\0";
 /// The layout of the two files.
 const FORMAT: u32 = 1;
@@ -104,7 +112,7 @@ struct Store {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Loc {
+pub(crate) struct Loc {
     offset: u64,
     path_len: u32,
     len: u32,
@@ -114,6 +122,11 @@ struct Loc {
 impl Loc {
     fn record_len(&self) -> u64 {
         (RECORD_HEAD + self.path_len as usize + self.len as usize) as u64
+    }
+
+    /// The decoded bytes' length (`TEMPO_DSTORAGE_HIT_DIRECT`).
+    pub(crate) fn decoded_len(&self) -> usize {
+        self.len as usize
     }
 }
 
@@ -409,6 +422,13 @@ impl FileId {
     }
 }
 
+impl FileId {
+    /// bandaid: one number for the file as the title opened it (path, size, time), for counts.
+    pub(crate) fn key(&self) -> u64 {
+        self.path_hash ^ self.size.rotate_left(17) ^ self.time.rotate_left(41)
+    }
+}
+
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
@@ -513,27 +533,50 @@ impl Drop for Kept {
 impl Wanted<'_> {
     /// The stored result, checked, if there is one.
     pub(crate) fn get(&self) -> Option<Stored> {
+        let loc = self.find()?;
+        self.fetch(loc)
+    }
+
+    // bandaid (`TEMPO_DSTORAGE_HIT_DIRECT`; DropItLikeItsHot 0d6870a78, as larp-dilih 1.1 carries it): `get` split
+    // into the index lookup and the read, and a read straight into the destination.
+    /// Where the stored result is, if there is one (a miss costs no read).
+    pub(crate) fn find(&self) -> Option<Loc> {
         if STATE.load(Relaxed) != READY {
             UNREADY.fetch_add(1, Relaxed);
             return None;
         }
         let store = STORE.get()?;
-        let hash = self.key.hash();
-        let Some(loc) = store
+        let found = store
             .index
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&hash)
-            .copied()
-        else {
+            .get(&self.key.hash())
+            .copied();
+        if found.is_none() {
             MISSES.fetch_add(1, Relaxed);
-            return None;
-        };
-        match self.read(store, loc) {
-            Ok(stored) => {
+        }
+        found
+    }
+
+    /// The result at `loc` (from [`Self::find`]), checked.
+    pub(crate) fn fetch(&self, loc: Loc) -> Option<Stored> {
+        let store = STORE.get()?;
+        self.counted(store, loc, self.read(store, loc))
+    }
+
+    /// The result at `loc` read straight into `out` (at least its length), its CRC checked there: its length.
+    pub(crate) fn fetch_into(&self, loc: Loc, out: &mut [u8]) -> Option<usize> {
+        let store = STORE.get()?;
+        self.counted(store, loc, self.read_into(store, loc, out))
+    }
+
+    /// A read counted; a bad record dropped from the index.
+    fn counted<T>(&self, store: &Store, loc: Loc, read: Result<T, Unread>) -> Option<T> {
+        match read {
+            Ok(t) => {
                 HITS.fetch_add(1, Relaxed);
                 HIT_BYTES.fetch_add(u64::from(loc.len), Relaxed);
-                Some(stored)
+                Some(t)
             }
             Err(Unread::NoReader) => {
                 UNREADY.fetch_add(1, Relaxed);
@@ -541,6 +584,7 @@ impl Wanted<'_> {
             }
             Err(Unread::Bad) => {
                 BAD.fetch_add(1, Relaxed);
+                let hash = self.key.hash();
                 let mut index = store.index.write().unwrap_or_else(|e| e.into_inner());
                 if index.get(&hash) == Some(&loc) {
                     index.remove(&hash);
@@ -550,39 +594,63 @@ impl Wanted<'_> {
         }
     }
 
-    /// Reads and checks the record at `loc`, through this thread's own
-    /// handle on the data file.
-    fn read(&self, store: &Store, loc: Loc) -> Result<Stored, Unread> {
+    /// `f` on this thread's own handle on the data file (`None`: none).
+    fn with_reader<T>(store: &Store, f: impl FnOnce(&std::fs::File) -> T) -> Option<T> {
         thread_local! {
             static READER: std::cell::OnceCell<Option<std::fs::File>> = const { std::cell::OnceCell::new() };
         }
+        READER.with(|reader| {
+            reader
+                .get_or_init(|| {
+                    OpenOptions::new()
+                        .read(true)
+                        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                        .open(&store.data)
+                        .ok()
+                })
+                .as_ref()
+                .map(f)
+        })
+    }
+
+    /// Whether a record's head (magic, path length, key, path) is this request's.
+    fn head_is_mine(&self, head: &[u8], loc: Loc) -> bool {
+        head.len() == RECORD_HEAD + loc.path_len as usize
+            && head[..4] == RECORD_MAGIC.to_le_bytes()
+            && head[4..8] == loc.path_len.to_le_bytes()
+            && head[8..RECORD_HEAD] == self.key.0
+            && head[RECORD_HEAD..] == *self.file.path.as_bytes()
+    }
+
+    /// Reads and checks the record at `loc`, through this thread's own
+    /// handle on the data file.
+    fn read(&self, store: &Store, loc: Loc) -> Result<Stored, Unread> {
         let mut record = vec![0u8; loc.record_len() as usize];
-        let read = READER.with(|reader| {
-            let file = reader.get_or_init(|| {
-                OpenOptions::new()
-                    .read(true)
-                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                    .open(&store.data)
-                    .ok()
-            });
-            file.as_ref()
-                .map(|f| read_all_at(f, &mut record, loc.offset).is_ok())
-        });
-        let Some(read) = read else {
-            return Err(Unread::NoReader);
-        };
+        let read = Self::with_reader(store, |f| read_all_at(f, &mut record, loc.offset).is_ok())
+            .ok_or(Unread::NoReader)?;
         let start = RECORD_HEAD + loc.path_len as usize;
         let ok = read
-            && record[..4] == RECORD_MAGIC.to_le_bytes()
-            && record[4..8] == loc.path_len.to_le_bytes()
-            && record[8..RECORD_HEAD] == self.key.0
-            && record[RECORD_HEAD..start] == *self.file.path.as_bytes()
+            && self.head_is_mine(&record[..start], loc)
             && zlib_rs::crc32::crc32(0, &record[start..]) == loc.crc;
         if ok {
             Ok(Stored { record, start })
         } else {
             Err(Unread::Bad)
         }
+    }
+
+    /// Reads the record at `loc`, its decoded bytes into `out`, and checks it.
+    fn read_into(&self, store: &Store, loc: Loc, out: &mut [u8]) -> Result<usize, Unread> {
+        let n = loc.len as usize;
+        let out = out.get_mut(..n).ok_or(Unread::NoReader)?;
+        let mut head = vec![0u8; RECORD_HEAD + loc.path_len as usize];
+        let body = loc.offset + head.len() as u64;
+        let read = Self::with_reader(store, |f| {
+            read_all_at(f, &mut head, loc.offset).is_ok() && read_all_at(f, out, body).is_ok()
+        })
+        .ok_or(Unread::NoReader)?;
+        let ok = read && self.head_is_mine(&head, loc) && zlib_rs::crc32::crc32(0, out) == loc.crc;
+        if ok { Ok(n) } else { Err(Unread::Bad) }
     }
 
     /// A copy of `bytes` for the writer, if its queue has room for them.

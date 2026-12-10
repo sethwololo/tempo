@@ -10,11 +10,21 @@
 //! ```text
 //! <when> <what>
 //! <when>: <seconds>s since the process started | f<frame> (frames begun)
+//!         | +<seconds>s since the world was reached (bandaid, test runs:
+//!           the first poll at which the frame line counted
+//!           `TEMPO_PAR_INPUT_UNTIL_DRAWS` draws a frame or more; the steps
+//!           of the other two kinds still to come are dropped then, so the
+//!           entry presses end there and a second part moves the player
+//!           by the world's own clock, the same in every run however long
+//!           the load took; never due without that switch)
 //! <what>: press <button> [<ms>]   down, held <ms> (150), up
 //!         down <button> | up <button>
 //!         stick <l|r> <x> <y>     -1 to 1, up positive; held until the
 //!                                 next; 0 0 hands it back to the host
 //!         trigger <l|r> <v>       0 to 1; 0 hands it back to the host
+//!         key <F10|vk hex> [<ms>] bandaid (test runs): a key of the keyboard down, held
+//!                                 <ms> (150), up: F10 opens the layer's menu, which a pad
+//!                                 cannot (its rows are then walked with the pad's buttons)
 //! ```
 //!
 //! Buttons: A, B, X, Y, MENU, VIEW, UP, DOWN, LEFT, RIGHT, LEFT_SHOULDER,
@@ -53,6 +63,8 @@ const PRESS: Duration = Duration::from_millis(150);
 enum When {
     Seconds(Duration),
     Frame(u64),
+    /// Since the world was reached (`Scripted::world`).
+    World(Duration),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,6 +75,8 @@ enum What {
     /// Left (0) or right (1), x, y.
     Stick(usize, f32, f32),
     Trigger(usize, f32),
+    /// A virtual key held for a time.
+    Key(u8, Duration),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,12 +101,21 @@ impl fmt::Display for What {
             What::Up(b) => write!(f, "up {}", button_name(b)),
             What::Stick(s, x, y) => write!(f, "stick {} {x} {y}", side_name(s)),
             What::Trigger(s, v) => write!(f, "trigger {} {v}", side_name(s)),
+            What::Key(key, held) => write!(f, "key {key:#x} {} ms", held.as_millis()),
         }
     }
 }
 
 fn when(word: &str) -> Result<When, String> {
-    if let Some(frame) = word.strip_prefix('f') {
+    if let Some(seconds) = word.strip_prefix('+') {
+        seconds
+            .strip_suffix('s')
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|s| *s >= 0.0)
+            .and_then(|s| Duration::try_from_secs_f64(s).ok())
+            .map(When::World)
+            .ok_or_else(|| format!("bad time `{word}`"))
+    } else if let Some(frame) = word.strip_prefix('f') {
         frame
             .parse()
             .map(When::Frame)
@@ -106,7 +129,9 @@ fn when(word: &str) -> Result<When, String> {
             .map(When::Seconds)
             .ok_or_else(|| format!("bad time `{word}`"))
     } else {
-        Err(format!("`{word}` is no time (`<seconds>s` or `f<frame>`)"))
+        Err(format!(
+            "`{word}` is no time (`<seconds>s`, `f<frame>` or `+<seconds>s`)"
+        ))
     }
 }
 
@@ -133,8 +158,25 @@ fn level(word: &str, low: f32) -> Result<f32, String> {
         .ok_or_else(|| format!("`{word}` is not a number from {low} to 1"))
 }
 
+fn key(word: &str) -> Result<u8, String> {
+    if word.eq_ignore_ascii_case("F10") {
+        return Ok(0x79);
+    }
+    u8::from_str_radix(word.trim_start_matches("0x"), 16)
+        .map_err(|_| format!("`{word}` is neither F10 nor a virtual key in hex"))
+}
+
 fn what(words: &[&str]) -> Result<What, String> {
     Ok(match words {
+        ["key", k] => What::Key(key(k)?, PRESS),
+        ["key", k, ms] => {
+            let ms = ms
+                .parse::<u64>()
+                .ok()
+                .filter(|&ms| ms > 0)
+                .ok_or_else(|| format!("`{ms}` is no hold in milliseconds"))?;
+            What::Key(key(k)?, Duration::from_millis(ms))
+        }
         ["press", b] => What::Press(button(b)?, PRESS),
         ["press", b, ms] => {
             let ms = ms
@@ -148,14 +190,16 @@ fn what(words: &[&str]) -> Result<What, String> {
         ["up", b] => What::Up(button(b)?),
         ["stick", s, x, y] => What::Stick(side(s)?, level(x, -1.0)?, level(y, -1.0)?),
         ["trigger", s, v] => What::Trigger(side(s)?, level(v, 0.0)?),
-        _ => return Err("not a step (press, down, up, stick, trigger)".into()),
+        _ => return Err("not a step (press, down, up, stick, trigger, key)".into()),
     })
 }
 
 /// The steps of a script, or the first bad line (from 1) and what is wrong.
 fn parse(text: &str) -> Result<Vec<Step>, (usize, String)> {
     let mut steps = Vec::new();
-    for (i, line) in text.lines().enumerate() {
+    // A byte order mark before the first line (PowerShell 5's `-Encoding UTF8`, Notepad's
+    // "UTF-8 with BOM") is skipped (larpcity).
+    for (i, line) in text.trim_start_matches('\u{FEFF}').lines().enumerate() {
         let line = line.split('#').next().unwrap_or_default();
         let words: Vec<&str> = line.split_whitespace().collect();
         let Some((first, rest)) = words.split_first() else {
@@ -173,9 +217,13 @@ struct Scripted {
     started: Instant,
     /// Steps still to happen, in file order.
     pending: Vec<Step>,
+    /// bandaid (test runs only): when the world was reached, for the `+<seconds>s` steps.
+    world: Option<Instant>,
     buttons: u32,
     /// A press's release: when, and the button.
     releases: Vec<(Instant, u32)>,
+    /// The script's keys held now: until when, and the virtual key.
+    keys: Vec<(Instant, u8)>,
     sticks: [Option<(f32, f32)>; 2],
     triggers: [Option<f32>; 2],
 }
@@ -193,19 +241,46 @@ impl Scripted {
             }
             !due
         });
+        self.keys.retain(|&(until, _)| until > now);
         if self.pending.is_empty() {
             return;
         }
         let elapsed = now.saturating_duration_since(self.started);
         let frame = tempo_gpu::frame::current();
+        // bandaid (test runs only): `TEMPO_PAR_INPUT_UNTIL_DRAWS=<n>`: once the
+        // frame line counts n draws a frame or more (the world), the steps timed
+        // from the start are dropped (the entry presses) and those timed from
+        // the world (`+<seconds>s`) begin to count.
+        static UNTIL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let until = *UNTIL.get_or_init(|| {
+            std::env::var("TEMPO_PAR_INPUT_UNTIL_DRAWS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(u64::MAX)
+        });
+        if self.world.is_none()
+            && tempo_gpu::PAR_DRAWS_A_FRAME.load(std::sync::atomic::Ordering::Relaxed) >= until
+        {
+            self.world = Some(now);
+            tempo_gpu::par_input(1000);
+            self.pending.retain(|s| matches!(s.when, When::World(_)));
+            tracing::info!(
+                "input script: the world is reached at frame {frame}, {:.1} s: {} steps timed from here are left",
+                elapsed.as_secs_f64(),
+                self.pending.len()
+            );
+        }
+        let world = self.world.map(|at| now.saturating_duration_since(at));
         let due = |s: &Step| match s.when {
             When::Seconds(at) => elapsed >= at,
             When::Frame(at) => frame >= at,
+            When::World(at) => world.is_some_and(|since| since >= at),
         };
         let (due, left): (Vec<Step>, Vec<Step>) =
             std::mem::take(&mut self.pending).into_iter().partition(due);
         self.pending = left;
         for step in due {
+            tempo_gpu::par_input(1);
             tracing::debug!(
                 "input script: frame {frame}, {:.1} s: {}",
                 elapsed.as_secs_f64(),
@@ -220,6 +295,7 @@ impl Scripted {
                 What::Up(bit) => self.buttons &= !bit,
                 What::Stick(s, x, y) => self.sticks[s] = (x != 0.0 || y != 0.0).then_some((x, y)),
                 What::Trigger(s, v) => self.triggers[s] = (v != 0.0).then_some(v),
+                What::Key(key, held) => self.keys.push((now + held, key)),
             }
         }
     }
@@ -244,7 +320,14 @@ impl Scripted {
 
 impl Source for Scripted {
     fn pad(&mut self, slot: usize) -> Option<PadState> {
-        let host = self.host.pad(slot);
+        // bandaid (test runs only): with `TEMPO_PAR_SCRIPT_ONLY=1` no pad and no key of the
+        // machine is read, so a run stands where the script left it whoever touches a pad
+        // meanwhile.
+        let host = if script_only() {
+            None
+        } else {
+            self.host.pad(slot)
+        };
         if slot != 0 {
             return host;
         }
@@ -252,11 +335,32 @@ impl Source for Scripted {
         Some(self.over(host.unwrap_or_default()))
     }
     fn keys(&mut self) -> Vec<super::KeyState> {
-        self.host.keys()
+        // (The script's own keys are held whatever the host's are; a poll reads the pads first,
+        // which is where the script is brought up to now.)
+        let mut keys = if script_only() {
+            Vec::new()
+        } else {
+            self.host.keys()
+        };
+        for &(_, key) in &self.keys {
+            if !keys.iter().any(|k| k.virtual_key == key) {
+                keys.push(super::KeyState {
+                    virtual_key: key,
+                    ..Default::default()
+                });
+            }
+        }
+        keys
     }
     fn rumbler(&self) -> super::Rumbler {
         self.host.rumbler()
     }
+}
+
+/// bandaid (test runs only): `TEMPO_PAR_SCRIPT_ONLY=1`, off by default.
+fn script_only() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_PAR_SCRIPT_ONLY").is_ok_and(|v| v == "1"))
 }
 
 /// When the process was created; the script's seconds count from it.
@@ -307,8 +411,9 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
         return host;
     };
     let path = std::path::PathBuf::from(path);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
+    // UTF-16 or a code page read too (`binds::decode_text`).
+    let text = match std::fs::read(&path) {
+        Ok(bytes) => super::binds::decode_text(&bytes),
         Err(e) => {
             tracing::warn!(path = %path.display(), %e, "input script: not read, none is played");
             return host;
@@ -327,8 +432,10 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
                 host,
                 started,
                 pending: steps,
+                world: None,
                 buttons: 0,
                 releases: Vec::new(),
+                keys: Vec::new(),
                 sticks: [None; 2],
                 triggers: [None; 2],
             })
@@ -337,5 +444,20 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
             tracing::warn!(path = %path.display(), line, "input script: refused, none is played: {e}");
             host
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// PowerShell 5's `-Encoding UTF8` and Notepad's "UTF-8 with BOM" start the file with a byte
+    /// order mark; the first step is still read, and a bad line still named by its number.
+    #[test]
+    fn a_script_with_a_byte_order_mark_is_read() {
+        let steps =
+            super::parse("\u{FEFF}1s press A\r\n2s press B\r\n").expect("the script is read");
+        assert_eq!(steps.len(), 2);
+        let from_file = super::super::binds::decode_text(b"\xEF\xBB\xBF1s press A\n");
+        assert_eq!(super::parse(&from_file).map(|s| s.len()), Ok(1));
+        assert_eq!(super::parse("\u{FEFF}1s press A\nnope\n").unwrap_err().0, 2);
     }
 }

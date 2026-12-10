@@ -32,10 +32,7 @@ fn entry(line: &str) -> Option<(&str, &str)> {
 
 /// The section a page's options are in.
 pub fn section(page: Page) -> &'static str {
-    match page {
-        Page::Picture => "picture",
-        Page::Untested => "untested",
-    }
+    page.section()
 }
 
 impl File {
@@ -188,14 +185,16 @@ pub fn default_text() -> String {
 ; reported in the log and ignored.
 ",
     );
-    for page in [Page::Picture, Page::Untested] {
+    for page in Page::ALL {
         out.push('\n');
         match page {
-            Page::Picture => out.push_str("; Settings whose effect was read in the title's code.\n"),
-            Page::Untested => out.push_str(
-                "; Untested: settings the title reads whose effect on this host is not known. Quality levels:\n\
-                 ; low, medium, high, ultra.\n",
-            ),
+            Page::Picture => {
+                out.push_str("; Settings whose effect was read in the title's code.\n")
+            }
+            page => out.push_str(&format!(
+                "; {}. Quality levels: low, medium, high, ultra.\n",
+                page.name()
+            )),
         }
         out.push_str(&format!("[{}]\n", section(page)));
         for s in SETTINGS.iter().filter(|s| s.page == page && !s.at_launch()) {

@@ -5,7 +5,7 @@
 //! pass-lifetime buffers lie in one reservation, the alias pool, whose
 //! address pages show few physical pages: resources whose passes do not
 //! overlap are given the same pages.
-//! A drive as a Series S had 1,739 MiB of addresses over 360 MiB of pages.
+//! A run as a Series S had 1,739 MiB of addresses over 360 MiB of pages.
 //! A host copy of memory of its own for each resource holds what the
 //! addresses come to, not what the pages do: 1,072 MiB for the 530
 //! resources used in one run, 1,645 for all 644.
@@ -487,7 +487,7 @@ fn lay_out(
         };
         let mut heap: Option<ID3D12Heap> = None;
         // SAFETY: plain creation.
-        let made = unsafe { host.device.CreateHeap(&desc, &mut heap) };
+        let made = unsafe { host.device.par_made(5).CreateHeap(&desc, &mut heap) };
         let Some(heap) = made.as_ref().ok().and(heap) else {
             tracing::warn!(
                 error = ?made.err(),
@@ -608,3 +608,7 @@ pub(crate) fn report() {
         c[NO_HEAP],
     );
 }
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;

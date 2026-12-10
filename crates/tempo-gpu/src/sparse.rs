@@ -295,6 +295,7 @@ impl Sparse {
         // SAFETY: plain creation of a buffer.
         let r = unsafe {
             host.device
+                .par_made(4)
                 .CreateReservedResource(&desc, state, None, &mut made)
         };
         let Some(resource) = r.as_ref().ok().and(made) else {
@@ -612,6 +613,44 @@ pub(crate) fn send(host: &crate::host::Host) {
 }
 
 /// `ops` on `queue`: one `UpdateTileMappings` a buffer and heap (to NULL: a buffer).
+/// Coalesces contiguous `(tile, tiles, heap_offset)` runs within one
+/// `(resource, heap)` group. For NULL unmaps (`has_heap == false`), adjacent
+/// resource tile runs merge directly; for heap maps, adjacent resource tiles
+/// whose heap offsets are also contiguous merge.
+fn coalesce_runs(runs: &mut Vec<(u32, u32, u32)>, has_heap: bool) {
+    if runs.len() <= 1 {
+        return;
+    }
+    let mut w = 0usize;
+    for r in 1..runs.len() {
+        let (tile, tiles, off) = runs[r];
+        let contiguous_res = runs[w].0.checked_add(runs[w].1) == Some(tile);
+        let contiguous_heap = !has_heap || runs[w].2.checked_add(runs[w].1) == Some(off);
+        if contiguous_res && contiguous_heap {
+            runs[w].1 += tiles;
+        } else {
+            w += 1;
+            runs[w] = (tile, tiles, off);
+        }
+    }
+    runs.truncate(w + 1);
+}
+
+/// `TEMPO_TILE_MERGE=1` (off by default; from DelusionFix): contiguous tile runs of one buffer and
+/// heap go to `UpdateTileMappings` as one region and range.
+fn tile_merge() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("TEMPO_TILE_MERGE")
+            .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
+        tracing::info!(
+            on,
+            "reserved buffers: contiguous tile runs merged (TEMPO_TILE_MERGE)"
+        );
+        on
+    })
+}
+
 fn update(queue: &ID3D12CommandQueue, ops: &mut [Op]) {
     let key = |o: &Op| {
         (
@@ -619,41 +658,48 @@ fn update(queue: &ID3D12CommandQueue, ops: &mut [Op]) {
             o.heap.as_ref().map_or(0, |h| h.0.as_raw() as usize),
         )
     };
-    ops.sort_by_key(key);
+    let merge = tile_merge();
+    if merge {
+        ops.sort_by_key(|o| (key(o), o.tile));
+    } else {
+        ops.sort_by_key(key);
+    }
     for group in ops.chunk_by(|a, b| key(a) == key(b)) {
-        let coords: Vec<D3D12_TILED_RESOURCE_COORDINATE> = group
+        let has_heap = group[0].heap.is_some();
+        // (tile, tiles, heap offset in tiles)
+        let mut runs: Vec<(u32, u32, u32)> = group
             .iter()
-            .map(|o| D3D12_TILED_RESOURCE_COORDINATE {
-                X: o.tile,
+            .map(|o| (o.tile, o.tiles, o.heap.as_ref().map_or(0, |h| h.1)))
+            .collect();
+        if merge {
+            coalesce_runs(&mut runs, has_heap);
+        }
+        let coords: Vec<D3D12_TILED_RESOURCE_COORDINATE> = runs
+            .iter()
+            .map(|r| D3D12_TILED_RESOURCE_COORDINATE {
+                X: r.0,
                 Y: 0,
                 Z: 0,
                 Subresource: 0,
             })
             .collect();
-        let sizes: Vec<D3D12_TILE_REGION_SIZE> = group
+        let sizes: Vec<D3D12_TILE_REGION_SIZE> = runs
             .iter()
-            .map(|o| D3D12_TILE_REGION_SIZE {
-                NumTiles: o.tiles,
+            .map(|r| D3D12_TILE_REGION_SIZE {
+                NumTiles: r.1,
                 UseBox: false.into(),
                 ..Default::default()
             })
             .collect();
-        let flags: Vec<D3D12_TILE_RANGE_FLAGS> = group
-            .iter()
-            .map(|o| {
-                if o.heap.is_some() {
-                    D3D12_TILE_RANGE_FLAG_NONE
-                } else {
-                    D3D12_TILE_RANGE_FLAG_NULL
-                }
-            })
-            .collect();
-        let offsets: Vec<u32> = group
-            .iter()
-            .map(|o| o.heap.as_ref().map_or(0, |h| h.1))
-            .collect();
-        let counts: Vec<u32> = group.iter().map(|o| o.tiles).collect();
-        let n = group.len() as u32;
+        let flag = if has_heap {
+            D3D12_TILE_RANGE_FLAG_NONE
+        } else {
+            D3D12_TILE_RANGE_FLAG_NULL
+        };
+        let flags: Vec<D3D12_TILE_RANGE_FLAGS> = vec![flag; runs.len()];
+        let offsets: Vec<u32> = runs.iter().map(|r| r.2).collect();
+        let counts: Vec<u32> = runs.iter().map(|r| r.1).collect();
+        let n = runs.len() as u32;
         // SAFETY: our queue, a live reserved buffer and heap; arrays of `n` each; the regions lie
         // in the buffer and the heap ranges in the heap (pieces of it).
         unsafe {
@@ -710,3 +756,7 @@ pub(crate) fn counts(class: Class) -> Counts {
         unmaps: UNMAPS[i].swap(0, Ordering::Relaxed),
     }
 }
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;

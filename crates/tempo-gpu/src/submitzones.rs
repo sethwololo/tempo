@@ -129,6 +129,8 @@ fn of(place: Place) -> Zone {
 pub(crate) struct Opened {
     zone: Option<Zone>,
     outer: Option<Zone>,
+    /// bandaid (`crate::parwaits`): a submission, whose stages are timed there.
+    par: bool,
 }
 
 /// In `place` until the guard goes.
@@ -137,6 +139,7 @@ pub(crate) fn enter(place: Place) -> Opened {
         return Opened {
             zone: None,
             outer: None,
+            par: false,
         };
     }
     let zone = of(place);
@@ -144,15 +147,18 @@ pub(crate) fn enter(place: Place) -> Opened {
     Opened {
         zone: Some(zone),
         outer,
+        par: false,
     }
 }
 
 /// `Host::submit` until the guard goes: its first stage is the lock.
 pub(crate) fn submission() -> Opened {
+    crate::parwaits::stage(Some(Place::Lock as usize));
     if !tempo_tracy::ON {
         return Opened {
             zone: None,
             outer: None,
+            par: true,
         };
     }
     let zone = tempo_tracy::zone!("submission");
@@ -160,6 +166,7 @@ pub(crate) fn submission() -> Opened {
     Opened {
         zone: Some(zone),
         outer,
+        par: true,
     }
 }
 
@@ -167,6 +174,9 @@ impl Drop for Opened {
     // Tracy's zones end when dropped (without Tracy they are empty).
     #[allow(clippy::drop_non_drop)]
     fn drop(&mut self) {
+        if self.par {
+            crate::parwaits::stage(None);
+        }
         if !tempo_tracy::ON {
             return;
         }
@@ -182,6 +192,7 @@ impl Drop for Opened {
 /// The next stage of a submission (or the next part of a place).
 #[allow(clippy::drop_non_drop)] // as in Opened's drop
 pub(crate) fn to(place: Place) {
+    crate::parwaits::stage(Some(place as usize));
     if !tempo_tracy::ON {
         return;
     }

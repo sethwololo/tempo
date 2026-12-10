@@ -9,7 +9,6 @@ publish.workspace = true
 
 [dependencies]
 tempo-core.workspace = true
-tempo-game.workspace = true
 tempo-pe.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true

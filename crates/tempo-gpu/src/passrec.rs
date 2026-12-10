@@ -522,7 +522,7 @@ fn buffer(
     let mut made: Option<ID3D12Resource> = None;
     // SAFETY: plain creation.
     unsafe {
-        host.device.CreateCommittedResource(
+        host.device.par_made(2).CreateCommittedResource(
             &heap,
             D3D12_HEAP_FLAG_NONE,
             &desc,
@@ -771,7 +771,7 @@ pub(crate) fn before(
         }
         if waited {
             // The copies' reads done before the execution may write the bytes.
-            crate::barriers::wait(list, crate::barriers::Wait::CopyAfter);
+            crate::barriers::wait(list, crate::barriers::Wait::BufferCopyAfter);
         }
         if textures {
             let mut inputs: Vec<(Arc<crate::resource::HostTexture>, String, usize)> = Vec::new();
@@ -2500,3 +2500,7 @@ pub(crate) fn line(frames: f64) {
         f(at::LOST),
     );
 }
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;

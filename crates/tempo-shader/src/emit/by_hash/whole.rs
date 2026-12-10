@@ -91,10 +91,10 @@
     // filters. Not every lane reaches them (pixels off the target are masked at 0x164, lanes
     // outside a cascade inside its code), and the console waves of a group branch on them
     // each for itself, so the halves cannot meet at a group barrier either.
-    (0xf133e35efed2a48a, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaCBPPPC
-    (0x20b78ee12ecdb57d, Rule::LanePairs), // CS_ShadowRenderTiledCascadesCBPPPC
-    (0xce79e9eba7ae0348, Rule::LanePairs), // CS_ShadowRenderTiledCascadesPPPC
-    (0xfa0bd10a35bfef3c, Rule::LanePairs), // CS_ShadowRenderTiledMiscAlphaPPPC
+    // These four (f133e35efed2a48a CascadesAlphaCBPPPC, 20b78ee12ecdb57d CascadesCBPPPC,
+    // ce79e9eba7ae0348 CascadesPPPC, fa0bd10a35bfef3c MiscAlphaPPPC) were `Rule::LanePairs`
+    // here; they are in `stripped_gone.rs` now: PR #432 by Bruno Magalhaes (brunofgmag),
+    // gamingwithhomie/larp 4f98d8ec0 (GPL-3.0), as carried in larp-dilih 1.1.
     // The same family without the PPPC paths: CascadesAlphaCB (922e1d0ee1e19a85) and CascadesCB
     // (be6ce5d849d51127). Like the four above: 8 x 16 threads (two console waves), each lane
     // two pixels of the tile ([v1,v0] and [v20,v0] in 922e), no LDS, no `s_barrier`, the
@@ -115,8 +115,8 @@
     // Their other first-lane reads are of the tile's record (0x58-0x120 in both), of the
     // tile's flag loaded at the tile's scalar coordinates (0xae20-0xae84; 0x8ab8-0x8b1c) and
     // of values made of scalars (0x268, 0x670, 0x3d84; be6c 0x64c, 0x1380, 0x13a4, 0x1de0).
-    (0x922e1d0ee1e19a85, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaCB
-    (0xbe6ce5d849d51127, Rule::LanePairs), // CS_ShadowRenderTiledCascadesCB
+    // Both (922e1d0ee1e19a85 CascadesAlphaCB, be6ce5d849d51127 CascadesCB) were
+    // `Rule::LanePairs` here; they are in `stripped_gone.rs` now (PR #432, Bruno Magalhaes).
     // CS_ProjDecalResolve_Vectorized (64 x 1 x 1: an 8 x 8 pixel tile). 0x398: s80 is the
     // number of lanes inside the target (`s_bcnt1_i32_b64` of EXEC after the bounds test).
     // Each round of the decal loop (0x1c30) takes the lowest decal of every lane's own mask
@@ -324,4 +324,17 @@
     // forms tried after this one.
     (0x7168_dd78_1ca7_efb9, Rule::WaveWide),
     (0xd2b1_69b8_2f67_ec5b, Rule::WaveWide),
+    // (larp-dilih 1.2.3) The deferred lighting pass that writes the lit picture (1920 x 1088
+    // RGBA16F, 240 x 136 groups of 8 x 8: one console wave a tile). Found from a frame capture
+    // (community patch): without a rule the picture had flat 8 x 4-pixel blocks (one host wave
+    // of 32 lanes, half the tile) left unlit in shadowed and lit places alike. Not read from its
+    // code: the rule is tried first, and the translation goes on as before if it does not take.
+    (0xf0c9_1b4d_2578_f5bf, Rule::WaveWide),
+    // (larp-dilih 1.2.3) The one 64-lane program among the ray-traced local shadows' trace
+    // passes. One console wave of 64 an 8 x 8 tile: its lanes' ballots, reductions and
+    // first-lane reads decide for the tile, and it writes the tile's word of the per-light grid
+    // the light passes read. Without a rule each 8 x 4 half decided for the tile, and the half
+    // that wrote last left the other half's pixels flat (8 x 4 blocks in local lights' shadows
+    // with ray-traced local shadows above Low). Same source.
+    (0xeb9a_057a_81d1_8c42, Rule::WaveWide),
 ]

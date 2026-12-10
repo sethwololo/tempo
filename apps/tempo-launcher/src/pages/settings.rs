@@ -74,7 +74,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 .iter()
                 .filter(|s| match app.settings_tab {
                     0 => s.at_launch() || s.page == Page::Picture,
-                    _ => s.page == Page::Untested && !s.at_launch(),
+                    _ => s.page != Page::Picture && !s.at_launch(),
                 })
                 .collect();
             shown.sort_by_key(|s| !s.at_launch());

@@ -96,7 +96,7 @@
 //! instance array).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
@@ -108,6 +108,15 @@ use windows::core::{Interface, PCSTR, s};
 use crate::askwhy::{Ask, Who};
 use crate::host::{HostList, host, transition};
 use crate::sparse::{Class, Span, Sparse};
+
+/// `TEMPO_RT_STRUCT_CACHE` (rehydrated structures kept by their inputs; GIMZZY's tempo fork v3.0.0,
+/// by way of larp-dilih 1.2.3).
+mod cache;
+
+/// The per-frame line of [`cache`] (every build; only with its switch).
+pub(crate) fn log_switches(frames: f64) {
+    cache::log(frames);
+}
 
 /// The pool's size, `TEMPO_RT_POSITIONS_MB` (MiB, 1 to 4095: a pool offset is a dword),
 /// default [`POOL_MB`]. The triangles alive are not known before a run counts them; the report
@@ -210,6 +219,11 @@ fn ready() -> Option<&'static Ready> {
             r
         })
         .as_ref()
+}
+
+/// Whether host hardware ray tracing has been made and is active.
+pub(crate) fn active() -> bool {
+    made().is_some()
 }
 
 /// [`Ready`] if it is made, without making it.
@@ -494,6 +508,16 @@ fn ranges() -> std::sync::MutexGuard<'static, Option<Pool>> {
 /// range takes the span of its bytes now (memory for its chunks that have none): where no heap
 /// memory can be had it is refused as with no room.
 fn allocate(len: u64, triangles: u64, array: bool) -> Option<Arc<Range>> {
+    // (`TEMPO_RT_STRUCT_CACHE=1`: without room, what the cache keeps goes first, and the ask
+    // is made again)
+    allocate_once(len, triangles, array).or_else(|| {
+        cache::relieve()
+            .then(|| allocate_once(len, triangles, array))
+            .flatten()
+    })
+}
+
+fn allocate_once(len: u64, triangles: u64, array: bool) -> Option<Arc<Range>> {
     let len = len.max(16).next_multiple_of(16);
     let (taken, sparse) = {
         let mut p = ranges();
@@ -638,7 +662,7 @@ fn buffer(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option
     let mut made: Option<ID3D12Resource> = None;
     // SAFETY: plain creation of a buffer.
     let r = unsafe {
-        host.device.CreateCommittedResource(
+        host.device.par_made(2).CreateCommittedResource(
             &heap,
             D3D12_HEAP_FLAG_NONE,
             &desc,
@@ -749,9 +773,11 @@ const C_SCRATCH_UNALIGNED: usize = 51;
 /// Updates of a structure whose update before left another compacted size than its full
 /// build's ([`Structure::resized`]).
 const C_UPDATE_RESIZED: usize = 52;
+/// Builds (and updates, and top levels) whose flags [`fast_trace_flags`] changed.
+const C_FAST_TRACE: usize = 53;
 /// Refusals of a build by [`Refusal`], from here; then prebuilds answered 0, by [`Refusal`],
 /// from [`C_PREBUILD_ZERO`].
-const C_REFUSED: usize = 53;
+const C_REFUSED: usize = 54;
 /// Structure buffers made before streamed memory's range was reserved that meet it
 /// ([`window_opened`]; a total, not a count since the last report).
 static MET_AT_OPEN: AtomicU64 = AtomicU64::new(0);
@@ -1369,15 +1395,27 @@ struct Lease {
     resource: ID3D12Resource,
     /// The range's card address.
     gpu: u64,
+    /// Kept by `TEMPO_RT_STRUCT_CACHE=1` ([`cache`]): other names may map it, so nothing is
+    /// built into it again in place.
+    cached: AtomicBool,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for Lease {}
+// SAFETY: as above; the flag is atomic.
+unsafe impl Sync for Lease {}
 
 impl Lease {
+    /// [`Lease::take_once`]; without a buffer, what `TEMPO_RT_STRUCT_CACHE=1` keeps goes first
+    /// and the ask is made again.
+    fn take(size: u64) -> Option<Lease> {
+        Lease::take_once(size)
+            .or_else(|| cache::relieve().then(|| Lease::take_once(size)).flatten())
+    }
+
     /// A range for a structure of `size` bytes: in the first slab with room, else in a new one;
     /// over [`SLAB_OWN`] bytes, a slab of its own. `None` when no buffer could be made (counted).
-    fn take(size: u64) -> Option<Lease> {
+    fn take_once(size: u64) -> Option<Lease> {
         let len = size.max(1).next_multiple_of(256);
         let mut s = slabs();
         let found = if len > SLAB_OWN {
@@ -1425,6 +1463,7 @@ impl Lease {
             len,
             resource,
             gpu,
+            cached: AtomicBool::new(false),
         })
     }
 }
@@ -2406,18 +2445,79 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
         .as_ref()
         .map_or(0, |m| dests.iter().filter(|e| m.contains_key(&e.2)).count());
     C[C_REHYDRATE_OVER].fetch_add(over as u64, Ordering::Relaxed);
+    // `TEMPO_RT_STRUCT_CACHE` ([`cache`]): each description's key; a kept structure maps at
+    // its name with no build (`1`); the others are kept once recorded.
+    let caching = cache::mode() != cache::OFF;
+    let mut keyed: Vec<(u64, cache::Keyed, u64)> = Vec::new();
     for (i, d, dest) in dests {
         #[cfg(not(feature = "diagnostics"))]
         let _ = i;
+        let key = if caching { cache::key(d) } else { None };
+        if let Some(k) = &key
+            && let Some(hit) = cache::look(k)
+        {
+            reuse(dest, hit);
+            continue;
+        }
         if let Some(mut job) = job(dest, d + 8) {
             job.flags &= !0x20;
             size_job(ready, &mut job);
             #[cfg(feature = "diagnostics")]
             leaf_flags(&job, d, cpu as u64, i);
+            if let Some(k) = key {
+                keyed.push((dest, k, job.info.ResultDataMaxSizeInBytes));
+            }
             jobs.push(job);
         }
     }
-    record(list, jobs, true);
+    record_then(list, jobs, true, move |t| {
+        for (dest, k, bytes) in keyed {
+            cache::built(t, dest, k, bytes);
+        }
+    });
+}
+
+/// `TEMPO_RT_STRUCT_CACHE=1`: the structure a rehydrate at `dest` would build, kept from an
+/// earlier build of the same inputs ([`cache::look`]), is mapped there: the same range of its
+/// slab, positions copy and compacted size; no card work.
+fn reuse(dest: u64, hit: cache::Hit) {
+    let cache::Hit {
+        lease,
+        range,
+        compacted,
+        compactable,
+    } = hit;
+    let mut m = map();
+    let m = m.get_or_insert_with(BTreeMap::new);
+    put(
+        m,
+        dest,
+        Structure {
+            resource: lease.resource.clone(),
+            gpu: lease.gpu,
+            size: lease.len,
+            lease: Some(lease),
+            span: None,
+            top: false,
+            updatable: false,
+            holds: None,
+            range,
+            ranges: None,
+            compactable,
+            compacted,
+            updated: None,
+        },
+    );
+    #[cfg(feature = "diagnostics")]
+    with(&MADE, |m| {
+        m.insert(
+            dest,
+            Made {
+                how: "rehydrated (kept from an earlier build)".to_owned(),
+                geometries: Vec::new(),
+            },
+        )
+    });
 }
 
 /// In place of the DLL's `CopyRaytracingAccelerationStructure(list, dest, source, mode)`: a
@@ -2537,7 +2637,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         };
         // SAFETY: an open list; both structures live while the list holds them.
         unsafe {
-            l4.ResourceBarrier(&[uav_barrier()]);
+            l4.ResourceBarrier(&[uav_barrier_for(&from_resource)]);
             l4.CopyRaytracingAccelerationStructure(gpu, from_gpu, how);
         }
         if let (Some(f), Some(r)) = (&from_range, &range) {
@@ -2558,8 +2658,17 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             state.host_compute_lost();
             POS[X_COPIED].fetch_add(1, Ordering::Relaxed);
         }
-        // SAFETY: an open list.
-        unsafe { l4.ResourceBarrier(&[uav_barrier()]) };
+        // SAFETY: an open list; UAV barriers on the written structure (and the positions pool if copied).
+        unsafe {
+            if from_range.is_some() && range.is_some() {
+                l4.ResourceBarrier(&[
+                    uav_barrier_for(&resource),
+                    uav_barrier_for(&ready.copies._pool),
+                ]);
+            } else {
+                l4.ResourceBarrier(&[uav_barrier_for(&resource)]);
+            }
+        }
         l.keep(&from_resource);
         l.keep(&resource);
         keep_span(l, &from_span);
@@ -2926,7 +3035,13 @@ fn host_inputs(
         } else {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
         },
-        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(flags as i32),
+        // (TEMPO_RT_FAST_TRACE; at the prebuild and the build alike, so the sizes the title is
+        // told fit the build)
+        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(fast_trace_flags(
+            fast_trace(),
+            top,
+            flags,
+        ) as i32),
         NumDescs: if top { count } else { geometries.len() as u32 },
         DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
         Anonymous: if top {
@@ -2939,6 +3054,44 @@ fn host_inputs(
             }
         },
     }
+}
+
+/// `TEMPO_RT_FAST_TRACE` (dev, off by default): 0 the title's flags; 1 `PREFER_FAST_TRACE` on
+/// top levels and on bottom levels built without `ALLOW_UPDATE` (never refitted); 2 on every
+/// build. Said once.
+fn fast_trace() -> u8 {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        let mode: u8 = std::env::var("TEMPO_RT_FAST_TRACE")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+            .min(2);
+        let what = [
+            "off (the title's build flags)",
+            "PREFER_FAST_TRACE on top levels and never-refitted bottom levels",
+            "PREFER_FAST_TRACE on every build",
+        ];
+        tracing::info!(
+            mode,
+            "host ray tracing: TEMPO_RT_FAST_TRACE {}",
+            what[mode as usize]
+        );
+        mode
+    })
+}
+
+/// `flags` (the title's) under [`fast_trace`] `mode`: `PREFER_FAST_TRACE` in place of
+/// `PREFER_FAST_BUILD` (the two exclude each other); `ALLOW_UPDATE`, `ALLOW_COMPACTION`,
+/// `MINIMIZE_MEMORY` and `PERFORM_UPDATE` as asked. Takes only the level and `ALLOW_UPDATE`,
+/// which a structure's whole build and its updates share, so an update keeps its build's flags.
+fn fast_trace_flags(mode: u8, top: bool, flags: u32) -> u32 {
+    let on = match mode {
+        1 => top || flags & 0x1 == 0,
+        2 => true,
+        _ => false,
+    };
+    if on { flags & !0x8 | 0x4 } else { flags }
 }
 
 /// In place of the DLL's `GetRaytracingAccelerationStructurePrebuildInfo(inputs, stream,
@@ -3243,6 +3396,12 @@ const T_UNREADABLE: usize = 2;
 /// Records `jobs` on the host list of the title's list `list`: the decodes and instance
 /// passes, then the builds and the compacted sizes.
 fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
+    record_then(list, jobs, rehydrate, |_| {});
+}
+
+/// [`record`], then `then` with the title's host list the jobs' steps were put on (whose
+/// submission sends their builds).
+fn record_then(list: usize, jobs: Vec<Job>, rehydrate: bool, then: impl FnOnce(&HostList)) {
     let copies = COPIES.with(|c| std::mem::take(&mut *c.borrow_mut()));
     if jobs.is_empty() {
         return;
@@ -3257,6 +3416,7 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
             // Our passes set the compute root signature and pipeline.
             state.host_compute_lost();
         }
+        then(l);
     });
     if done.is_none() {
         C[C_NO_LIST].fetch_add(1, Ordering::Relaxed);
@@ -3420,7 +3580,8 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             l.list.SetComputeRootUnorderedAccessView(6, array_gpu);
             // The array may be written again in place: after any dispatch on this list that
             // read it.
-            l.list.ResourceBarrier(&[uav_barrier()]);
+            l.list
+                .ResourceBarrier(&[uav_barrier_for(&ready.copies._pool)]);
             l.list.Dispatch(job.count.div_ceil(64), 1, 1);
         }
         l.keep(&ready.counts);
@@ -3430,7 +3591,9 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         written.push(out);
     }
     if !written.is_empty() {
-        let mut barriers = vec![uav_barrier()];
+        let mut barriers = Vec::with_capacity(written.len() + 2);
+        barriers.push(uav_barrier_for(&ready.counts));
+        barriers.push(uav_barrier_for(&ready.copies._pool));
         barriers.extend(written.iter().map(|w| {
             transition(
                 w,
@@ -3507,6 +3670,9 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             // SAFETY: a live buffer.
             let instance_descs = instances.map_or(0, |t| unsafe { t.1.GetGPUVirtualAddress() });
             let inputs = host_inputs(job.top, flags, job.count, &job.geometries, instance_descs);
+            if fast_trace_flags(fast_trace(), job.top, flags) != flags {
+                C[C_FAST_TRACE].fetch_add(1, Ordering::Relaxed);
+            }
             let info = job.info;
             let updating = flags & 0x20 != 0;
             let compactable = flags & ALLOW_COMPACTION != 0;
@@ -3518,8 +3684,13 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             // a new range, and the mapped one's goes back when the new one replaces it.
             let placed = match &job.block {
                 Some(block) => Some((block.clone(), job.dest, None)),
+                // (not into a range `TEMPO_RT_STRUCT_CACHE=1` keeps: other names may map it)
                 None => match mapped.filter(|s| {
-                    s.0 == job.top && s.2 >= info.ResultDataMaxSizeInBytes && s.5.is_some()
+                    s.0 == job.top
+                        && s.2 >= info.ResultDataMaxSizeInBytes
+                        && s.5
+                            .as_ref()
+                            .is_some_and(|l| !l.cached.load(Ordering::Relaxed))
                 }) {
                     Some(s) => {
                         C[C_IN_PLACE].fetch_add(1, Ordering::Relaxed);
@@ -4113,6 +4284,20 @@ fn count_instances(described: &[[u32; 16]], table: &[u64], offsets: &[u32]) {
     }
 }
 
+/// A UAV barrier on one resource: waits for its writes only, not all UAV work.
+fn uav_barrier_for(resource: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
+    D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+            UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
+                // SAFETY: a borrowed pointer; the barrier does not release it (as host::transition).
+                pResource: unsafe { std::mem::transmute_copy(resource) },
+            }),
+        },
+    }
+}
+
 fn uav_barrier() -> D3D12_RESOURCE_BARRIER {
     D3D12_RESOURCE_BARRIER {
         Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
@@ -4222,14 +4407,16 @@ fn pass(device: &ID3D12Device, what: &str, source: &str, shape: &RootShape) -> O
     let pso = unsafe {
         let bytes =
             std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize());
-        device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
-            pRootSignature: std::mem::transmute_copy(&root),
-            CS: D3D12_SHADER_BYTECODE {
-                pShaderBytecode: bytes.as_ptr().cast(),
-                BytecodeLength: bytes.len(),
-            },
-            ..Default::default()
-        })
+        device
+            .par_made(7)
+            .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                pRootSignature: std::mem::transmute_copy(&root),
+                CS: D3D12_SHADER_BYTECODE {
+                    pShaderBytecode: bytes.as_ptr().cast(),
+                    BytecodeLength: bytes.len(),
+                },
+                ..Default::default()
+            })
     };
     match pso {
         Ok(pso) => Some(Pass { root, pso }),
@@ -5390,7 +5577,7 @@ pub(crate) fn report(frames: f64) {
         .collect();
     let lp = |k: usize| format!("{:.1} ({})", leaves[k] as f64 / frames, all[k]);
     tracing::debug!(
-        "  host ray tracing (tier {}.{}), per frame: builds {:.2}, updates {:.2}, top-level builds \
+        "  host ray tracing (tier {}.{}), per frame: made PREFER_FAST_TRACE by TEMPO_RT_FAST_TRACE {:.2}, builds {:.2}, updates {:.2}, top-level builds \
          {:.2} (the table of the bottom levels made again {:.2} times), rehydrates {:.2}, copies {:.2}, rehydrates in the range of the structure they replace {:.2}, packed index buffers decoded {:.2}, quantised \
          (format 16) geometries decoded {:.2} with {:.0} vertices; updates without a structure (full builds) {:.2}, \
          copies without a source {:.2}; refused: {}; instances naming no host structure {:.1}; structures alive \
@@ -5401,6 +5588,7 @@ pub(crate) fn report(frames: f64) {
          structures not read: unreadable {}, in a buffer the card owns {}",
         tier / 10,
         tier % 10,
+        per(C_FAST_TRACE),
         per(C_BUILDS),
         per(C_UPDATES),
         per(C_TOPS),
@@ -5716,5 +5904,34 @@ pub(crate) fn report(frames: f64) {
             "  host ray tracing, committed hits' samples (lanes since the last report):\n{}",
             examples.join("\n")
         );
+    }
+}
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;
+
+#[cfg(test)]
+mod fast_trace_tests {
+    use super::fast_trace_flags;
+
+    // ALLOW_UPDATE 0x1, ALLOW_COMPACTION 0x2, PREFER_FAST_TRACE 0x4, PREFER_FAST_BUILD 0x8,
+    // MINIMIZE_MEMORY 0x10, PERFORM_UPDATE 0x20
+    #[test]
+    fn fast_trace_rewrite() {
+        for top in [false, true] {
+            assert_eq!(fast_trace_flags(0, top, 0x9), 0x9);
+        }
+        assert_eq!(
+            fast_trace_flags(1, false, 0x8 | 0x2 | 0x10),
+            0x4 | 0x2 | 0x10
+        );
+        assert_eq!(fast_trace_flags(1, false, 0x8 | 0x1), 0x8 | 0x1);
+        assert_eq!(fast_trace_flags(1, true, 0x8 | 0x1), 0x4 | 0x1);
+        assert_eq!(
+            fast_trace_flags(2, false, 0x8 | 0x1 | 0x20),
+            0x4 | 0x1 | 0x20
+        );
+        assert_eq!(fast_trace_flags(1, false, 0x4), 0x4);
     }
 }

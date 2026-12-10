@@ -55,15 +55,15 @@ pub fn toggle() {
 /// frame generation's own with them).
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
 
+/// Frames shown by a present beyond the one it was given: those Streamline's
+/// frame generation adds to it (`crate::skodar`).
+pub(crate) fn presented_more(n: u64) {
+    PRESENTS.fetch_add(n, Ordering::Relaxed);
+}
+
 /// A swap chain present was made.
 pub(crate) fn presented() {
     PRESENTS.fetch_add(1, Ordering::Relaxed);
-}
-
-/// Frames shown by a present beyond the one it was given: those Streamline's
-/// frame generation adds to it.
-pub(crate) fn presented_more(n: u64) {
-    PRESENTS.fetch_add(n, Ordering::Relaxed);
 }
 
 /// The frame line's figures of its last second, as f32 bits (NaN before
@@ -71,11 +71,77 @@ pub(crate) fn presented_more(n: u64) {
 /// memory a frame copied.
 static BUSY: AtomicU32 = AtomicU32::new(u32::MAX);
 static COPIED: AtomicU32 = AtomicU32::new(u32::MAX);
+/// The frame line's clock of the card, per frame of its last second, as f32
+/// bits (NaN before the first): the card's time (the frame's less the card's
+/// idle), the processor's (the frame's less the submitting thread's wait for
+/// the card), and the card's idle time (nothing of ours queued).
+static GPU_MS: AtomicU32 = AtomicU32::new(u32::MAX);
+static CPU_MS: AtomicU32 = AtomicU32::new(u32::MAX);
+static IDLE_MS: AtomicU32 = AtomicU32::new(u32::MAX);
 
-/// The frame line's figures of the second just counted (`host`'s meter).
-pub(crate) fn second(busy_percent: f64, copied_mb: f64) {
+/// The frame line's figures of the second just counted (`host`'s meter):
+/// also the frame's time and, per frame, the card's idle time and the
+/// submitting thread's wait for the card, all in milliseconds.
+pub(crate) fn second(
+    busy_percent: f64,
+    copied_mb: f64,
+    frame_ms: f64,
+    idle_ms: f64,
+    stood_ms: f64,
+) {
     BUSY.store((busy_percent as f32).to_bits(), Ordering::Relaxed);
     COPIED.store((copied_mb as f32).to_bits(), Ordering::Relaxed);
+    if frame_ms > 0.0 {
+        let idle = idle_ms.clamp(0.0, frame_ms);
+        GPU_MS.store(((frame_ms - idle) as f32).to_bits(), Ordering::Relaxed);
+        CPU_MS.store(
+            ((frame_ms - stood_ms.clamp(0.0, frame_ms)) as f32).to_bits(),
+            Ordering::Relaxed,
+        );
+        IDLE_MS.store((idle as f32).to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// The process's processor time over the last half second or more, as a share of all the PC's processors in percent
+/// (f32 bits, NaN before the second sample), and the sample it was measured from (when, processor time in 100 ns).
+static CPU_SHARE: AtomicU32 = AtomicU32::new(u32::MAX);
+static CPU_SAMPLE: std::sync::Mutex<Option<(std::time::Instant, u64)>> =
+    std::sync::Mutex::new(None);
+
+/// [`CPU_SHARE`], measured again when half a second has passed since its sample.
+fn cpu_share() -> f32 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    let now = std::time::Instant::now();
+    let mut sample = CPU_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
+    if sample.is_none_or(|(at, _)| now.duration_since(at).as_millis() >= 500) {
+        let mut times = [FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        }; 4];
+        let [created, exited, kernel, user] = &mut times;
+        // SAFETY: a plain query of our own process.
+        let ok = unsafe {
+            windows_sys::Win32::System::Threading::GetProcessTimes(
+                windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                created,
+                exited,
+                kernel,
+                user,
+            )
+        } != 0;
+        if ok {
+            let v = |f: &FILETIME| u64::from(f.dwHighDateTime) << 32 | u64::from(f.dwLowDateTime);
+            let busy = v(&times[2]) + v(&times[3]);
+            if let Some((at, before)) = *sample {
+                let processors = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+                let wall = now.duration_since(at).as_secs_f64() * 1e7 * processors;
+                let share = (busy.saturating_sub(before) as f64 / wall * 100.0).clamp(0.0, 100.0);
+                CPU_SHARE.store((share as f32).to_bits(), Ordering::Relaxed);
+            }
+            *sample = Some((now, busy));
+        }
+    }
+    f32::from_bits(CPU_SHARE.load(Ordering::Relaxed))
 }
 
 pub(crate) use sampler::frame;
@@ -86,7 +152,9 @@ mod sampler {
     use std::time::{Duration, Instant};
 
     use super::super::{Band, Panel, Row, Span, Tone};
-    use super::{BUSY, COPIED, Ordering, PRESENTS, TOGGLES, toggles};
+    use super::{
+        BUSY, COPIED, CPU_MS, GPU_MS, IDLE_MS, Ordering, PRESENTS, TOGGLES, cpu_share, toggles,
+    };
     use crate::hostmem::{Place, Pool};
 
     /// The panel's width in characters. The graph has a bar for each three
@@ -253,6 +321,25 @@ mod sampler {
     /// The rate frame generation presents at, in the head.
     const GENERATED: [u8; 3] = [132, 204, 148];
 
+    /// The card's and the processor's busy bars, in tempo's blue as the frame bars.
+    const BUSY_BAR: [u8; 3] = [146, 210, 255];
+
+    /// A bar of `percent` (0 to 100) of the panel's width under a row, in [`BUSY_BAR`]; none if not known.
+    fn busy_bar(rows: &mut Vec<Row>, percent: f32) {
+        if percent.is_nan() {
+            return;
+        }
+        let share = (percent.clamp(0.0, 100.0) / 100.0 * f32::from(u16::MAX)) as u16;
+        rows.push(Row {
+            band: Band::Meter {
+                parts: vec![(share, BUSY_BAR)],
+                mark: None,
+                thick: 3,
+            },
+            spans: Vec::new(),
+        });
+    }
+
     /// The free space of the layer's heaps, what is under [`ROW_LEAST`]
     /// together, and the card's memory no pool names.
     const FREE: [u8; 3] = [112, 132, 162];
@@ -344,7 +431,6 @@ mod sampler {
                 }
                 (n, sum) = (n + 1, sum + ms);
             }
-            let longest = self.times.iter().copied().fold(0.0f32, f32::max);
             let mut head = Vec::new();
             if n > 0 {
                 let rate = format!("{:.0}", n as f32 * 1000.0 / sum);
@@ -369,6 +455,7 @@ mod sampler {
             // The frames' times, a bar each, the top of the graph the
             // longest (at least 33.3 ms, a frame at 30 fps); one more than
             // half again as long as the median is a hitch.
+            let longest = self.times.iter().copied().fold(0.0f32, f32::max);
             let mut sorted: Vec<f32> = self.times.iter().copied().collect();
             sorted.sort_by(f32::total_cmp);
             let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
@@ -407,15 +494,56 @@ mod sampler {
                     rows.push(line(label, "-", Tone::Dim));
                 }
             }
-            // The card's last second, from the frame line.
+            // The card's last second, from the frame line: how busy it was and
+            // what a frame copied, then the card's and the processor's time a
+            // frame, apart, and the card's idle time (`host`'s clock of the
+            // card), their ms under the frame times' above.
             let [busy, copied] =
                 [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
-            if !busy.is_nan() {
-                rows.push(line(
-                    "GPU",
-                    format!("{busy:.0}%  {copied:.0} MB/frame"),
-                    Tone::Value,
-                ));
+            let [cpu, gpu, idle] =
+                [&CPU_MS, &GPU_MS, &IDLE_MS].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
+            let ms = |v: f32| {
+                if v.is_nan() {
+                    "-".to_owned()
+                } else {
+                    format!("{v:>6.1} ms")
+                }
+            };
+            if !busy.is_nan() || !gpu.is_nan() {
+                let load = if busy.is_nan() {
+                    String::new()
+                } else {
+                    format!("{busy:.0}% {copied:.0} MB/frame ")
+                };
+                rows.push(line("GPU", format!("{load}{}", ms(gpu)), Tone::Value));
+                busy_bar(&mut rows, busy);
+            }
+            // The process's processor share of the whole PC's, and its bar.
+            let share = cpu_share();
+            if !gpu.is_nan() || !share.is_nan() {
+                let pct = if share.is_nan() {
+                    String::new()
+                } else {
+                    format!("all {share:.0}% ")
+                };
+                // Red when the processor's time a frame is longer than the card's: the frame waits on the processor.
+                // The share in white, the time alone in red.
+                let tone = if cpu > gpu { Tone::Fixed } else { Tone::Value };
+                let time = ms(cpu);
+                let at =
+                    COLUMNS.saturating_sub((time.chars().count() + pct.chars().count()) as u16);
+                rows.push(Row {
+                    band: Band::Plain,
+                    spans: vec![
+                        span(0, "CPU", Tone::Dim),
+                        span(at, pct, Tone::Value),
+                        right(time, tone),
+                    ],
+                });
+                busy_bar(&mut rows, share);
+            }
+            if !gpu.is_nan() {
+                rows.push(line("GPU idle", ms(idle), Tone::Value));
             }
             // Memory: the process's private memory in the PC's physical
             // memory (`crate::host::private_resident`); the card's own memory in

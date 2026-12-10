@@ -17,10 +17,6 @@
 //! reset asked for, which the render thread commits at its next frame
 //! boundary before it makes the renderer's resources again
 //! (`tempo_game::settings::When::Reset`).
-//!
-//! An option the title takes only at its start (the output size) is given
-//! at the launch by its environment variable and is in neither the file nor
-//! the menu (`tempo_game::settings::Setting::at_launch`).
 
 mod menu;
 
@@ -33,7 +29,10 @@ use tempo_game::settings::{
     BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, file, size, size_of,
 };
 
-pub use menu::{BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input};
+pub use menu::{
+    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RESET_PAGE, RIGHT, TOGGLE, UP,
+    input,
+};
 
 /// An option's value: one of its choices, or `None`, the title's own (the
 /// layer's, for one of the layer's options).
@@ -89,7 +88,11 @@ impl Opt {
             Some(i) => self.def.choices[i].text.to_owned(),
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
             None => match self.title {
-                Some(v) => format!("title ({})", self.number(v)),
+                // A value `floor` raises is not the title's: say what runs.
+                Some(v) => match floor(self.def.key, None, v) {
+                    Some(ours) => format!("default ({})", self.number(ours)),
+                    None => format!("title ({})", self.number(v)),
+                },
                 None => "title".to_owned(),
             },
         }
@@ -132,9 +135,125 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
 }
 
 /// The environment's value for `s`, if a variable fixes it.
+/// Whether an output of `w` x `h` is wider than 16:9 (21:9, 32:9): one made
+/// the title's own display mode (`apps/larp` `ultrawide_output`).
+/// The main display's size in pixels (or `TEMPO_MONITOR`'s), as its current mode has it.
+fn desktop_size() -> Option<(u32, u32)> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW,
+    };
+    // `TEMPO_MONITOR` (options.ini `monitor`): the display the window opens on, by its Windows number.
+    let device: Option<Vec<u16>> = std::env::var("TEMPO_MONITOR")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| *n > 0)
+        .map(|n| {
+            format!(r"\\.\DISPLAY{n}")
+                .encode_utf16()
+                .chain([0])
+                .collect()
+        });
+    let size = |name: *const u16| {
+        // SAFETY: a zeroed DEVMODEW with its size set, filled by the call; a
+        // null device is the main display.
+        unsafe {
+            let mut m: DEVMODEW = std::mem::zeroed();
+            m.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+            (EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mut m) != 0
+                && m.dmPelsWidth > 0
+                && m.dmPelsHeight > 0)
+                .then_some((m.dmPelsWidth, m.dmPelsHeight))
+        }
+    };
+    device
+        .as_ref()
+        .and_then(|d| size(d.as_ptr()))
+        .or_else(|| size(std::ptr::null()))
+}
+
+/// The index of `def`'s choice for a display of `display`: its own size where
+/// listed, else the largest that fits inside it (one wider than 16:9 only
+/// for a display wider than 16:9).
+fn fitting_choice(def: &Setting, display: (u32, u32)) -> Option<usize> {
+    let sizes = def
+        .choices
+        .iter()
+        .map(|c| size_of(c.value))
+        .collect::<Vec<_>>();
+    if let Some(i) = sizes.iter().position(|&s| s == display) {
+        return Some(i);
+    }
+    sizes
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(w, h))| {
+            w <= display.0
+                && h <= display.1
+                && (!wider_than_16_9((w, h)) || wider_than_16_9(display))
+        })
+        .max_by_key(|&(_, &(w, h))| u64::from(w) * u64::from(h))
+        .map(|(i, _)| i)
+}
+
+pub fn wider_than_16_9((w, h): (u32, u32)) -> bool {
+    u64::from(w) * 9 > u64::from(h) * 16
+}
+
+/// A `WxH` text of a size wider than 16:9, 720 to 4320 high and at most
+/// 16384 wide (the largest texture side).
+fn wide_size(text: &str) -> Option<(u32, u32)> {
+    let (w, h) = text
+        .trim()
+        .to_ascii_lowercase()
+        .split_once('x')
+        .map(|(w, h)| (w.trim().parse().ok(), h.trim().parse().ok()))?;
+    let size = (w?, h?);
+    (wider_than_16_9(size) && (720..=4320).contains(&size.1) && size.0 <= 16384).then_some(size)
+}
+
+/// The output size chosen for this run: the environment's (`TEMPO_RESOLUTION`,
+/// or `TEMPO_NATIVE_OUTPUT` / `TEMPO_NATIVE_SIZE`), else the settings file's
+/// (F10 writes it), if any.
+pub fn output_size() -> Option<(u32, u32)> {
+    let guard = state();
+    let s = guard.as_ref()?;
+    let o = s
+        .opts
+        .iter()
+        .find(|o| matches!(o.def.target, Target::OutputSize { .. }))?;
+    match (&o.env, o.running) {
+        (Some((_, v)), _) => Some(size_of(*v)),
+        (None, Some(i)) => Some(size_of(o.def.choices[i].value)),
+        (None, None) => None,
+    }
+}
+
+/// The radar on a native ultrawide output (`tempo_gpu::hud_layout`):
+/// `TEMPO_HUD_PLACEMENT=edges` puts it at the screen's edge, `TEMPO_HUD_SCALE`
+/// (0.5 to 1.5, or 50 to 150 %) sizes it.
+pub fn ultrawide_hud() {
+    if std::env::var("TEMPO_HUD_PLACEMENT")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "edges" | "screen edges"))
+    {
+        tempo_gpu::hud_layout::ask_placement(1.0);
+    }
+    if let Some(scale) = std::env::var("TEMPO_HUD_SCALE")
+        .ok()
+        .and_then(|v| v.trim().trim_end_matches('%').parse::<f64>().ok())
+    {
+        tempo_gpu::hud_layout::ask_scale(if scale > 2.0 { scale / 100.0 } else { scale });
+    }
+}
+
 fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
-    let text = std::env::var(var).ok()?;
+    let text = if matches!(s.target, Target::OutputSize { .. }) {
+        ["TEMPO_NATIVE_OUTPUT", "TEMPO_NATIVE_SIZE", var]
+            .into_iter()
+            .find_map(|name| std::env::var(name).ok())?
+    } else {
+        std::env::var(var).ok()?
+    };
     let value = match s.target {
         Target::UpscalerScale => text
             .trim()
@@ -147,6 +266,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .ok()
             .filter(|r| (1..=1000).contains(r))
             .map(f64::from),
+        // The tempo-framegen build's name for Skodar.
+        Target::FrameGenerator if text.trim().eq_ignore_ascii_case("streamline") => Some(5.0),
         // One of the option's own values, by its text, or its number; off
         // also leaves the title's upscaler unhooked
         // (`tempo_gpu::dlss::wanted`).
@@ -161,6 +282,16 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                 .map(|c| c.value),
         },
         // A strength from 0 to 1, or off.
+        Target::Exposure => match text.trim() {
+            t if t.eq_ignore_ascii_case("off") => Some(0.0),
+            t => t.parse::<f64>().ok().filter(|v| (-2.0..=2.0).contains(v)),
+        },
+        // One of the option's own values, by its text.
+        Target::HudPlacement | Target::HudScale => s
+            .choices
+            .iter()
+            .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
+            .map(|c| c.value),
         Target::Sharpening => match text.trim() {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             t => t.parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
@@ -185,16 +316,20 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                 .map(|c| c.value),
         },
         // One of the title's sizes, by its text (`2560x1440`).
+        // One of the listed sizes, by its text (`2560x1440`), or any size
+        // wider than 16:9 (a monitor's own, made the title's mode).
         Target::OutputSize { .. } => s
             .choices
             .iter()
             .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
-            .map(|c| c.value),
-        // The levels down, 0 to 2, or one of the option's own values.
-        Target::TextureDetail => match text.trim() {
+            .map(|c| c.value)
+            .or_else(|| wide_size(&text).map(|(w, h)| tempo_game::settings::size(w, h))),
+        // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
+        // option's own values.
+        Target::TextureDetail | Target::FirstPerson => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
-            "2" => Some(2.0),
+            "2" if s.target == Target::TextureDetail => Some(2.0),
             t => s
                 .choices
                 .iter()
@@ -227,8 +362,12 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Upscaler => tempo_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
         Target::UpscalerScale => tempo_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
         Target::Sharpening => tempo_gpu::sharpen::ask(value.unwrap_or(0.0)),
+        Target::Exposure => tempo_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
+        Target::HudPlacement => tempo_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
+        Target::HudScale => tempo_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::FrameGenerator => tempo_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => tempo_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
+        Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::Field { .. } | Target::OutputSize { .. } => {}
     }
 }
@@ -241,9 +380,11 @@ fn ours_status(target: Target) -> String {
         Target::FrameGeneration => tempo_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => tempo_gpu::dlss::status(),
         Target::Sharpening => tempo_gpu::sharpen::status(),
+        Target::Exposure => tempo_gpu::planes::exposure_status(),
+        Target::HudPlacement | Target::HudScale => String::new(),
         Target::FrameGenerator => tempo_gpu::dlssfg::status(),
         Target::TextureDetail => tempo_gpu::cardmem::texture_drop_status(),
-        Target::Field { .. } | Target::OutputSize { .. } => String::new(),
+        Target::FirstPerson | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
     }
 }
 
@@ -328,8 +469,20 @@ pub fn load(path: PathBuf) {
             ),
         }
     }
+    let mut auto_output = None;
     for o in &mut opts {
         o.running = o.wanted;
+        // No resolution in the file or the environment: the largest listed size
+        // that fits the main display, not the title's own (4K as a Series X,
+        // which a smaller screen shows shrunk, its HUD made for a television).
+        if matches!(o.def.target, Target::OutputSize { .. })
+            && o.env.is_none()
+            && o.running.is_none()
+            && let Some(i) = desktop_size().and_then(|d| fitting_choice(o.def, d))
+        {
+            o.running = Some(i);
+            auto_output = Some(i);
+        }
         ours(o.def.target, o.written());
     }
     let set: Vec<String> = opts
@@ -354,7 +507,7 @@ pub fn load(path: PathBuf) {
             format!(
                 "{} of {} options set: {}",
                 set.len(),
-                opts.iter().filter(|o| !o.def.at_launch()).count(),
+                opts.len(),
                 set.join(", ")
             )
         },
@@ -368,10 +521,28 @@ pub fn load(path: PathBuf) {
         .iter()
         .filter(|o| matches!(o.def.target, Target::OutputSize { .. }))
     {
-        let given = match &o.env {
-            Some((_, v)) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
-            None => "the title's own, its saved setting".to_owned(),
+        let given = match (&o.env, o.running) {
+            (Some((_, v)), _) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
+            (None, Some(i)) if auto_output == Some(i) && o.wanted.is_none() => {
+                format!(
+                    "{} (the largest listed size that fits the main display; resolution in F10 or TEMPO_RESOLUTION picks another)",
+                    o.def.choices[i].text
+                )
+            }
+            (None, Some(i)) => format!("{} from {}", o.def.choices[i].text, path.display()),
+            (None, None) => "the title's own, its saved setting".to_owned(),
         };
+        // The display mode a Series X reports follows a chosen output size
+        // (`tempo_gpu::dxgi::display_size`).
+        let chosen = match (&o.env, o.running) {
+            (Some((_, v)), _) => Some(*v),
+            (None, Some(i)) => Some(o.def.choices[i].value),
+            (None, None) => None,
+        };
+        if let Some(v) = chosen {
+            let (w, h) = size_of(v);
+            tempo_gpu::dxgi::output_size_chosen(w, h);
+        }
         println!("resolution     the title's output size this run: {given}");
     }
     *state() = Some(State {
@@ -383,18 +554,6 @@ pub fn load(path: PathBuf) {
         live: false,
         applied: false,
     });
-}
-
-/// The output size this run asks for (the environment's); `None` where the
-/// title keeps its own saved one. Known from [`load`] on.
-pub fn output_size() -> Option<(u32, u32)> {
-    let guard = state();
-    let s = guard.as_ref()?;
-    let o = s
-        .opts
-        .iter()
-        .find(|o| matches!(o.def.target, Target::OutputSize { .. }))?;
-    o.env.as_ref().map(|(_, v)| size_of(*v))
 }
 
 /// The title's settings manager is hooked: its apply always, its update's
@@ -551,7 +710,11 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator
-            | Target::TextureDetail => None,
+            | Target::TextureDetail
+            | Target::FirstPerson
+            | Target::Exposure
+            | Target::HudPlacement
+            | Target::HudScale => None,
         }
     }
 }
@@ -580,70 +743,125 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator
-            | Target::TextureDetail => {}
+            | Target::TextureDetail
+            | Target::FirstPerson
+            | Target::Exposure
+            | Target::HudPlacement
+            | Target::HudScale => {}
         }
     }
 }
 
-/// At the entry of `frame_settings_mgr_apply(manager, block, flag)`: our
-/// values into `block`, which the title is about to make current; the
-/// title's own values read from it first where ours are not in it.
-///
-/// # Safety
-/// `block` must be the title's settings block, [`BLOCK_SIZE`] bytes,
-/// writable, and not read by another thread meanwhile.
-pub unsafe fn applying(block: *mut u8) {
-    let mut guard = state();
-    let Some(s) = guard.as_mut() else { return };
-    let first = !s.applied;
-    s.applied = true;
-    let mut ours = Vec::new();
-    for o in &mut s.opts {
-        // SAFETY: the caller's block.
-        let Some(was) = (unsafe { get(block, o.def.target) }) else {
-            continue;
-        };
-        match o.written() {
-            None => o.title = Some(was),
-            Some(v) => {
-                if first {
-                    o.title = Some(was);
-                }
-                // SAFETY: as above, and writable (the caller).
-                unsafe { put(block, o.def.target, v) };
-                if first {
-                    ours.push(format!(
-                        "{} {} (the title's {})",
-                        o.def.key,
-                        o.number(v),
-                        o.number(was)
-                    ));
-                }
-                if o.def.env == Some("TEMPO_FRAME_RATE") && o.env.is_some() && was != v {
-                    println!(
-                        "frame rate     the title's settings held a cap of {was} frames a second: made {v} (TEMPO_FRAME_RATE)"
-                    );
-                }
-            }
-        }
+/// What `key` is written as: `written` (ours, or `None` to leave the title's `title`), raised
+/// where the larp-dilih 1.2.3 fork's ray-tracing defaults say (ported 2026-12-07): ray-traced sun
+/// shadows Medium (1) at least (their Low gave blocky tiles), only with `TEMPO_RT_SUN_FLOOR=1`. Every
+/// other setting is the title's own or the chosen one, as in build 75 (soft shadows are not lowered).
+/// A value chosen in settings.ini, F10 or TEMPO_* stays (but the sun shadows' floor). The ray-tracing structures (`bvh_quality`) are left at the title's own: at Low
+/// the reflections trace coarse geometry (blocky, stair-stepped buildings in windows; 2026-12-07).
+/// The texture level bias left at default is 0, not the title's -1.5 (its own choice in the file and F10).
+fn floor(key: &str, written: Option<f64>, title: f64) -> Option<f64> {
+    floor_with(key, written, title, rt_sun_floor())
+}
+
+/// `TEMPO_RT_SUN_FLOOR=1` (off by default): ray-traced sun shadows are raised to Medium where the
+/// title or the player has them lower. Off, they stay the title's own: on a Series S profile the
+/// title has them off, and turning them on is card time the console never spends.
+fn rt_sun_floor() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("TEMPO_RT_SUN_FLOOR").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
+    })
+}
+
+fn floor_with(key: &str, written: Option<f64>, title: f64, sun_floor: bool) -> Option<f64> {
+    const MEDIUM: f64 = 1.0;
+    let value = written.unwrap_or(title);
+    match key {
+        "rt_directional_shadows" if sun_floor && value < MEDIUM => Some(MEDIUM),
+        "manual_mip_bias" if written.is_none() => Some(0.0),
+        _ => written,
     }
-    // SAFETY: the caller's block, writable.
-    unsafe { ui_layout(block, first) };
-    if first {
-        println!(
-            "settings       the title's first settings apply: {}",
-            if ours.is_empty() {
-                "nothing of ours in it".to_owned()
-            } else {
-                format!("ours put in: {}", ours.join(", "))
-            }
+}
+
+#[cfg(test)]
+mod default_output_tests {
+    use super::{SETTINGS, fitting_choice, size_of};
+
+    fn pick(display: (u32, u32)) -> Option<(u32, u32)> {
+        let def = SETTINGS.iter().find(|d| d.key == "resolution").unwrap();
+        fitting_choice(def, display).map(|i| size_of(def.choices[i].value))
+    }
+
+    #[test]
+    fn the_default_output_fits_the_main_display() {
+        assert_eq!(pick((2560, 1440)), Some((2560, 1440)));
+        assert_eq!(pick((3440, 1440)), Some((3440, 1440)));
+        assert_eq!(pick((3840, 2160)), Some((3840, 2160)));
+        assert_eq!(pick((1920, 1200)), Some((1920, 1080)));
+        assert_eq!(pick((2560, 1600)), Some((2560, 1440)));
+        assert_eq!(pick((3840, 1600)), Some((3440, 1440)));
+        assert_eq!(pick((1366, 768)), Some((1280, 720)));
+        assert_eq!(pick((1024, 768)), None);
+    }
+}
+
+#[cfg(test)]
+mod floor_tests {
+    use super::floor_with;
+
+    #[test]
+    fn rt_sun_shadows_never_below_medium() {
+        assert_eq!(
+            floor_with("rt_directional_shadows", None, 0.0, true),
+            Some(1.0)
+        );
+        assert_eq!(floor_with("rt_directional_shadows", None, 1.0, true), None);
+        assert_eq!(
+            floor_with("rt_directional_shadows", Some(0.0), 3.0, true),
+            Some(1.0)
+        );
+        assert_eq!(
+            floor_with("rt_directional_shadows", Some(3.0), 0.0, true),
+            Some(3.0)
+        );
+        // Off (the default): the title's own.
+        assert_eq!(floor_with("rt_directional_shadows", None, 0.0, false), None);
+        assert_eq!(
+            floor_with("rt_directional_shadows", Some(0.0), 3.0, false),
+            Some(0.0)
         );
     }
+
+    #[test]
+    fn texture_bias_default_is_zero() {
+        assert_eq!(floor_with("manual_mip_bias", None, -1.5, false), Some(0.0));
+        assert_eq!(
+            floor_with("manual_mip_bias", Some(-1.5), -1.5, false),
+            Some(-1.5)
+        );
+        assert_eq!(
+            floor_with("manual_mip_bias", Some(0.5), -1.5, false),
+            Some(0.5)
+        );
+    }
+
+    #[test]
+    fn soft_shadows_and_structures_stay_the_titles() {
+        assert_eq!(floor_with("shadow_soft_shadows", None, 2.0, false), None);
+        assert_eq!(
+            floor_with("shadow_soft_shadows", Some(2.0), 2.0, false),
+            Some(2.0)
+        );
+        assert_eq!(floor_with("bvh_quality", None, 2.0, false), None);
+        assert_eq!(floor_with("bvh_quality", None, 0.0, false), None);
+        assert_eq!(floor_with("bvh_quality", Some(2.0), 2.0, false), Some(2.0));
+        assert_eq!(floor_with("rt_local_shadows", None, 0.0, false), None);
+    }
 }
 
-/// The output size this run's first settings apply made current: the size
-/// the title makes its targets at, once (`(0, 0)` before it).
-static RUN_OUTPUT: std::sync::Mutex<(u32, u32)> = std::sync::Mutex::new((0, 0));
+/// The back-buffer block has room for a 4K UI plane (`apps/larp` hooks'
+/// `patch_backbuffer_budget`).
+static UI_PLANE_ROOM: AtomicBool = AtomicBool::new(false);
 
 /// Called once with the run's output size at the first settings apply,
 /// before the title makes its back buffers ([`on_output`]).
@@ -659,15 +877,22 @@ pub fn on_output(f: impl Fn(u32, u32) + Send + Sync + 'static) {
     let _ = ON_OUTPUT.set(Box::new(f));
 }
 
+/// Told by the back-buffer budget patch, before the title runs.
+pub fn ui_plane_room() {
+    UI_PLANE_ROOM.store(true, Ordering::Relaxed);
+}
+
+/// The output size of this run's first apply (`(0, 0)` before it).
+static RUN_OUTPUT: Mutex<(u32, u32)> = Mutex::new((0, 0));
+
 /// Retail b99f876b: the UI plane (the video settings' `uiOverlay` +0x638 and
-/// `uiResolution` +0x63C, +0x640). With it on, the title makes a second set
-/// of back buffers at that size, draws its interface into it and hands both
-/// planes over (`tempo_gpu` planes stretches each over the window). With an
-/// output other than 4K it is on at 4K, as the back-buffer budget sized for
-/// that output expects (`apps/tempo` hooks' `backbuffer_budget`); at 4K it is
-/// off, as the stock budget expects (a flag the title saved from a run at
-/// another size would otherwise stay on). The size is the run's, from its
-/// first apply: the title makes its back buffers once.
+/// `uiResolution` +0x63C, +0x640), as larp-dilih's `ui_layout` sets it. With it
+/// on, the title draws its interface into a plane of its own at that size and
+/// hands both planes over (`tempo_gpu` planes stretches each over the window).
+/// Below 4K it is on at 4K, where the back-buffer block has room for it; left
+/// as the title saved it, the interface laid out for 4K was drawn into the
+/// smaller picture and showed far too large. At 4K it is off. Every apply,
+/// with the run's size from its first (the title makes its back buffers once).
 ///
 /// # Safety
 /// `block` must be the title's settings block, writable.
@@ -697,19 +922,92 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
                 read(block, 0x63C, Kind::U32),
                 read(block, 0x640, Kind::U32)
             );
-            if let Some(f) = ON_OUTPUT.get() {
-                f(run.0, run.1);
-            }
         }
         match *run {
             (0, _) | (_, 0) => {}
             (3840, 2160) => write(block, 0x638, Kind::Bool, 0.0),
-            _ => {
+            _ if UI_PLANE_ROOM.load(Ordering::Relaxed) => {
                 write(block, 0x638, Kind::Bool, 1.0);
                 write(block, 0x63C, Kind::U32, 3840.0);
                 write(block, 0x640, Kind::U32, 2160.0);
             }
+            _ => {}
         }
+    }
+}
+
+/// At the entry of `frame_settings_mgr_apply(manager, block, flag)`: our
+/// values into `block`, which the title is about to make current; the
+/// title's own values read from it first where ours are not in it.
+///
+/// # Safety
+/// `block` must be the title's settings block, [`BLOCK_SIZE`] bytes,
+/// writable, and not read by another thread meanwhile.
+pub unsafe fn applying(block: *mut u8) {
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else { return };
+    let first = !s.applied;
+    s.applied = true;
+    let mut ours = Vec::new();
+    for o in &mut s.opts {
+        // SAFETY: the caller's block.
+        let Some(was) = (unsafe { get(block, o.def.target) }) else {
+            continue;
+        };
+        match floor(o.def.key, o.written(), was) {
+            None => o.title = Some(was),
+            Some(v) => {
+                if first {
+                    o.title = Some(was);
+                }
+                // SAFETY: as above, and writable (the caller).
+                unsafe { put(block, o.def.target, v) };
+                if first {
+                    ours.push(format!(
+                        "{} {} (the title's {})",
+                        o.def.key,
+                        o.number(v),
+                        o.number(was)
+                    ));
+                }
+                if o.def.env == Some("TEMPO_FRAME_RATE") && o.env.is_some() && was != v {
+                    println!(
+                        "frame rate     the title's settings held a cap of {was} frames a second: made {v} (TEMPO_FRAME_RATE)"
+                    );
+                }
+            }
+        }
+    }
+    // SAFETY: the caller's block, writable.
+    unsafe { ui_layout(block, first) };
+    if first {
+        // The window's picture keeps the run's output size when the title's UI
+        // plane is larger (4K on every output; `tempo_gpu::output_mode`).
+        if let Some((width_at, height_at)) = SETTINGS.iter().find_map(|d| match d.target {
+            Target::OutputSize {
+                width_at,
+                height_at,
+            } => Some((width_at, height_at)),
+            _ => None,
+        }) {
+            // SAFETY: the caller's block; the offsets lie inside it (the table).
+            let (w, h) = unsafe {
+                (
+                    read(block, width_at, Kind::U32) as u32,
+                    read(block, height_at, Kind::U32) as u32,
+                )
+            };
+            tempo_gpu::set_present_size(w, h);
+            println!("resolution     the window's picture this run: {w}x{h}");
+        }
+        println!(
+            "settings       the title's first settings apply: {}",
+            if ours.is_empty() {
+                "nothing of ours in it".to_owned()
+            } else {
+                format!("ours put in: {}", ours.join(", "))
+            }
+        );
     }
 }
 

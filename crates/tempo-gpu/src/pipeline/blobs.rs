@@ -500,6 +500,7 @@ pub(crate) fn pipeline(
         .iter()
         .position(|&k| k == kind)
         .unwrap_or(KINDS.len() - 1);
+    let _marked = crate::parwaits::marked(crate::parwaits::M_PIPES);
     let began = Instant::now();
     let (found, replace) = match read(name) {
         Found::Blob(blob) => {

@@ -10,6 +10,8 @@
 
 pub mod apu;
 pub mod audio;
+pub mod bink;
+pub mod chainwaits;
 pub mod d3d12x;
 pub mod display;
 pub mod dsp;
@@ -23,6 +25,7 @@ pub mod net;
 pub mod placement;
 pub mod speech;
 pub mod storage;
+pub mod vmem;
 pub mod waits;
 pub mod xasync;
 pub mod xg;
@@ -40,6 +43,16 @@ pub mod xuser;
 use crate::HleModule;
 
 pub(crate) fn all() -> Vec<HleModule> {
+    let mut all = all_but_vmem();
+    // bandaid: the title's own memory calls go through us only where the record of writable
+    // memory is kept (`TEMPO_INSN_RECORD=1`); else they are the host's, as before.
+    if tempo_tracy::writable::on() {
+        all.push(vmem::module());
+    }
+    all
+}
+
+fn all_but_vmem() -> Vec<HleModule> {
     vec![
         kernel::module(),
         xgameruntime::module(),

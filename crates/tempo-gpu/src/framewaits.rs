@@ -93,10 +93,21 @@ fn now() -> u64 {
     FIRST.get_or_init(Instant::now).elapsed().as_nanos() as u64
 }
 
+/// Whether the counting here is on: with the card's time summed
+/// (`TEMPO_CARD_TIMES`), or while a panel that shows it is shown
+/// (`crate::overlay::feed`).
+#[inline(always)]
+fn on() -> bool {
+    crate::overlay::feed::counting()
+}
+
 /// `what` happens now.
 pub(crate) fn happened(what: Then) {
-    if !crate::cardzones::times() {
+    if !on() {
         return;
+    }
+    if let Then::Draw = what {
+        crate::overlay::feed::drew();
     }
     let ms = now().saturating_sub(PRESENT_AT.load(Relaxed)) / 1_000_000;
     AFTER_PRESENT[what as usize][(ms as usize).min(SLICES - 1)].fetch_add(1, Relaxed);
@@ -123,7 +134,7 @@ pub(crate) struct Timed(Option<(Call, Instant)>);
 /// The title made the call `what` on this thread: timed until what this
 /// returns is dropped.
 pub(crate) fn call(what: Call) -> Timed {
-    if !crate::cardzones::times() || INSIDE.replace(true) {
+    if !on() || INSIDE.replace(true) {
         return Timed(None);
     }
     match what {
@@ -138,7 +149,10 @@ impl Drop for Timed {
     fn drop(&mut self) {
         let Some((what, since)) = self.0 else { return };
         INSIDE.set(false);
-        let us = since.elapsed().as_micros() as u64;
+        let ns = since.elapsed().as_nanos() as u64;
+        crate::overlay::feed::called(what as usize, ns);
+        crate::overlay::chain::call(what as u8, ns);
+        let us = ns / 1000;
         let sum = &IN[what as usize];
         sum[0].fetch_add(1, Relaxed);
         sum[1].fetch_add(us, Relaxed);
@@ -148,7 +162,8 @@ impl Drop for Timed {
 
 /// A wait for a frame event slept `us` microseconds.
 pub(crate) fn slept(us: u64) {
-    if us > 0 && crate::cardzones::times() {
+    if us > 0 && on() {
+        crate::overlay::feed::event_slept(us * 1000);
         SLEPT[0].fetch_add(1, Relaxed);
         SLEPT[1].fetch_add(us, Relaxed);
     }
@@ -175,7 +190,7 @@ const PENDING_MOST: usize = 4096;
 
 /// The title called a queue's `Signal` of `fence` to `value`.
 pub(crate) fn signalled(fence: usize, value: u64) {
-    if !crate::cardzones::times() {
+    if !on() {
         return;
     }
     let mut fences = FENCES.lock().unwrap_or_else(|e| e.into_inner());
@@ -188,7 +203,7 @@ pub(crate) fn signalled(fence: usize, value: u64) {
 /// `fence` has taken `value`: the title's signals of it up to there have
 /// what they asked for.
 pub(crate) fn reached(fence: usize, value: u64) {
-    if !crate::cardzones::times() {
+    if !on() {
         return;
     }
     let mut fences = FENCES.lock().unwrap_or_else(|e| e.into_inner());
@@ -198,6 +213,7 @@ pub(crate) fn reached(fence: usize, value: u64) {
             return true;
         }
         let us = since.elapsed().as_micros() as u64;
+        crate::overlay::feed::fence_reached(us);
         let at = sums.iter().position(|s| s.0 == fence).unwrap_or_else(|| {
             sums.push((fence, [0; 3]));
             sums.len() - 1
@@ -252,6 +268,19 @@ fn place(key: usize) -> &'static [AtomicU64; 4] {
 /// polls test a word and sleep again.
 const LOOP_GAP: Duration = Duration::from_micros(100);
 
+/// bandaid: a place's key with this bit is the place's calls on the title's submitting thread.
+const SUBMIT_BIT: usize = 1 << 60;
+
+thread_local! {
+    /// bandaid: this thread calls the title's ExecuteCommandLists ([`submitter`]).
+    static SUBMITTER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// bandaid: the calling thread submits the title's lists (its `Sleep` calls are counted apart).
+pub(crate) fn submitter() {
+    SUBMITTER.set(true);
+}
+
 thread_local! {
     /// This thread's last `Sleep` counted: the place, and when it returned.
     static LAST_SLEEP: Cell<Option<(usize, Instant)>> = const { Cell::new(None) };
@@ -260,24 +289,31 @@ thread_local! {
 /// The title called `Sleep(ms)` from `at` (the return address's offset in
 /// its image; 0: from below it), and `sleep` makes the call.
 pub fn title_sleep(at: usize, ms: u32, sleep: impl FnOnce()) {
-    if !crate::cardzones::times() {
+    if !on() {
         return sleep();
     }
-    let key = at + 1;
+    // bandaid: the title's submitting thread (the one that calls ExecuteCommandLists) apart.
+    let key = (at + 1) | if SUBMITTER.get() { SUBMIT_BIT } else { 0 };
     let sums = place(key);
     let began = Instant::now();
+    let mut between = 0;
     if let Some((last, returned)) = LAST_SLEEP.get()
         && last == key
     {
         let gap = began.duration_since(returned);
         if gap < LOOP_GAP {
-            sums[2].fetch_add(gap.as_nanos() as u64, Relaxed);
+            between = gap.as_nanos() as u64;
+            sums[2].fetch_add(between, Relaxed);
         }
     }
     sleep();
     let returned = Instant::now();
+    let asleep = returned.duration_since(began).as_nanos() as u64;
+    // tempo-ui's panels name the place, not the thread: the key without bandaid's submitter bit.
+    crate::overlay::feed::slept_at(at + 1, ms, asleep, between);
+    crate::overlay::chain::sleep(at + 1, ms, asleep);
     sums[0].fetch_add(1, Relaxed);
-    sums[1].fetch_add(returned.duration_since(began).as_nanos() as u64, Relaxed);
+    sums[1].fetch_add(asleep, Relaxed);
     sums[3].fetch_max(u64::from(ms), Relaxed);
     LAST_SLEEP.set(Some((key, returned)));
 }
@@ -301,10 +337,11 @@ fn sleeps(frames: f64) {
         .iter()
         .take(12)
         .map(|&(at, [calls, asleep, between, most])| {
-            let place = match at {
+            let on_submit = if at & SUBMIT_BIT != 0 { " on the submit thread" } else { "" };
+            let place = match at & !SUBMIT_BIT {
                 0 => "further places".to_owned(),
-                1 => "below the title's image".to_owned(),
-                at => format!("+{:#x}", at - 1),
+                1 => format!("below the title's image{on_submit}"),
+                at => format!("+{:#x}{on_submit}", at - 1),
             };
             format!(
                 "{place} Sleep({most}) {:.1} calls, {:.3} ms asleep, {:.3} ms between the calls of a loop",
@@ -320,6 +357,25 @@ fn sleeps(frames: f64) {
         ms(all),
         named.join("; "),
     );
+}
+
+/// Empties the sums here, for a report that starts afresh: the card's
+/// time switched on while a panel shows (`crate::overlay::feed::want`).
+pub(crate) fn drain() {
+    for sums in &AFTER_PRESENT {
+        sums.iter().for_each(|c| c.store(0, Relaxed));
+    }
+    IN.iter().flatten().for_each(|c| c.store(0, Relaxed));
+    SLEPT.iter().for_each(|c| c.store(0, Relaxed));
+    SLEEPS
+        .iter()
+        .flat_map(|p| p.sums.iter())
+        .for_each(|c| c.store(0, Relaxed));
+    FENCES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sums
+        .clear();
 }
 
 /// Behind the report of the card's time: the sums here since the last

@@ -15,6 +15,7 @@
 //! default, stated); validation on, which also writes the container's hash
 //! (native D3D12 refuses a container without one outside developer mode);
 //! `-Qstrip_reflect` drops the reflection part, which no runtime reads.
+//! `191ecaed66eea3b1.compute` is also built `-Od` into `nvidia-od/`, for RTX 50 cards on drivers 616 to 620.
 //!
 //! The script runs again when anything under `shaders/` changes, and when
 //! the output folder does: a compiled file taken out of it (to see a fault
@@ -105,7 +106,7 @@ fn dxc() -> PathBuf {
 
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
-fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), String> {
+fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, opt: &str) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
     let run = Command::new(dxc)
         .args([
@@ -116,7 +117,7 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), Stri
             "main",
             "-HV",
             "2021",
-            "-O3",
+            opt,
             "-Qstrip_reflect",
         ])
         .arg(from)
@@ -141,18 +142,36 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), Stri
 
 fn replacements() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    let shaders = repo.join("shaders");
+    // The replacement shaders are translations of the title's own programs, so their sources are
+    // not in the repository: TEMPO_SHADERS_DIR names the local copy (the folder holding `replace\`).
+    // Without one, `shaders` here (its README only) is read.
+    println!("cargo:rerun-if-env-changed=TEMPO_SHADERS_DIR");
+    let shaders = std::env::var_os("TEMPO_SHADERS_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo.join("shaders"));
     let sources = shaders.join("replace");
     let out = repo.join("target").join("shader-replace");
     println!("cargo:rerun-if-changed={}", shaders.display());
     println!("cargo:rerun-if-changed={}", out.display());
     println!("cargo:rerun-if-env-changed=DXC");
-    let Ok(entries) = std::fs::read_dir(&sources) else {
-        return;
-    };
-    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    files.sort();
+    // The folder is made even with no sources: the layer starts with it empty, and runs the
+    // translation for every program.
     std::fs::create_dir_all(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&sources)
+        .map(|entries| entries.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    files.sort();
+    if !files
+        .iter()
+        .any(|p| p.extension().is_some_and(|e| e == "hlsl"))
+    {
+        println!(
+            "cargo:warning=no replacement shaders in {}: set TEMPO_SHADERS_DIR to the folder holding replace\\ (the translation runs for those programs)",
+            sources.display()
+        );
+        return;
+    }
     let mut include = None;
     newest_include(&shaders, &mut include);
     let mut compiler: Option<PathBuf> = None;
@@ -184,12 +203,21 @@ fn replacements() {
             }
             continue;
         }
-        let to = out.join(format!("{name}.dxil"));
-        if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
-            continue;
+        // The tiled cascade shadow program is also built -Od, into nvidia-od\: NVIDIA's compiler runs out of
+        // memory on the -O3 build on RTX 50 cards with drivers 616 to 620 (tempo-gpu `shader_replace`).
+        let mut builds = vec![(out.join(format!("{name}.dxil")), "-O3")];
+        if name == "191ecaed66eea3b1.compute" {
+            let od = out.join("nvidia-od");
+            std::fs::create_dir_all(&od).unwrap_or_else(|e| panic!("{}: {e}", od.display()));
+            builds.push((od.join(format!("{name}.dxil")), "-Od"));
         }
-        if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile) {
-            failed.push(e);
+        for (to, opt) in builds {
+            if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
+                continue;
+            }
+            if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile, opt) {
+                failed.push(e);
+            }
         }
     }
     assert!(
