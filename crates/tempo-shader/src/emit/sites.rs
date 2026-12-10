@@ -190,6 +190,12 @@ pub(crate) struct Body {
     pub commit: Commit,
     /// The candidate registers the body reads, with their meanings.
     pub candidates: &'static [(u8, Meaning)],
+    /// The 32-bit form ([`Site::bottom`]): the scalar registers the body reads of what the
+    /// walk's top level found (the instance's pointer, an offset made from it), with their
+    /// meanings. The console's wave walks the top level together, so every lane in a body is
+    /// at one instance and the console keeps it in SGPRs; the host's lanes are each at their
+    /// own candidate, and the edge into the body writes these per lane ([`own_lane_bodies`]).
+    pub scalars: &'static [(u8, Meaning)],
     /// The loads through the candidate pointers inside the body.
     pub loads: &'static [(usize, Field)],
 }
@@ -261,6 +267,7 @@ impl Site {
     fn candidate(&self, r: Reg) -> bool {
         match (r, &self.body) {
             (Reg::V(v), Some(body)) => body.candidates.iter().any(|c| c.0 == v),
+            (Reg::S(v), Some(body)) => body.scalars.iter().any(|c| c.0 == v),
             _ => false,
         }
     }
@@ -322,6 +329,21 @@ const TABLE: &[Entry] = include!("sites/table.rs");
 
 /// Programs in the table.
 pub const PROGRAMS: usize = TABLE.len();
+
+/// The candidate bodies of the program with this hash that the lowering takes per lane, as
+/// C to J: those of 32-bit-form sites ([`Body::scalars`]), whose scalar code assumes the
+/// console's one instance for the wave. In them a first-lane read is the lane's own value
+/// and a scalar load's address and the descriptors it loads are each lane's own. Only for a
+/// program whose sites were substituted ([`substituted`]).
+pub fn own_lane_bodies(hash: u64) -> Vec<(usize, usize)> {
+    TABLE
+        .iter()
+        .filter(|e| e.hash == hash)
+        .flat_map(|e| e.sites)
+        .filter(|s| s.bottom.is_some())
+        .filter_map(|s| s.body.as_ref().map(|b| (b.c, b.j)))
+        .collect()
+}
 
 /// Host structure views a program may query: the root SRVs [`SLOT_RTAS`]`..+RTAS_VIEWS`.
 pub const RTAS_VIEWS: u8 = 4;
@@ -550,6 +572,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
             decision,
             commit,
             candidates,
+            scalars,
             loads,
         }) => {
             f.u64(1);
@@ -567,6 +590,10 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
                 }
             }
             f.list(candidates, |f, &(r, m)| {
+                f.u8(r);
+                f.u64(meaning(m));
+            });
+            f.list(scalars, |f, &(r, m)| {
                 f.u8(r);
                 f.u64(meaning(m));
             });
@@ -702,7 +729,12 @@ impl Synthetic {
         let candidates: Vec<Reg> = site
             .body
             .iter()
-            .flat_map(|b| b.candidates.iter().map(|c| Reg::V(c.0)))
+            .flat_map(|b| {
+                b.candidates
+                    .iter()
+                    .map(|c| Reg::V(c.0))
+                    .chain(b.scalars.iter().map(|c| Reg::S(c.0)))
+            })
             .chain(self.candidate_fields())
             .collect();
         let committed: Vec<Reg> = outputs
@@ -954,6 +986,23 @@ fn check_all(entry: &Entry, native: &crate::NativeProgram, p: &Program) -> Resul
     }
     let mut lanes = Lanes::new(p, &st, res.as_ref())?;
     lanes.set_walks(&walks);
+    // The first-lane reads in the bodies the lowering takes per lane ([`own_lane_bodies`]):
+    // each lane's own value there, not another lane's.
+    for (site, range) in entry.sites.iter().zip(&ranges) {
+        let (Some(_), Some(body), Some(range)) = (site.bottom, &site.body, range) else {
+            continue;
+        };
+        for (b, block) in p.blocks.iter().enumerate() {
+            for (i, inst) in block.insts.iter().enumerate() {
+                if range.contains(b, i)
+                    && (body.c..body.j).contains(&inst.machine.offset)
+                    && inst.name() == "v_readfirstlane_b32"
+                {
+                    lanes.own.extend(inst.writes.iter().map(|w| w.1));
+                }
+            }
+        }
+    }
     let checked = lane_checks(entry, p, &mut lanes, &walks, &ends, &ranges);
     // (a condition built after the table of nodes filled up is wrong, and may have let a
     // check pass or fail)
@@ -1243,11 +1292,19 @@ fn check_body(site: &Site, body: &Body, p: &Program, w: &[bool]) -> Result<Range
             return Err(format!("body: an LDS access at {:#x}", inst.machine.offset));
         }
         // (on the host the lanes in a body need not share a candidate, as the console's
-        // did)
-        if matches!(inst.fields, Fields::Smem { .. }) {
+        // did; in the 32-bit form the lowering takes its scalar code per lane,
+        // [`own_lane_bodies`], so long as the body is the code from C to J)
+        let own = site.bottom.is_some();
+        if own && !(body.c..body.j).contains(&inst.machine.offset) {
+            return Err(format!(
+                "body: an instruction at {:#x} outside C to J (32-bit form)",
+                inst.machine.offset
+            ));
+        }
+        if matches!(inst.fields, Fields::Smem { .. }) && !own {
             return Err(format!("body: a scalar load at {:#x}", inst.machine.offset));
         }
-        if across_lanes(inst) {
+        if across_lanes(inst) && !(own && inst.name() == "v_readfirstlane_b32") {
             return Err(format!(
                 "body: a cross-lane operation at {:#x} ({})",
                 inst.machine.offset,
@@ -1848,6 +1905,15 @@ fn exec_kept(p: &Program, w: &[bool], e: usize, x: usize) -> bool {
 /// pointer (a triangle's) and for the query's 1 alike. Either gives the same for the walk's
 /// pointer and the query's value.
 fn status_test(inst: &Inst, r: Reg) -> bool {
+    // (a scalar one, of a 32-bit-form body's own lane: the compare with 0)
+    if let (Reg::S(code), Fields::Sop { src, .. }) = (r, &inst.fields) {
+        let this = Operand::Scalar { code, dwords: 1 };
+        let zero = Operand::Const(128);
+        return matches!(
+            inst.name(),
+            "s_cmp_eq_u32" | "s_cmp_lg_u32" | "s_cmp_eq_i32" | "s_cmp_lg_i32"
+        ) && (src[..] == [this, zero] || src[..] == [zero, this]);
+    }
     let Reg::V(reg) = r else { return false };
     let Fields::Valu(v) = &inst.fields else {
         return false;
@@ -2633,7 +2699,8 @@ fn entry_guarded(p: &Program, guards: &[Vec<Option<Bool>>], e: usize) -> bool {
 
 /// The registers whose values an ALU instruction's results carry as data, which the
 /// derivation of [`Kept::derive`] follows: its sources, except a compare's (its result is a lane
-/// mask) and a select's condition. `None`: not an ALU instruction.
+/// mask) and a select's condition, and with the carry a 64-bit sum's high half takes in. `None`: not an ALU
+/// instruction.
 fn data_sources(inst: &Inst) -> Option<Vec<Reg>> {
     let name = inst.name();
     let src: &[Operand] = match &inst.fields {
@@ -2646,7 +2713,12 @@ fn data_sources(inst: &Inst) -> Option<Vec<Reg>> {
         Fields::Sop { src, .. } => src,
         _ => return None,
     };
-    Some(src.iter().flat_map(regs_of).collect())
+    let mut regs: Vec<Reg> = src.iter().flat_map(regs_of).collect();
+    // (the carry of a 64-bit sum's low half is part of the sum)
+    if matches!(name, "s_addc_u32" | "s_subb_u32") {
+        regs.push(Reg::Scc);
+    }
+    Some(regs)
 }
 
 /// One step of following `tainted` forward through `block` (phis, then ALU results per
@@ -2914,9 +2986,9 @@ fn body_value_at_j(p: &Program, range: &Range, r: Reg) -> Option<Value> {
 }
 
 /// The values the part of a walk outside its body writes to the registers `regs`.
-fn walk_values(p: &Program, w: &[bool], body: Option<&Range>, regs: &[u8]) -> HashSet<Value> {
+fn walk_values(p: &Program, w: &[bool], body: Option<&Range>, regs: &[Reg]) -> HashSet<Value> {
     let mut out = HashSet::new();
-    let ours = |r: Reg| matches!(r, Reg::V(v) if regs.contains(&v));
+    let ours = |r: Reg| regs.contains(&r);
     for (b, block) in p.blocks.iter().enumerate().filter(|(b, _)| w[*b]) {
         if body.is_none_or(|r| !r.phis(b)) {
             out.extend(
@@ -3062,22 +3134,34 @@ fn memory_check(
     };
     // The node pointers: those the walk's part outside the body leaves in the committed
     // outputs, and in the candidate registers.
-    let pointer_regs = |list: &[(u8, Meaning)]| -> Vec<u8> {
-        list.iter().filter(|o| o.1.pointer()).map(|o| o.0).collect()
+    let pointer_regs = |list: &[(u8, Meaning)], reg: fn(u8) -> Reg| -> Vec<Reg> {
+        list.iter()
+            .filter(|o| o.1.pointer())
+            .map(|o| reg(o.0))
+            .collect()
     };
     let committed: Vec<HashSet<Value>> = sites
         .iter()
         .enumerate()
-        .map(|(k, s)| walk_values(p, &walks[k], ranges[k].as_ref(), &pointer_regs(s.outputs)))
+        .map(|(k, s)| {
+            walk_values(
+                p,
+                &walks[k],
+                ranges[k].as_ref(),
+                &pointer_regs(s.outputs, Reg::V),
+            )
+        })
         .collect();
     let candidate: Vec<HashSet<Value>> = sites
         .iter()
         .enumerate()
         .map(|(k, s)| {
-            let regs = s
-                .body
-                .as_ref()
-                .map_or_else(Vec::new, |b| pointer_regs(b.candidates));
+            // (in the 32-bit form, the scalar ones the body takes from the walk too)
+            let regs = s.body.as_ref().map_or_else(Vec::new, |b| {
+                let mut regs = pointer_regs(b.candidates, Reg::V);
+                regs.extend(pointer_regs(b.scalars, Reg::S));
+                regs
+            });
             walk_values(p, &walks[k], ranges[k].as_ref(), &regs)
         })
         .collect();
@@ -3338,7 +3422,9 @@ fn pointer_uses(
 /// load's own value where the load runs): into phis and, in the lanes outside its guard,
 /// through a vector write under a guard (the old value kept), and through the walks
 /// ([`Kept::through`]); not through any instruction that computes from it, each of which is
-/// a use. A use counts where some lane can run it with the value there.
+/// a use. A use counts where some lane can run it with the value there. One use computes
+/// on: a `v_add_nc_u32`, whose sum every reader must mask with a constant below the unknown
+/// bits (no phi takes it).
 fn unknown_bits(
     p: &Program,
     kept: &Kept,
@@ -3434,6 +3520,39 @@ fn unknown_bits(
                             }
                             _ => false,
                         },
+                        // (a sum's low bits come from its terms' low bits alone: one whose
+                        // every reader masks it below the unknown bits drops them)
+                        ("v_add_nc_u32", [a, b]) if this(a) || this(b) => {
+                            let low = unknown & unknown.wrapping_neg();
+                            let sum = inst.writes[0].1;
+                            let phi = p
+                                .blocks
+                                .iter()
+                                .any(|bl| bl.phis.iter().any(|ph| ph.args.contains(&sum)));
+                            !phi && insts.iter().all(|&(bb, kk)| {
+                                let user = &p.blocks[bb].insts[kk];
+                                if !user.reads.iter().any(|r| r.1 == sum) {
+                                    return true;
+                                }
+                                let Fields::Valu(u) = &user.fields else {
+                                    return false;
+                                };
+                                let masks = |c: &Operand, a: &Operand| {
+                                    constant(c).is_some_and(|c| c < low)
+                                        && matches!(a, Operand::Vector { .. })
+                                };
+                                user.name() == "v_and_b32"
+                                    && u.abs == 0
+                                    && u.neg == 0
+                                    && u.opsel == 0
+                                    && u.sdwa.is_none()
+                                    && u.dpp.is_none()
+                                    && match &u.src[..] {
+                                        [x, y] => masks(x, y) || masks(y, x),
+                                        _ => false,
+                                    }
+                            })
+                        }
                         _ => false,
                     };
                 if !drops {

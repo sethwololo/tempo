@@ -256,6 +256,7 @@
                     decision: 53,
                     commit: Commit::Eq(u32::MAX),
                     candidates: &[(37, Meaning::T), (48, Meaning::HitKind), (19, Meaning::Hit), (21, Meaning::Instance)],
+                    scalars: &[],
                     loads: &[
                         (0xb84, Field::Contribution),
                         (0xbb0, Field::Base),
@@ -311,6 +312,7 @@
                     decision: 62,
                     commit: Commit::Eq(u32::MAX),
                     candidates: &[(45, Meaning::T), (55, Meaning::HitKind), (10, Meaning::Hit), (29, Meaning::Instance)],
+                    scalars: &[],
                     loads: &[
                         (0x1a74, Field::Contribution),
                         (0x1aa0, Field::Base),
@@ -360,6 +362,7 @@
                     decision: 57,
                     commit: Commit::Eq(u32::MAX),
                     candidates: &[(45, Meaning::T), (55, Meaning::HitKind), (31, Meaning::Hit), (32, Meaning::Instance)],
+                    scalars: &[],
                     loads: &[
                         (0x267c, Field::Contribution),
                         (0x26a8, Field::Base),
@@ -399,6 +402,7 @@
                     decision: 48,
                     commit: Commit::Eq(u32::MAX),
                     candidates: &[(37, Meaning::T), (7, Meaning::Hit), (12, Meaning::Instance)],
+                    scalars: &[],
                     loads: &[
                         (0x4074, Field::Contribution),
                         (0x40a0, Field::Base),
@@ -485,6 +489,7 @@
                         (10, Meaning::Hit),
                         (27, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x14cc, Field::Contribution),
                         (0x14f8, Field::Base),
@@ -546,6 +551,7 @@
                         (19, Meaning::Hit),
                         (22, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x2284, Field::Contribution),
                         (0x22b0, Field::Base),
@@ -604,6 +610,7 @@
                         (23, Meaning::Hit),
                         (26, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x31b4, Field::Contribution),
                         (0x31e0, Field::Base),
@@ -662,6 +669,7 @@
                         (22, Meaning::Hit),
                         (34, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x40ac, Field::Contribution),
                         (0x40d8, Field::Base),
@@ -723,6 +731,7 @@
                         (10, Meaning::Hit),
                         (30, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x4cac, Field::Contribution),
                         (0x4cd8, Field::Base),
@@ -775,6 +784,7 @@
                         (22, Meaning::Hit),
                         (35, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x58b4, Field::Contribution),
                         (0x58e0, Field::Base),
@@ -820,6 +830,7 @@
                         (49, Meaning::Zero),
                         (18, Meaning::Hit),
                     ],
+                    scalars: &[],
                     loads: &[],
                 }),
                 pair: None,
@@ -865,6 +876,7 @@
                         (32, Meaning::Hit),
                         (33, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x9384, Field::Contribution),
                         (0x93b0, Field::Base),
@@ -943,6 +955,7 @@
                         (15, Meaning::Hit),
                         (28, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x13ec, Field::Contribution),
                         (0x1418, Field::Base),
@@ -1004,6 +1017,7 @@
                         (20, Meaning::Hit),
                         (24, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x21a4, Field::Contribution),
                         (0x21d0, Field::Base),
@@ -1062,6 +1076,7 @@
                         (24, Meaning::Hit),
                         (27, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x30d4, Field::Contribution),
                         (0x3100, Field::Base),
@@ -1120,6 +1135,7 @@
                         (23, Meaning::Hit),
                         (38, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x3fcc, Field::Contribution),
                         (0x3ff8, Field::Base),
@@ -1181,6 +1197,7 @@
                         (11, Meaning::Hit),
                         (17, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x4bcc, Field::Contribution),
                         (0x4bf8, Field::Base),
@@ -1233,6 +1250,7 @@
                         (23, Meaning::Hit),
                         (36, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x57d4, Field::Contribution),
                         (0x5800, Field::Base),
@@ -1275,6 +1293,7 @@
                         (51, Meaning::Zero),
                         (20, Meaning::Hit),
                     ],
+                    scalars: &[],
                     loads: &[],
                 }),
                 pair: None,
@@ -1319,6 +1338,7 @@
                         (33, Meaning::Hit),
                         (34, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x8b4c, Field::Contribution),
                         (0x8b78, Field::Base),
@@ -1405,6 +1425,7 @@
                         (20, Meaning::Hit),
                         (22, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0xf1c, Field::Contribution),
                         (0xf48, Field::Base),
@@ -1464,6 +1485,7 @@
                         (17, Meaning::Hit),
                         (26, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x1d9c, Field::Contribution),
                         (0x1dc8, Field::Base),
@@ -1517,6 +1539,7 @@
                         (27, Meaning::Hit),
                         (28, Meaning::Instance),
                     ],
+                    scalars: &[],
                     loads: &[
                         (0x294c, Field::Contribution),
                         (0x2978, Field::Base),
@@ -1564,6 +1587,7 @@
                         (52, Meaning::Zero),
                         (29, Meaning::Hit),
                     ],
+                    scalars: &[],
                     loads: &[],
                 }),
                 pair: None,
@@ -1601,6 +1625,7 @@
                         (54, Meaning::Zero),
                         (31, Meaning::Hit),
                     ],
+                    scalars: &[],
                     loads: &[],
                 }),
                 pair: None,
@@ -1638,6 +1663,108 @@
                 outputs: &[(17, Meaning::Hit), (24, Meaning::Zero), (15, Meaning::CommittedTOrEntry)],
                 loads: &[],
                 body: None,
+                pair: None,
+            },
+        ],
+    },
+    // CS_RTDistantShadowTraceTemporalUpsample4X32_Tiled (wave32, 32-bit node tests: the top
+    // level walked by the whole wave together, the bottom level per lane). Per thread a shadow
+    // ray towards the light against the first structure (site 1), then, for the lanes it left
+    // unshadowed, one against the second structure (site 2). Each walk has a candidate body:
+    // for a non-opaque candidate the record of the instance's contribution plus the geometry
+    // index decides by its flags, then the alpha of a texture the geometry's record names is
+    // tested at the hit's position; a commit ends the lane's walk. The console keeps the
+    // top level's instance in SGPRs, one for the wave: on the host each lane's own
+    // ([`super::Body::scalars`]).
+    Entry {
+        hash: 0x1782_9ac7_1aab_4e8d,
+        sites: &[
+            // Structure view at table +0x60 (s[56:59], loaded at 0x7ec); the root pointer
+            // loaded at 0x88c from header +48 into s94 (a root not above 0 skips the walk,
+            // 0x910). Entered at 0x970, the loop head; leaves to 0x17d8. Top-level node test
+            // at 0x9d4, bottom-level at 0x1110. Instance mask: +48 above 0x3fffffff (0xbf0):
+            // 0xc0. The cull multiplier at 0x1084 is 1: cull back faces. A triangle is a
+            // candidate at v25 <= t < t max (0x1380, 0x1388); an opaque one (its geometry's
+            // bit 0, the instance's flags) commits, a non-opaque one runs the body from
+            // 0x13d8, whose v46 = -1 commits at 0x15dc. A commit sets v28 to the triangle's
+            // pointer, v29 to the instance's (s94), v30 to t, and ends the lane's walk. v31
+            // counts iterations from 0. After X the instance's +52 and +60 and the
+            // triangle's +48 are read through v29 and v28.
+            Site {
+                entry: 0x970,
+                exit: 0x17d8,
+                test: 0x9d4,
+                bottom: Some(0x1110),
+                ray: [30, 19, 20, 21, 17, 18, 22],
+                view: 0x7ec,
+                roots: &[0x88c],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 25, test: 0x1380 },
+                outputs: &[
+                    (28, Meaning::Hit),
+                    (29, Meaning::Instance),
+                    (30, Meaning::CommittedTOrEntry),
+                    (31, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x1830, Field::Contribution),
+                    (0x1850, Field::Base),
+                    (0x187c, Field::Geometry),
+                ],
+                body: Some(Body {
+                    c: 0x13d8,
+                    j: 0x15dc,
+                    decision: 46,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(48, Meaning::T), (33, Meaning::Hit)],
+                    scalars: &[(94, Meaning::Instance), (12, Meaning::Instance), (13, Meaning::Instance)],
+                    loads: &[
+                        (0x140c, Field::Contribution),
+                        (0x1444, Field::Base),
+                        (0x1474, Field::Geometry),
+                        (0x150c, Field::InstanceId),
+                    ],
+                }),
+                pair: None,
+            },
+            // Structure view at table +0x20 (s[56:59], loaded at 0x19c4); the root pointer
+            // loaded at 0x1a28 into s81 (0x1a4c skips the walk). Entered at 0x1a98; leaves to
+            // 0x28f0. Node tests at 0x1afc and 0x2238; mask 0xc0 (0x1d18); cull multiplier 1
+            // (0x21ac). Candidate at v24 <= t < t max (0x24a8, 0x24b0); the body from 0x2500,
+            // v45 = -1 commits at 0x2704; a commit sets v28 to the triangle's pointer and v26
+            // to t and ends the walk. v30 counts iterations.
+            Site {
+                entry: 0x1a98,
+                exit: 0x28f0,
+                test: 0x1afc,
+                bottom: Some(0x2238),
+                ray: [26, 19, 20, 21, 17, 18, 22],
+                view: 0x19c4,
+                roots: &[0x1a28],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 24, test: 0x24a8 },
+                outputs: &[
+                    (28, Meaning::Hit),
+                    (26, Meaning::CommittedTOrEntry),
+                    (30, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x2500,
+                    j: 0x2704,
+                    decision: 45,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(47, Meaning::T), (32, Meaning::Hit)],
+                    scalars: &[(81, Meaning::Instance), (12, Meaning::Instance), (13, Meaning::Instance)],
+                    loads: &[
+                        (0x2534, Field::Contribution),
+                        (0x256c, Field::Base),
+                        (0x259c, Field::Geometry),
+                        (0x2634, Field::InstanceId),
+                    ],
+                }),
                 pair: None,
             },
         ],

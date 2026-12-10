@@ -531,6 +531,17 @@ impl<'a> Lower<'a> {
             regs.push(Reg::V(reg));
             values.push((v, zero));
         }
+        // (32-bit form: what the top level found, which the console keeps in SGPRs; each
+        // lane's own here, [`sites::own_lane_bodies`])
+        for &(reg, meaning) in body.scalars {
+            let v = match meaning {
+                Meaning::Hit | Meaning::Instance => self.s.m.i32(1),
+                Meaning::Zero => zero,
+                _ => return Err("a scalar candidate register the query cannot give"),
+            };
+            regs.push(Reg::S(reg));
+            values.push((v, zero));
+        }
         for (reg, v) in s
             .candidate_fields()
             .into_iter()

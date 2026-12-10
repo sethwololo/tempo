@@ -2316,6 +2316,27 @@ fn lane_constant_masks(st: &Structured) -> bool {
     false
 }
 
+thread_local! {
+    /// See [`own_lane`].
+    static OWN_LANES: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Runs `f` with the code from C to J of each of `bodies` taken per lane ([`own_lane`]).
+pub(super) fn with_own_lanes<R>(bodies: Vec<(usize, usize)>, f: impl FnOnce() -> R) -> R {
+    let before = OWN_LANES.replace(bodies);
+    let r = f();
+    OWN_LANES.set(before);
+    r
+}
+
+/// Whether the console instruction at `offset` is in a candidate body whose scalar code
+/// assumes one candidate for the console's wave ([`super::sites::own_lane_bodies`]): on the
+/// host each lane is at its own candidate, so there a first-lane read is the lane's own value,
+/// and a scalar load's address and a descriptor it loads are the lane's own (non-uniform).
+pub(super) fn own_lane(offset: usize) -> bool {
+    OWN_LANES.with_borrow(|v| v.iter().any(|&(c, j)| (c..j).contains(&offset)))
+}
+
 /// The widest wave the host GPU runs (0: not known – no host-specific forms); see
 /// [`set_host_max_wave`].
 static HOST_MAX_WAVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -9441,7 +9462,7 @@ impl<'a> Lower<'a> {
                 };
                 self.x.p.blocks[b].insts.iter().any(writes)
             });
-            if per_lane {
+            if per_lane && !own_lane(inst.machine.offset) {
                 self.s.flags |= flags::WAVE_OPS;
                 let i32t = self.s.t.i32;
                 d = self
@@ -9882,8 +9903,10 @@ impl<'a> Lower<'a> {
                 let index = self.heap_index(*load, *first, sampler)?;
                 let index = self.listed(src, index, sampler, props);
                 // A waterfall loop's load at the first lane's offset reads
-                // each lane's own entry (see `resource::Waterfall`).
-                let per_lane = self.x.res.waterfall.loads.contains(load);
+                // each lane's own entry (see `resource::Waterfall`); so does a load in a
+                // body taken per lane ([`own_lane`]).
+                let per_lane = self.x.res.waterfall.loads.contains(load)
+                    || own_lane(self.x.p.blocks[load.0].insts[load.1].machine.offset);
                 let h = self
                     .s
                     .heap_handle(self.cur, index, sampler, per_lane, props);
@@ -11878,6 +11901,10 @@ impl<'a> Lower<'a> {
             }
             "v_readfirstlane_b32" => {
                 let a = s(self, 0)?;
+                // (a candidate body that assumes one candidate for the wave: the lane's own)
+                if own_lane(inst.machine.offset) {
+                    return int(self, a);
+                }
                 // two host waves that exchange: the console's first lane may be in the other
                 // one, unless every lane holds the same value
                 let alike = match v.src.first() {
