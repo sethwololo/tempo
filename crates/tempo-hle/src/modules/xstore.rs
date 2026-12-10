@@ -151,9 +151,11 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-/// The Ultimate Edition as the store lists it: its upgrade add-on and the
-/// bundle of the game with it (their public store pages' ids).
-const ULTIMATE: [&str; 2] = ["9N90X83W585H", "9PN8DW2WTFF8"];
+/// The Ultimate Edition: the upgrade's durable, the one the title asks the licence of (observed:
+/// its `license_for_durables_async` call, 2026-12-10; the public catalog,
+/// displaycatalog.mp.microsoft.com, names it the Ultimate Edition Upgrade), and the ids its
+/// store pages give the upgrade and the bundle of the game with it.
+const ULTIMATE: [&str; 3] = ["9PN4LLBR8RCH", "9N90X83W585H", "9PN8DW2WTFF8"];
 
 /// Whether the player owns the Ultimate Edition (`TEMPO_ULTIMATE=1`).
 fn ultimate() -> bool {
@@ -461,6 +463,8 @@ mod tests {
         }
         assert!(owned(" 9n90x83w585h ", true));
         assert!(!owned("9NBLGGH4R315", true));
+        // The title's other durable, a pack apart from the edition.
+        assert!(!owned("9PLVSSH8849X", true));
         assert!(!owned("", true));
     }
 }
