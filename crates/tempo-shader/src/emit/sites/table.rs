@@ -1607,4 +1607,39 @@
             },
         ],
     },
+    // CS_TraceShadowRays_Checkerboard (wave32, 32-bit node tests: the top level walked by the
+    // whole wave together, the bottom level per lane). Per thread one shadow ray from the
+    // pixel's position towards the light; the code after X takes a committed triangle, or an
+    // iteration count past 0xfffe, as shadowed, and keeps t for it (else -1000).
+    Entry {
+        hash: 0x559d_9f01_84e1_5fe3,
+        sites: &[
+            // Structure view at table +0x60 (s[4:7], loaded at 0x13d8); the root pointer loaded
+            // at 0x143c from header +48 into a scalar (a root not above 0 skips the walk, 0x1460).
+            // Entered at 0x14a8, the loop head, by falling in and by back edges from inside the
+            // walk (0x204c, 0x20a8); leaves to 0x20b8. Top-level node test at 0x1500,
+            // bottom-level node test at 0x1c28. Instance mask: +48 above 0x3fffffff (0x16f8):
+            // 0xc0. The cull multiplier at 0x1ba0 is 1: cull back faces. The triangle path
+            // commits without an opaque test (force opaque); a commit sets the lane's state to
+            // done (0x1eb8, read at 0x1fe4): accept the first hit. A triangle is taken at
+            // 0 <= t < t max (0x1e98, 0x1eb0): t min 0; it sets v17 to its node pointer (0
+            // before the walk) and v15 to t. v24 counts iterations from 0 (0x14b8, 0x1c3c).
+            Site {
+                entry: 0x14a8,
+                exit: 0x20b8,
+                test: 0x1500,
+                bottom: Some(0x1c28),
+                ray: [15, 11, 14, 13, 28, 20, 59],
+                view: 0x13d8,
+                roots: &[0x143c],
+                flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Const(0.0),
+                outputs: &[(17, Meaning::Hit), (24, Meaning::Zero), (15, Meaning::CommittedTOrEntry)],
+                loads: &[],
+                body: None,
+                pair: None,
+            },
+        ],
+    },
 ]
