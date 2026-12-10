@@ -4,7 +4,9 @@
 //! Q and E and the page keys (`crate::modules::gameinput` gives the buttons
 //! held at each of its polls), or by the mouse ([`click`], [`wheel`]).
 //! While it is open, and until everything is let go after it closes, the
-//! title is given no pad or keyboard input.
+//! title is given no pad or keyboard input; while it is open the title is
+//! told it is constrained, as a console's own interface over it tells it
+//! (`crate::modules::lifecycle::constrain`).
 //!
 //! Painted with egui on the processor (`tempo_gpu::overlay::paint`) in the
 //! launcher's look: its tabs (Advanced's pages in a row under them), each
@@ -219,6 +221,7 @@ pub fn input(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             s.menu.swallow = None;
             s.menu.device = look::device();
             show(s);
+            crate::modules::lifecycle::constrain(true);
         }
         return true;
     }
@@ -297,6 +300,7 @@ fn close(s: &mut State) {
         Instant::now(),
     ));
     overlay::hide();
+    crate::modules::lifecycle::constrain(false);
 }
 
 fn act_on(s: &mut State, act: u32) {
@@ -860,8 +864,10 @@ const ROW: f32 = 52.0;
 /// Text's sizes, in points.
 const LABEL: f32 = 18.0;
 const SMALL: f32 = 15.0;
-/// The lines of the description and of when a change takes effect.
-const ABOUT_H: f32 = 44.0;
+/// The lines of the description (three at most, [`ABOUT_ROWS`]) and of when a change takes
+/// effect.
+const ABOUT_H: f32 = 62.0;
+const ABOUT_ROWS: usize = 3;
 const EFFECT_H: f32 = 24.0;
 const STATE_H: f32 = 24.0;
 const HINTS_H: f32 = 32.0;
@@ -1184,13 +1190,17 @@ fn ui_of(ui: &mut egui::Ui, view: &View, rows: usize) -> Vec<(Rect, Hit)> {
     y += 10.0;
     // The option's description, when its change takes effect, and how it
     // stands in this run.
+    // A description longer than its lines ends in an ellipsis, not cut through a line.
     let text = |y: f32, h: f32, text: &str, tone: Color32| {
-        let galley = painter.layout(
+        let mut job = egui::text::LayoutJob::simple(
             text.to_owned(),
             FontId::proportional(SMALL),
             tone,
             inner.width(),
         );
+        job.wrap.max_rows = ABOUT_ROWS;
+        job.wrap.overflow_character = Some('\u{2026}');
+        let galley = painter.layout_job(job);
         let clip = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), h));
         painter
             .with_clip_rect(clip)
@@ -1258,7 +1268,12 @@ fn value(painter: &egui::Painter, hits: &mut Vec<(Rect, Hit)>, line: &Line, at: 
             text,
             choosing,
         } => {
-            let x1 = end - 190.0;
+            // The rail ends before the value's text, however long it is.
+            let text_w = painter
+                .layout_no_wrap(text.clone(), FontId::monospace(16.0), colour::TEXT)
+                .size()
+                .x;
+            let x1 = (end - 190.0).min(end - text_w - 20.0);
             let rail = Rect::from_min_max(pos2(at.x + 8.0, at.y - 2.0), pos2(x1, at.y + 2.0));
             painter.rect_filled(rail, 2.0, colour::LINE_STRONG);
             let lit = if *chosen || *choosing {
