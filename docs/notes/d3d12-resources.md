@@ -206,8 +206,7 @@ description whose format has no typed unordered access view on the host, and the
 flag left out of each whose format the host cannot render to, and panics if the host still
 refuses. The title also asks a 2560 x 1440 texture of format 115 (`B4G4R4A4_UNORM`) with flags 1,
 render target, which the host refuses and takes without it (hle's log); it is now held in a
-format of eight bits a channel, below. The size is the host's either way; drawing will hold these textures in a format the
-host can access unordered (docs/architecture.md, "What phase 5 replaces").
+format of eight bits a channel, below. The size is the host's either way.
 
 Source: observed: the description logged by `tempo run` when the host refused it, the host's
 `CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT)` for formats 10, 28, 85, 86 and 87 on our

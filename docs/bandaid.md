@@ -1,67 +1,20 @@
-> bandaid's README at its efa018b, kept for its notes on what each switch does and how it was
-> measured (renamed to tempo, as the code). In this tree: bandaid's Dear ImGui menu and its font,
-> its launcher, `configure.cmd`, `series-*.cmd`, `options.ini` and `scripts/` are not taken (the F10
-> menu and the launcher are tempo's), nor its AVX2 BCPack decoder, which needs a table file whose
-> origin is not clean (CLAUDE.md, Provenance). Its default switches are `apps/tempo/src/main.rs`'s
-> `DEFAULT_SWITCHES`, with its launch script's additions.
+# bandaid's switches
 
-# bandaid
-
-A compatibility layer that runs an Xbox Series title natively on Windows from
-files the user supplies. This is a modified version of an existing
-GPL-3.0-or-later project (see Credits); the changes are listed below.
-
-**This repository contains no game files, code or assets.** You need your own
-copy of the game. It is not affiliated with or endorsed by the game's
-developer or publisher.
-
-## Running
-
-This repository is source only. Build it as described under "Building", then:
-
-1. `configure.cmd`: once, names the game: its folder, or its program (the
-   `.exe`) when the folder has more than one. It also puts Microsoft's
-   D3D12 Agility SDK runtime 1.620.2 (`D3D12Core.dll`, `d3d12SDKLayers.dll`) in
-   `target\release\D3D12\`, beside `bandaid.exe`: it downloads the package
-   `Microsoft.Direct3D.D3D12` from nuget.org and checks both files' SHA-256
-   and Microsoft signature (`scripts\agility.ps1`). Run it again to change
-   the game.
-2. `series-x.cmd` starts the game; it sees an Xbox Series X.
-   `series-s.cmd` the same, as an Xbox Series S.
-   Either keeps the intro video with `-Intro`: `series-x.cmd -Intro`.
-
-Or use the launcher, `target\release\bandaid-launcher.exe` (built with
-`cargo build --release -p bandaid-launcher`): a window drawn like the in-game
-settings menu. Its pages choose the game's program (written to `game-dir.txt`
-as `configure.cmd` writes it) and fetch the D3D12 runtime (`scripts\agility.ps1`),
-set every line of `options.ini` (only the values change; the comments stay), and
-start the game as Series X or Series S, with or without the intro, through
-`scripts\launch.ps1` as the `.cmd` files do. It minimises while the game runs.
-Arrows, Enter, Escape and Q/E (or the mouse, or a pad) work it.
-
-`options.ini` holds the frame-rate cap, the output size, the game's budget for
-streamed textures, where the cache and the saves are kept, and the DLSS and
-FSR folders; it is read at each launch and explains each line. By default the
-cache and the saves are tempo's own folders (`%LOCALAPPDATA%\tempo\cache` and
-`\data`), so shaders and pipelines tempo already compiled are used. The log is
-`logs\play.log`.
-
-Both launchers clear any `TEMPO_` switch already set and start the game with
-bandaid's settings only (the switches under "Default switches"). Settings are
-changed in game with **F10**; **F9** shows the performance panel. Both are drawn
-with Dear ImGui (`TEMPO_MENU=imgui`), sharp at the screen's own scale, in Segoe UI
-and Bahnschrift (Windows' own fonts; Inter, included, where they are missing).
+What the switches merged from [bandaid](https://github.com/dasidk/bandaid) (at its efa018b, see
+[CREDITS.md](../CREDITS.md)) do, and how their performance was measured, from bandaid's own README.
+Its Dear ImGui menu, its launcher and its scripts are not in this tree: the settings menu (F10) and
+the launcher are tempo's. [switches.md](switches.md) lists the switches the rest of the tree reads.
 
 ## Controls
 
 Keyboard and mouse are on by default (`TEMPO_CONTROLS=mnk`), read with a mouse
 thread of their own (`TEMPO_MOUSE_THREAD=1`) for an even look. Shift sprints,
 Ctrl crouches. A `controls.ini` next to the program (or `TEMPO_CONTROLS_INI`)
-changes the bindings. Change `TEMPO_CONTROLS` to `pad` in `scripts\launch.ps1` to use a controller only.
+changes the bindings. Set `TEMPO_CONTROLS=pad` to use a controller only.
 
 `controls.ini` lines are `action = keys | how` (two keys or more an action, `none`
 for none); the file may be UTF-8, UTF-16 or a code page. Besides the bindings
-(all are listed in `crates/larp-hle/src/modules/gameinput/binds.rs`), these
+(all are listed in `crates/tempo-hle/src/modules/gameinput/binds.rs`), these
 lines and switches (a line of the file wins over its switch):
 
 | Line | Switch | Default | What it does |
@@ -87,17 +40,19 @@ PlayStation pads (DualShock 4, DualSense, USB or Bluetooth) are found on their
 own; `TEMPO_DUALSENSE=0` turns that off. A DualSense gets the title's
 adaptive-trigger effects (`TEMPO_DS_TRIGGERS=0` turns them off).
 
-The game's button prompts are redrawn at the start (`prompts` in `options.ini`,
-`TEMPO_PROMPTS`; also in the launcher): `keys` shows each button as a key cap of
+The game's button prompts are redrawn at the start (`TEMPO_PROMPTS`, also in
+the settings menu and the launcher): `keys` shows each button as a key cap of
 the key `controls.ini` (or `bindings.ini`) binds to it, `playstation` as a
 PlayStation pad's symbols, `xbox` leaves the game's own. `auto`, the default,
 shows key caps with the keyboard and mouse (`TEMPO_CONTROLS=mnk`) or no pad,
 PlayStation symbols with a DualSense or DualShock 4, else the Xbox buttons.
 The prompts are read once: a rebinding shows at the next start. They need the
-game build tempo's prompts know (`build  Xbox Series master` at the top of
-`logs\play.log`); another keeps the game's own.
+game build tempo's prompts know (named at the top of the run's log); another keeps the game's
+own.
 
-## Optional features (off; add a line to the switches in `scripts\launch.ps1` to turn one on)
+## Optional features
+
+Off unless their switch is set; most are also rows of the settings menu and the launcher.
 
 | Switch | What it does |
 | --- | --- |
@@ -269,8 +224,8 @@ frame is processor-bound and a faster card will not help it.
 
 ### Processor work cut
 
-Every change is behind its switch; "on" means `series-x.cmd` and
-`series-s.cmd` turn it on, "always" that it has no switch.
+Every change is behind its switch; "on" means a plain `tempo run` turns it on (below),
+"always" that it has no switch.
 
 | Area | Change | Switch | |
 | --- | --- | --- | --- |
@@ -324,30 +279,16 @@ Every change is behind its switch; "on" means `series-x.cmd` and
 
 ## Default switches
 
-`series-x.cmd` and `series-s.cmd` set these (in `scripts\launch.ps1`); to change or remove one, edit it there.
+A plain `tempo run` starts with these (`DEFAULT_SWITCHES` in `apps/tempo/src/main.rs`); one the
+environment already names keeps its value, and one set to `off` or to nothing is turned off.
 
-`TEMPO_PERF_OVERLAY=1`, `TEMPO_DEFER=1`, `TEMPO_DEFER_WORKERS=8`,
-`TEMPO_INSN_RECORD=1`, `TEMPO_D3D12_BACKGROUND=0`, `TEMPO_PATCH_CLZERO=1`,
-`TEMPO_FEED_COPY=unlocked`, `TEMPO_HEAP_LOOKS=lean`, `TEMPO_HEAP_AHEAD=1`,
-`TEMPO_FEED_SEND=prepared`, `TEMPO_TRIM=1`, `TEMPO_QOS=high`,
-`TEMPO_REPLAY=lean`, `TEMPO_EXEC_BATCH=1`, `TEMPO_OPUS=lib`,
-`TEMPO_INFLATE=libdeflate`, `TEMPO_PIECES=fast`, `TEMPO_PIECES_TAKE=apart`,
-`TEMPO_TEX_AHEAD=1`, `TEMPO_OVERLAY_THREAD=1`, `TEMPO_CHAIN_PRIO=title`,
-`TEMPO_LOCK_BOOST=1`, `TEMPO_CORES=smt`, `TEMPO_XLATE_PLACE=slow-first`,
-`TEMPO_NO_BOOST=1`, `TEMPO_ARENA_KEEP=256`, `TEMPO_HOST_DEDUPE=1`,
-`TEMPO_EXEC_HELP=1`, `TEMPO_COPY_FAST=1`, `TEMPO_VIEW_LEAKS=1`,
-`TEMPO_VIEW_FINISH_GUARD=1`, `TEMPO_AUDIO_MIX_UNLOCK=1`, `TEMPO_APU_AHEAD=1`,
-`TEMPO_DSP_AHEAD=1`, `TEMPO_MADE_YIELD=1`, `TEMPO_CARD_MARKS=lists`,
-`TEMPO_MESH_WARM=1`, `TEMPO_PIPE_SKIP=wide`, `TEMPO_COMPILE_ASYNC=1`, `TEMPO_INPLACE=1`,
-`TEMPO_CONTROLS=mnk`, `TEMPO_MOUSE_THREAD=1`, `TEMPO_MENU=imgui`, and `TEMPO_PIPE_PRELOAD`, the list of pipelines
-made in play, kept with the other caches (`%LOCALAPPDATA%\tempo\cache\pipelines`, or
-`TEMPO_CACHE_DIR`) and made at the next start's menu.
+`TEMPO_PERF_OVERLAY=1`, `TEMPO_DEFER=1`, `TEMPO_DEFER_WORKERS=8`, `TEMPO_INSN_RECORD=1`, `TEMPO_D3D12_BACKGROUND=0`, `TEMPO_PATCH_CLZERO=1`, `TEMPO_FEED_COPY=unlocked`, `TEMPO_HEAP_LOOKS=lean`, `TEMPO_HEAP_AHEAD=1`, `TEMPO_FEED_SEND=prepared`, `TEMPO_TRIM=1`, `TEMPO_QOS=high`, `TEMPO_REPLAY=lean`, `TEMPO_EXEC_BATCH=1`, `TEMPO_OPUS=lib`, `TEMPO_INFLATE=libdeflate`, `TEMPO_PIECES=fast`, `TEMPO_PIECES_TAKE=apart`, `TEMPO_TEX_AHEAD=1`, `TEMPO_CHAIN_PRIO=title`, `TEMPO_LOCK_BOOST=1`, `TEMPO_CORES=smt`, `TEMPO_XLATE_PLACE=slow-first`, `TEMPO_NO_BOOST=1`, `TEMPO_ARENA_KEEP=256`, `TEMPO_HOST_DEDUPE=1`, `TEMPO_EXEC_HELP=1`, `TEMPO_COPY_FAST=1`, `TEMPO_VIEW_LEAKS=1`, `TEMPO_VIEW_FINISH_GUARD=1`, `TEMPO_APU_AHEAD=1`, `TEMPO_DSP_AHEAD=1`, `TEMPO_MADE_YIELD=1`, `TEMPO_CARD_MARKS=lists`, `TEMPO_MESH_WARM=1`, `TEMPO_PIPE_SKIP=wide`, `TEMPO_COMPILE_ASYNC=1`, `TEMPO_INPLACE=1`, `TEMPO_CONTROLS=mnk`, `TEMPO_MOUSE_THREAD=1`, `TEMPO_AUDIO_HELPER=fast`, `TEMPO_WARM=used`, `TEMPO_BACKBUFFER_BUDGET=fit`, `TEMPO_DRIVER_CACHE_TRIM=1`, `TEMPO_COPY_SLABS=1`, `TEMPO_ONE_MAKER=1`, `TEMPO_BUFFER_AHEAD=1`, `TEMPO_PLANE_COMPOSITE=1`, `TEMPO_HEAP_COPY_COMPACT=1`, and `TEMPO_PIPE_PRELOAD`, the list of pipelines made in play, kept with the other
+caches (`%LOCALAPPDATA%\tempo\cache`, or `TEMPO_CACHE_DIR`) and made at the next start.
 
 Also on by default, each with a way to turn it off:
 
-- `TEMPO_AUDIO_HELPER=fast`, `TEMPO_WARM=used` (`warm_up = all` in options.ini, or the launcher's Pipeline
-  warm-up row, makes every known pipeline at the start instead), `TEMPO_BACKBUFFER_BUDGET=fit`,
-  `TEMPO_DRIVER_CACHE_TRIM=1`.
+- `TEMPO_WARM=all` (the launcher's "Pipelines made at the start") makes every known pipeline at the
+  start, in place of those earlier runs used.
 - Dynamic weather and season fixes (from larp-dilih, by sov87): `TEMPO_WEATHER_FIX=0` turns them off.
 - GPU breadcrumbs for one start after a device-removed crash (from larp-dilih), so a repeat names the
   command that failed: `TEMPO_D3D12_DRED=0` keeps them off, `TEMPO_D3D12_DRED=1` always on.
@@ -397,41 +338,6 @@ Also on by default, each with a way to turn it off:
   (BSD-3-Clause): libopus 1.5.2, in `third-party/opus-1.5.2`.
 - **[libdeflate](https://github.com/ebiggers/libdeflate)** by Eric Biggers
   (MIT): libdeflate 1.27, in `third-party/libdeflate-1.27`.
-- **[Dear ImGui](https://github.com/ocornut/imgui)** by Omar Cornut and its
-  contributors (MIT): Dear ImGui 1.93.1 and its D3D12 backend, in
-  `third-party/imgui-1.93.1`; the F10 menu and the F9 panel.
-- **[Inter](https://github.com/rsms/inter)** by Rasmus Andersson and The Inter
-  Project Authors (SIL Open Font License 1.1): Inter 4.1, in
-  `third-party/inter-4.1`; the menu's font where Segoe UI is missing.
 - D3D12 Memory Allocator (AMD, MIT), NVIDIA Image Scaling (NVIDIA, MIT) and
   the AMD texture and Valve shader tables, with their licence notices in the
   files that carry them.
-
-## Building
-
-Requirements: Windows 10/11 x64, Rust (pinned in `rust-toolchain.toml`), a
-C/C++17 compiler (MSVC), and `dxc` (the one `DXC` names, else the newest of
-the Windows Kits, else `dxc` on the path).
-
-```powershell
-cargo build --release -p tempo
-```
-
-Then run `configure.cmd` and `series-x.cmd` (see "Running").
-
-The build also compiles the replacement shaders in `shaders\replace\` into
-`target\shader-replace\`, where bandaid finds them. `TEMPO_SHADERS_DIR` names
-another folder holding `replace\` to build from.
-
-The sources of libopus 1.5.2, libdeflate 1.27 and Dear ImGui 1.93.1, and the
-Inter 4.1 font, are included, unmodified, under `third-party/`, and built by
-`crates/larp-opus`, `crates/larp-deflate` and `crates/larp-imgui`. To build
-from another copy, point `TEMPO_OPUS_SRC` or
-`TEMPO_DEFLATE_SRC` at its folder.
-
-## License
-
-GPL-3.0-or-later. See [LICENSE](LICENSE). This version was modified from its
-upstream in December 2026.
-
-clank
