@@ -1,6 +1,7 @@
 //! XStore as an offline console answers it: the game's own licence is
 //! local and active (a full, owned game); the user owns no add-ons, but for
-//! the Ultimate Edition's where the player says they own it
+//! the Ultimate Edition's and the item pack the title asks about, where the player says they
+//! own them
 //! (`TEMPO_ULTIMATE`, the launcher's Game > Ultimate Edition content); what
 //! needs the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
@@ -151,11 +152,17 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-/// The Ultimate Edition: the upgrade's durable, the one the title asks the licence of (observed:
-/// its `license_for_durables_async` call, 2026-12-10; the public catalog,
-/// displaycatalog.mp.microsoft.com, names it the Ultimate Edition Upgrade), and the ids its
-/// store pages give the upgrade and the bundle of the game with it.
-const ULTIMATE: [&str; 3] = ["9PN4LLBR8RCH", "9N90X83W585H", "9PN8DW2WTFF8"];
+/// The add-ons owned with the Ultimate Edition content option: the two durables the title asks
+/// the licence of (observed: its `license_for_durables_async` calls, 2026-12-10), which the
+/// public catalog (displaycatalog.mp.microsoft.com) names the Ultimate Edition Upgrade and a
+/// pack of items, and the ids the store pages give the upgrade and the bundle of the game
+/// with it.
+const ULTIMATE: [&str; 4] = [
+    "9PN4LLBR8RCH",
+    "9PLVSSH8849X",
+    "9N90X83W585H",
+    "9PN8DW2WTFF8",
+];
 
 /// Whether the player owns the Ultimate Edition (`TEMPO_ULTIMATE=1`).
 fn ultimate() -> bool {
@@ -163,8 +170,8 @@ fn ultimate() -> bool {
     *ON.get_or_init(|| std::env::var("TEMPO_ULTIMATE").is_ok_and(|v| v.trim() == "1"))
 }
 
-/// Whether the durable `store_id` is owned: the Ultimate Edition's, where
-/// the player owns it ([`ultimate`]); no other.
+/// Whether the durable `store_id` is owned: one of [`ULTIMATE`], where the player owns them
+/// ([`ultimate`]); no other.
 fn owned(store_id: &str, ultimate: bool) -> bool {
     ultimate
         && ULTIMATE
@@ -463,8 +470,7 @@ mod tests {
         }
         assert!(owned(" 9n90x83w585h ", true));
         assert!(!owned("9NBLGGH4R315", true));
-        // The title's other durable, a pack apart from the edition.
-        assert!(!owned("9PLVSSH8849X", true));
+        assert!(owned("9PLVSSH8849X", true));
         assert!(!owned("", true));
     }
 }
