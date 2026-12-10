@@ -852,7 +852,7 @@ mod on {
         }
         // Per reservation, most refreshes first.
         let mut res: Vec<(usize, Res)> = res.into_iter().collect();
-        res.sort_by(|a, b| b.1.units.cmp(&a.1.units));
+        res.sort_by_key(|a| std::cmp::Reverse(a.1.units));
         let list = |words: &[&str], v: &[u64]| -> String {
             let parts: Vec<String> = words
                 .iter()
