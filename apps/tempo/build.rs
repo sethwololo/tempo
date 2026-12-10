@@ -1,7 +1,8 @@
 //! Exports the two data symbols the D3D12 loader reads to pick the Agility
 //! SDK's runtime (`src/agility.rs`), and compiles the replacement shaders.
 //!
-//! The replacement shaders (`shaders/replace/`, its `README.md`) are loaded
+//! The replacement shaders (a local copy outside the repository, `TEMPO_SHADERS_DIR`;
+//! `shaders/replace/README.md`) are loaded
 //! by the layer from `target/shader-replace/`, compiled. They are compiled
 //! here so that no build of the program leaves them out or behind their
 //! sources: each `<16 hex>.<stage>.hlsl` into `<16 hex>.<stage>.dxil` when
@@ -155,10 +156,10 @@ fn replacements() {
     // not in the repository: TEMPO_SHADERS_DIR names the local copy (the folder holding `replace\`).
     // Without one, `shaders` here (its README only) is read.
     println!("cargo:rerun-if-env-changed=TEMPO_SHADERS_DIR");
-    let shaders = std::env::var_os("TEMPO_SHADERS_DIR")
+    let named = std::env::var_os("TEMPO_SHADERS_DIR")
         .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo.join("shaders"));
+        .map(PathBuf::from);
+    let shaders = named.clone().unwrap_or_else(|| repo.join("shaders"));
     let sources = shaders.join("replace");
     let out = repo.join("target").join("shader-replace");
     println!("cargo:rerun-if-changed={}", shaders.display());
@@ -175,10 +176,13 @@ fn replacements() {
         .iter()
         .any(|p| p.extension().is_some_and(|e| e == "hlsl"))
     {
-        println!(
-            "cargo:warning=no replacement shaders in {}: set TEMPO_SHADERS_DIR to the folder holding replace\\ (the translation runs for those programs)",
-            sources.display()
-        );
+        // (a clone has none, which is the usual case: said only of a folder named for them)
+        if named.is_some() {
+            println!(
+                "cargo:warning=no replacement shaders in {}: TEMPO_SHADERS_DIR names the folder holding replace\\ (the translation runs for those programs)",
+                sources.display()
+            );
+        }
         return;
     }
     let mut include = None;

@@ -1,7 +1,9 @@
 # Replacement shaders
 
 HLSL of our own for title programs whose translation is the wrong shape: written by hand, or made from
-the translation (below, "From a translation"). Each file here,
+the translation (below, "From a translation"). They are not in the repository: being made from the
+title's own programs, they stay in a local copy (`TEMPO_SHADERS_DIR` names the folder holding its `replace\`),
+and without one the layer translates every program itself. Each file of the copy,
 `<hash>.<stage>.hlsl`, compiles to `target/shader-replace/<hash>.<stage>.dxil`; every run uses the compiled
 container in place of the translator's code for that program. The layer finds that folder from its executable's
 place (or `shader-replace` beside it, a distribution's), and `TEMPO_SHADER_REPLACE=<folder, as a Windows path>`
@@ -11,7 +13,7 @@ names another. The mechanism, the folder's lookup and what it checks: `crates/te
   "shader translated").
 - `<stage>`: `compute`, `pixel`, `vertex` or `mesh` (profiles `cs_6_6`, `ps_6_6`, `vs_6_6`, `ms_6_6`; entry
   `main`).
-- Nothing derived from the title's files goes in this folder beyond what the HLSL itself states.
+- Only this README is tracked here.
 
 ## The one rule: you replace the code, not the interface
 
