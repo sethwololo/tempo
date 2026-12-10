@@ -82,7 +82,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(8.0);
     let mut changed = None;
     let mut reset = None;
-    let footer = 34.0;
+    let footer = 40.0;
     egui::ScrollArea::vertical()
         .id_salt(page.section())
         .auto_shrink(false)
@@ -105,18 +105,17 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(path.display().to_string())
-                .monospace()
-                .color(colour::DIM),
-        );
-        if ui.small_button("Open its folder").clicked() {
+    // The file's folder and the resets, one row of buttons that wraps
+    // when the window is narrow (none laid over another).
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button("Open settings folder")
+            .on_hover_text(path.display().to_string())
+            .clicked()
+        {
             crate::open_folder(&folder);
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            reset = reset_buttons(ui, page);
-        });
+        reset = reset_buttons(ui, page);
     });
     if let Some(all) = reset {
         let back = SETTINGS.iter().filter(|s| all || s.page == page);
@@ -159,10 +158,18 @@ fn reset_buttons(ui: &mut egui::Ui, page: Page) -> Option<bool> {
     let id = egui::Id::new("settings-reset-all");
     let asked = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
     let mut reset = None;
+    let tab = format!("Reset {} to default", page.name());
+    if ui
+        .button(tab)
+        .on_hover_text("This tab's options back to their defaults.")
+        .clicked()
+    {
+        reset = Some(false);
+    }
     let all = if asked {
-        egui::Button::new(RichText::new("Reset all? Click again").color(colour::AMBER)).small()
+        egui::Button::new(RichText::new("Reset all? Click again").color(colour::AMBER))
     } else {
-        egui::Button::new("Reset all to default").small()
+        egui::Button::new("Reset all to default")
     };
     let all = ui
         .add(all)
@@ -174,14 +181,6 @@ fn reset_buttons(ui: &mut egui::Ui, page: Page) -> Option<bool> {
         ui.data_mut(|d| d.insert_temp(id, !asked));
     } else if asked && all.clicked_elsewhere() {
         ui.data_mut(|d| d.insert_temp(id, false));
-    }
-    let tab = format!("Reset {} to default", page.name());
-    if ui
-        .small_button(tab)
-        .on_hover_text("This tab's options back to their defaults.")
-        .clicked()
-    {
-        reset = Some(false);
     }
     reset
 }

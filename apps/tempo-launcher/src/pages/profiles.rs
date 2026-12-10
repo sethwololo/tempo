@@ -48,38 +48,54 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             // The profiles, then the card that makes one.
             let count = profiles.len() + 1;
             for first in (0..count).step_by(columns) {
-                // A row's cards are as tall as its tallest one's content,
-                // as the last frame measured it (each one's own height
-                // would leave them ragged).
-                let id = egui::Id::new(("profiles-row", first, columns));
-                let tallest: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(0.0);
-                let mut measured = 0.0_f32;
+                // A row's cards are as tall as its tallest: each one's
+                // background is painted under its content once the row is
+                // laid out, at the row's height.
+                let mut cards = Vec::new();
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
                     for i in first..(first + columns).min(count) {
+                        let under = ui.painter().add(egui::Shape::Noop);
                         let down = egui::Layout::top_down(egui::Align::Min);
-                        ui.allocate_ui_with_layout(egui::vec2(card_width, 0.0), down, |ui| {
-                            ui.set_width(card_width);
-                            let content = match profiles.get(i) {
-                                Some(p) => profile(
-                                    app,
-                                    ui,
-                                    &data,
-                                    &saves,
-                                    p,
-                                    i == 0,
-                                    tallest,
-                                    &mut changed,
-                                ),
-                                None => new_profile(app, ui, &data, tallest, &mut changed),
-                            };
-                            measured = measured.max(content);
-                        });
+                        let card =
+                            ui.allocate_ui_with_layout(egui::vec2(card_width, 0.0), down, |ui| {
+                                ui.set_width(card_width);
+                                egui::Frame::new()
+                                    .inner_margin(egui::Margin::same(16))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        match profiles.get(i) {
+                                            Some(p) => profile(
+                                                app,
+                                                ui,
+                                                &data,
+                                                &saves,
+                                                p,
+                                                i == 0,
+                                                &mut changed,
+                                            ),
+                                            None => new_profile(app, ui, &data, &mut changed),
+                                        }
+                                    })
+                                    .inner
+                            });
+                        cards.push((under, card.response.rect, card.inner));
                     }
                 });
-                if (measured - tallest).abs() > 0.5 {
-                    ui.ctx().data_mut(|d| d.insert_temp(id, measured));
-                    ui.ctx().request_repaint();
+                let tallest = cards.iter().map(|c| c.1.height()).fold(0.0, f32::max);
+                for (under, rect, (fill, edge)) in cards {
+                    let rect =
+                        egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), tallest));
+                    ui.painter().set(
+                        under,
+                        egui::epaint::RectShape::new(
+                            rect,
+                            tempo_theme::RADIUS,
+                            fill,
+                            egui::Stroke::new(1.0_f32, edge),
+                            egui::StrokeKind::Inside,
+                        ),
+                    );
                 }
                 ui.add_space(GAP);
             }
@@ -92,10 +108,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// A profile's card: its initial and name, whether the game starts with
-/// it, its XUID and saves, and its buttons; at least `tallest` high inside.
-/// Its content's own height.
-#[expect(clippy::too_many_arguments)]
+/// A profile's card's content: its initial and name, whether the game
+/// starts with it, its XUID and saves, and its buttons. The card's fill and
+/// edge, which the caller paints under it.
 fn profile(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -103,9 +118,8 @@ fn profile(
     saves: &Option<std::path::PathBuf>,
     p: &Profile,
     default: bool,
-    tallest: f32,
     changed: &mut bool,
-) -> f32 {
+) -> (egui::Color32, egui::Color32) {
     let selected = match &app.choices.profile {
         Some(name) => p.gamertag.eq_ignore_ascii_case(name),
         None => default,
@@ -115,148 +129,121 @@ fn profile(
     } else {
         colour::LINE
     };
-    egui::Frame::new()
-        .fill(colour::SURFACE)
-        .stroke(egui::Stroke::new(1.0_f32, edge))
-        .corner_radius(tempo_theme::RADIUS)
-        .inner_margin(egui::Margin::same(16))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let content = ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    initial(ui, &p.gamertag, selected);
-                    ui.vertical(|ui| {
-                        name(&mut app.profiles_page, ui, data, p, changed);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            if selected {
-                                badge(ui, "Selected", colour::AMBER)
-                                    .on_hover_text("The game starts with this profile.");
-                            }
-                            if default {
-                                badge(ui, "Default", colour::DIM).on_hover_text(
-                                    "The first profile: it can be neither renamed nor removed.",
-                                );
-                            }
-                        });
-                    });
-                });
-                ui.add_space(10.0);
-                ui.label(
-                    RichText::new(format!("{:016X}", p.xuid))
-                        .monospace()
-                        .size(12.0)
-                        .color(colour::DIM),
-                )
-                .on_hover_text("Its XUID: the folder its saves are kept in.");
-                match saves {
-                    Some(saves) => {
-                        let folder = saves.join(format!("{:016X}", p.xuid));
-                        match size(&folder) {
-                            0 => {
-                                ui.label(RichText::new("No saves yet").color(colour::DIM));
-                            }
-                            bytes => {
-                                let link = ui
-                                    .link(format!("Saves · {}", megabytes(bytes)))
-                                    .on_hover_text(folder.display().to_string());
-                                if link.clicked() {
-                                    crate::open_folder(&folder);
-                                }
-                            }
-                        }
-                    }
-                    None => {
-                        ui.label(
-                            RichText::new("Choose the game to see its saves").color(colour::DIM),
-                        );
+    ui.horizontal(|ui| {
+        initial(ui, &p.gamertag, selected);
+        ui.vertical(|ui| {
+            name(&mut app.profiles_page, ui, data, p, changed);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if selected {
+                    badge(ui, "Selected", colour::AMBER)
+                        .on_hover_text("The game starts with this profile.");
+                }
+                if default {
+                    badge(ui, "Default", colour::DIM)
+                        .on_hover_text("The first profile: it can be neither renamed nor removed.");
+                }
+            });
+        });
+    });
+    ui.add_space(10.0);
+    ui.label(
+        RichText::new(format!("{:016X}", p.xuid))
+            .monospace()
+            .size(12.0)
+            .color(colour::DIM),
+    )
+    .on_hover_text("Its XUID: the folder its saves are kept in.");
+    match saves {
+        Some(saves) => {
+            let folder = saves.join(format!("{:016X}", p.xuid));
+            match size(&folder) {
+                0 => {
+                    ui.label(RichText::new("No saves yet").color(colour::DIM));
+                }
+                bytes => {
+                    let link = ui
+                        .link(format!("Saves · {}", megabytes(bytes)))
+                        .on_hover_text(folder.display().to_string());
+                    if link.clicked() {
+                        crate::open_folder(&folder);
                     }
                 }
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if !selected && ui.button("Select").clicked() {
-                        app.choices.profile = (!default).then(|| p.gamertag.clone());
-                    }
-                    if !default {
-                        if ui.button("Rename").clicked() {
-                            app.profiles_page.renaming = Some((p.xuid, p.gamertag.clone()));
-                        }
-                        if ui.button("Remove").clicked() {
-                            app.profiles_page.removing = Some(p.clone());
-                        }
-                    }
-                });
-            });
-            ui.set_min_height(tallest);
-            content.response.rect.height()
-        })
-        .inner
+            }
+        }
+        None => {
+            ui.label(RichText::new("Choose the game to see its saves").color(colour::DIM));
+        }
+    }
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        if !selected && ui.button("Select").clicked() {
+            app.choices.profile = (!default).then(|| p.gamertag.clone());
+        }
+        if !default {
+            if ui.button("Rename").clicked() {
+                app.profiles_page.renaming = Some((p.xuid, p.gamertag.clone()));
+            }
+            if ui.button("Remove").clicked() {
+                app.profiles_page.removing = Some(p.clone());
+            }
+        }
+    });
+    (colour::SURFACE, edge)
 }
 
-/// The card that makes a profile: a name (the next free one if none is
-/// typed) and its button; at least `tallest` high inside. Its content's
-/// own height.
+/// The content of the card that makes a profile: a name (the next free
+/// one if none is typed) and its button. The card's fill and edge, which
+/// the caller paints under it.
 fn new_profile(
     app: &mut App,
     ui: &mut egui::Ui,
     data: &Path,
-    tallest: f32,
     changed: &mut bool,
-) -> f32 {
-    egui::Frame::new()
-        .stroke(egui::Stroke::new(1.0_f32, colour::LINE_STRONG))
-        .corner_radius(tempo_theme::RADIUS)
-        .inner_margin(egui::Margin::same(16))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let content = ui.vertical(|ui| {
-                let page = &mut app.profiles_page;
-                ui.label(
-                    RichText::new("New profile")
-                        .font(tempo_theme::semibold(16.0))
-                        .color(colour::IVORY),
-                );
-                ui.label(RichText::new("A player of its own, with no saves.").color(colour::DIM));
-                ui.add_space(8.0);
-                let hint = profiles::suggest(data).unwrap_or_default();
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut page.new_name)
-                        .hint_text(&hint)
-                        .char_limit(15)
-                        .desired_width(ui.available_width())
-                        .margin(egui::Margin::symmetric(8, 5)),
-                );
-                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                ui.add_space(6.0);
-                let make = egui::Button::new(
-                    RichText::new("Make it")
-                        .font(tempo_theme::semibold(14.0))
-                        .color(colour::BLACK),
-                )
-                .fill(colour::AMBER);
-                if ui.add(make).clicked() || entered {
-                    let name = if page.new_name.trim().is_empty() {
-                        hint
-                    } else {
-                        page.new_name.clone()
-                    };
-                    match profiles::create(data, &name) {
-                        Ok(_) => {
-                            page.new_name.clear();
-                            page.refused = None;
-                            *changed = true;
-                        }
-                        Err(e) => page.refused = Some(format!("{e:#}")),
-                    }
-                }
-                if let Some(why) = &page.refused {
-                    ui.colored_label(colour::ORANGE, why);
-                }
-            });
-            ui.set_min_height(tallest);
-            content.response.rect.height()
-        })
-        .inner
+) -> (egui::Color32, egui::Color32) {
+    let page = &mut app.profiles_page;
+    ui.label(
+        RichText::new("New profile")
+            .font(tempo_theme::semibold(16.0))
+            .color(colour::IVORY),
+    );
+    ui.label(RichText::new("A player of its own, with no saves.").color(colour::DIM));
+    ui.add_space(8.0);
+    let hint = profiles::suggest(data).unwrap_or_default();
+    let field = ui.add(
+        egui::TextEdit::singleline(&mut page.new_name)
+            .hint_text(&hint)
+            .char_limit(15)
+            .desired_width(ui.available_width())
+            .margin(egui::Margin::symmetric(8, 5)),
+    );
+    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    ui.add_space(6.0);
+    let make = egui::Button::new(
+        RichText::new("Make it")
+            .font(tempo_theme::semibold(14.0))
+            .color(colour::BLACK),
+    )
+    .fill(colour::AMBER);
+    if ui.add(make).clicked() || entered {
+        let name = if page.new_name.trim().is_empty() {
+            hint
+        } else {
+            page.new_name.clone()
+        };
+        match profiles::create(data, &name) {
+            Ok(_) => {
+                page.new_name.clear();
+                page.refused = None;
+                *changed = true;
+            }
+            Err(e) => page.refused = Some(format!("{e:#}")),
+        }
+    }
+    if let Some(why) = &page.refused {
+        ui.colored_label(colour::ORANGE, why);
+    }
+    (egui::Color32::TRANSPARENT, colour::LINE_STRONG)
 }
 
 /// The name's first letter in a circle, amber for the profile selected.
