@@ -30,6 +30,7 @@
                 roots: &[0x384],
                 flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH,
                 mask: 0x40,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[(7, Meaning::Hit)],
                 loads: &[],
@@ -53,6 +54,7 @@
                 roots: &[0xbc4],
                 flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_FRONT_FACING_TRIANGLES,
                 mask: 0x40,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[(7, Meaning::Hit)],
                 loads: &[],
@@ -96,6 +98,7 @@
                 roots: &[0x6b0],
                 flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH,
                 mask: 0x80,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 7, test: 0xc80 },
                 outputs: &[(15, Meaning::Hit)],
                 loads: &[],
@@ -119,6 +122,7 @@
                 roots: &[0xec0],
                 flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0x40,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 7, test: 0x14d0 },
                 outputs: &[(14, Meaning::Hit)],
                 loads: &[],
@@ -143,6 +147,7 @@
                 roots: &[0xe30],
                 flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0x40,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 7, test: 0x1c10 },
                 outputs: &[(14, Meaning::Hit)],
                 loads: &[],
@@ -183,6 +188,7 @@
                 roots: &[0xc4],
                 flags: FORCE_OPAQUE | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xd5,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[(7, Meaning::Hit), (14, Meaning::Zero), (4, Meaning::CommittedTOrEntry)],
                 loads: &[],
@@ -236,6 +242,7 @@
                 roots: &[0x470],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x48,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (18, Meaning::Hit),
@@ -263,6 +270,7 @@
                     commit: Commit::Eq(u32::MAX),
                     candidates: &[(37, Meaning::T), (48, Meaning::HitKind), (19, Meaning::Hit), (21, Meaning::Instance)],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0xb84, Field::Contribution),
                         (0xbb0, Field::Base),
@@ -293,6 +301,7 @@
                 roots: &[0x1360],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x48,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (22, Meaning::Hit),
@@ -320,6 +329,7 @@
                     commit: Commit::Eq(u32::MAX),
                     candidates: &[(45, Meaning::T), (55, Meaning::HitKind), (10, Meaning::Hit), (29, Meaning::Instance)],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x1a74, Field::Contribution),
                         (0x1aa0, Field::Base),
@@ -353,6 +363,7 @@
                 roots: &[0x1fb0],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x48,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (22, Meaning::Hit),
@@ -371,6 +382,7 @@
                     commit: Commit::Eq(u32::MAX),
                     candidates: &[(45, Meaning::T), (55, Meaning::HitKind), (31, Meaning::Hit), (32, Meaning::Instance)],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x267c, Field::Contribution),
                         (0x26a8, Field::Base),
@@ -402,6 +414,7 @@
                 roots: &[0x39cc],
                 flags: CULL_BACK_FACING_TRIANGLES,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[(23, Meaning::Hit), (4, Meaning::CommittedTOrEntry)],
                 loads: &[],
@@ -412,6 +425,7 @@
                     commit: Commit::Eq(u32::MAX),
                     candidates: &[(37, Meaning::T), (7, Meaning::Hit), (12, Meaning::Instance)],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x4074, Field::Contribution),
                         (0x40a0, Field::Base),
@@ -468,6 +482,7 @@
                 roots: &[0x8d8],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (22, Meaning::Hit),
@@ -500,6 +515,7 @@
                         (27, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x14cc, Field::Contribution),
                         (0x14f8, Field::Base),
@@ -531,6 +547,7 @@
                 roots: &[0xb38],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (11, Meaning::Hit),
@@ -563,6 +580,7 @@
                         (22, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x2284, Field::Contribution),
                         (0x22b0, Field::Base),
@@ -591,6 +609,7 @@
                 roots: &[0x2ab4],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (20, Meaning::Hit),
@@ -623,6 +642,7 @@
                         (26, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x31b4, Field::Contribution),
                         (0x31e0, Field::Base),
@@ -651,6 +671,7 @@
                 roots: &[0x39a8],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (20, Meaning::Hit),
@@ -683,6 +704,7 @@
                         (34, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x40ac, Field::Contribution),
                         (0x40d8, Field::Base),
@@ -714,6 +736,7 @@
                 roots: &[0xd48],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (20, Meaning::Hit),
@@ -746,6 +769,7 @@
                         (30, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x4cac, Field::Contribution),
                         (0x4cd8, Field::Base),
@@ -777,6 +801,7 @@
                 roots: &[0x45d4],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (20, Meaning::Hit),
@@ -800,6 +825,7 @@
                         (35, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x58b4, Field::Contribution),
                         (0x58e0, Field::Base),
@@ -832,6 +858,7 @@
                 roots: &[0x779c],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0xff,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[(19, Meaning::Hit), (14, Meaning::CommittedTOrEntry), (46, Meaning::Zero)],
                 loads: &[],
@@ -847,6 +874,7 @@
                         (18, Meaning::Hit),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[],
                 }),
                 uniform: &[],
@@ -871,6 +899,7 @@
                 roots: &[0x51d8],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (20, Meaning::Hit),
@@ -894,6 +923,7 @@
                         (33, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x9384, Field::Contribution),
                         (0x93b0, Field::Base),
@@ -942,6 +972,7 @@
                 roots: &[0x7f0],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (23, Meaning::Hit),
@@ -974,6 +1005,7 @@
                         (28, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x13ec, Field::Contribution),
                         (0x1418, Field::Base),
@@ -1005,6 +1037,7 @@
                 roots: &[0xa54],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (15, Meaning::Hit),
@@ -1037,6 +1070,7 @@
                         (24, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x21a4, Field::Contribution),
                         (0x21d0, Field::Base),
@@ -1065,6 +1099,7 @@
                 roots: &[0x29d4],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (21, Meaning::Hit),
@@ -1097,6 +1132,7 @@
                         (27, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x30d4, Field::Contribution),
                         (0x3100, Field::Base),
@@ -1125,6 +1161,7 @@
                 roots: &[0x38c8],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (21, Meaning::Hit),
@@ -1157,6 +1194,7 @@
                         (38, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x3fcc, Field::Contribution),
                         (0x3ff8, Field::Base),
@@ -1188,6 +1226,7 @@
                 roots: &[0xc64],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (21, Meaning::Hit),
@@ -1220,6 +1259,7 @@
                         (17, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x4bcc, Field::Contribution),
                         (0x4bf8, Field::Base),
@@ -1251,6 +1291,7 @@
                 roots: &[0x44f4],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (21, Meaning::Hit),
@@ -1274,6 +1315,7 @@
                         (36, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x57d4, Field::Contribution),
                         (0x5800, Field::Base),
@@ -1303,6 +1345,7 @@
                 roots: &[0x7010],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0xff,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[(29, Meaning::Hit), (18, Meaning::CommittedTOrEntry), (48, Meaning::Zero)],
                 loads: &[],
@@ -1318,6 +1361,7 @@
                         (20, Meaning::Hit),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[],
                 }),
                 uniform: &[],
@@ -1341,6 +1385,7 @@
                 roots: &[0x50f8],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0x58,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (21, Meaning::Hit),
@@ -1364,6 +1409,7 @@
                         (34, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x8b4c, Field::Contribution),
                         (0x8b78, Field::Base),
@@ -1421,6 +1467,7 @@
                 roots: &[0x7e8],
                 flags: CULL_BACK_FACING_TRIANGLES,
                 mask: 0xda,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (30, Meaning::Hit),
@@ -1452,6 +1499,7 @@
                         (22, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0xf1c, Field::Contribution),
                         (0xf48, Field::Base),
@@ -1482,6 +1530,7 @@
                 roots: &[0x16c4],
                 flags: CULL_BACK_FACING_TRIANGLES,
                 mask: 0xda,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (35, Meaning::Hit),
@@ -1513,6 +1562,7 @@
                         (26, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x1d9c, Field::Contribution),
                         (0x1dc8, Field::Base),
@@ -1546,6 +1596,7 @@
                 roots: &[0x2280],
                 flags: CULL_BACK_FACING_TRIANGLES,
                 mask: 0xda,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (35, Meaning::Hit),
@@ -1568,6 +1619,7 @@
                         (28, Meaning::Instance),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[
                         (0x294c, Field::Contribution),
                         (0x2978, Field::Base),
@@ -1602,6 +1654,7 @@
                 roots: &[0x2f6c],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0xff,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[(31, Meaning::Hit), (16, Meaning::CommittedTOrEntry), (49, Meaning::Zero)],
                 loads: &[],
@@ -1617,6 +1670,7 @@
                         (29, Meaning::Hit),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[],
                 }),
                 uniform: &[],
@@ -1641,6 +1695,7 @@
                 roots: &[0x3974],
                 flags: FORCE_NON_OPAQUE,
                 mask: 0xff,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[(33, Meaning::Hit), (28, Meaning::CommittedTOrEntry), (51, Meaning::Zero)],
                 loads: &[],
@@ -1656,6 +1711,7 @@
                         (31, Meaning::Hit),
                     ],
                     scalars: &[],
+                    own: false,
                     loads: &[],
                 }),
                 uniform: &[],
@@ -1690,6 +1746,7 @@
                 roots: &[0x143c],
                 flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[(17, Meaning::Hit), (24, Meaning::Zero), (15, Meaning::CommittedTOrEntry)],
                 loads: &[],
@@ -1732,6 +1789,7 @@
                 roots: &[0x88c],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 25, test: 0x1380 },
                 outputs: &[
                     (28, Meaning::Hit),
@@ -1751,6 +1809,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(48, Meaning::T), (33, Meaning::Hit)],
                     scalars: &[(94, Meaning::Instance), (12, Meaning::Instance), (13, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x140c, Field::Contribution),
                         (0x1444, Field::Base),
@@ -1777,6 +1836,7 @@
                 roots: &[0x1a28],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 24, test: 0x24a8 },
                 outputs: &[
                     (28, Meaning::Hit),
@@ -1791,6 +1851,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(47, Meaning::T), (32, Meaning::Hit)],
                     scalars: &[(81, Meaning::Instance), (12, Meaning::Instance), (13, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x2534, Field::Contribution),
                         (0x256c, Field::Base),
@@ -1830,6 +1891,7 @@
                 roots: &[0x7f8],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 22, test: 0x12c0 },
                 outputs: &[
                     (24, Meaning::Hit),
@@ -1849,6 +1911,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(45, Meaning::T), (29, Meaning::Hit)],
                     scalars: &[(92, Meaning::Instance), (40, Meaning::Instance), (41, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x134c, Field::Contribution),
                         (0x1384, Field::Base),
@@ -1875,6 +1938,7 @@
                 roots: &[0x1934],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 20, test: 0x2358 },
                 outputs: &[
                     (25, Meaning::Hit),
@@ -1889,6 +1953,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(44, Meaning::T), (28, Meaning::Hit)],
                     scalars: &[(93, Meaning::Instance), (40, Meaning::Instance), (41, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x23e4, Field::Contribution),
                         (0x241c, Field::Base),
@@ -1915,6 +1980,7 @@
                 roots: &[0x2c10],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 23, test: 0x36d0 },
                 outputs: &[
                     (25, Meaning::Hit),
@@ -1934,6 +2000,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(46, Meaning::T), (30, Meaning::Hit)],
                     scalars: &[(87, Meaning::Instance), (16, Meaning::Instance), (17, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x375c, Field::Contribution),
                         (0x3794, Field::Base),
@@ -1959,6 +2026,7 @@
                 roots: &[0x3d40],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 21, test: 0x4768 },
                 outputs: &[
                     (26, Meaning::Hit),
@@ -1973,6 +2041,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(45, Meaning::T), (29, Meaning::Hit)],
                     scalars: &[(86, Meaning::Instance), (16, Meaning::Instance), (17, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x47f4, Field::Contribution),
                         (0x482c, Field::Base),
@@ -2013,6 +2082,7 @@
                 roots: &[0x870],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_NON_OPAQUE,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (33, Meaning::Hit),
@@ -2041,6 +2111,7 @@
                 roots: &[0x1698],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 28, test: 0x2188 },
                 outputs: &[
                     (30, Meaning::Hit),
@@ -2060,6 +2131,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(54, Meaning::T), (37, Meaning::Hit)],
                     scalars: &[(83, Meaning::Instance), (12, Meaning::Instance), (13, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x2214, Field::Contribution),
                         (0x224c, Field::Base),
@@ -2086,6 +2158,7 @@
                 roots: &[0x281c],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 27, test: 0x3288 },
                 outputs: &[
                     (30, Meaning::Hit),
@@ -2100,6 +2173,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(53, Meaning::T), (37, Meaning::Hit)],
                     scalars: &[(73, Meaning::Instance), (12, Meaning::Instance), (13, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x3314, Field::Contribution),
                         (0x334c, Field::Base),
@@ -2141,6 +2215,7 @@
                 roots: &[0x810],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_NON_OPAQUE,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Const(0.0),
                 outputs: &[
                     (31, Meaning::Hit),
@@ -2171,6 +2246,7 @@
                 roots: &[0x15c4],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 24, test: 0x2080 },
                 outputs: &[
                     (26, Meaning::Hit),
@@ -2191,6 +2267,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(50, Meaning::T), (34, Meaning::Hit)],
                     scalars: &[(85, Meaning::Instance), (40, Meaning::Instance), (41, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x210c, Field::Contribution),
                         (0x2144, Field::Base),
@@ -2218,6 +2295,7 @@
                 roots: &[0x26f4],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 23, test: 0x3110 },
                 outputs: &[
                     (29, Meaning::Hit),
@@ -2233,6 +2311,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(49, Meaning::T), (33, Meaning::Hit)],
                     scalars: &[(86, Meaning::Instance), (40, Meaning::Instance), (41, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x319c, Field::Contribution),
                         (0x31d4, Field::Base),
@@ -2259,6 +2338,7 @@
                 roots: &[0x39cc],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 23, test: 0x4478 },
                 outputs: &[
                     (25, Meaning::Hit),
@@ -2278,6 +2358,7 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(49, Meaning::T), (33, Meaning::Hit)],
                     scalars: &[(83, Meaning::Instance), (16, Meaning::Instance), (17, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x4504, Field::Contribution),
                         (0x453c, Field::Base),
@@ -2305,6 +2386,7 @@
                 roots: &[0x4ae8],
                 flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
                 mask: 0xc0,
+                mask_from: None,
                 tmin: Tmin::Reg { reg: 21, test: 0x5500 },
                 outputs: &[
                     (28, Meaning::Hit),
@@ -2320,11 +2402,444 @@
                     commit: Commit::Eq(0xffff_ffff),
                     candidates: &[(48, Meaning::T), (32, Meaning::Hit)],
                     scalars: &[(82, Meaning::Instance), (16, Meaning::Instance), (17, Meaning::Instance)],
+                    own: false,
                     loads: &[
                         (0x558c, Field::Contribution),
                         (0x55c4, Field::Base),
                         (0x55f4, Field::Geometry),
                         (0x5688, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar (wave32, 64-bit node tests): the V-buffer
+    // of traced hits. Seven walks: six over the views at table +0x20 (s[24:27], loaded at 0x5fc) and
+    // +0x80 (s[28:31], loaded at 0x604), each with the alpha-test body, and a last one over the view at
+    // +0xe0. In the first six the instance mask is the low byte of s52 (read once at 0x46c) against
+    // +48's top byte, back faces are culled (the cull multiplier is 1), and a triangle is taken at
+    // 0 <= t < t max. Each body reads its descriptors through the first lane of a waterfall loop
+    // (`own`), and its t, hit kind, pointers and barycentrics are the candidate's. A walk stops at
+    // the pass cap (cb +0x1ac); the query has no cap, so the cap flag or the pass count it leaves is 0.
+    //
+    // After the exits, four blocks (after sites 1 and 3, and those sites 2 and 5 and sites 4 and 6
+    // share) read the committed hit: instance +52, +60 and triangle +48 as in the bodies; then, where
+    // the pointer's kind is a triangle's (`4 > pointer & 7`), triangle +60 (where the vertices lie
+    // among the node's slots, which only addresses the vertex loads), bottom level +60 (the scale and
+    // frame of quantised vertices: 0, none) and the triangle's three vertices, for its geometric
+    // normal; a register set to all ones at that block's end marks the lanes that ran it, which then
+    // read the instance's three rows (+0, +16, +32) to turn the normal; last instance +112 and the
+    // primitive index. The vertex load whose slot comes from the order byte's bits 1:0 is vertex 1,
+    // the one from bits 3:2 vertex 2, the one from the constant 0x10218 vertex 0.
+    Entry {
+        hash: 0x6d7f_e774_5ab9_c6d8,
+        sites: &[
+            // Site 1: view +0x20; the root pointer loaded at 0x834. E 0xb88, X 0x1c00, node test at 0xdf4;
+            // mask at 0xf30, cull at 0x10a8, t at 0x113c and 0x114c. The body runs from 0x11c0 (after
+            // the opacity test at 0x11b4) to the select at 0x1a8c, which commits where v64 is all ones.
+            // Committed: triangle pointer v32, instance pointer v37, t max v22, hit kind v31, the
+            // barycentrics v29 and v30; v33 is the cap flag. The candidate: t v52, kind v62, pointers
+            // v25 and v35, barycentrics v60 and v61.
+            Site {
+                entry: 0xb88,
+                exit: 0x1c00,
+                test: 0xdf4,
+                bottom: None,
+                ray: [22, 38, 39, 41, 42, 43, 49],
+                view: 0x5fc,
+                roots: &[0x834],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(52),
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (32, Meaning::Hit),
+                    (37, Meaning::Instance),
+                    (22, Meaning::CommittedTOrEntry),
+                    (31, Meaning::HitKind),
+                    (29, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (33, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x1ca8, Field::Contribution),
+                    (0x1cd8, Field::Base),
+                    (0x1d08, Field::Geometry),
+                    (0x1d54, Field::Base),
+                    (0x1d84, Field::Geometry),
+                    (0x1dd0, Field::Base),
+                    (0x1e04, Field::Base),
+                    (0x1ea0, Field::Frame),
+                    (0x1ee0, Field::Vertex(1)),
+                    (0x1ee8, Field::Vertex(0)),
+                    (0x1ef0, Field::Vertex(2)),
+                    (0x210c, Field::Row(0)),
+                    (0x2120, Field::Row(1)),
+                    (0x212c, Field::Row(2)),
+                    (0x21ac, Field::InstanceIndex),
+                    (0x21d8, Field::Base),
+                    (0x2220, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x11c0,
+                    j: 0x1a8c,
+                    decision: 64,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(52, Meaning::T), (62, Meaning::HitKind), (25, Meaning::Hit), (35, Meaning::Instance), (60, Meaning::BaryI), (61, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    loads: &[
+                        (0x11f4, Field::Contribution),
+                        (0x1220, Field::Base),
+                        (0x1250, Field::Geometry),
+                        (0x12f4, Field::InstanceId),
+                        (0x13b0, Field::InstanceId),
+                        (0x1400, Field::Base),
+                        (0x1430, Field::Geometry),
+                        (0x1490, Field::Base),
+                        (0x14d8, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Site 2: view +0x80; root at 0x2458. E 0x2530, X 0x36d0, node test at 0x278c; mask at
+            // 0x28c8, cull at 0x2a40, t at 0x2ad4 and 0x2ae4. Body 0x2b58 (opacity test 0x2b4c) to the
+            // select at 0x355c on v70. Committed: pointers v33 and v37, t max v39, kind v32,
+            // barycentrics v28 and v29; v38 is the pass count. The candidate: t v57, kind v67, pointers
+            // v21 and v41, barycentrics v65 and v66. Its lanes go on to the block after site 5's exit
+            // (0x73fc on), whose loads are listed here.
+            Site {
+                entry: 0x2530,
+                exit: 0x36d0,
+                test: 0x278c,
+                bottom: None,
+                ray: [39, 43, 44, 46, 47, 48, 55],
+                view: 0x604,
+                roots: &[0x2458],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(52),
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (33, Meaning::Hit),
+                    (37, Meaning::Instance),
+                    (39, Meaning::CommittedTOrEntry),
+                    (32, Meaning::HitKind),
+                    (28, Meaning::BaryI),
+                    (29, Meaning::BaryJ),
+                    (38, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x73fc, Field::Contribution),
+                    (0x742c, Field::Base),
+                    (0x7460, Field::Geometry),
+                    (0x74a8, Field::Base),
+                    (0x74dc, Field::Geometry),
+                    (0x7520, Field::Base),
+                    (0x7560, Field::Frame),
+                    (0x7568, Field::Base),
+                    (0x7640, Field::Vertex(1)),
+                    (0x765c, Field::Vertex(0)),
+                    (0x7664, Field::Vertex(2)),
+                    (0x7874, Field::Row(0)),
+                    (0x788c, Field::Row(1)),
+                    (0x7898, Field::Row(2)),
+                    (0x7918, Field::InstanceIndex),
+                    (0x7944, Field::Base),
+                    (0x798c, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x2b58,
+                    j: 0x355c,
+                    decision: 70,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(57, Meaning::T), (67, Meaning::HitKind), (21, Meaning::Hit), (41, Meaning::Instance), (65, Meaning::BaryI), (66, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    loads: &[
+                        (0x2b8c, Field::Contribution),
+                        (0x2bb8, Field::Base),
+                        (0x2be8, Field::Geometry),
+                        (0x2c84, Field::InstanceId),
+                        (0x2d0c, Field::Base),
+                        (0x2d54, Field::Primitive),
+                        (0x2dd4, Field::InstanceId),
+                        (0x2e70, Field::InstanceId),
+                        (0x2ec0, Field::Base),
+                        (0x2ef0, Field::Geometry),
+                        (0x2f4c, Field::Base),
+                        (0x2f98, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(4),
+            },
+            // Site 3: view +0x20; root at 0xab8. E 0x3818, X 0x47a0, node test at 0x3a84; mask at
+            // 0x3bc0, cull at 0x3d38, t at 0x3dcc and 0x3ddc. Body 0x3e50 (opacity test 0x3e44) to the
+            // select at 0x462c on v64. Committed: pointers v31 and v33, t max v22, kind v30,
+            // barycentrics v28 and v29; v32 is the cap flag. The candidate: t v51, kind v61, pointers
+            // v25 and v35, barycentrics v59 and v60.
+            Site {
+                entry: 0x3818,
+                exit: 0x47a0,
+                test: 0x3a84,
+                bottom: None,
+                ray: [22, 37, 39, 40, 41, 42, 48],
+                view: 0x5fc,
+                roots: &[0xab8],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(52),
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (31, Meaning::Hit),
+                    (33, Meaning::Instance),
+                    (22, Meaning::CommittedTOrEntry),
+                    (30, Meaning::HitKind),
+                    (28, Meaning::BaryI),
+                    (29, Meaning::BaryJ),
+                    (32, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x4848, Field::Contribution),
+                    (0x4878, Field::Base),
+                    (0x48a8, Field::Geometry),
+                    (0x48f4, Field::Base),
+                    (0x4924, Field::Geometry),
+                    (0x4970, Field::Base),
+                    (0x49a4, Field::Frame),
+                    (0x49ac, Field::Base),
+                    (0x4a80, Field::Vertex(1)),
+                    (0x4a88, Field::Vertex(0)),
+                    (0x4a98, Field::Vertex(2)),
+                    (0x4ca8, Field::Row(0)),
+                    (0x4cbc, Field::Row(1)),
+                    (0x4cc8, Field::Row(2)),
+                    (0x4d48, Field::InstanceIndex),
+                    (0x4d74, Field::Base),
+                    (0x4dbc, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x3e50,
+                    j: 0x462c,
+                    decision: 64,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(51, Meaning::T), (61, Meaning::HitKind), (25, Meaning::Hit), (35, Meaning::Instance), (59, Meaning::BaryI), (60, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    loads: &[
+                        (0x3e84, Field::Contribution),
+                        (0x3eb0, Field::Base),
+                        (0x3ee0, Field::Geometry),
+                        (0x3fb0, Field::Base),
+                        (0x3ff8, Field::Primitive),
+                        (0x460c, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Site 4: view +0x80; root at 0x4ff4. E 0x50c8, X 0x6160, node test at 0x5324. Body 0x56f0
+            // to the select at 0x5fec on v71. Committed: pointers v33 and v37, t max v38, kind v32,
+            // barycentrics v28 and v29; v36 is the pass count. The candidate: t v56, kind v66, pointers
+            // v21 and v40, barycentrics v64 and v65. Its lanes go on to the block after site 6's exit
+            // (0x8a50 on), whose loads are listed here.
+            Site {
+                entry: 0x50c8,
+                exit: 0x6160,
+                test: 0x5324,
+                bottom: None,
+                ray: [38, 42, 44, 45, 46, 48, 53],
+                view: 0x604,
+                roots: &[0x4ff4],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(52),
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (33, Meaning::Hit),
+                    (37, Meaning::Instance),
+                    (38, Meaning::CommittedTOrEntry),
+                    (32, Meaning::HitKind),
+                    (28, Meaning::BaryI),
+                    (29, Meaning::BaryJ),
+                    (36, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x8a50, Field::Contribution),
+                    (0x8a80, Field::Base),
+                    (0x8ab4, Field::Geometry),
+                    (0x8afc, Field::Base),
+                    (0x8b30, Field::Geometry),
+                    (0x8b7c, Field::Base),
+                    (0x8bc0, Field::Frame),
+                    (0x8bc8, Field::Base),
+                    (0x8c9c, Field::Vertex(1)),
+                    (0x8ca4, Field::Vertex(0)),
+                    (0x8cb8, Field::Vertex(2)),
+                    (0x8ec8, Field::Row(0)),
+                    (0x8ee0, Field::Row(1)),
+                    (0x8eec, Field::Row(2)),
+                    (0x8f6c, Field::InstanceIndex),
+                    (0x8f98, Field::Base),
+                    (0x8fe0, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x56f0,
+                    j: 0x5fec,
+                    decision: 71,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(56, Meaning::T), (66, Meaning::HitKind), (21, Meaning::Hit), (40, Meaning::Instance), (64, Meaning::BaryI), (65, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    loads: &[
+                        (0x5724, Field::Contribution),
+                        (0x5750, Field::Base),
+                        (0x5780, Field::Geometry),
+                        (0x5854, Field::Base),
+                        (0x589c, Field::Primitive),
+                        (0x5e9c, Field::Base),
+                        (0x5ee4, Field::Primitive),
+                        (0x5f64, Field::InstanceId),
+                        (0x5fcc, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(5),
+            },
+            // Site 5: view +0x20; root at 0x37a8. E 0x62a8, X 0x7320, node test at 0x6504. Body 0x68d0
+            // to the select at 0x71ac on v67. Committed: pointers v33 and v37, t max v40, kind v32,
+            // barycentrics v28 and v29; v38 is the pass count. The candidate: t v55, kind v65, pointers
+            // v39 and v41, barycentrics v63 and v64.
+            Site {
+                entry: 0x62a8,
+                exit: 0x7320,
+                test: 0x6504,
+                bottom: None,
+                ray: [40, 42, 43, 49, 50, 51, 52],
+                view: 0x5fc,
+                roots: &[0x37a8],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(52),
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (33, Meaning::Hit),
+                    (37, Meaning::Instance),
+                    (40, Meaning::CommittedTOrEntry),
+                    (32, Meaning::HitKind),
+                    (28, Meaning::BaryI),
+                    (29, Meaning::BaryJ),
+                    (38, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x68d0,
+                    j: 0x71ac,
+                    decision: 67,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(55, Meaning::T), (65, Meaning::HitKind), (39, Meaning::Hit), (41, Meaning::Instance), (63, Meaning::BaryI), (64, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    loads: &[
+                        (0x6904, Field::Contribution),
+                        (0x6930, Field::Base),
+                        (0x6960, Field::Geometry),
+                        (0x6a3c, Field::InstanceId),
+                        (0x6ac0, Field::InstanceId),
+                        (0x6b10, Field::Base),
+                        (0x6b40, Field::Geometry),
+                        (0x6ba0, Field::Base),
+                        (0x6be8, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(1),
+            },
+            // Site 6: view +0x20; root at 0x6238. E 0x79d8, X 0x8970, node test at 0x7c34. Body 0x8000
+            // to the select at 0x87fc on v67. Committed: pointers v33 and v37, t max v40, kind v32,
+            // barycentrics v28 and v29; v36 is the pass count. The candidate: t v54, kind v64, pointers
+            // v38 and v41, barycentrics v62 and v63.
+            Site {
+                entry: 0x79d8,
+                exit: 0x8970,
+                test: 0x7c34,
+                bottom: None,
+                ray: [40, 46, 47, 48, 49, 50, 51],
+                view: 0x5fc,
+                roots: &[0x6238],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(52),
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (33, Meaning::Hit),
+                    (37, Meaning::Instance),
+                    (40, Meaning::CommittedTOrEntry),
+                    (32, Meaning::HitKind),
+                    (28, Meaning::BaryI),
+                    (29, Meaning::BaryJ),
+                    (36, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x8000,
+                    j: 0x87fc,
+                    decision: 67,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(54, Meaning::T), (64, Meaning::HitKind), (38, Meaning::Hit), (41, Meaning::Instance), (62, Meaning::BaryI), (63, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    loads: &[
+                        (0x8034, Field::Contribution),
+                        (0x8060, Field::Base),
+                        (0x8090, Field::Geometry),
+                        (0x8160, Field::Base),
+                        (0x81a8, Field::Primitive),
+                        (0x87ac, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(3),
+            },
+            // Site 7: the view at table +0xe0 (s[12:15], loaded at 0xa274); root at 0xa2f4. E 0xa338, X
+            // 0xaab8, node test at 0xa5a4. Instance mask 0xff; no culling (the multiplier at 0xa850 is
+            // 0); force non-opaque. As 3592's site 7: the body, from 0xa954 to the select at 0xa968,
+            // keeps the nearest front face's t in v13 and commits where the hit kind v53 is not 0xfe,
+            // a back face; it XORs the instance's counter-clockwise bit v55 into the kind from the
+            // denominator's sign. Committed: triangle pointer v20, t max v12, cap flag v52. The
+            // candidate: t v49, the kind v53, the bit v55 (0), triangle pointer v16. Nothing reads
+            // structure memory outside the walk but the root.
+            Site {
+                entry: 0xa338,
+                exit: 0xaab8,
+                test: 0xa5a4,
+                bottom: None,
+                ray: [12, 31, 33, 39, 30, 32, 38],
+                view: 0xa274,
+                roots: &[0xa2f4],
+                flags: FORCE_NON_OPAQUE,
+                mask: 0xff,
+                mask_from: None,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (20, Meaning::Hit),
+                    (12, Meaning::CommittedTOrEntry),
+                    (52, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0xa954,
+                    j: 0xa968,
+                    decision: 53,
+                    commit: Commit::Ne(0xfe),
+                    candidates: &[(49, Meaning::T), (53, Meaning::HitKind), (55, Meaning::Zero), (16, Meaning::Hit)],
+                    scalars: &[],
+                    own: false,
+                    loads: &[
                     ],
                 }),
                 uniform: &[],

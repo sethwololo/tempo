@@ -74,9 +74,10 @@
 //! Each host bottom level also has a copy of its triangles' positions in one pool buffer
 //! ([`Range`]), written by a pass of ours ([`TRIANGLES`]) from the inputs its build reads, and
 //! each host top level an array of one dword an instance: the pool offset of the copy of the
-//! bottom level the instance names, or [`NONE`]. A replacement shader that declares them
-//! (`shader_replace`, `positions` in its `.views`) reads both through root UAVs
-//! ([`SLOT_POOL`], [`SLOT_INSTANCES`]).
+//! bottom level the instance names, or [`NONE`]. A translated program whose query sites read
+//! the hit triangle's vertices (`tempo_shader::emit::sites`, `Field::Vertex`), or a
+//! replacement shader that declares them (`shader_replace`, `positions` in its `.views`),
+//! reads both through root UAVs ([`SLOT_POOL`], [`SLOT_INSTANCES`]).
 //!
 //! **Memory where it is used.** The blocks of the title's structure memory and the positions'
 //! pool are named by addresses that must not change, and are used in a small part of their
@@ -142,12 +143,12 @@ const POOL_CHUNK: u64 = 1 << 20;
 /// (where the title's allocators put a structure in a block was not read).
 const BLOCK_CHUNK: u64 = 64 << 10;
 
-/// The root UAV `u<SLOT_POOL> space1` of a replacement that declares positions: the pool
+/// The root UAV `u<SLOT_POOL> space1` of a shader that reads positions: the pool
 /// ([`Range`]), read only.
-pub(crate) const SLOT_POOL: u8 = 254;
+pub(crate) const SLOT_POOL: u8 = tempo_shader::emit::sites::SLOT_POOL;
 /// The root UAV `u<SLOT_INSTANCES + k> space1`: the instance array of the top level bound at
 /// `t<SLOT_RTAS + k>` (in the pool, read only), beside the structure view `k`.
-pub(crate) const SLOT_INSTANCES: u8 = tempo_shader::emit::sites::SLOT_RTAS;
+pub(crate) const SLOT_INSTANCES: u8 = tempo_shader::emit::sites::SLOT_INSTANCES;
 
 /// The structure view whose instance array root UAV `slot` is.
 pub(crate) fn instances_view(slot: u8) -> Option<usize> {
@@ -161,7 +162,7 @@ pub(crate) fn is_positions_slot(slot: u8) -> bool {
 }
 
 /// An instance array's dword for an instance whose bottom level has no copy.
-const NONE: u32 = u32::MAX;
+const NONE: u32 = tempo_shader::emit::sites::NO_COPY;
 
 /// What the host side needs, made once: the device's ray-tracing interface, our passes,
 /// the empty top level and the counters' buffer.
