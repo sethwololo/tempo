@@ -86,9 +86,9 @@ cargo test --workspace
 ```
 
 `scripts\dist.ps1` builds the release package (`target\dist\tempo-<version>.zip`) with the `dist`
-profile. The build also compiles the replacement shaders found in `shaders\replace\`, or in the
-folder `TEMPO_SHADERS_DIR` names, into `target\shader-replace\`; without them the layer translates
-every program itself.
+profile. The build also compiles replacement shaders, from a local copy that `TEMPO_SHADERS_DIR` names
+(they are made from the title's own programs, so none is in the repository), into
+`target\shader-replace\`; without them the layer translates every program itself.
 
 The sources of libopus 1.5.2 and libdeflate 1.27 are included, unmodified, under `third-party/`
 and built by `crates/tempo-opus` and `crates/tempo-deflate`; `TEMPO_OPUS_SRC` and

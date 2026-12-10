@@ -19,6 +19,7 @@ of the code) and gets a row when it is added.
 | `TEMPO_FSR_PATH` | AMD FidelityFX's folder, in place of `fsr\` beside `tempo.exe`. |
 | `TEMPO_SDL_PATH` | The folder of `SDL3.dll` for host pads, in place of the executable's. |
 | `TEMPO_SHADER_REPLACE` | Our compiled replacement shaders, in place of `shader-replace` beside the executable or in the build tree (`shaders/replace/README.md`). |
+| `TEMPO_SHADERS_DIR` | At build time: the local folder holding `replace\` (replacement shader sources, kept out of the repository), compiled into `target\shader-replace`. |
 | `TEMPO_AFTERMATH_PATH` | NVIDIA Aftermath's library, in place of the executable's folder (builds with the `aftermath` feature). |
 | `TEMPO_DXIL` | The `dxil.dll` that validates emitted shaders, in place of the newest Windows SDK's. |
 
