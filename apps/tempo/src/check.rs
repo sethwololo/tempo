@@ -67,12 +67,17 @@ fn upscalers() {
         Err(why) => format!("no: {why}"),
     };
     println!("dlss           {}", answer(tempo_gpu::dlss::prepare()));
+    // Not asked for, Streamline is off, not missing: DLSS frame generation
+    // is the layer's own through NGX (`tempo_gpu::dlssfg`).
     let streamline = match tempo_gpu::streamline::status() {
-        _ if tempo_gpu::streamline::active() => Ok(String::new()),
-        Some(why) => Err(why),
-        None => Err("no host device".to_owned()),
+        _ if tempo_gpu::streamline::active() => "yes".to_owned(),
+        _ if !tempo_gpu::streamline::asked() => {
+            "off: DLSS frame generation is tempo's own, through NGX".to_owned()
+        }
+        Some(why) => answer(Err(why)),
+        None => answer(Err("no host device".to_owned())),
     };
-    println!("streamline     {}", answer(streamline));
+    println!("streamline     {streamline}");
     println!(
         "fsr            {}",
         answer(tempo_gpu::fsr::prepare(tempo_gpu::ffx::Library::Amd))
