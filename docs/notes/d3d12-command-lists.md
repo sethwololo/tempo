@@ -205,7 +205,7 @@ Each frame the title moves the image it then presents from 2 to 31 (sync `RENDER
 before its first draw into it in a later frame. 31 is not one of the PC's layouts, which end at
 30 (`VIDEO_QUEUE_COMMON`). The title moves into 31 only the image it presents, right after its
 last draw into it, so `gpu` takes 31 as the layout an image is presented in; the frames it then
-presents match the oracle's (architecture.md, the milestone). On the PC
+presents match the oracle's (the earlier base's first-screen check, 2026-12-06). On the PC
 `D3D12_BARRIER_LAYOUT_PRESENT` is an alias of `COMMON`, "the required layout for Presentation",
 and a texture in `COMMON` with no outstanding work "MAY be accessed in an ExecuteCommandLists
 command stream without a Barrier" as a shader resource or a copy's source or destination.

@@ -12,7 +12,7 @@ origin in a comment or keeps the licence file it came with.
 | larp, by CNF, a modified version of [VIctory](https://github.com/Marvisak/VIctory) | GPL-3.0-or-later | CNF; VIctory: Marvisak and its contributors | the whole tree (`apps/`, `crates/`, `shaders/`) at its import |
 | Darner, by TrustNo1 | GPL-3.0 | TrustNo1 and its contributors | mouse and keyboard support, ported by larp from its v2026.12.04.01 release (`crates/tempo-hle/src/modules/gameinput/`) |
 | [larp, LarpCity's](https://github.com/larpcity/larp) | GPL-3.0-or-later | the larp contributors | the Agility SDK fallback (`apps/tempo/src/agility.rs`, the delay-load in `apps/tempo/build.rs`) |
-| [bandaid](https://github.com/dasidk/bandaid), by dasidk, a modified version of larp (CNF) | GPL-3.0-or-later | dasidk and the contributors of the forks it carries | merged whole at its efa018b (2026-12-10): its processor and card work (the deferred recording, the heap feed, the batched submissions, the threads it places), HDR10, DLSS Ray Reconstruction, the frame generators, the launch options and the forks below; its README is kept as [docs/bandaid.md](docs/bandaid.md) |
+| [bandaid](https://github.com/dasidk/bandaid), by dasidk, a modified version of larp (CNF) | GPL-3.0-or-later | dasidk and the contributors of the forks it carries | merged whole at its efa018b (2026-12-10): its processor and card work (the deferred recording, the heap feed, the batched submissions, the threads it places), HDR10, DLSS Ray Reconstruction, the frame generators, the launch options and the forks below; what its switches do is kept in [docs/bandaid.md](docs/bandaid.md) |
 | larp-dilih 1.2.3, a fork of larp, as bandaid carries it | GPL-3.0 and GPL-3.0-or-later | its contributors: C-GDev (intro skipping), DropItLikeItsHot (DLSS Ray Reconstruction, the translation levers of `crates/tempo-shader/src/emit/levers.rs`), eyyun (the slot-free queue's cursor), Bruno Magalhães (the stripped tiled shadow programs), GIMZZY (spare Opus decoders), hederbrian (quad mask pipelines kept), sov87 (the weather and season fixes), vMohammad24, r32601366, yyc160, Oliwier Kulczycki, dheerajc8073, gamingwithhomie | first-person view, ultrawide output and HUD placement, HDR10, LumaSharpen and vibrance, MVFG, Skodar (DLSS frame generation through Streamline), DittoSR beside FidelityFX, and the fixes named; each item names its author in a comment |
 | larp-homie, a fork of larp, as larp-dilih carries it | GPL-3.0-or-later | its contributors: unluckiestly, mikakod, ktaylor9200 | the view table's fixes (placed views' padding, views without a resource), the audio mix lock |
 | Darner, by TrustNo1, as bandaid carries it | GPL-3.0 | TrustNo1 and its contributors: theforgotten669 (PR #483), cafe, ZiZc3 ("No Dark Edges") | the PostFX switches (`crates/tempo-shader/src/emit/postfx.rs`), the legacy multiply levers, Skodar's Streamline interface |
@@ -50,3 +50,9 @@ Font License 1.1, which lets them be bundled with software under any licence.
 | Crate | Licence | Note |
 |---|---|---|
 | [bcpack-rs](https://github.com/Ahmet-Dedeler/bcpack-rs), pinned in `Cargo.toml` | MIT OR Apache-2.0 | Decodes BCPack (`crates/tempo-formats/src/bcpack.rs`). Its rANS layer is a port of Microsoft's public silicon-rans; by its own documentation, part of its BC1 tables and ranks come from the table file VIctory shipped and from a reference decoder. Nothing of it is copied into this repository: it is a Cargo dependency, which is the exception CLAUDE.md (Provenance) records. |
+
+## Art
+
+| What | Where |
+|---|---|
+| The easter egg's animation (the launcher and the shader progress), a 3D animation made with AI by the port's community | `crates/tempo-theme/assets/easter-egg.gif` |

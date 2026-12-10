@@ -226,8 +226,8 @@ fn pgo_writer() {
 }
 
 /// bandaid's switches, which a plain `tempo run <exe> --execute` starts with: its code's defaults with its
-/// launcher's additions (`scripts/launch.ps1`), the set measured at 45-60 fps in the city (`docs/bandaid.md`,
-/// "Default switches").
+/// launch script's additions, the set measured at 45-60 fps in the city (`docs/bandaid.md`, "Default
+/// switches").
 /// Each is set only if the environment does not name it already, so a value set by the user wins; a
 /// value set to the empty string or to `off` turns the default off (the variable is then removed, as if
 /// it had never been set).

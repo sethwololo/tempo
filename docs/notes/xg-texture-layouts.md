@@ -56,8 +56,8 @@ For layout 0x100 the allocation info is the larger of that total and the host's 
 texture, at 64 KiB, so both the copy and the host's texture placed there fit the memory the title
 allocated. Drawing can copy the bytes to a host texture as from an upload buffer.
 
-This is not the console's own linear layout, and the computer refuses any other layout. What
-phase 5 changes is in docs/architecture.md, under the phases.
+This is not the console's own linear layout, and the computer refuses any other layout. The
+current tree lays out the console's swizzle modes (`crates/tempo-formats/src/texture.rs`).
 
 Source: observed: the title disassembled at +0x4ecc940..+0x4eccd60, +0x193de10..+0x193df54 and
 +0x16f7100..+0x16f724f, its imports named by the file, the description logged by a local `tempo run`;

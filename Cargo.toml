@@ -107,3 +107,13 @@ inherits = "release"
 # folder beside release and diag.
 [profile.tracy]
 inherits = "release"
+
+# The build that is handed to players (`scripts/dist.ps1`): release code generation with the whole
+# program optimized as one unit, and no debug information (the release build's `.pdb` files are
+# kept for crashes reported against it).
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+debug = false
+strip = "symbols"

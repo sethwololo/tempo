@@ -2,7 +2,7 @@
 //! the data file as `emit::by_hash` reads it (`include!`).
 //!
 //! Here, not in `src/emit/by_hash.rs`: that file is among the translator's sources
-//! (`tempo_shader::sources`), and a test added to it would change the key of every kept
+//! (`tempo_shader::SOURCES_HASH`), and a test added to it would change the key of every kept
 //! translation. The data files are not.
 //!
 //! From LarpCity's open PR #4059 (GPL-3.0-or-later).
