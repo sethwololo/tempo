@@ -160,6 +160,16 @@ fn hook(hwnd: HWND) {
         wm::SetPropW(hwnd, TITLE_PROC, title as *mut c_void);
         wm::SetWindowLongPtrW(hwnd, wm::GWLP_WNDPROC, window_proc as *const () as isize);
     }
+    // tempo's title bar and icon on the title's window.
+    if hwnd_is_top_level(hwnd) {
+        tempo_gpu::dress_window(hwnd as usize);
+    }
+}
+
+/// Whether `hwnd` has no parent: the window the title shows its picture in.
+fn hwnd_is_top_level(hwnd: HWND) -> bool {
+    // SAFETY: a window this thread just created.
+    unsafe { wm::GetParent(hwnd).is_null() }
 }
 
 extern "system" fn window_proc(
@@ -182,6 +192,10 @@ extern "system" fn window_proc(
     // menu. The mouse still opens it from the title bar.
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
         return 0;
+    }
+    // The system's colours changed: the title bar follows them.
+    if message == wm::WM_SETTINGCHANGE {
+        tempo_gpu::dress_window(hwnd as usize);
     }
     // Alt+Enter is the layer's (a console title has no such key): the
     // window the picture is shown in becomes a borderless one over its

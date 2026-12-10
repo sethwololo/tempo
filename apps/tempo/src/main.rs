@@ -56,7 +56,7 @@ static HEAP: tempo_gpu::Counting<mimalloc::MiMalloc> = tempo_gpu::Counting(mimal
 
 #[derive(Parser)]
 #[command(
-    name = "bandaid",
+    name = "tempo",
     version,
     about = "Run an Xbox Series title natively on Windows"
 )]

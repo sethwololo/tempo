@@ -6,9 +6,11 @@
 //! redraws that movie: each icon becomes the key that the keyboard's stand-in
 //! gamepad binds to the icon's control. [`playstation`] redraws the letters
 //! of the buttons as a PlayStation pad's symbols. [`hook`] hands the redrawn
-//! movie to the title. The movie is recognised by its structure, and nothing
-//! of it is kept here. Prompts do not follow rebinding or a device change,
-//! and the title's animated prompts keep their own pictures.
+//! movie to the title, in the style of the device in use when the title
+//! loads it ([`follow_pad`]). The movie is recognised by its structure, and
+//! nothing of it is kept here. Prompts do not follow rebinding, a movie
+//! already loaded keeps the pictures it was given, and the title's animated
+//! prompts keep their own.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -52,6 +54,34 @@ impl Style {
             Self::PlayStation => playstation::playstation(movie, glyph),
         }
     }
+}
+
+/// What the icon movie is served as while a pad is in use and while the
+/// keyboard and mouse are: a style, or `None` for the title's own Xbox
+/// pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Styles {
+    pub pad: Option<Style>,
+    pub keys: Option<Style>,
+}
+
+/// Whether a pad is the device in use, as the input last said
+/// ([`follow_pad`]).
+static PAD_IN_USE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The device in use changed: a pad (`true`) or the keyboard and mouse. A
+/// movie that loads the icon movie from then on is given the device's
+/// style ([`Styles`]); one already loaded keeps what it was given.
+pub fn follow_pad(pad: bool) {
+    PAD_IN_USE.store(pad, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only the Windows hook serves")
+)]
+fn pad_in_use() -> bool {
+    PAD_IN_USE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// An offset from an image's base to an 8-byte pointer.

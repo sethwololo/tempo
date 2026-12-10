@@ -31,6 +31,7 @@ macro_rules! assert_layout {
 mod census;
 pub mod firstperson;
 mod host;
+mod look;
 pub mod modules;
 pub mod mouselook;
 pub mod picker;

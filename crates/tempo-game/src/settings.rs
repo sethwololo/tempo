@@ -10,6 +10,9 @@
 //! block, as read in the title's code.
 
 pub mod file;
+mod shown;
+
+pub use shown::{Control, capital, number, shown};
 
 /// The size of a settings block.
 pub const BLOCK_SIZE: usize = 0x6F8;

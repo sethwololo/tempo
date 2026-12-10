@@ -759,6 +759,13 @@ pub(crate) fn window_message(
 ) -> Option<isize> {
     // Keys held, for the poll (`host::keys`), from the key messages themselves.
     super::host::note_key_message(message, wparam, lparam);
+    // The settings menu and the profile picker take the mouse while they are open.
+    if !hwnd.is_null()
+        && super::f10_open()
+        && super::mouse::dialog_mouse(hwnd, message, wparam, lparam)
+    {
+        return Some(0);
+    }
     // Without bindings.ini: the keyboard and mouse of `TEMPO_CONTROLS` (`mouse`).
     if !enabled() {
         return super::mouse::handle_window_message(hwnd, message, wparam, lparam).then_some(0);
