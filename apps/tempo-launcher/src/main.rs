@@ -26,6 +26,7 @@ use crate::choices::Choices;
 use crate::jobs::{Job, State};
 
 fn main() -> eframe::Result {
+    keep_panics();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("tempo")
@@ -44,6 +45,58 @@ fn main() -> eframe::Result {
             Ok(Box::new(App::new()))
         }),
     )
+}
+
+/// A panic is written to `<data>/logs/launcher-crash.log` and shown in a
+/// message box before the launcher ends: with no console, it would
+/// otherwise end with nothing said.
+fn keep_panics() {
+    let file = tempo_core::Config::load()
+        .map(|cfg| cfg.data_dir.join("logs"))
+        .or_else(|_| std::env::current_exe().map(|exe| exe.with_file_name("logs")))
+        .map(|dir| dir.join("launcher-crash.log"))
+        .ok();
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        before(info);
+        let thread = std::thread::current();
+        let text = format!(
+            "{} launcher: panic on thread {:?}: {info}\n{}\n",
+            jobs::stamp(),
+            thread.name().unwrap_or("?"),
+            std::backtrace::Backtrace::force_capture()
+        );
+        if let Some(file) = &file {
+            use std::io::Write;
+            let _ = std::fs::create_dir_all(file.parent().unwrap_or(file));
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(file)
+                .and_then(|mut f| f.write_all(text.as_bytes()));
+        }
+        let shown = format!(
+            "{info}\n\nWritten to {}",
+            file.as_deref()
+                .map_or("no file".into(), |f| f.display().to_string())
+        );
+        message_box(&shown);
+    }));
+}
+
+fn message_box(text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (text, caption) = (wide(text), wide("tempo launcher stopped"));
+    // SAFETY: two NUL-terminated strings that outlive the call.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        )
+    };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

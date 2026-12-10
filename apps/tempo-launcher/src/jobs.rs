@@ -264,7 +264,7 @@ fn read_into(pipe: impl Read + Send + 'static, log: Arc<Mutex<Log>>, ctx: eframe
 }
 
 /// The local date and time, for a log's name: `2026-12-08 21-30-05`.
-fn stamp() -> String {
+pub fn stamp() -> String {
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
     // SAFETY: writes the structure it is given.
     let t = unsafe {
