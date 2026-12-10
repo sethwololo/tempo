@@ -1,5 +1,6 @@
 //! Logs: the output of the current or the last run, as it comes, and its
-//! file. Every run's file stays in `<data>/logs`. A line's level (`WARN`,
+//! file. The last six runs' files, and the last six precompiles', stay in `<data>/logs`
+//! (`jobs::KEPT_LOGS`). A line's level (`WARN`,
 //! `ERROR`, ...) is drawn in its colour, and the rest of the line plain.
 //! The lines shown can be narrowed to some levels and to those holding a
 //! text, and the view can follow the run's last line or stay put.
@@ -186,11 +187,14 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink(false)
         .stick_to_bottom(page.follow);
     if page.follow {
-        // The content's height, so the area shows its end. (Not `f32::MAX`:
-        // egui reads the first row shown from the offset, and an offset that
-        // large gave a first row of `usize::MAX`, past the lines.)
+        // The offset that puts the last line at the view's bottom: the content's height less the
+        // view's (the frame's margins and line taken from what is left of the page). An offset of
+        // the content's whole height put the view past the last line, every frame, and showed
+        // nothing; `f32::MAX` made egui's first row `usize::MAX`.
         let spacing = ui.spacing().item_spacing.y;
-        area = area.vertical_scroll_offset(page.shown.len() as f32 * (row + spacing));
+        let content = page.shown.len() as f32 * (row + spacing) - spacing;
+        let view = ui.available_height() - 2.0 * 10.0 - 2.0;
+        area = area.vertical_scroll_offset((content - view).max(0.0));
     }
     egui::Frame::new()
         .fill(colour::BLACK)

@@ -58,33 +58,44 @@ pub fn command(launch: &Launch) -> Command {
     if c.easter_egg {
         cmd.env(tempo_theme::easter_egg::VAR, "1");
     }
-    // What the title takes only at its start, in each option's variable:
-    // what the choice gives it (`Choice::variable`; a choice whose
-    // variable is left out leaves the run's default), or the text as it is.
-    for (key, text) in &c.at_launch {
-        let Some(def) = tempo_game::settings::SETTINGS
-            .iter()
-            .find(|s| s.key == key && s.at_launch())
-        else {
-            continue;
-        };
+    // What the layer reads only at its start, from the title's settings file (the launcher's
+    // Settings page and the game's menu write it).
+    if let Some(path) = settings_file(launch.data, launch.game) {
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|_| tempo_game::settings::file::default_text());
+        launch_env(&mut cmd, &tempo_game::settings::file::File::parse(&text));
+    }
+    piped(&mut cmd, launch.data);
+    cmd
+}
+
+/// The title's settings file for the game `game`: `<data>/<title>/settings.ini`.
+pub fn settings_file(data: &Path, game: &Path) -> Option<PathBuf> {
+    let title = tempo_core::title::Title::beside(game.parent()?);
+    Some(data.join(title.folder_name()).join("settings.ini"))
+}
+
+/// Gives the run each option read only at its start that `file` sets, in its variable: what
+/// the choice gives it (`Choice::variable`; a choice whose variable is left out leaves the
+/// run's default), or a value it does not list as it is.
+fn launch_env(cmd: &mut Command, file: &tempo_game::settings::file::File) {
+    for def in tempo_game::settings::SETTINGS
+        .iter()
+        .filter(|s| s.at_launch())
+    {
         let Some(var) = def.env else { continue };
-        let choice = def
-            .choices
-            .iter()
-            .find(|ch| ch.text.eq_ignore_ascii_case(text));
-        match choice.map(|ch| ch.variable()) {
-            Some(Some(value)) => {
-                cmd.env(var, value);
+        match crate::pages::settings::current(file, def) {
+            Ok(None) => {}
+            Ok(Some(i)) => {
+                if let Some(value) = def.choices[i].variable() {
+                    cmd.env(var, value);
+                }
             }
-            Some(None) => {}
-            None => {
+            Err(text) => {
                 cmd.env(var, text);
             }
         }
     }
-    piped(&mut cmd, launch.data);
-    cmd
 }
 
 /// The command that makes the pipelines of earlier runs into the cache.
@@ -201,6 +212,7 @@ impl Job {
         let path = logs.join(format!("{}{name}.log", stamp()));
         let file =
             std::fs::File::create(&path).with_context(|| format!("creating {}", path.display()))?;
+        keep_last(&logs, name, KEPT_LOGS);
         *self.log.lock().unwrap() = Log {
             path: Some(path),
             file: Some(file),
@@ -286,6 +298,47 @@ fn read_into(pipe: impl Read + Send + 'static, log: Arc<Mutex<Log>>, ctx: eframe
     });
 }
 
+/// The logs kept of each kind (runs, precompiles): the newest, the one just made among them.
+pub const KEPT_LOGS: usize = 6;
+
+/// Deletes all but the newest `keep` logs in `logs` of the kind `name` names (`""` for a run's,
+/// `" precompile"`): those whose name is a [`stamp`] followed by `name`. Their names sort as
+/// their times do.
+fn keep_last(logs: &Path, name: &str, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(logs) else {
+        return;
+    };
+    let mut ours: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_log_of(p, name))
+        .collect();
+    ours.sort();
+    let gone = ours.len().saturating_sub(keep);
+    for old in &ours[..gone] {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+/// Whether `path` is a log named by a [`stamp`] and then `name`.
+fn is_log_of(path: &Path, name: &str) -> bool {
+    let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
+        return false;
+    };
+    let Some(stem) = file.strip_suffix(".log") else {
+        return false;
+    };
+    // `2026-12-08 21-30-05`: 19 characters, digits where the stamp has them.
+    let (time, rest) = stem.split_at(stem.len().min(19));
+    let shaped = time.len() == 19
+        && time.char_indices().all(|(i, c)| match i {
+            4 | 7 | 13 | 16 => c == '-',
+            10 => c == ' ',
+            _ => c.is_ascii_digit(),
+        });
+    shaped && rest == name
+}
+
 /// The local date and time, for a log's name: `2026-12-08 21-30-05`.
 pub fn stamp() -> String {
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -304,6 +357,53 @@ pub fn stamp() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_newest_logs_of_a_kind_are_kept() {
+        let dir = std::env::temp_dir().join(format!("tempo-logs-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut runs = Vec::new();
+        for m in 0..9 {
+            let run = format!("2026-12-10 15-{m:02}-00.log");
+            std::fs::write(dir.join(&run), "").unwrap();
+            std::fs::write(
+                dir.join(format!("2026-12-10 15-{m:02}-30 precompile.log")),
+                "",
+            )
+            .unwrap();
+            runs.push(run);
+        }
+        std::fs::write(dir.join("launcher-crash.log"), "").unwrap();
+        keep_last(&dir, "", 6);
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let kept_runs: Vec<&String> = left
+            .iter()
+            .filter(|f| is_log_of(&dir.join(f), ""))
+            .collect();
+        assert_eq!(kept_runs, runs[3..].iter().collect::<Vec<_>>());
+        // The precompiles and the crash log are another kind, untouched.
+        assert_eq!(
+            left.iter()
+                .filter(|f| f.ends_with(" precompile.log"))
+                .count(),
+            9
+        );
+        assert!(left.iter().any(|f| f == "launcher-crash.log"));
+        keep_last(&dir, " precompile", 6);
+        let precompiles = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(" precompile.log"))
+            .count();
+        assert_eq!(precompiles, 6);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     use crate::choices::Console;
 
     fn args(cmd: &Command) -> Vec<String> {
@@ -326,33 +426,14 @@ mod tests {
             stream_budget: Some(6000),
             ..Choices::default()
         };
-        let at_launch = Choices {
-            at_launch: [("resolution".to_owned(), "2560x1440".to_owned())].into(),
-            ..choices.clone()
-        };
-        let cmd = command(&Launch {
-            tempo: Path::new("tempo.exe"),
-            game: Path::new("game.exe"),
-            choices: &at_launch,
-            data: Path::new("."),
-        });
+        // The settings file's options read at the start: a choice gives its variable what the
+        // runtime reads, or leaves it out; a size not listed goes as it is.
+        let file = tempo_game::settings::file::File::parse(
+            "[display]\nresolution = 2560x1440\nhdr = off\n[effects]\nvignette = off\n[game]\nmovies = skip intros\n",
+        );
+        let mut cmd = Command::new("tempo.exe");
+        launch_env(&mut cmd, &file);
         assert_eq!(env(&cmd, "TEMPO_RESOLUTION").as_deref(), Some("2560x1440"));
-        // A choice gives its variable what the runtime reads, or leaves it out.
-        let switches = Choices {
-            at_launch: [
-                ("vignette".to_owned(), "off".to_owned()),
-                ("movies".to_owned(), "skip intros".to_owned()),
-                ("hdr".to_owned(), "off".to_owned()),
-            ]
-            .into(),
-            ..choices.clone()
-        };
-        let cmd = command(&Launch {
-            tempo: Path::new("tempo.exe"),
-            game: Path::new("game.exe"),
-            choices: &switches,
-            data: Path::new("."),
-        });
         assert_eq!(env(&cmd, "TEMPO_NO_VIGNETTE").as_deref(), Some("1"));
         assert_eq!(env(&cmd, "TEMPO_SKIP_BINK").as_deref(), Some("1"));
         assert_eq!(env(&cmd, "TEMPO_HDR"), None);

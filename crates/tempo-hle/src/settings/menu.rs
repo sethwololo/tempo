@@ -170,11 +170,11 @@ fn turn_sub(s: &State, page: usize, forward: bool) -> usize {
     .1
 }
 
-/// The options of page `page`, by index into the state's: not one given
-/// at the launch alone.
+/// The options of page `page`, by index into the state's; those given at the launch among
+/// them, changed for the next start.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
     (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == PAGES[page] && !s.opts[i].def.at_launch())
+        .filter(|&i| s.opts[i].def.page == PAGES[page])
         .collect()
 }
 

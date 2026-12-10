@@ -272,7 +272,7 @@ impl Choice {
     }
 }
 
-/// One option: of the file and the menu, or given at the launch alone
+/// One option of the file, the launcher and the menu; some are given to the run at its launch
 /// ([`Setting::at_launch`]).
 #[derive(Debug, Clone, Copy)]
 pub struct Setting {
@@ -303,11 +303,10 @@ impl Setting {
         }
     }
 
-    /// Whether the option is given at the launch alone, by its environment
-    /// variable: one the title takes only at its start ([`When::Start`]).
-    /// It is in neither the file nor the menu, where a choice would do
-    /// nothing until the game is started again; what starts the game names
-    /// it.
+    /// Whether the option is given at the launch, by its environment variable: one the layer
+    /// reads once, at its start ([`When::Start`]). Its value is the file's like any other's;
+    /// the launcher gives it in the variable at Play, and a change in the menu waits for the
+    /// next start.
     pub const fn at_launch(&self) -> bool {
         matches!(self.when, When::Start(_))
     }

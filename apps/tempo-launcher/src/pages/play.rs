@@ -549,6 +549,10 @@ fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 .add_enabled_ui(ready, |ui| ui.add_sized([200.0, 52.0], play))
                 .inner
                 .clicked();
+            if clicked {
+                // A game chosen since the launcher started: its options of an earlier launcher.
+                app.move_launch_options();
+            }
             if clicked && let (Ok(data), Some(game)) = (&app.data, &app.choices.game) {
                 if let Err(e) = std::fs::create_dir_all(data) {
                     app.note = Some(format!("creating {}: {e}", data.display()));
@@ -560,6 +564,8 @@ fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         data,
                     };
                     app.game.start(jobs::command(&launch), data, "", ctx);
+                    // The run's output, as it comes, while the game's window takes the front.
+                    app.page = crate::Page::Logs;
                 }
             }
         }

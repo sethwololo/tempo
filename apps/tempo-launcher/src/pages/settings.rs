@@ -90,7 +90,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let shown = SETTINGS.iter().filter(|s| s.page == page);
             for (n, s) in shown.enumerate() {
-                let now = current(app, &parsed, s);
+                let now = current(&parsed, s);
                 row(ui, n, ROW, |ui| {
                     let [w_name, w_value, w_when] = widths(ui);
                     name(ui, w_name, s);
@@ -120,9 +120,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     if let Some(all) = reset {
         let back = SETTINGS.iter().filter(|s| all || s.page == page);
         for s in back {
-            if s.at_launch() {
-                app.choices.at_launch.remove(s.key);
-            } else if current(app, &parsed, s) != Ok(None) {
+            if current(&parsed, s) != Ok(None) {
                 parsed.set(s.key, "default", s.page);
             }
         }
@@ -132,19 +130,6 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let Some((s, to)) = changed else { return };
-    if s.at_launch() {
-        match to {
-            Some(i) => {
-                app.choices
-                    .at_launch
-                    .insert(s.key.to_owned(), s.choices[i].text.to_owned());
-            }
-            None => {
-                app.choices.at_launch.remove(s.key);
-            }
-        }
-        return;
-    }
     let text = to.map_or("default", |i| s.choices[i].text);
     parsed.set(s.key, text, s.page);
     if let Err(e) = write(&path, &parsed.text()) {
@@ -201,18 +186,7 @@ fn subtabs(ui: &mut egui::Ui, shown: &mut usize, labels: &[&str]) {
 /// with the text of a value it does not take.
 type Current = Result<Option<usize>, String>;
 
-fn current(app: &App, parsed: &file::File, s: &Setting) -> Current {
-    if s.at_launch() {
-        return match app.choices.at_launch.get(s.key) {
-            None => Ok(None),
-            Some(text) => s
-                .choices
-                .iter()
-                .position(|c| c.text.eq_ignore_ascii_case(text))
-                .map(Some)
-                .ok_or_else(|| text.clone()),
-        };
-    }
+pub fn current(parsed: &file::File, s: &Setting) -> Current {
     let written = parsed
         .entries()
         .filter(|e| e.key == s.key)
