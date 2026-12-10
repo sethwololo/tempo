@@ -929,7 +929,7 @@ pub const SETTINGS: &[Setting] = &[
         Page::Game,
         "ultimate_edition",
         "Ultimate Edition content",
-        "For a player who owns the Ultimate Edition: the game finds its add-on's licence valid, as a console signed in to that account would. Off, it runs as the base game.",
+        "For a player who owns the Ultimate Edition: the game finds the licences of its upgrade and of the item pack valid, as a console signed in to that account would. Off, it runs as the base game.",
         "TEMPO_ULTIMATE",
         "off",
         &[v("off", 0.0, ""), v("on", 1.0, "1")],
