@@ -28,6 +28,8 @@ mod crash;
 mod detour;
 mod hooks;
 pub mod prepare;
+/// The PS5 build's single-strength rumble curve (larpcity 076ed5d, bb3ce1d).
+pub mod ps5_rumble;
 mod relocate;
 mod replay;
 pub mod resolve;
@@ -37,6 +39,8 @@ mod thunks;
 mod tls;
 #[cfg(feature = "diagnostics")]
 mod tls_watch;
+/// The PS5 build's R2 throttle notch in vehicles (larpcity 076ed5d, bb3ce1d).
+pub mod vehicle_notch;
 mod windows;
 
 pub use after::call_after;
@@ -58,7 +62,8 @@ pub use tls::title_tls_index;
 #[cfg(feature = "diagnostics")]
 pub use tls_watch::{TlsWatchCounts, tls_watch_counts};
 pub use windows::{
-    BindReport, LoadedImage, MissingImport, WithTitleDlls, load, load_title_dll, load_title_dlls,
+    BindReport, LoadedImage, MissingImport, SlotError, WithTitleDlls, load, load_title_dll,
+    load_title_dlls,
 };
 
 /// `DLL_PROCESS_ATTACH`, for TLS callbacks.

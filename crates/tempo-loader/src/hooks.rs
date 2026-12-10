@@ -3,8 +3,9 @@
 //! Only per-build offsets live here (nothing of the title
 //! itself). Every lookup checks the build's hash first.
 
-/// The build these addresses are of.
-const BUILD_1_0_2_1: &str = tempo_game::BUILD_1_0_2_1.blake3;
+/// The build these addresses are of: the start of its BLAKE3, as
+/// `tempo_game::BUILD_1_0_2_1` gives it (`tempo-game` depends on this crate).
+const BUILD_1_0_2_1: &str = "b99f876b74d4a77f";
 
 /// The watchdog's heartbeat (title+0x71b6338): a time three of the title's
 /// functions store there as it advances. The watchdog thread looks at it

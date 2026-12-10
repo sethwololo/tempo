@@ -50,6 +50,10 @@
 //!   traces.) A host that cannot give each console processor
 //!   a core of its own gets no placement.
 //! - `free`: nothing is bound and no mask is passed on.
+//! - `split`, `split2` (tempo-cores): the title's recording threads on one
+//!   hardware thread of each best core, its small-job pools apart from them,
+//!   everything else as `fast`; from the host's description, with `fast`
+//!   where the host gives no split (the text at [`split_plan`]).
 #![allow(non_snake_case)]
 // Title code calls this through its import table, passing pointers the real
 // API would trust.
@@ -179,6 +183,22 @@ fn classed_cores() -> Result<Vec<(u8, u64)>, NoCores> {
     Ok(found)
 }
 
+/// bandaid (`TEMPO_SYNC=spin`, chainwaits): the processors of the host's cores below its fastest efficiency class
+/// (none where the cores are all alike, or the host does not say).
+pub(crate) fn slow_processors() -> u64 {
+    static SLOW: OnceLock<u64> = OnceLock::new();
+    *SLOW.get_or_init(|| {
+        let Ok(cores) = classed_cores() else { return 0 };
+        let Some(fastest) = cores.iter().map(|core| core.0).max() else {
+            return 0;
+        };
+        cores
+            .iter()
+            .filter(|core| core.0 < fastest)
+            .fold(0, |all, core| all | core.1)
+    })
+}
+
 /// The host's better cores, as a mask of their processors: of its cores of
 /// the fastest class, those under the largest third-level cache where the
 /// sizes of those caches differ (a processor with the stacked cache on one
@@ -220,6 +240,9 @@ enum Mode {
     Fast,
     Title,
     Free,
+    // tempo-cores: the split placements ([`split_plan`]).
+    Split,
+    Split2,
 }
 
 /// The mode, read when first asked ([`start`]).
@@ -229,9 +252,14 @@ fn mode() -> Mode {
         let mode = match std::env::var("TEMPO_CORES").as_deref().map(str::trim) {
             Ok("title") => Mode::Title,
             Ok("free") => Mode::Free,
-            Ok("fast") | Err(_) => Mode::Fast,
+            Ok("split") => Mode::Split,   // tempo-cores
+            Ok("split2") => Mode::Split2, // tempo-cores
+            // bandaid: `spill` is `fast` here; `tempo_gpu`'s `front` lifts the binding of the threads it names.
+            // bandaid: `smt` is `fast` here too; `tempo_gpu`'s `front` places the threads by kind
+            // (`smt_title_place`).
+            Ok("fast") | Ok("spill") | Ok("smt") | Err(_) => Mode::Fast,
             Ok(other) => {
-                tracing::warn!("thread placement: TEMPO_CORES={other} is none of fast, title and free; fast is used");
+                tracing::warn!("thread placement: TEMPO_CORES={other} is none of fast, title, free, split and split2; fast is used");
                 Mode::Fast
             }
         };
@@ -246,6 +274,12 @@ fn mode() -> Mode {
 /// bound to, and has the layer's frame threads bound as they start. Called
 /// once, before any title code runs.
 pub fn start() {
+    // bandaid: whether `VirtualQuery` calls are timed and whether the record of writable memory is kept is read
+    // here, not first inside the loader's exception handler.
+    tempo_tracy::vq::on();
+    tempo_tracy::writable::on();
+    // bandaid: the count of the translating threads of deferred lists comes from the host's processors.
+    tempo_gpu::on_defer_workers(defer_workers);
     if bound_to().is_some() {
         tempo_gpu::on_frame_thread(frame_thread);
         #[cfg(feature = "diagnostics")]
@@ -259,7 +293,310 @@ pub fn start() {
 /// otherwise none, and nothing is bound.
 fn bound_to() -> Option<usize> {
     static BOUND: OnceLock<Option<usize>> = OnceLock::new();
-    *BOUND.get_or_init(|| if mode() == Mode::Fast { chosen() } else { None })
+    *BOUND.get_or_init(|| match mode() {
+        Mode::Fast => chosen(),
+        // tempo-cores: the split modes bind every thread they cannot tell apart where "fast" would; where the
+        // host gives no split, they are "fast" ([`split`]).
+        Mode::Split | Mode::Split2 => match split() {
+            Some(plan) => Some(plan.other as usize),
+            None => chosen(),
+        },
+        _ => None,
+    })
+}
+
+// ---------------------------------------------------------------- tempo-cores: the split placements
+//
+// `TEMPO_CORES=split` / `split2` (tempo-cores; the default stays `fast`). Three kinds of thread, told apart where they
+// are bound:
+// - the title's recording threads: the title places each with `SetThreadGroupAffinity` on console processors 8 to
+//   12 only (the five of its build; the ones tempo adds, `apps/larp` `subrender.rs`, are made by the same code of
+//   the title once its count is raised, and placed by it the same way);
+//   (measured: the title also places its main thread and some of its other workers on 8 to 12, so they share the
+//   recording threads' processors);
+// - the title's small-job pools: every other thread the title places on some of the console processors, not all
+//   (measured: one pool on 0 to 7);
+// - everything else: threads the title never places (its main thread, threads it leaves unplaced), threads it places
+//   on all fourteen console processors (measured: its render thread and its submit thread, 0 to 13), the layer's
+//   frame threads, and a call whose mask is not one of console processors: "other", bound as `fast` binds.
+// A thread is "other" from its start (`CreateThread`) until the title places it.
+//
+// Where each kind runs, from the host's own description (`GetLogicalProcessorInformationEx`), within the process's
+// processors:
+// - the best cores: those of the highest efficiency class, under the largest third-level cache where those sizes
+//   differ (as `fast`'s [`better`]); "lower" cores: every other core of the process;
+// - recording threads: one hardware thread (the lowest-numbered) of each best core;
+// - small-job pools: `split`: the lower cores; on a host without lower cores, the other hardware threads of the
+//   best cores; `split2`: both the lower cores and the other hardware threads of the best cores;
+// - other: all hardware threads of the best cores (as `fast`).
+// What it does where a piece is missing (one line in the log at start says which):
+// - no lower cores (cores all alike): the pools get the best cores' other hardware threads (split = split2);
+// - no second hardware threads (SMT off, or cores without it) and no lower cores: no split: `fast`;
+// - fewer best cores than half the recording threads: the recording threads get both hardware threads of the best
+//   cores, and the pools the lower cores; without lower cores: `fast`;
+// - several processor groups or more than 64 processors, or a host that does not describe its cores: `fast` (which
+//   binds nothing there);
+// - a process started on fewer processors: everything is cut to them; a kind left with none: `fast`.
+
+/// A host core as the split sees it (tempo-cores): its efficiency class, the size of the third-level cache over it
+/// (0: none told) and its processors.
+#[derive(Clone, Copy, Debug)]
+pub struct HostCore {
+    pub class: u8,
+    pub l3: u64,
+    pub mask: u64,
+}
+
+/// Where each kind of thread runs in a split (tempo-cores): masks of the host's processors.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplitPlan {
+    pub recording: u64,
+    pub pools: u64,
+    pub other: u64,
+    /// What was done, for the log.
+    pub said: String,
+}
+
+/// The split for `cores` within the process's processors `allowed` (tempo-cores; the text above). `Err`: why
+/// there is none, and `fast` is used.
+pub fn split_plan(
+    cores: &[HostCore],
+    allowed: u64,
+    split2: bool,
+    recording_threads: usize,
+) -> Result<SplitPlan, String> {
+    let cores: Vec<HostCore> = cores
+        .iter()
+        .map(|c| HostCore {
+            mask: c.mask & allowed,
+            ..*c
+        })
+        .filter(|c| c.mask != 0)
+        .collect();
+    let Some(fastest) = cores.iter().map(|c| c.class).max() else {
+        return Err("none of the host's cores is the process's".into());
+    };
+    let top: Vec<&HostCore> = cores.iter().filter(|c| c.class == fastest).collect();
+    let largest = top.iter().map(|c| c.l3).max().unwrap_or(0);
+    let best: Vec<&HostCore> = top.into_iter().filter(|c| c.l3 == largest).collect();
+    let best_mask = best.iter().fold(0, |m, c| m | c.mask);
+    let first = best
+        .iter()
+        .fold(0, |m, c| m | (c.mask & c.mask.wrapping_neg()));
+    let second = best_mask & !first;
+    let lower = cores.iter().fold(0, |m, c| m | c.mask) & !best_mask;
+    let n_best = best.len();
+    let mut notes = vec![format!(
+        "{n_best} best cores ({} hardware threads), {} lower processors",
+        best_mask.count_ones(),
+        lower.count_ones()
+    )];
+    let (recording, pools) = if n_best * 2 < recording_threads {
+        if lower == 0 {
+            return Err(format!(
+                "{n_best} best cores for {recording_threads} recording threads and no lower cores for the pools"
+            ));
+        }
+        notes.push(format!("fewer best cores than half the {recording_threads} recording threads: they get both hardware threads"));
+        (best_mask, lower)
+    } else if split2 {
+        if lower | second == 0 {
+            return Err("no lower cores and no second hardware threads".into());
+        }
+        (first, lower | second)
+    } else if lower != 0 {
+        (first, lower)
+    } else if second != 0 {
+        notes.push("no lower cores: the pools get the best cores' second hardware threads".into());
+        (first, second)
+    } else {
+        return Err("no lower cores and no second hardware threads".into());
+    };
+    Ok(SplitPlan {
+        recording,
+        pools,
+        other: best_mask,
+        said: notes.join("; "),
+    })
+}
+
+/// bandaid: how many translating threads deferred lists (`TEMPO_DEFER=1`, `tempo-gpu`'s `defer.rs`) get on a host
+/// with these cores, within the process's processors `allowed`, with `recording_threads` recording threads of the
+/// title's; and what was counted, for the log.
+///
+/// The rule: half of the process's processors, at least 2 and at most 8, and no more than the title has recording
+/// threads (a recording thread closes one list at a time, so no more lists wait for translation at once than there
+/// are recording threads); a process with fewer than four processors gets 1. The threads are bound nowhere: on a
+/// host of two kinds of cores, binding some of them to the lower cores gained nothing, and where they run best on
+/// other shapes of host is not known. The rule is an estimate, kept
+/// simple so that it cannot ask for more threads than a small host has processors.
+pub fn defer_plan(cores: &[HostCore], allowed: u64, recording_threads: usize) -> (usize, String) {
+    let cores: Vec<HostCore> = cores
+        .iter()
+        .map(|c| HostCore {
+            mask: c.mask & allowed,
+            ..*c
+        })
+        .filter(|c| c.mask != 0)
+        .collect();
+    let processors = cores
+        .iter()
+        .map(|c| c.mask.count_ones() as usize)
+        .sum::<usize>();
+    let fastest = cores.iter().map(|c| c.class).max().unwrap_or(0);
+    let best: Vec<&HostCore> = cores.iter().filter(|c| c.class == fastest).collect();
+    let best_threads = best
+        .iter()
+        .map(|c| c.mask.count_ones() as usize)
+        .sum::<usize>();
+    let workers = if processors < 4 {
+        1
+    } else {
+        (processors / 2).clamp(2, 8).min(recording_threads.max(1))
+    };
+    (
+        workers,
+        format!(
+            "{processors} processors on {} cores, {best_threads} of them on the {} best cores, {recording_threads} recording \
+             threads; half the processors, 2 to 8, no more than the recording threads; bound nowhere",
+            cores.len(),
+            best.len()
+        ),
+    )
+}
+
+/// bandaid: [`defer_plan`] for this host; `None` where the host does not describe its cores in one group or will
+/// not say the process's processors (the count is then the default).
+fn defer_workers() -> Option<(usize, String)> {
+    let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+    let get = host!("kernel32.dll", "GetProcessAffinityMask": extern "system" fn(*mut c_void, *mut usize, *mut usize) -> i32);
+    let (mut allowed, mut system) = (0usize, 0usize);
+    if get(process, &mut allowed, &mut system) == 0 {
+        return None;
+    }
+    let cores = host_split_cores().ok()?;
+    Some(defer_plan(&cores, allowed as u64, recording_threads()))
+}
+
+/// The host's cores with their cache sizes (tempo-cores).
+fn host_split_cores() -> Result<Vec<HostCore>, NoCores> {
+    const ENTRY: usize = 56;
+    let caches: Vec<(u64, u64)> = described(CACHE)
+        .unwrap_or_default()
+        .iter()
+        .filter(|entry| entry.len() >= ENTRY && entry[8] == 3 && word(entry, 48, 2) == 0)
+        .map(|entry| (word(entry, 12, 4), word(entry, 40, 8)))
+        .collect();
+    Ok(classed_cores()?
+        .into_iter()
+        .map(|(class, mask)| HostCore {
+            class,
+            l3: caches
+                .iter()
+                .filter(|c| c.1 & mask != 0)
+                .map(|c| c.0)
+                .max()
+                .unwrap_or(0),
+            mask,
+        })
+        .collect())
+}
+
+/// The recording threads tempo has the title run (`apps/larp` `subrender.rs`: `TEMPO_SUBRENDER_WORKERS`, 8 by
+/// default; 5 is the title's own).
+fn recording_threads() -> usize {
+    std::env::var("TEMPO_SUBRENDER_WORKERS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(8)
+}
+
+/// The split of this run (tempo-cores), decided once and said in one line; `None`: not a split mode, or the host
+/// gives none (then `fast`).
+fn split() -> Option<&'static SplitPlan> {
+    static PLAN: OnceLock<Option<SplitPlan>> = OnceLock::new();
+    PLAN.get_or_init(|| {
+        let split2 = match mode() {
+            Mode::Split => false,
+            Mode::Split2 => true,
+            _ => return None,
+        };
+        let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+        let get = host!("kernel32.dll", "GetProcessAffinityMask": extern "system" fn(*mut c_void, *mut usize, *mut usize) -> i32);
+        let (mut allowed, mut system) = (0usize, 0usize);
+        let result = if get(process, &mut allowed, &mut system) == 0 {
+            Err("the host would not say the process's processors".to_owned())
+        } else {
+            match host_split_cores() {
+                Ok(cores) => split_plan(&cores, allowed as u64, split2, recording_threads()),
+                Err(NoCores::Groups) => Err("its processors are in more than one group".into()),
+                Err(_) => Err("it would not describe its cores".into()),
+            }
+        };
+        match result {
+            Ok(plan) => {
+                tracing::info!(
+                    recording = listed(plan.recording),
+                    pools = listed(plan.pools),
+                    other = listed(plan.other),
+                    "thread placement: TEMPO_CORES={}: the title's recording threads, its small-job pools and every \
+                     other thread of the title's and the layer's frame threads each on their own processors ({})",
+                    if split2 { "split2" } else { "split" },
+                    plan.said
+                );
+                Some(plan)
+            }
+            Err(why) => {
+                tracing::info!("thread placement: TEMPO_CORES={}: no split on this host ({why}); fast is used",
+                    if split2 { "split2" } else { "split" });
+                None
+            }
+        }
+    })
+    .as_ref()
+}
+
+/// The kind of thread the title places on console processors `mask` (tempo-cores; the text above).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Recording,
+    Pool,
+    Other,
+}
+
+/// Console processors 8 to 12: the title's recording threads' (the module's text).
+const RECORDING_CONSOLE: u64 = 0b1_1111 << 8;
+
+fn kind_of(mask: u64) -> Kind {
+    // tempo-cores: all of the console's processors (0-13: the title's render thread and its submit thread are placed
+    // so) is no placement at all: "other", as fast binds it.
+    let all = (1u64 << CONSOLE_PROCESSORS) - 1;
+    if mask == 0 || mask >> CONSOLE_PROCESSORS != 0 || mask & all == all {
+        Kind::Other
+    } else if mask & !RECORDING_CONSOLE == 0 {
+        Kind::Recording
+    } else {
+        Kind::Pool
+    }
+}
+
+/// Says once for each thread and mask how the title placed it (tempo-cores; in every mode, so a run of `fast`
+/// shows the title's masks by thread id).
+fn said_thread(thread: *mut c_void, mask: u64, kind: Kind, host: Option<u64>) {
+    static SAID: Mutex<Vec<(u32, u64)>> = Mutex::new(Vec::new());
+    let tid = host!("kernel32.dll", "GetThreadId": extern "system" fn(*mut c_void) -> u32)(thread);
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if said.contains(&(tid, mask)) || said.len() > 4096 {
+        return;
+    }
+    said.push((tid, mask));
+    tracing::info!(
+        tid,
+        console = listed(mask),
+        kind = ?kind,
+        host = host.map(listed).unwrap_or_default(),
+        "thread placement: the title places a thread"
+    );
 }
 
 fn chosen() -> Option<usize> {
@@ -525,6 +862,41 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
     // SAFETY: the title passes a `GROUP_AFFINITY`.
     let asked = unsafe { affinity.read_unaligned() };
+    // tempo-cores: in a split, the thread goes where its kind runs; the title is told what it had before.
+    let kind = kind_of(asked.mask as u64);
+    if let Some(plan) = split() {
+        let to = match kind {
+            Kind::Recording => plan.recording,
+            Kind::Pool => plan.pools,
+            Kind::Other => plan.other,
+        };
+        let get = host!("kernel32.dll", "GetThreadGroupAffinity": extern "system" fn(*mut c_void, *mut GroupAffinity) -> i32);
+        let told = if previous.is_null() {
+            1
+        } else {
+            get(thread, previous)
+        };
+        let bind = host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize);
+        let done = bind(thread, to as usize) != 0;
+        said_thread(
+            thread,
+            asked.mask as u64,
+            kind,
+            Some(if done { to } else { 0 }),
+        );
+        return told;
+    }
+    said_thread(thread, asked.mask as u64, kind, None);
+    // bandaid (`TEMPO_CORES=smt`, `tempo_gpu::smt_title_place`): the title's frame-critical kinds, its pool on console
+    // processors 0-7 and the threads it places on all fourteen, prefer the fast cores whole; the rest the siblings and
+    // slower classes (a thread that resets or executes lists stays frame-critical).
+    {
+        let all = (1u64 << CONSOLE_PROCESSORS) - 1;
+        let m = asked.mask as u64;
+        let critical =
+            kind == Kind::Pool && m & !0xFF == 0 || m & all == all && m >> CONSOLE_PROCESSORS == 0;
+        tempo_gpu::smt_title_place(thread as isize, critical);
+    }
     let placed = if mode() == Mode::Title {
         placed(asked.mask as u64)
     } else {
@@ -569,5 +941,144 @@ pub(crate) fn module() -> HleModule {
             hle_export!(SetThreadAffinityMask),
             hle_export!(CreateThread),
         ],
+    }
+}
+
+// tempo-cores: the split's decision on made-up hosts. `cargo test -p tempo-hle --lib split_hosts -- --nocapture`
+// prints what each kind of thread gets.
+#[cfg(test)]
+mod split_hosts {
+    use super::{HostCore, listed, split_plan};
+
+    /// `n` cores of `class` with `threads` hardware threads each and `l3` bytes of cache, numbered from `at`.
+    fn cores(n: usize, threads: usize, class: u8, l3: u64, at: usize) -> Vec<HostCore> {
+        (0..n)
+            .map(|k| HostCore {
+                class,
+                l3,
+                mask: ((1u64 << threads) - 1) << (at + k * threads),
+            })
+            .collect()
+    }
+
+    fn all(cores: &[HostCore]) -> u64 {
+        cores.iter().fold(0, |m, c| m | c.mask)
+    }
+
+    fn show(name: &str, host: &[HostCore], allowed: u64) {
+        for split2 in [false, true] {
+            let mode = if split2 { "split2" } else { "split" };
+            match split_plan(host, allowed, split2, 8) {
+                Ok(p) => {
+                    assert_eq!(
+                        p.recording & p.pools,
+                        0,
+                        "{name} {mode}: recording and pools overlap"
+                    );
+                    assert_eq!(p.recording & !allowed, 0);
+                    assert_eq!(p.pools & !allowed, 0);
+                    println!(
+                        "{name:28} {mode:6}: recording {:18} pools {:24} other {:12} ({})",
+                        listed(p.recording),
+                        listed(p.pools),
+                        listed(p.other),
+                        p.said
+                    );
+                }
+                Err(why) => println!("{name:28} {mode:6}: fast ({why})"),
+            }
+        }
+    }
+
+    #[test]
+    fn split_hosts() {
+        const MB: u64 = 1 << 20;
+        let h = cores(4, 2, 0, 8 * MB, 0);
+        show("4c/8t alike", &h, all(&h));
+        let h = cores(6, 2, 0, 32 * MB, 0);
+        show("6c/12t alike", &h, all(&h));
+        let h = cores(8, 2, 0, 32 * MB, 0);
+        show("8c/16t alike", &h, all(&h));
+        let mut h = cores(4, 2, 0, 96 * MB, 0);
+        h.extend(cores(4, 2, 0, 32 * MB, 8));
+        show("8c/16t two cache classes", &h, all(&h));
+        let mut h = cores(6, 2, 1, 20 * MB, 0);
+        h.extend(cores(4, 1, 0, 20 * MB, 12));
+        show("6+4 hybrid", &h, all(&h));
+        let mut h = cores(8, 2, 1, 36 * MB, 0);
+        h.extend(cores(16, 1, 0, 36 * MB, 16));
+        show("8+16", &h, all(&h));
+        let h = cores(4, 1, 0, 8 * MB, 0);
+        show("4c/4t", &h, all(&h));
+        let h = cores(2, 2, 0, 4 * MB, 0);
+        show("2c/4t", &h, all(&h));
+        let mut h = cores(6, 2, 1, 20 * MB, 0);
+        h.extend(cores(4, 1, 0, 20 * MB, 12));
+        show("6+4, process on 0-7 only", &h, 0xff);
+        let mut h = cores(2, 2, 1, 12 * MB, 0);
+        h.extend(cores(8, 1, 0, 12 * MB, 4));
+        show("2+8", &h, all(&h));
+    }
+
+    /// bandaid: the count of translating threads over made-up hosts.
+    #[test]
+    fn defer_hosts() {
+        use super::defer_plan;
+        const MB: u64 = 1 << 20;
+        let mixed = |fast: usize, slow: usize| {
+            let mut h = cores(fast, 2, 1, 20 * MB, 0);
+            h.extend(cores(slow, 1, 0, 20 * MB, fast * 2));
+            h
+        };
+        // (name, cores, the process's processors, recording threads, the count expected)
+        let hosts: Vec<(&str, Vec<HostCore>, u64, usize, usize)> = vec![
+            ("2c/2t", cores(2, 1, 0, 4 * MB, 0), u64::MAX, 8, 1),
+            ("2c/4t", cores(2, 2, 0, 4 * MB, 0), u64::MAX, 8, 2),
+            ("4c/4t", cores(4, 1, 0, 8 * MB, 0), u64::MAX, 8, 2),
+            ("4c/8t alike", cores(4, 2, 0, 8 * MB, 0), u64::MAX, 8, 4),
+            ("6c/12t alike", cores(6, 2, 0, 32 * MB, 0), u64::MAX, 8, 6),
+            ("8c/16t alike", cores(8, 2, 0, 32 * MB, 0), u64::MAX, 8, 8),
+            ("16c/32t alike", cores(16, 2, 0, 64 * MB, 0), u64::MAX, 8, 8),
+            ("6+4 hybrid", mixed(6, 4), u64::MAX, 8, 8),
+            ("6+4, process on 0-7 only", mixed(6, 4), 0xff, 8, 4),
+            ("2+8", mixed(2, 8), u64::MAX, 8, 6),
+            ("8+16", mixed(8, 16), u64::MAX, 8, 8),
+            (
+                "8c/16t, the title's own 5 recording threads",
+                cores(8, 2, 0, 32 * MB, 0),
+                u64::MAX,
+                5,
+                5,
+            ),
+            (
+                "no core is the process's",
+                cores(4, 2, 0, 8 * MB, 0),
+                0,
+                8,
+                1,
+            ),
+        ];
+        for (name, host, allowed, recording, expected) in hosts {
+            let (workers, said) = defer_plan(&host, allowed, recording);
+            let processors = (all(&host) & allowed).count_ones() as usize;
+            println!("{name:44}: {workers} translating threads ({said})");
+            assert_eq!(workers, expected, "{name}");
+            assert!(
+                (1..=8).contains(&workers) && (workers <= processors.max(1)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn title_masks() {
+        use super::{Kind, kind_of};
+        assert_eq!(kind_of(1 << 8), Kind::Recording);
+        assert_eq!(kind_of(0b1_1111 << 8), Kind::Recording);
+        assert_eq!(kind_of(1 << 3), Kind::Pool);
+        assert_eq!(kind_of(0), Kind::Other);
+        assert_eq!(kind_of((1 << 14) - 1), Kind::Other);
+        assert_eq!(kind_of(0xff), Kind::Pool);
+        assert_eq!(kind_of(1 << 20), Kind::Other);
     }
 }

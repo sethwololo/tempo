@@ -3216,8 +3216,16 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "thiserror 2.0.21",
+ "tracing",
  "tracing-subscriber",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tempo-deflate"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]
@@ -3232,6 +3240,12 @@ name = "tempo-game"
 version = "0.1.0"
 dependencies = [
  "memchr",
+ "tempo-core",
+ "tempo-formats",
+ "tempo-loader",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows-sys 0.61.2",
  "zlib-rs",
 ]
 
@@ -3266,14 +3280,17 @@ dependencies = [
  "egui",
  "opus-pure",
  "tempo-core",
+ "tempo-deflate",
  "tempo-formats",
  "tempo-game",
  "tempo-gpu",
  "tempo-loader",
+ "tempo-opus",
  "tempo-pe",
  "tempo-theme",
  "tempo-tracy",
  "tracing",
+ "windows",
  "windows-sys 0.61.2",
  "zlib-rs",
 ]
@@ -3303,12 +3320,18 @@ dependencies = [
  "blake3",
  "iced-x86",
  "tempo-core",
- "tempo-game",
  "tempo-pe",
  "tempo-tracy",
  "thiserror 2.0.21",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tempo-opus"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

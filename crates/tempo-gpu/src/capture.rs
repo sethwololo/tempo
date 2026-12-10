@@ -4,7 +4,7 @@
 //! size. The target dumps, the operations, cells and bytes are in builds
 //! with diagnostics only: for the frames `TEMPO_CAPTURE_FRAMES` lists with
 //! `TEMPO_DUMP_TARGETS` set, and for a frame asked for on demand
-//! ([`key`], F7; or a file named `now` in the folder).
+//! ([`key`], F5; or a file named `now` in the folder).
 
 use std::path::PathBuf;
 
@@ -40,7 +40,7 @@ fn on_demand(frame: u64) -> bool {
     now != u64::MAX && frame >= now && frame - now < frames
 }
 
-/// The capture key was pressed (`tempo_hle`'s input: F7, in builds with
+/// The capture key was pressed (`tempo_hle`'s input: F5, in builds with
 /// diagnostics): a frame is captured whole: its picture, its operations
 /// and every target it writes ([`dump_targets`]; some thousand files,
 /// during which the title stands).
@@ -415,6 +415,7 @@ fn read_back_of(
     // SAFETY: plain creation; an open list; locations naming live resources.
     unsafe {
         device
+            .par_made(2)
             .CreateCommittedResource(
                 &heap,
                 D3D12_HEAP_FLAG_NONE,
@@ -806,7 +807,7 @@ pub(crate) fn draw_bytes(
         };
         // SAFETY: plain creation.
         let made = unsafe {
-            host.device.CreateCommittedResource(
+            host.device.par_made(2).CreateCommittedResource(
                 &heap,
                 D3D12_HEAP_FLAG_NONE,
                 &desc,
@@ -1104,6 +1105,7 @@ pub(crate) fn probe_cells(
             unsafe {
                 crate::host::host()?
                     .device
+                    .par_made(2)
                     .CreateCommittedResource(
                         &heap,
                         D3D12_HEAP_FLAG_NONE,
@@ -1708,6 +1710,7 @@ pub(crate) fn probe(
     // SAFETY: plain creation; an open list; locations naming live resources.
     unsafe {
         device
+            .par_made(2)
             .CreateCommittedResource(
                 &heap,
                 D3D12_HEAP_FLAG_NONE,
@@ -1798,3 +1801,7 @@ pub(crate) fn recent_levels() -> Vec<u8> {
     let levels = LEVELS.lock().unwrap_or_else(|e| e.into_inner());
     levels.iter().copied().collect()
 }
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;

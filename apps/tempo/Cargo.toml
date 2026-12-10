@@ -13,7 +13,7 @@ tempo-pe.workspace = true
 tempo-loader.workspace = true
 tempo-hle.workspace = true
 tempo-gpu.workspace = true
-windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_SystemInformation"] }
+windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
 tempo-shader = { workspace = true, features = ["host"] }
 tempo-game.workspace = true
 # The global allocator (`main.rs` `HEAP`).
@@ -43,6 +43,8 @@ tracy = ["tempo-tracy/tracy"]
 # NVIDIA's Aftermath on Windows (`tempo-gpu` `aftermath.rs`, `TEMPO_AFTERMATH`): built only
 # when asked for (`--features aftermath`).
 aftermath = ["tempo-hle/aftermath"]
+# bandaid: writes the profile counts at a set time (`main.rs` `pgo_writer`), for a `-Cprofile-generate` build only.
+pgo-gen = []
 
 [lints]
 workspace = true

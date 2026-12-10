@@ -58,11 +58,46 @@ const DEFRAG_SCAN: &[u32] = include!("by_hash/defrag_scan.rs");
 
 const S_NOP: u32 = 0xBF80_0000;
 
-/// The rules of [`CODE`] for a program's GFX10 code as stored, on this host, in the table's
-/// order: a program may have several, each a stretch of its own.
+/// `TEMPO_NO_VIGNETTE=1`: entries of [`CODE`]'s kind that leave out the title's vignette (the
+/// darkening toward the screen's edges); see the file, and `super::postfx` for the rest of
+/// what the switch takes out. Off, they apply to no program, so no
+/// translation and no cache key changes ([`rules_for`] digests what [`code_rules`] gives).
+/// (larp-dilih 1.2.3)
+const NO_VIGNETTE: &[Code] = include!("by_hash/no_vignette.rs");
+
+/// `TEMPO_NO_SCREEN_GRADIENT=1`: entries of [`CODE`]'s kind that leave out the screen gradient
+/// of the six composites `super::postfx` does not find it in; see the file. Off, as
+/// [`NO_VIGNETTE`].
+const NO_SCREEN_GRADIENT_DM: &[Code] = include!("by_hash/no_screen_gradient_dm.rs");
+
+/// `TEMPO_NO_LENS_FLARE=1`: entries of [`CODE`]'s kind that leave out the title's lens flares
+/// (the ghosts and halos, and the star streaks of bright points); see the file. Off, as
+/// [`NO_VIGNETTE`].
+const NO_LENS_FLARE: &[Code] = include!("by_hash/no_lens_flare.rs");
+
+fn no_lens_flare() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("TEMPO_NO_LENS_FLARE").is_some_and(|v| v == "1"))
+}
+
+/// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`] and
+/// [`NO_LENS_FLARE`]) for a program's GFX10 code as stored, on this host, in the table's order: a
+/// program may have several, each a stretch of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
+    let asked = super::postfx::asked();
+    let opt_in = [
+        (asked.vignette, NO_VIGNETTE),
+        (asked.gradient, NO_SCREEN_GRADIENT_DM),
+        (no_lens_flare(), NO_LENS_FLARE),
+    ];
     CODE.iter()
+        .chain(
+            opt_in
+                .into_iter()
+                .filter(|&(on, _)| on)
+                .flat_map(|(_, entries)| entries),
+        )
         .filter(|r| r.every_host || super::host_uses_wave32())
         .filter(move |r| r.len == len && r.fnv == fnv)
 }
@@ -226,7 +261,7 @@ pub(super) enum Rule {
     /// out: there a wave with no lane in EXEC walks into loops the console never enters with
     /// EXEC empty, and a loop left by a VCC test (`s_cbranch_vccz` back while no lane's compare
     /// holds) never ends, since no lane's compare can hold. It runs to the iteration limit
-    /// with every group barrier inside it, which is what stood on the card in four runs
+    /// with every group barrier inside it, which is what stood on the card
     /// (`ptfx_CS_lightAtlas_Sprite`, 0x3898..0x612c, entered with the skip at 0x377c gone).
     WaveWideMade,
     /// A console wave64 compute program on a host of 32-lane waves whose only wave-wide values
@@ -430,6 +465,14 @@ pub(super) fn current_lowering() -> Lowering {
 /// another form with it and stays as it was.
 pub(super) const STRIPPED_GONE: &[u64] = include!("by_hash/stripped_gone.rs");
 
+/// Clean-up passes held to these bits for these programs (`by_hash/opt_passes.rs`).
+const OPT_PASSES: &[(u64, u32)] = include!("by_hash/opt_passes.rs");
+
+/// The clean-up passes [`OPT_PASSES`] holds the program with hash `h` to, if any.
+pub(super) fn opt_passes_of(h: u64) -> Option<u32> {
+    OPT_PASSES.iter().find(|e| e.0 == h).map(|e| e.1)
+}
+
 /// Whether the program in `c` is one of [`STRIPPED_GONE`].
 pub(super) fn stripped_gone(c: &Container) -> bool {
     stripped_gone_of(hash(c))
@@ -572,6 +615,22 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     }
     // (tag 7)
     any |= super::sites::feed(h, &mut f);
+    // [`OPT_PASSES`] (tag 9)
+    if let Some(passes) = opt_passes_of(h) {
+        f.u64(9);
+        f.u32(passes);
+        any = true;
+    }
+    // the PostFX words of the picture switches that are on (`super::postfx`; tag 10, 8 is the
+    // lowering's `uint_buffer` here)
+    if let Some(p) = program.as_ref().filter(|p| !p.postfx.is_empty()) {
+        f.u64(10);
+        f.list(&p.postfx, |f, &(at, word)| {
+            f.usize(at);
+            f.u32(word);
+        });
+        any = true;
+    }
     if any {
         *f.0.finalize().as_bytes()
     } else {

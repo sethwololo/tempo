@@ -145,7 +145,7 @@ impl Block {
         let mut buffer: Option<ID3D12Resource> = None;
         // SAFETY: plain creation of a read-back buffer.
         let made = unsafe {
-            host.device.CreateCommittedResource(
+            host.device.par_made(2).CreateCommittedResource(
                 &heap,
                 D3D12_HEAP_FLAG_NONE,
                 &desc,
@@ -870,3 +870,7 @@ pub(super) fn report(frames: f64) {
         ever[READ_LATE + 4],
     );
 }
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;

@@ -17,6 +17,10 @@ use windows::core::PCSTR;
 use super::{Shader, Translated};
 use crate::host::host;
 
+#[cfg(test)]
+#[path = "host/tests.rs"]
+mod tests;
+
 /// A stream's graphics state, owned (the title's stream lives only for the
 /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
 pub(crate) struct GraphicsState {
@@ -33,6 +37,27 @@ pub(crate) struct GraphicsState {
     pub(crate) targets: D3D12_RT_FORMAT_ARRAY,
     depth_format: DXGI_FORMAT,
     samples: DXGI_SAMPLE_DESC,
+}
+
+impl GraphicsState {
+    /// bandaid (`TEMPO_PIPE_SKIP`): whether a draw with this state writes depth or stencil (depth test on with a
+    /// write mask, or stencil on with a write mask).
+    pub(crate) fn writes_depth_or_stencil(&self) -> bool {
+        let d = &self.depth;
+        (d.DepthEnable.as_bool() && d.DepthWriteMask != D3D12_DEPTH_WRITE_MASK_ZERO)
+            || (d.StencilEnable.as_bool() && d.StencilWriteMask != 0)
+    }
+
+    /// Whether the draws are a pass over the screen (DILIH's `screen_pass`, as larp-dilih 1.1 carries it): no vertex
+    /// input, no depth or stencil test, a target, triangles. Such passes fill what later passes and frames read, so
+    /// one is never skipped while its pipeline is made (`TEMPO_PIPE_SKIP=wide`).
+    pub(crate) fn screen_pass(&self) -> bool {
+        self.inputs.is_empty()
+            && (self.depth_format == DXGI_FORMAT_UNKNOWN
+                || !self.depth.DepthEnable.as_bool() && !self.depth.StencilEnable.as_bool())
+            && self.targets.NumRenderTargets > 0
+            && self.topology == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
+    }
 }
 
 impl Default for GraphicsState {
@@ -583,6 +608,47 @@ pub(crate) struct HostPipeline {
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
 }
 
+/// How [`with_rect_fallback`] ended.
+#[derive(Debug)]
+enum Fallback<T> {
+    /// Made, with the rectangle geometry stage if the `bool`.
+    Made(T, bool),
+    /// Its blob is on disk: not made now (`super::blobs::unless_on_disk`),
+    /// and not refused.
+    PassedOver,
+    /// The host refused it.
+    Refused(windows::core::Error),
+}
+
+/// A graphics pipeline by `make(with_gs)`: with the rectangle geometry
+/// stage if `gs`, once more without it (after `retrying`) if the host
+/// refused that. A creation `passed_over` says was passed over, the first
+/// or the one without the geometry stage, is neither tried again nor
+/// refused.
+fn with_rect_fallback<T>(
+    gs: bool,
+    mut make: impl FnMut(bool) -> windows::core::Result<T>,
+    passed_over: impl Fn() -> bool,
+    retrying: impl FnOnce(),
+) -> Fallback<T> {
+    let made = make(gs);
+    if made.is_err() && passed_over() {
+        return Fallback::PassedOver;
+    }
+    let (made, gs) = match made {
+        Err(_) if gs => {
+            retrying();
+            (make(false), false)
+        }
+        made => (made, gs),
+    };
+    match made {
+        Ok(pso) => Fallback::Made(pso, gs),
+        Err(_) if passed_over() => Fallback::PassedOver,
+        Err(e) => Fallback::Refused(e),
+    }
+}
+
 /// Logs a pipeline that gets no host pipeline, once per reason.
 fn refuse(reason: &'static str, shaders: &[Arc<Shader>]) -> Option<HostPipeline> {
     static SEEN: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
@@ -847,6 +913,7 @@ impl HostPipeline {
                 // blob outlives the call.
                 |cached| unsafe {
                     host.device
+                        .par_made(7)
                         .CreateComputePipelineState(&*with_cached(&desc, cached, |d, c| {
                             d.CachedPSO = c
                         }))
@@ -1031,6 +1098,7 @@ impl HostPipeline {
                 // blob outlives the call.
                 |cached| unsafe {
                     host.device
+                        .par_made(7)
                         .CreateGraphicsPipelineState(&*with_cached(desc, cached, |d, c| {
                             d.CachedPSO = c
                         }))
@@ -1040,25 +1108,33 @@ impl HostPipeline {
         // Before the host compiles it: a crash in the driver's compiler
         // leaves this line without the "made" line after it.
         tracing::trace!(?shaders, "host pipeline: creating");
-        let mut made = make(&desc, &name(rect_gs.as_ref()));
-        if made.is_err() && super::blobs::passed_over() {
-            // Its blob is on disk: not made now (`super::blobs::unless_on_disk`).
-            return None;
-        }
-        if made.is_err() && rect_gs.is_some() {
-            // The host refused the geometry stage: once more without it.
-            tracing::warn!(
-                ?shaders,
-                "host pipeline: refused with the rectangle geometry stage, made again without it"
-            );
-            host.log_messages();
-            desc.GS = D3D12_SHADER_BYTECODE::default();
-            rect_gs = None;
-            made = make(&desc, &name(None));
-        }
+        let made = with_rect_fallback(
+            rect_gs.is_some(),
+            |with_gs| {
+                if !with_gs {
+                    desc.GS = D3D12_SHADER_BYTECODE::default();
+                }
+                make(&desc, &name(rect_gs.as_ref().filter(|_| with_gs)))
+            },
+            super::blobs::passed_over,
+            || {
+                tracing::warn!(
+                    ?shaders,
+                    "host pipeline: refused with the rectangle geometry stage, made again without it"
+                );
+                host.log_messages();
+            },
+        );
         let pso = match made {
-            Ok(pso) => pso,
-            Err(e) => {
+            Fallback::Made(pso, with_gs) => {
+                if !with_gs {
+                    rect_gs = None;
+                }
+                pso
+            }
+            // Its blob is on disk: not made now (`super::blobs::unless_on_disk`).
+            Fallback::PassedOver => return None,
+            Fallback::Refused(e) => {
                 tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
                 host.log_messages();
                 return None;
@@ -1175,7 +1251,7 @@ fn stream_pipeline<S>(
     let device = device.cast::<ID3D12Device2>()?;
     super::blobs::pipeline(name, kind, |cached| match cached {
         // SAFETY: the stream holds whole subobjects pointing at live data.
-        None => unsafe { device.CreatePipelineState(&desc) },
+        None => unsafe { device.par_made(7).CreatePipelineState(&desc) },
         Some(_) => {
             let mut with = Cached {
                 // SAFETY: subobjects of plain data and borrowed
@@ -1191,7 +1267,7 @@ fn stream_pipeline<S>(
                 pPipelineStateSubobjectStream: std::ptr::from_mut(&mut with).cast(),
             };
             // SAFETY: as above; the cached blob outlives the call.
-            unsafe { device.CreatePipelineState(&desc) }
+            unsafe { device.par_made(7).CreatePipelineState(&desc) }
         }
     })
 }
@@ -1401,6 +1477,15 @@ fn code_bytes(code: &D3D12_SHADER_BYTECODE) -> Vec<u8> {
         .to_vec()
 }
 
+static ROOT_SHARED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ROOT_DISTINCT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// bandaid: `TEMPO_ROOT_SHARE=1`, read once.
+fn root_share() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_ROOT_SHARE").is_ok_and(|v| v.trim() == "1"))
+}
+
 fn root_signature(
     device: &ID3D12Device,
     params: &[D3D12_ROOT_PARAMETER1],
@@ -1447,6 +1532,39 @@ fn root_signature(
         let blob = blob.ok_or_else(windows::core::Error::empty)?;
         let bytes =
             std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
-        Ok((device.CreateRootSignature(0, bytes)?, bytes.to_vec()))
+        // bandaid (`TEMPO_ROOT_SHARE=1`, off by default): one root signature object per distinct blob, so that a
+        // bind between pipelines of one layout sets no root signature and sends no argument again
+        // (`crate::draw::State::bind`: `host_roots`, `Sent::begin`). Counted: blobs met again, of them answered by
+        // another object than the first (what the sharing saves).
+        if root_share() {
+            static SHARED: std::sync::Mutex<
+                Option<std::collections::HashMap<Vec<u8>, ID3D12RootSignature>>,
+            > = std::sync::Mutex::new(None);
+            let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+            let shared = shared.get_or_insert_with(Default::default);
+            if let Some(root) = shared.get(bytes) {
+                ROOT_SHARED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Ok((root.clone(), bytes.to_vec()));
+            }
+            let root: ID3D12RootSignature = device.par_made(9).CreateRootSignature(0, bytes)?;
+            shared.insert(bytes.to_vec(), root.clone());
+            let n = ROOT_DISTINCT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if n.is_power_of_two() && n >= 64 {
+                tracing::info!(
+                    distinct = n,
+                    shared = ROOT_SHARED.load(std::sync::atomic::Ordering::Relaxed),
+                    "host root signatures: one object per distinct blob (TEMPO_ROOT_SHARE=1)"
+                );
+            }
+            return Ok((root, bytes.to_vec()));
+        }
+        Ok((
+            device.par_made(9).CreateRootSignature(0, bytes)?,
+            bytes.to_vec(),
+        ))
     }
 }
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;

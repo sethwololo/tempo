@@ -16,6 +16,11 @@
 //! shown, the present reads one flag and nothing else is done; nothing runs
 //! on the recording threads.
 
+pub mod chain;
+pub(crate) mod feed;
+pub mod gpu;
+mod names;
+pub mod panels;
 pub mod perf;
 pub(crate) mod progress;
 
@@ -151,7 +156,17 @@ fn take_away(place: Place) {
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     SLOTS[place as usize].shown.store(false, Ordering::Release);
     SHOWN.store(
-        SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)),
+        SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)) || panels::any(),
+        Ordering::Release,
+    );
+}
+
+/// The chain's or the GPU's panel was shown or hidden ([`panels`]):
+/// whether a panel is to be drawn at all, again.
+fn panels_changed() {
+    let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    SHOWN.store(
+        SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)) || panels::any(),
         Ordering::Release,
     );
 }
@@ -315,6 +330,12 @@ fn row_height(band: &Band, look: &Look) -> u32 {
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
         Band::Plain => look.row,
     }
+}
+
+/// Where a panel's first row starts before scaling: a margin below the
+/// border.
+fn top(_panel: &Panel, look: &Look) -> u32 {
+    look.margin
 }
 
 /// The panel's size in pixels before scaling.
@@ -572,6 +593,11 @@ fn half(v: f32) -> u16 {
 /// `to` must be writable for `pitch * picture.height` bytes, and `pitch`
 /// at least `picture.width * texel.bytes()`.
 pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch: usize) {
+    // bandaid: a ten-bit back buffer in HDR10 holds PQ: the panel at paper
+    // white, not at 10,000 nits (each colour's word kept, the panels have a
+    // few dozen).
+    let pq = (texel == Texel::Rgb10a2 && crate::hdr::hdr_active()).then(crate::hdr::paper_white);
+    let mut pq_cache: std::collections::HashMap<[u8; 3], u32> = std::collections::HashMap::new();
     let linear = |v: u8| {
         let c = f32::from(v) / 255.0;
         if c <= 0.04045 {
@@ -598,7 +624,12 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
                         .write_unaligned([b, g, r, 255]),
                     Texel::Rgb10a2 => {
                         let ten = |v: u8| u32::from(v) * 1023 / 255;
-                        let v = ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30;
+                        let v = match pq {
+                            Some(white) => *pq_cache
+                                .entry([r, g, b])
+                                .or_insert_with(|| crate::hdr::pq_word([r, g, b], white)),
+                            None => ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30,
+                        };
                         out.add(4 * x).cast::<u32>().write_unaligned(v);
                     }
                     Texel::Rgba16f => {
@@ -676,7 +707,7 @@ mod copy {
 
     static DRAWN: [Mutex<Option<Drawn>>; 4] = [const { Mutex::new(None) }; 4];
 
-    fn texel(format: DXGI_FORMAT) -> Option<Texel> {
+    pub(super) fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
             DXGI_FORMAT_R8G8B8A8_UNORM => Texel::Rgba8,
             DXGI_FORMAT_B8G8R8A8_UNORM => Texel::Bgra8,
@@ -700,7 +731,7 @@ mod copy {
         height: u32,
     ) -> Option<Vec<ID3D12Resource>> {
         let texel = texel(format)?;
-        let buffers: Vec<ID3D12Resource> = PLACES
+        let mut buffers: Vec<ID3D12Resource> = PLACES
             .iter()
             .filter(|&&place| {
                 SLOTS[place as usize]
@@ -709,6 +740,7 @@ mod copy {
             })
             .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
             .collect();
+        buffers.extend(super::panels::record(list, back, format, width, height));
         (!buffers.is_empty()).then_some(buffers)
     }
 

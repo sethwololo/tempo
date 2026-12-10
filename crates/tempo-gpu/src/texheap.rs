@@ -3,7 +3,7 @@
 //!
 //! A committed texture is an allocation of the graphics kernel's on
 //! Microsoft's runtime, and the title places textures by the thousand a
-//! second while it streams: a capture of a drive had 171,774 of them in
+//! second while it streams: a capture had 171,774 of them in
 //! 150 s at 0.31 ms each on the title's render thread, 72% of the time of
 //! its long frames. A texture placed in a heap that
 //! is there already asks the kernel for nothing.

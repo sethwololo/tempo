@@ -131,6 +131,8 @@ use std::sync::atomic::{
 use std::sync::atomic::{Ordering::Release, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
+use tempo_tracy::locks::Counted as _;
+
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::{KIND_SHIFT, MIP, PLACED, Record, View, view_at};
@@ -283,8 +285,7 @@ impl Drop for Staged {
     fn drop(&mut self) {
         if let Some(heap) = heap() {
             heap.free
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .lock_par(tempo_tracy::locks::STAGE_FREE)
                 .push(self.slot);
         }
         // A running submission may still read it.
@@ -340,7 +341,7 @@ impl FrameSet {
             serial: SERIALS.fetch_add(1, Relaxed),
             inner: Mutex::default(),
         });
-        let mut open = OPEN_SETS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut open = OPEN_SETS.lock_par(tempo_tracy::locks::STAGE_SETS);
         open.retain(|s| s.strong_count() > 0);
         open.push(Arc::downgrade(&set));
         set
@@ -372,7 +373,7 @@ impl FrameSet {
         let framed = Arc::new(framed);
         heap.framed[slot as usize].store(Arc::as_ptr(&framed).cast_mut(), Release);
         heap.owner[slot as usize].store(self.serial, Release);
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock_par(tempo_tracy::locks::STAGE_SET);
         inner.slots.push(slot);
         if let Some(resource) = resource
             && !inner
@@ -390,8 +391,7 @@ impl FrameSet {
     #[cfg(feature = "diagnostics")]
     fn len(&self) -> usize {
         self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .lock_par(tempo_tracy::locks::STAGE_SET)
             .slots
             .len()
     }
@@ -496,8 +496,7 @@ impl Drop for Ended {
                 heap.framed[slot as usize].store(std::ptr::null_mut(), Relaxed);
             }
             heap.free
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .lock_par(tempo_tracy::locks::STAGE_FREE)
                 .extend(slots);
         }
         drop(framed);
@@ -521,7 +520,7 @@ fn retire(ended: Ended) {
 /// [`retire`] of each of `ended`, under one lock.
 fn retire_all(ended: impl IntoIterator<Item = Ended>) {
     let ready = {
-        let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut order = ORDER.lock_par(tempo_tracy::locks::STAGE_ORDER);
         let stamp = order.serial;
         for ended in ended {
             count(match ended {
@@ -568,7 +567,7 @@ impl Live {
     /// place among the live lists taken under the same lock.
     pub(crate) fn begin(&mut self) -> u64 {
         if self.0 == 0 {
-            let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+            let mut order = ORDER.lock_par(tempo_tracy::locks::STAGE_ORDER);
             order.serial += 1;
             self.0 = order.serial;
             let serial = self.0;
@@ -588,7 +587,7 @@ impl Live {
             return;
         }
         let ready = {
-            let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+            let mut order = ORDER.lock_par(tempo_tracy::locks::STAGE_ORDER);
             order.live.remove(&self.0);
             order.ready()
         };
@@ -619,7 +618,7 @@ pub(crate) fn changed(start: u64, end: u64) {
         return;
     }
     {
-        let mut log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut log = CHANGES.lock_par(tempo_tracy::locks::STAGE_CHANGES);
         // Under the lock: the log's counts are in order. (After the change
         // itself: a making that began after this count saw the change.)
         let seq = SEQ.fetch_add(1, SeqCst) + 1;
@@ -631,7 +630,7 @@ pub(crate) fn changed(start: u64, end: u64) {
     // The kept views whose range it meets: their entries answer no more.
     // (After the count: a making that does not find this here sees it in
     // the log, [`take_kept`].)
-    if let Some(ranged) = RANGED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    if let Some(ranged) = RANGED.lock_par(tempo_tracy::locks::STAGE_RANGED).as_ref() {
         let (looked, searched) = ranged.meeting(start, end, |i, &generation| {
             if let Some(e) = entry_made(i) {
                 let key = e.key.load(Acquire);
@@ -648,8 +647,7 @@ pub(crate) fn changed(start: u64, end: u64) {
     }
     // The same for the entries of placed textures and mip handles.
     if let Some(ranged) = RANGED_ENTRIES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_par(tempo_tracy::locks::STAGE_RANGED)
         .as_ref()
     {
         let (looked, searched) = ranged.meeting(start, end, |i, &generation| {
@@ -674,8 +672,7 @@ pub(crate) fn changed(start: u64, end: u64) {
     // (After the count, as above. Nothing is dropped here: the index lets
     // go of a view only where its map does.)
     if let Some(ranged) = RANGED_PLACED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_par(tempo_tracy::locks::STAGE_RANGED)
         .as_ref()
     {
         let (looked, searched) = ranged.meeting(start, end, |_, kept| {
@@ -697,13 +694,12 @@ pub(crate) fn changed(start: u64, end: u64) {
     }
     let Some(heap) = heap() else { return };
     let sets: Vec<Arc<FrameSet>> = OPEN_SETS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_par(tempo_tracy::locks::STAGE_SETS)
         .iter()
         .filter_map(Weak::upgrade)
         .collect();
     for set in sets {
-        let inner = set.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = set.inner.lock_par(tempo_tracy::locks::STAGE_SET);
         count_n(N::LookedFramed, inner.framed.len() as u64);
         for f in inner
             .framed
@@ -759,7 +755,7 @@ pub(crate) fn changes_in(after: u64, upto: u64) -> Option<Vec<(u64, u64)>> {
     if upto <= after {
         return Some(Vec::new());
     }
-    let log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
+    let log = CHANGES.lock_par(tempo_tracy::locks::STAGE_CHANGES);
     if log.front().is_none_or(|c| c.0 > after + 1) {
         return None;
     }
@@ -786,7 +782,7 @@ pub(crate) type Answer<'a> = ((&'a Arc<crate::shadow::Shadow>, u64, u64), u64, (
 /// Whether a change told after `stamp` met `[start, end)`; true too if the
 /// log no longer has them all.
 pub(crate) fn met_since(stamp: u64, (start, end): (u64, u64)) -> bool {
-    let log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
+    let log = CHANGES.lock_par(tempo_tracy::locks::STAGE_CHANGES);
     log.front().is_some_and(|c| c.0 > stamp + 1)
         || log
             .iter()
@@ -1065,7 +1061,7 @@ static NAMED: Mutex<Option<Named>> = Mutex::new(None);
 /// generation. Called at the title's write of the
 /// view; none when the table is full.
 fn named(key: u64, place: u64) -> Option<(u32, u32)> {
-    let mut named = NAMED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut named = NAMED.lock_par(tempo_tracy::locks::STAGE_NAMED);
     let named = named.get_or_insert_with(Named::default);
     if let Some(&found) = named.by_record.get(&key) {
         count(N::NamedAgain);
@@ -1099,7 +1095,7 @@ fn named(key: u64, place: u64) -> Option<(u32, u32)> {
 /// no lock a making holds: the view an entry holds goes at the next
 /// [`sweep`], or when the entry's next view is made.
 pub(crate) fn left(start: u64, end: u64) {
-    let mut named = NAMED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut named = NAMED.lock_par(tempo_tracy::locks::STAGE_NAMED);
     let Some(named) = named.as_mut() else { return };
     let places: Vec<u64> = named
         .by_place
@@ -1149,8 +1145,7 @@ static RANGED_PLACED: Mutex<Option<Ranged<u64, Arc<Kept>>>> = Mutex::new(None);
 /// for the caller to let go. Called with the record's map locked.
 fn unranged(key: u64) -> Option<Arc<Kept>> {
     RANGED_PLACED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_par(tempo_tracy::locks::STAGE_RANGED)
         .as_mut()?
         .remove(key)
 }
@@ -1291,7 +1286,7 @@ fn carried_entry(r: &Record) -> Option<(u32, u32)> {
 
 /// The place a record carries for bytes of the fed heap in place of a
 /// slot: the words before it are their length and their address.
-const BYTES: u32 = 0xFFFF_FD00;
+pub(crate) const BYTES: u32 = 0xFFFF_FD00;
 
 /// The words a record carries for a view of the `len` bytes at `at` of the
 /// fed heap (`super::host::fed_bytes`), in the form of [`carried_words`].
@@ -1631,7 +1626,7 @@ fn take_kept(i: u32, generation: u32) -> Got {
         });
     }
     // Made here, under the entry's lock (once, whoever asks meanwhile).
-    let mut held = e.kept.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = e.kept.lock_par(tempo_tracy::locks::STAGE_KEPT);
     let key = e.key.load(Acquire);
     if let Some(kept) = held
         .as_ref()
@@ -1657,7 +1652,7 @@ fn take_kept(i: u32, generation: u32) -> Got {
     }
     let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
     let old = {
-        let mut ranged = RANGED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ranged = RANGED.lock_par(tempo_tracy::locks::STAGE_RANGED);
         let ranged = ranged.get_or_insert_with(Ranged::default);
         // A change told while it was made (after the stamp) that meets it:
         // this bind uses it, no other finds it, and it ends now, counted as
@@ -1714,7 +1709,7 @@ fn take_entry(r: &Record, make: bool) -> Got {
         });
     }
     // Made here, under the entry's lock (once, whoever asks meanwhile).
-    let mut held = e.kept.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = e.kept.lock_par(tempo_tracy::locks::STAGE_KEPT);
     let key = e.key.load(Acquire);
     if let Some(kept) = held
         .as_ref()
@@ -1747,7 +1742,7 @@ fn take_entry(r: &Record, make: bool) -> Got {
     }
     let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
     let old = {
-        let mut ranged = RANGED_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ranged = RANGED_ENTRIES.lock_par(tempo_tracy::locks::STAGE_RANGED);
         let ranged = ranged.get_or_insert_with(Ranged::default);
         // A change told while it was made (after the stamp) that meets it:
         // this bind uses it, no other finds it, and it ends now, counted as
@@ -1840,7 +1835,7 @@ fn take_placed(i: u32, generation: u32, make: bool) -> Got {
     // (A placed texture, or a view that runs past the heap: kept across
     // frames, by address.)
     let now = now();
-    let mut shared = shard(key).lock().unwrap_or_else(|e| e.into_inner());
+    let mut shared = shard(key).lock_par(tempo_tracy::locks::STAGE_SHARED);
     let shared = shared.get_or_insert_with(Map::default);
     if let Some(found) = shared.get(&key) {
         // (A change that met its range said so on it, [`changed`].)
@@ -1867,7 +1862,7 @@ fn take_placed(i: u32, generation: u32, make: bool) -> Got {
     match make_kept(view, key) {
         Ok(kept) => {
             if let Some((start, end)) = kept.range {
-                let mut ranged = RANGED_PLACED.lock().unwrap_or_else(|e| e.into_inner());
+                let mut ranged = RANGED_PLACED.lock_par(tempo_tracy::locks::STAGE_RANGED);
                 // A change told while it was made (after the stamp) that
                 // meets it: this bind uses it, no other finds it, and it
                 // ends now, counted as moved ([`MOVED`]: the list that takes
@@ -2149,7 +2144,7 @@ thread_local! {
             heap: Vec::new(),
             heap_told: u64::MAX,
         }));
-        MINES.lock().unwrap_or_else(|e| e.into_inner()).push(mine.clone());
+        MINES.lock_par(tempo_tracy::locks::STAGE_MINE).push(mine.clone());
         mine
     };
 }
@@ -2157,7 +2152,7 @@ thread_local! {
 /// `f` with the calling thread's own locked (by that thread, and by the
 /// submitting thread's sweep, which only tries).
 fn with_mine<R>(f: impl FnOnce(&mut Mine) -> R) -> R {
-    MINE.with(|m| f(&mut m.lock().unwrap_or_else(|e| e.into_inner())))
+    MINE.with(|m| f(&mut m.lock_par(tempo_tracy::locks::STAGE_MINE)))
 }
 
 impl Mine {
@@ -2262,7 +2257,7 @@ impl Mine {
             return Some(slot);
         }
         {
-            let mut free = heap.free.lock().unwrap_or_else(|e| e.into_inner());
+            let mut free = heap.free.lock_par(tempo_tracy::locks::STAGE_FREE);
             let n = free.len().min(BLOCK as usize);
             let at = free.len() - n;
             self.slots.extend(free.drain(at..));
@@ -2400,7 +2395,7 @@ pub(crate) fn sweep() {
                     retire(Ended::Kept(kept));
                 }
                 // Under the entry's lock: a making of it inserts its range so.
-                if let Some(ranged) = ranged.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                if let Some(ranged) = ranged.lock_par(tempo_tracy::locks::STAGE_RANGED).as_mut() {
                     ranged.remove((p * PAGE + n) as u32);
                 }
             }
@@ -2410,7 +2405,7 @@ pub(crate) fn sweep() {
         // (Retired and let go after the locks.)
         let mut gone: Vec<Arc<Kept>> = Vec::new();
         let mut unindexed: Vec<Arc<Kept>> = Vec::new();
-        if let Some(shared) = shared.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        if let Some(shared) = shared.lock_par(tempo_tracy::locks::STAGE_SHARED).as_mut() {
             let idle: Vec<u64> = shared
                 .iter()
                 .filter(|(_, view)| view.used.load(Relaxed) + IDLE_FRAMES < now)
@@ -2419,8 +2414,7 @@ pub(crate) fn sweep() {
             gone.extend(idle.iter().filter_map(|key| shared.remove(key)));
             if gone.iter().any(|view| view.range.is_some())
                 && let Some(ranged) = RANGED_PLACED
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                    .lock_par(tempo_tracy::locks::STAGE_RANGED)
                     .as_mut()
             {
                 unindexed.extend(
@@ -2436,7 +2430,7 @@ pub(crate) fn sweep() {
         drop(unindexed);
     }
     // Threads that make views of per-frame memory no more: their sets end.
-    let mines: Vec<Arc<Mutex<Mine>>> = MINES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mines: Vec<Arc<Mutex<Mine>>> = MINES.lock_par(tempo_tracy::locks::STAGE_MINE).clone();
     for mine in mines {
         let Ok(mut mine) = mine.try_lock() else {
             continue;
@@ -2666,8 +2660,7 @@ pub(crate) fn line(frames: f64) {
         kept_named += page.iter().filter(|e| e.key.load(Relaxed) != 0).count();
     }
     let named = NAMED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_par(tempo_tracy::locks::STAGE_NAMED)
         .as_ref()
         .map_or(0, |n| n.by_record.len());
     tracing::debug!(
@@ -2687,7 +2680,7 @@ pub(crate) fn line(frames: f64) {
         let mut views: Vec<(bool, bool, Option<u64>, [bool; 3])> = Vec::new();
         let mut in_pieces = 0u32;
         for shared in &SHARED {
-            if let Some(shared) = shared.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if let Some(shared) = shared.lock_par(tempo_tracy::locks::STAGE_SHARED).as_ref() {
                 views.extend(shared.values().map(|k| {
                     let texture = super::host::is_texture_view(&k.view);
                     let unordered = matches!(k.view, View::Placed(true, ..));
@@ -2733,20 +2726,17 @@ pub(crate) fn line(frames: f64) {
         );
     }
     let ranged = RANGED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_par(tempo_tracy::locks::STAGE_RANGED)
         .as_ref()
         .map_or(0, Ranged::len);
     let ranged_placed = RANGED_PLACED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_par(tempo_tracy::locks::STAGE_RANGED)
         .as_ref()
         .map_or(0, Ranged::len);
     let placed: usize = SHARED
         .iter()
         .map(|m| {
-            m.lock()
-                .unwrap_or_else(|e| e.into_inner())
+            m.lock_par(tempo_tracy::locks::STAGE_SHARED)
                 .as_ref()
                 .map_or(0, HashMap::len)
         })
@@ -2754,7 +2744,7 @@ pub(crate) fn line(frames: f64) {
     let (taken, back, slots) = heap().map_or((0, 0, 0), |h| {
         (
             h.next.load(Relaxed),
-            h.free.lock().unwrap_or_else(|e| e.into_inner()).len(),
+            h.free.lock_par(tempo_tracy::locks::STAGE_FREE).len(),
             h.slots,
         )
     });
@@ -2809,8 +2799,7 @@ pub(crate) fn line(frames: f64) {
     let [alive, _, given_back, given] = SETS.each_ref().map(|n| n.load(Relaxed));
     let held: usize = {
         let open: Vec<Arc<FrameSet>> = OPEN_SETS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .lock_par(tempo_tracy::locks::STAGE_SETS)
             .iter()
             .filter_map(Weak::upgrade)
             .collect();
@@ -2834,7 +2823,7 @@ pub(crate) fn line(frames: f64) {
         per(N::Sets.into()),
     );
     let (waiting, live, oldest, serial) = {
-        let order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+        let order = ORDER.lock_par(tempo_tracy::locks::STAGE_ORDER);
         (
             order.ended.len(),
             order.live.len(),

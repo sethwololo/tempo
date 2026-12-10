@@ -23,7 +23,6 @@
 #![allow(non_snake_case)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{CStr, c_char, c_void};
 use std::os::windows::fs::FileExt;
@@ -447,7 +446,249 @@ extern "system" fn status_result(this: Array, index: u32) -> HRESULT {
 /// The title polls this (entry 0, a `Sleep(1)` loop) and never
 /// reads the result itself.
 extern "system" fn is_complete(this: Array, index: u32) -> bool {
-    status_result(this, index) != E_PENDING
+    let done = status_result(this, index) != E_PENDING;
+    if !help::on() {
+        return done;
+    }
+    help::polled(this as usize, index, done)
+}
+
+/// bandaid, `TEMPO_STORAGE_HELP=1` (off by default): storage the title waits for is not left to the
+/// slow side. In the slowest frames the title stands at a status entry (its `Sleep(1)` loop over
+/// `IsComplete`) while the storage worker that would end it stands ready with no processor. A thread that asks
+/// about the same pending entry twice in a row waits for it: it runs the entry's earliest read no worker has begun
+/// itself (as a worker would); when every read before the entry has begun, the workers running them are raised to
+/// the title's level and the fast class until their read is done ([`tempo_gpu::waited_thread`]). Reads nobody waits
+/// for stay with the workers as they are placed. Counted: waits, their ms, reads run by a waiting thread, workers
+/// raised.
+/// bandaid (`TEMPO_STORAGE_WAKE=1`): the title's `Sleep(ms)` on this thread, taken here if it polls a pending status
+/// entry (see `help::wake_on`); false: the caller sleeps as before.
+pub(crate) fn sleep_for_status(ms: u32) -> bool {
+    help::sleep_for_status(ms)
+}
+
+mod help {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
+    pub(super) fn on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            let on = std::env::var("TEMPO_STORAGE_HELP").is_ok_and(|v| v.trim() == "1") || tempo_gpu::demand_on();
+            if on {
+                tracing::info!(
+                    "dstorage: a title thread that waits at a status entry runs its earliest unbegun read itself, or has \
+                     the workers on its reads raised (TEMPO_STORAGE_HELP=1)"
+                );
+                let _ = std::thread::Builder::new().name("tempo-storage-help".into()).spawn(report);
+            }
+            on
+        })
+    }
+
+    /// Waits seen to their end, their microseconds, reads run by a waiting thread, workers raised.
+    static N: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+    /// The workers' handles (to raise them) and whether each is raised now.
+    pub(super) static WORKERS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+    pub(super) static RAISED: [AtomicBool; 64] = [const { AtomicBool::new(false) }; 64];
+
+    thread_local! {
+        /// The entry this thread asked about last while it was pending, and when it first did.
+        static ASKED: std::cell::Cell<(usize, u32, Option<std::time::Instant>)> = const { std::cell::Cell::new((0, 0, None)) };
+    }
+
+    /// The title asked whether entry `index` of `array` is complete, and it was (`done`) or not: the answer, after
+    /// the help a wait gets.
+    pub(super) fn polled(array: usize, index: u32, done: bool) -> bool {
+        let (a, i, since) = ASKED.get();
+        let same = a == array && i == index && since.is_some();
+        if done {
+            if same {
+                if let Some(since) = since {
+                    let waited = since.elapsed();
+                    N[0].fetch_add(1, Relaxed);
+                    N[1].fetch_add(waited.as_micros() as u64, Relaxed);
+                    // bandaid (`TEMPO_PAR_WAITS`): by the waiting thread.
+                    tempo_gpu::wait_by_thread(tempo_gpu::WAIT_STORAGE, waited.as_nanos() as u64);
+                }
+                ASKED.set((0, 0, None));
+            }
+            return true;
+        }
+        if !same {
+            ASKED.set((array, index, Some(std::time::Instant::now())));
+            return false;
+        }
+        help(array, index);
+        status_result(array as Array, index) != E_PENDING
+    }
+
+    /// One step of help for the wait at entry `index` of `array`.
+    fn help(array: usize, index: u32) {
+        let Some(scheduler) = scheduler() else { return };
+        let mut lanes = scheduler.lock();
+        let found = lanes.lanes.iter().find_map(|(id, l)| {
+            l.statuses
+                .iter()
+                .find(|(_, st)| st.array as usize == array && st.index == index)
+                .map(|(seq, _)| (*id, *seq))
+        });
+        let Some((id, seq)) = found else { return };
+        let Some(lane) = lanes.lanes.get_mut(&id) else {
+            return;
+        };
+        lane.waited = true;
+        if lane.reads.front().is_some_and(|r| r.0 < seq) {
+            let Some((rseq, request, queued, into)) = lane.reads.pop_front() else {
+                return;
+            };
+            lane.running.insert(rseq, request.address_destination());
+            let staging = staging_bytes(&request);
+            lanes.staged += staging;
+            let job = Job {
+                lane: id,
+                seq: rseq,
+                request,
+                into,
+                staging,
+                queued,
+                waited: true,
+            };
+            drop(lanes);
+            N[2].fetch_add(1, Relaxed);
+            run_job(scheduler, job);
+            return;
+        }
+        // (Raising the workers on its reads: with `TEMPO_PLACE=demand` only.)
+        if !tempo_gpu::demand_on() {
+            return;
+        }
+        let running: Vec<u64> = lane.running.range(..seq).map(|(s, _)| *s).collect();
+        let raise: Vec<usize> = running
+            .iter()
+            .filter_map(|s| lanes.runners.get(&(id, *s)).copied())
+            .collect();
+        drop(lanes);
+        let handles = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        for w in raise {
+            if let (Some(&h), Some(r)) = (handles.get(w), RAISED.get(w))
+                && h != 0
+                && !r.swap(true, Relaxed)
+            {
+                tempo_gpu::waited_thread(h, true, true);
+                N[3].fetch_add(1, Relaxed);
+                tempo_gpu::DEMAND_RAISED[1].fetch_add(1, Relaxed);
+            }
+        }
+    }
+
+    /// After worker `w`'s read: back as it was placed, if a wait raised it.
+    pub(super) fn after_job(w: usize) {
+        if RAISED.get(w).is_some_and(|r| r.swap(false, Relaxed))
+            && let Some(&h) = WORKERS.lock().unwrap_or_else(|e| e.into_inner()).get(w)
+        {
+            tempo_gpu::waited_thread(h, false, !storage_fast());
+        }
+    }
+
+    /// bandaid (`TEMPO_STORAGE_WAKE=1`, off by default): the title waits at a status entry by polling
+    /// `IsComplete` with `Sleep(1)` between (about 2 ms a sleep at the 1 ms timer tempo asks for). A `Sleep` of at most
+    /// 2 ms on a thread whose last `IsComplete` answered pending ends when that entry is written (or when its time is
+    /// up), so the title's next poll sees the completion at once. The title sees the same answers, only sooner;
+    /// other sleeps are untouched.
+    pub(crate) fn wake_on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            let on = on() && std::env::var("TEMPO_STORAGE_WAKE").is_ok_and(|v| v.trim() == "1");
+            if on {
+                tracing::info!("dstorage: a title thread's Sleep(<=2) between polls of a pending status entry ends at its write (TEMPO_STORAGE_WAKE=1)");
+            }
+            on
+        })
+    }
+
+    static WAKE: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
+    static WAKE_WAITERS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    /// Sleeps taken over, and of them ended by the write before their time.
+    pub(super) static WAKES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+    /// A status entry was written: sleepers polling one are woken (each looks at its own).
+    pub(super) fn status_written() {
+        if WAKE_WAITERS.load(Relaxed) != 0 {
+            drop(WAKE.0.lock().unwrap_or_else(|e| e.into_inner()));
+            WAKE.1.notify_all();
+        }
+    }
+
+    /// The title's `Sleep(ms)` on this thread: true if it was taken here (see [`wake_on`]).
+    pub(crate) fn sleep_for_status(ms: u32) -> bool {
+        if ms == 0 || ms > 2 || !wake_on() {
+            return false;
+        }
+        let (array, index, since) = ASKED.get();
+        if since.is_none() || array == 0 {
+            return false;
+        }
+        let pending = || status_result(array as Array, index) == E_PENDING;
+        // Only while the entry the thread polled is still pending: a thread whose entry completed since (its next
+        // IsComplete has not asked yet), or that sleeps for something else, sleeps as before. (Without this the
+        // title's other short sleeps on that thread returned at once, up to 75,000 sleeps a second.)
+        if !pending() {
+            return false;
+        }
+        let began = std::time::Instant::now();
+        let limit = std::time::Duration::from_millis(u64::from(ms));
+        WAKE_WAITERS.fetch_add(1, Relaxed);
+        let mut guard = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+        while pending() {
+            let left = limit.saturating_sub(began.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            guard = WAKE
+                .1
+                .wait_timeout(guard, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        drop(guard);
+        WAKE_WAITERS.fetch_sub(1, Relaxed);
+        WAKES[0].fetch_add(1, Relaxed);
+        if began.elapsed() < limit {
+            WAKES[1].fetch_add(1, Relaxed);
+        }
+        true
+    }
+
+    fn storage_fast() -> bool {
+        std::env::var("TEMPO_STORAGE_PLACE").is_ok_and(|v| v.trim() == "fast")
+    }
+
+    fn report() {
+        let mut before = tempo_gpu::frame::current();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let now = tempo_gpu::frame::current();
+            let frames = now.saturating_sub(before) as f64;
+            before = now;
+            let v: Vec<f64> = N.iter().map(|n| n.swap(0, Relaxed) as f64).collect();
+            if frames < 1.0 {
+                continue;
+            }
+            tracing::info!(
+                "bandaid storage waits (TEMPO_STORAGE_HELP=1), a frame: {:.2} title waits at a status entry, {:.2} ms \
+                 waited; {:.2} reads run by the waiting thread, {:.2} workers raised while waited for; since the start (TEMPO_STORAGE_SPLIT=1) {} of {} worker reads run raised; (TEMPO_STORAGE_WAKE=1) {} sleeps taken, {} of them ended by the write",
+                v[0] / frames,
+                v[1] / 1e3 / frames,
+                v[2] / frames,
+                v[3] / frames,
+                super::SPLIT_COUNTS[0].load(Relaxed),
+                super::SPLIT_COUNTS[1].load(Relaxed),
+                WAKES[0].load(Relaxed),
+                WAKES[1].load(Relaxed),
+            );
+        }
+    }
 }
 
 static STATUS_VTABLE: Methods<5> = Methods([
@@ -504,6 +745,8 @@ struct Lanes {
     clock: [u64; 3],
     now: u64,
     lane_now: [u64; 3],
+    /// bandaid (`TEMPO_STORAGE_HELP=1`): the worker running each read (lane, sequence number).
+    runners: HashMap<(u64, u64), usize>,
 }
 
 /// A queue's requests in the scheduler.
@@ -524,6 +767,8 @@ struct Lane {
     running: BTreeMap<u64, Option<(usize, usize)>>,
     failures: BTreeMap<u64, HRESULT>,
     closed: bool,
+    /// bandaid (`TEMPO_STORAGE_HELP=1`): a title thread waits at one of its status entries: its reads start first.
+    waited: bool,
 }
 
 // SAFETY: requests point into title memory and our own objects, which stay
@@ -540,10 +785,32 @@ struct Job {
     into: Option<Destination>,
     staging: u64,
     queued: Stamp,
+    /// bandaid (`TEMPO_STORAGE_SPLIT=1`): started from a lane a title thread waits at.
+    waited: bool,
 }
 
 // SAFETY: as for `Lane`.
 unsafe impl Send for Job {}
+
+/// bandaid (`TEMPO_STORAGE_SPLIT=1`, off by default): the storage workers stay on the slow side (the
+/// throughput sets, `TEMPO_XLATE_PLACE=slow-first`; on a processor with one class of cores nothing changes) for reads
+/// nobody waits on, so their inflate does not take cores from the translators in streaming; a worker that starts a
+/// read of a lane the title waits at (its reads go first already, `TEMPO_STORAGE_HELP=1`) runs it as chain work
+/// (raised, fast side) and goes back after. Ordering by waited / not waited, fixed; no demand placement.
+fn split() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("TEMPO_STORAGE_SPLIT").is_ok_and(|v| v.trim() == "1") && help::on();
+        if on {
+            tracing::info!("dstorage: reads nobody waits on run on the slow side, reads the title waits on raised (TEMPO_STORAGE_SPLIT=1)");
+        }
+        on
+    })
+}
+
+/// Since the start: reads started raised (`TEMPO_STORAGE_SPLIT=1`), and all reads the workers started.
+static SPLIT_COUNTS: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// The scheduler, with its workers started on first use; `None` if not
 /// even one worker could start.
@@ -563,6 +830,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                     clock: [0; 3],
                     now: 0,
                     lane_now: [0; 3],
+                    runners: HashMap::new(),
                 }),
                 work: Condvar::new(),
                 finished: Condvar::new(),
@@ -570,12 +838,18 @@ fn scheduler() -> Option<&'static Scheduler> {
         })
         .as_ref()?;
     STARTED.call_once(|| {
-        let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+        // bandaid (`TEMPO_THREADS_AUTO=1`; DropItLikeItsHot's `cpu_budget`, larp-dilih 1.1 `cpus.rs`): half the
+        // process's logical processors, 2 to 8, from the host's topology.
+        let workers = if tempo_gpu::cpus::auto() {
+            tempo_gpu::cpus::threads(tempo_gpu::cpus::Pool::Storage)
+        } else {
+            std::thread::available_parallelism().map_or(4, |n| n.get())
+        };
         let started = (0..workers)
-            .filter(|i| {
+            .filter(|&i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
-                    .spawn(|| work(scheduler))
+                    .spawn(move || work(scheduler, i))
                     .is_ok()
             })
             .count();
@@ -612,17 +886,67 @@ fn depth_now() -> (usize, usize) {
 }
 
 /// A worker: runs the next read of the most deserving queue.
-fn work(scheduler: &'static Scheduler) {
+fn work(scheduler: &'static Scheduler, me: usize) {
+    // bandaid (`TEMPO_XLATE_PLACE=slow-first`): storage work prefers the efficient processors.
+    tempo_gpu::throughput_thread();
+    // bandaid (`TEMPO_STORAGE_HELP=1`): a handle to raise this worker with while the title waits for its read.
+    if help::on() {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn OpenThread(access: u32, inherit: i32, id: u32) -> isize;
+            fn GetCurrentThreadId() -> u32;
+        }
+        // THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION. SAFETY: plain calls.
+        let h = unsafe { OpenThread(0x0060, 0, GetCurrentThreadId()) };
+        let mut w = help::WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        if w.len() <= me {
+            w.resize(me + 1, 0);
+        }
+        w[me] = h;
+    }
     let mut lanes = scheduler.lock();
     loop {
-        let Some(mut job) = lanes.start() else {
+        let Some(job) = lanes.start() else {
             lanes = scheduler
                 .work
                 .wait(lanes)
                 .unwrap_or_else(|e| e.into_inner());
             continue;
         };
+        if help::on() {
+            lanes.runners.insert((job.lane, job.seq), me);
+        }
         drop(lanes);
+        let raised = split() && job.waited;
+        let handle = if split() {
+            help::WORKERS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(me)
+                .copied()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        if split() {
+            SPLIT_COUNTS[1].fetch_add(1, Ordering::Relaxed);
+        }
+        if raised && handle != 0 {
+            SPLIT_COUNTS[0].fetch_add(1, Ordering::Relaxed);
+            tempo_gpu::waited_thread(handle, true, true);
+        }
+        run_job(scheduler, job);
+        if raised && handle != 0 {
+            tempo_gpu::waited_thread(handle, false, true);
+        }
+        help::after_job(me);
+        lanes = scheduler.lock();
+    }
+}
+
+/// Runs a started read `job` and finishes it (a worker's, or a waiting title thread's with `TEMPO_STORAGE_HELP=1`).
+fn run_job(scheduler: &'static Scheduler, mut job: Job) {
+    {
         stats::started(job.queued);
         // A panic in the request or the landing fails the request instead
         // of killing this worker, after whose death no job of its running
@@ -661,7 +985,10 @@ fn work(scheduler: &'static Scheduler) {
             }
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
-        lanes = scheduler.lock();
+        // bandaid (counted only with TEMPO_PAR_WAITS=1): the frame's storage requests, for naming a hitch.
+        tempo_gpu::par_storage(u64::from(job.request.destination_size));
+        let mut lanes = scheduler.lock();
+        lanes.runners.remove(&(job.lane, job.seq));
         lanes.finish(&job, result.map(drop));
         if std::mem::take(&mut lanes.starved) {
             scheduler.work.notify_all();
@@ -676,11 +1003,22 @@ impl Lanes {
     /// has room for it (or nothing else holds any).
     fn start(&mut self) -> Option<Job> {
         let busy = || self.lanes.iter().filter(|(_, l)| !l.reads.is_empty());
-        let (_, class) = busy().map(|(_, l)| (self.clock[l.class], l.class)).min()?;
-        let (_, _, id) = busy()
-            .filter(|(_, l)| l.class == class)
-            .filter_map(|(&id, l)| Some((l.clock, l.reads.front()?.0, id)))
-            .min()?;
+        // bandaid (`TEMPO_STORAGE_HELP=1`): a lane the title waits at goes first.
+        let waited = busy()
+            .filter(|(_, l)| l.waited)
+            .filter_map(|(&id, l)| Some((l.reads.front()?.0, id, l.class)))
+            .min();
+        let (id, class) = match waited {
+            Some((_, id, class)) => (id, class),
+            None => {
+                let (_, class) = busy().map(|(_, l)| (self.clock[l.class], l.class)).min()?;
+                let (_, _, id) = busy()
+                    .filter(|(_, l)| l.class == class)
+                    .filter_map(|(&id, l)| Some((l.clock, l.reads.front()?.0, id)))
+                    .min()?;
+                (id, class)
+            }
+        };
         let lane = self.lanes.get_mut(&id)?;
         let staging = staging_bytes(&lane.reads.front()?.1);
         if self.staged > 0 && self.staged + staging > self.staging {
@@ -688,6 +1026,7 @@ impl Lanes {
             stats::refused();
             return None;
         }
+        let lane_waited = lane.waited;
         let (seq, request, queued, into) = lane.reads.pop_front()?;
         lane.running.insert(seq, request.address_destination());
         self.staged += staging;
@@ -703,6 +1042,7 @@ impl Lanes {
             into,
             staging,
             queued,
+            waited: lane_waited,
         })
     }
 
@@ -767,6 +1107,7 @@ impl Lane {
             running: BTreeMap::new(),
             failures: BTreeMap::new(),
             closed: false,
+            waited: false,
         }
     }
 
@@ -796,6 +1137,8 @@ impl Lane {
             status
                 .entry()
                 .store(first.unwrap_or(S_OK), Ordering::Release);
+            help::status_written();
+            self.waited = false;
             stats::status_written(status.submitted);
         }
     }
@@ -813,6 +1156,15 @@ fn staging_bytes(request: &Request) -> u64 {
     }
 }
 
+/// Notifies `tempo_gpu::mips` that an unrun read's transient mip buffer failed
+/// so its buffer and open mip-change counter are released. Must be called
+/// without holding the scheduler lock.
+fn drop_unrun(command: Command) {
+    if let Command::Read(_, Some(into)) = command {
+        tempo_gpu::mips::landed(into, false);
+    }
+}
+
 /// Ends a queue: what was not started is dropped, and this waits for the
 /// reads already running (they write title memory).
 fn close_lane(id: u64) {
@@ -824,8 +1176,17 @@ fn close_lane(id: u64) {
         return;
     };
     lane.closed = true;
-    lane.unsubmitted.clear();
-    lane.reads.clear();
+    let mut dropped = Vec::new();
+    for command in lane.unsubmitted.drain(..) {
+        if let Command::Read(_, Some(into)) = command {
+            dropped.push(into);
+        }
+    }
+    for (_, _, _, into) in lane.reads.drain(..) {
+        if let Some(into) = into {
+            dropped.push(into);
+        }
+    }
     lane.statuses.clear(); // releases their arrays
     while lanes.lanes.get(&id).is_some_and(|l| !l.running.is_empty()) {
         lanes = scheduler
@@ -835,6 +1196,10 @@ fn close_lane(id: u64) {
     }
     lanes.lanes.remove(&id);
     scheduler.finished.notify_all();
+    drop(lanes);
+    for into in dropped {
+        tempo_gpu::mips::landed(into, false);
+    }
 }
 
 /// A read request as the title builds it, 0x48 bytes.
@@ -997,12 +1362,15 @@ fn queue(this: QueueRef, command: Command) {
     // SAFETY: a queue we created and the title still holds.
     let id = unsafe { &*this }.state.id;
     let Some(scheduler) = scheduler() else {
+        drop_unrun(command);
         return;
     };
     let mut lanes = scheduler.lock();
     loop {
         let Some(lane) = lanes.lanes.get(&id).filter(|l| !l.closed) else {
-            return; // closed: dropped (a status releases its array)
+            drop(lanes);
+            drop_unrun(command);
+            return; // closed: dropped (a status releases its array; mip reads land failed)
         };
         // One slot stays free, as the console's count of empty slots says.
         if lane.entries() + 1 < lane.capacity.max(2) {
@@ -1066,6 +1434,13 @@ fn fail(request: &Request, hr: HRESULT, why: &str) -> HRESULT {
 
 /// Reads, inflates and/or unpacks, and writes one request; how it was
 /// served.
+/// bandaid, `TEMPO_DSTORAGE_READ_FIRST=1` (off by default; yyc160, larp-homie af51f8f, via larp-dilih 1.1): a plain
+/// file read finishes before the title's guarded pages are opened.
+fn read_first() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_DSTORAGE_READ_FIRST").is_ok_and(|v| v.trim() == "1"))
+}
+
 fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRESULT> {
     let _zone = tempo_tracy::zone!("dstorage: request", "{} B", request.destination_size);
     let options = request.options;
@@ -1101,16 +1476,33 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         // again between `kernel_write_begins` and the read (the guard over all
         // the views of a page protects other views from other threads) made
         // the read fail with ERROR_INVALID_USER_BUFFER, and the title stops
-        // at the failed request (runs amd-C and amd-C2, seconds after the
+        // at the failed request (seconds after the
         // world's first frame). It is read beside and copied in: our copy
         // faults into the guard like the title's own writes.
         let bounce = options & MEMORY_SOURCE == 0;
+        // bandaid (`TEMPO_DSTORAGE_READ_FIRST=1`; yyc160, larp-homie af51f8f, as larp-dilih 1.1 carries it): the file
+        // is read before the title pages are opened, so they are not open through the disk wait.
+        if bounce && read_first() {
+            if !matches!(into, Some(Destination::Title | Destination::Buffer(_))) {
+                return Err(fail(E_INVALIDARG, "copying"));
+            }
+            let mut data = Scratch::sized(size);
+            read_into(request, &mut data).map_err(|hr| fail(hr, "reading the plain source"))?;
+            return stats::timed(Phase::Write, || {
+                into_destination(request, into, size, |out| {
+                    out.copy_from_slice(&data);
+                    Ok(size)
+                })
+            })
+            .map(|()| Served::Plain)
+            .map_err(|hr| fail(hr, "copying"));
+        }
         return stats::timed(Phase::Write, || {
             into_destination(request, into, size, |out| {
                 if !bounce {
                     return read_into(request, out).map(|()| size);
                 }
-                let mut data = vec![0; size];
+                let mut data = Scratch::sized(size);
                 read_into(request, &mut data)?;
                 out.copy_from_slice(&data);
                 Ok(size)
@@ -1127,9 +1519,29 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
     // The store: a BCPack request from a file it holds is written from
     // there, through the same destination path as a decode.
     let wanted = store::wanted(request, file_id(request));
-    let stored = wanted
-        .as_ref()
-        .and_then(|w| stats::timed(Phase::Store, || w.get()));
+    // bandaid (`TEMPO_DSTORAGE_HIT_DIRECT=1`; DropItLikeItsHot 0d6870a78, as larp-dilih 1.1 carries it): into a
+    // transient buffer, our own memory, the record is read straight in (a bad one is decoded over). A title address
+    // keeps the copy: the kernel's read does not fault into the guards.
+    let direct = store::direct() && !store::check() && matches!(into, Some(Destination::Buffer(_)));
+    let stored = match &wanted {
+        Some(w) if direct => match stats::timed(Phase::Store, || w.find()) {
+            Some(loc) if loc.decoded_len() <= size => {
+                let read = stats::timed(Phase::Store, || {
+                    into_destination(request, into, size, |out| {
+                        w.fetch_into(loc, out).ok_or(INVALID_DATA)
+                    })
+                });
+                if read.is_ok() {
+                    return Ok(Served::Stored);
+                }
+                None
+            }
+            Some(loc) => stats::timed(Phase::Store, || w.fetch(loc)),
+            None => None,
+        },
+        Some(w) => stats::timed(Phase::Store, || w.get()),
+        None => None,
+    };
     if let (Some(wanted), Some(stored)) = (&wanted, stored) {
         let bytes = stored.bytes();
         if store::check() {
@@ -1148,6 +1560,7 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         })?;
         return Ok(Served::Stored);
     }
+    repeats::seen(request);
     let source = unpacked_source(request, bc)?;
     let mut kept = None;
     stats::timed(Phase::Write, || {
@@ -1186,13 +1599,13 @@ fn file_id(request: &Request) -> Option<&store::FileId> {
 
 /// A compressed request's source as the last stage takes it: read, and
 /// with zlib before BCPack (the console's order) inflated.
-fn unpacked_source(request: &Request, bc: u8) -> Result<Cow<'static, [u8]>, HRESULT> {
+fn unpacked_source(request: &Request, bc: u8) -> Result<Source, HRESULT> {
     let source = read_source(request).map_err(|hr| fail(request, hr, "reading the source"))?;
     if bc != 0 && request.options & ZLIB != 0 {
-        let mut packed = vec![0; request.intermediate_size as usize];
+        let mut packed = Scratch::sized(request.intermediate_size as usize);
         let n = inflate(&source, &mut packed).map_err(|hr| fail(request, hr, "zlib"))?;
         packed.truncate(n);
-        return Ok(Cow::Owned(packed));
+        return Ok(Source::Read(packed));
     }
     Ok(source)
 }
@@ -1222,7 +1635,280 @@ fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     stats::timed(Phase::Inflate, || inflate_into(source, out))
 }
 
+// ---------------------------------------------------------------- bandaid: TEMPO_INFLATE
+//
+// In a heavy scene the storage threads took about 47 ms of processor a frame, 57 % of it in zlib_rs's streaming
+// inflate. A request's zlib stream is inflated whole into a buffer of known size, which is the case libdeflate's
+// whole-buffer decompressor is made for. `TEMPO_INFLATE=libdeflate` (off by default: zlib_rs, as before) inflates with
+// libdeflate 1.27 (`tempo_deflate`, built from its sources, its fast paths chosen at run time), one decompressor a
+// thread; `check` inflates with both, gives zlib_rs's bytes, and compares the results exactly (DEFLATE is exact: any
+// difference is an error, said). The same answers as before: the stream must end within the buffer (it may be
+// shorter); anything else is invalid data. Every 5 s a line says the MB inflated a second, the ms a second and the
+// MB/s of each path.
+
+/// `TEMPO_INFLATE`: 0 zlib_rs, 1 libdeflate, 2 check; read once.
+fn inflate_mode() -> u8 {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        let m = match std::env::var("TEMPO_INFLATE").as_deref().map(str::trim) {
+            Ok("libdeflate") => 1,
+            Ok("check") => 2,
+            _ => 0,
+        };
+        if m != 0 {
+            tracing::info!(
+                mode = if m == 1 { "libdeflate" } else { "check" },
+                "dstorage: zlib streams inflated with libdeflate 1.27 (TEMPO_INFLATE)"
+            );
+        }
+        m
+    })
+}
+
+/// By path (zlib_rs, libdeflate): streams, bytes out, nanoseconds; the check's streams compared and differing.
+static INFLATED: [[std::sync::atomic::AtomicU64; 3]; 2] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; 2];
+static INFLATE_CHECKED: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+fn inflate_timed(
+    path: usize,
+    f: impl FnOnce() -> Result<usize, HRESULT>,
+) -> Result<usize, HRESULT> {
+    let began = std::time::Instant::now();
+    let r = f();
+    let c = &INFLATED[path];
+    c[0].fetch_add(1, Ordering::Relaxed);
+    c[1].fetch_add(*r.as_ref().unwrap_or(&0) as u64, Ordering::Relaxed);
+    c[2].fetch_add(began.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    r
+}
+
 fn inflate_into(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
+    let r = match inflate_mode() {
+        0 => return inflate_zlib(source, out),
+        1 => inflate_timed(1, || inflate_libdeflate(source, out)),
+        _ => {
+            let r = inflate_timed(0, || inflate_zlib(source, out));
+            thread_local! {
+                static OTHER: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+            }
+            OTHER.with_borrow_mut(|other| {
+                other.clear();
+                other.resize(out.len(), 0);
+                let s = inflate_timed(1, || inflate_libdeflate(source, other));
+                INFLATE_CHECKED[0].fetch_add(1, Ordering::Relaxed);
+                let same = match (&r, &s) {
+                    (Ok(n), Ok(m)) => n == m && out[..*n] == other[..*m],
+                    (Err(_), Err(_)) => true,
+                    _ => false,
+                };
+                if !same && INFLATE_CHECKED[1].fetch_add(1, Ordering::Relaxed) < 8 {
+                    let first = match (&r, &s) {
+                        (Ok(n), Ok(m)) => out[..*n.min(m)].iter().zip(&other[..*n.min(m)]).position(|(a, b)| a != b),
+                        _ => None,
+                    };
+                    tracing::error!(
+                        source = source.len(),
+                        room = out.len(),
+                        zlib_rs = ?r,
+                        libdeflate = ?s,
+                        first_difference = ?first,
+                        "dstorage (TEMPO_INFLATE=check): libdeflate and zlib_rs inflate a stream differently (the first 8 said)"
+                    );
+                }
+            });
+            r
+        }
+    };
+    inflate_report();
+    r
+}
+
+// ---------------------------------------------------------------- bandaid: storage counts
+//
+// Always on, cheap. (a) Repeats: a compressed request read from a file whose (file, offset, compressed size) was
+// inflated or decoded already in the last 60 s and the last 2 GB of decoded bytes: its decoded MB a second against
+// all, in the inflate line. (b) The inflate's speed: one stream in 16 is inflated a second time, into a warm buffer
+// of the thread's own, and both are timed (MB/s into the real destination against the warm buffer), by stream size.
+mod repeats {
+    use super::*;
+    use std::collections::{HashMap, VecDeque};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+    const BYTES: u64 = 2 << 30;
+    struct Seen {
+        map: HashMap<(u64, u64, u32), u32>,
+        order: VecDeque<(std::time::Instant, (u64, u64, u32), u64)>,
+        bytes: u64,
+    }
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    /// Since the last line: decoded bytes of compressed file requests, and of repeats among them.
+    pub(super) static N: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+    pub(super) fn seen(request: &Request) {
+        // (Only with TEMPO_PAR_EXTRA=1 beside TEMPO_PAR_WAITS=1.)
+        if request.options & (ZLIB | BCPACK) == 0 || !tempo_gpu::par_extra() {
+            return;
+        }
+        let Some(id) = file_id(request) else { return };
+        let key = (id.key(), request.offset, request.source_size);
+        let size = u64::from(request.destination_size);
+        let now = std::time::Instant::now();
+        let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let s = g.get_or_insert_with(|| Seen {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            bytes: 0,
+        });
+        while let Some(&(t, k, b)) = s.order.front() {
+            if now.duration_since(t) < WINDOW && s.bytes <= BYTES {
+                break;
+            }
+            s.order.pop_front();
+            s.bytes -= b;
+            if let Some(c) = s.map.get_mut(&k) {
+                *c -= 1;
+                if *c == 0 {
+                    s.map.remove(&k);
+                }
+            }
+        }
+        let repeat = s.map.contains_key(&key);
+        *s.map.entry(key).or_default() += 1;
+        s.order.push_back((now, key, size));
+        s.bytes += size;
+        drop(g);
+        N[0].fetch_add(size, Relaxed);
+        if repeat {
+            N[1].fetch_add(size, Relaxed);
+        }
+    }
+}
+
+/// Sampled streams ([`repeats`] (b)), by size (<64 KiB, 64-128, 128+): count, bytes, ns into the destination, ns
+/// into a warm buffer.
+static SAMPLED: [[std::sync::atomic::AtomicU64; 4]; 3] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 4] }; 3];
+
+/// libdeflate, one decompressor a thread: as [`inflate_zlib`] answers. (One stream in 16 is timed against a warm
+/// buffer as well: [`SAMPLED`].)
+fn inflate_libdeflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
+    thread_local! {
+        static NTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        static WARM: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    // (The second inflate only with TEMPO_PAR_EXTRA=1 beside TEMPO_PAR_WAITS=1.)
+    if !tempo_gpu::par_extra() {
+        return inflate_libdeflate_into(source, out);
+    }
+    let n = NTH.get().wrapping_add(1);
+    NTH.set(n);
+    if !n.is_multiple_of(16) {
+        return inflate_libdeflate_into(source, out);
+    }
+    let a = std::time::Instant::now();
+    let r = inflate_libdeflate_into(source, out);
+    let real = a.elapsed().as_nanos() as u64;
+    if let Ok(len) = r {
+        WARM.with_borrow_mut(|w| {
+            if w.len() < out.len() {
+                w.resize(out.len(), 0);
+            }
+            // (Warm: written once before, so its pages are in and not watched.)
+            let b = std::time::Instant::now();
+            let _ = inflate_libdeflate_into(source, &mut w[..out.len()]);
+            let warm = b.elapsed().as_nanos() as u64;
+            let k = match len {
+                0..65536 => 0,
+                65536..131072 => 1,
+                _ => 2,
+            };
+            let s = &SAMPLED[k];
+            s[0].fetch_add(1, Ordering::Relaxed);
+            s[1].fetch_add(len as u64, Ordering::Relaxed);
+            s[2].fetch_add(real, Ordering::Relaxed);
+            s[3].fetch_add(warm, Ordering::Relaxed);
+        });
+    }
+    r
+}
+
+fn inflate_libdeflate_into(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
+    thread_local! {
+        static D: std::cell::RefCell<Option<tempo_deflate::Decompressor>> = const { std::cell::RefCell::new(None) };
+    }
+    D.with_borrow_mut(|d| {
+        if d.is_none() {
+            *d = tempo_deflate::Decompressor::new();
+        }
+        let Some(d) = d.as_mut() else {
+            tracing::debug!("dstorage: libdeflate: no decompressor");
+            return Err(INVALID_DATA);
+        };
+        d.zlib(source, out).map_err(|e| {
+            tracing::debug!(result = e.0, "dstorage: zlib stream (libdeflate)");
+            INVALID_DATA
+        })
+    })
+}
+
+/// Every 5 s, with `TEMPO_INFLATE` set: each path's MB a second, ms a second, MB/s, and the check's counts.
+fn inflate_report() {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let Ok(mut last) = LAST.try_lock() else {
+        return;
+    };
+    let now = std::time::Instant::now();
+    let then = *last.get_or_insert(now);
+    let secs = now.duration_since(then).as_secs_f64();
+    if secs < 5.0 {
+        return;
+    }
+    *last = Some(now);
+    let c: [[f64; 3]; 2] = std::array::from_fn(|p| {
+        std::array::from_fn(|k| INFLATED[p][k].swap(0, Ordering::Relaxed) as f64)
+    });
+    let line = |p: usize| {
+        let [n, bytes, ns] = c[p];
+        format!(
+            "{:.0} streams, {:.1} MB a second, {:.1} ms a second, {:.0} MB/s",
+            n / secs,
+            bytes / 1e6 / secs,
+            ns / 1e6 / secs,
+            if ns > 0.0 {
+                bytes / 1e6 / (ns / 1e9)
+            } else {
+                0.0
+            }
+        )
+    };
+    let rep: [f64; 2] = std::array::from_fn(|k| repeats::N[k].swap(0, Ordering::Relaxed) as f64);
+    let sampled: Vec<String> = ["<64 KiB", "64-128 KiB", "128 KiB+"]
+        .iter()
+        .enumerate()
+        .map(|(k, name)| {
+            let v: [f64; 4] = std::array::from_fn(|i| SAMPLED[k][i].swap(0, Ordering::Relaxed) as f64);
+            let mbs = |ns: f64| if ns > 0.0 { v[1] / 1e6 / (ns / 1e9) } else { 0.0 };
+            format!("{name} {:.0} streams, {:.0} MB/s into the destination, {:.0} MB/s into a warm buffer", v[0], mbs(v[2]), mbs(v[3]))
+        })
+        .collect();
+    tracing::info!(
+        "bandaid inflate (TEMPO_INFLATE): zlib_rs {}; libdeflate {}; compared since the start {}, differing {}; compressed \
+         file requests decoded {:.1} MB a second, of them repeats of one in the last 60 s / 2 GB {:.1} MB a second; one \
+         stream in 16 timed twice: {}",
+        line(0),
+        line(1),
+        INFLATE_CHECKED[0].load(Ordering::Relaxed),
+        INFLATE_CHECKED[1].load(Ordering::Relaxed),
+        rep[0] / 1e6 / secs,
+        rep[1] / 1e6 / secs,
+        sampled.join("; "),
+    );
+}
+
+fn inflate_zlib(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     thread_local! {
         static INFLATE: std::cell::RefCell<zlib_rs::Inflate> =
             std::cell::RefCell::new(zlib_rs::Inflate::new(true, 15));
@@ -1291,17 +1977,110 @@ fn load_bcpack_tables() -> Result<Tables, String> {
 
 /// A compressed request's source: borrowed from memory, or read from the
 /// file.
-fn read_source(request: &Request) -> Result<Cow<'static, [u8]>, HRESULT> {
+fn read_source(request: &Request) -> Result<Source, HRESULT> {
     let _zone = tempo_tracy::zone!("dstorage: read the source");
     let size = request.source_size as usize;
     if request.options & MEMORY_SOURCE != 0 {
         // SAFETY: the title's source holds `size` bytes until completion.
         let bytes = unsafe { std::slice::from_raw_parts(request.source.cast(), size) };
-        return Ok(Cow::Borrowed(bytes));
+        return Ok(Source::Title(bytes));
     }
-    let mut bytes = vec![0; size];
+    let mut bytes = Scratch::sized(size);
     read_into(request, &mut bytes)?;
-    Ok(Cow::Owned(bytes))
+    Ok(Source::Read(bytes))
+}
+
+/// A compressed request's source: the title's memory, or bytes read or
+/// inflated into a [`Scratch`].
+enum Source {
+    Title(&'static [u8]),
+    Read(Scratch),
+}
+
+impl std::ops::Deref for Source {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Source::Title(bytes) => bytes,
+            Source::Read(scratch) => &scratch[..],
+        }
+    }
+}
+
+// ---------------------------------------------------------------- bandaid: TEMPO_DSTORAGE_SCRATCH
+//
+// A request read beside its destination (a plain request's bounce, a compressed request's source, the zlib stage
+// before BCPack) read into a buffer made for it, zeroed, and freed after: a large one fresh pages from the system
+// each time, each page faulted in and zeroed by the kernel. `TEMPO_DSTORAGE_SCRATCH=1` (off by default) keeps up to
+// two such buffers a storage thread, each of up to 2 MiB (at most 64 MiB over 16 threads), and reads into them
+// again. Every byte read from one is written first (a read fills its buffer whole or fails; an inflate's buffer is
+// cut to the bytes it wrote), so a kept buffer is not zeroed again, only what it grows by.
+
+/// The most a kept buffer may hold.
+const SCRATCH_KEEP: usize = 2 << 20;
+/// Kept buffers a thread.
+const SCRATCH_SPARES: usize = 2;
+
+/// `TEMPO_DSTORAGE_SCRATCH=1`, read once.
+fn scratch_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("TEMPO_DSTORAGE_SCRATCH").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!(
+                "dstorage: requests read beside their destination into buffers each storage thread keeps (up to                  {SCRATCH_SPARES} of up to {} MiB) (TEMPO_DSTORAGE_SCRATCH=1)",
+                SCRATCH_KEEP >> 20
+            );
+        }
+        on
+    })
+}
+
+thread_local! {
+    static SPARES: std::cell::RefCell<Vec<Vec<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Bytes a request is read or inflated into: a thread's kept buffer with the switch on, else a new one.
+struct Scratch(Vec<u8>);
+
+impl Scratch {
+    /// `size` bytes. Those of a kept buffer hold what it held last: the caller writes them before reading them.
+    fn sized(size: usize) -> Self {
+        if !scratch_on() || size > SCRATCH_KEEP {
+            return Self(vec![0; size]);
+        }
+        let mut bytes = SPARES.with(|s| s.borrow_mut().pop()).unwrap_or_default();
+        bytes.resize(size, 0);
+        Self(bytes)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if !scratch_on() || self.0.capacity() > SCRATCH_KEEP || self.0.capacity() == 0 {
+            return;
+        }
+        let bytes = std::mem::take(&mut self.0);
+        SPARES.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.len() < SCRATCH_SPARES {
+                s.push(bytes);
+            }
+        });
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = Vec<u8>;
+    fn deref(&self) -> &Vec<u8> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Scratch {
+    fn deref_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.0
+    }
 }
 
 /// Fills `out` (the source size) from the request's file or memory.

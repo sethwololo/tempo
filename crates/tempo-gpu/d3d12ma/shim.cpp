@@ -17,7 +17,7 @@
 // the caller's `AllocateMemory` is given the sizes the device answers. These textures have heaps of
 // their own: tens of thousands of pieces of a few KiB, taken and given back among pieces of
 // megabytes, leave free space in which no large texture fits, and a heap is then made for one with
-// hundreds of megabytes free (a drive as a Series S: 12 heaps made so with 600 to 870 MB free).
+// hundreds of megabytes free (a run as a Series S: 12 heaps made so with 600 to 870 MB free).
 //
 // The piece is the texture's private data, so it goes back to the allocator when the host destroys
 // the texture, whoever held it last.

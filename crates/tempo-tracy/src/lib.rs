@@ -32,6 +32,15 @@ pub use tracy_client as __client;
 /// a plot is put under `if tempo_tracy::ON`.
 pub const ON: bool = cfg!(feature = "tracy");
 
+/// bandaid: the console instructions done in software by the loader's exception handler, counted (`TEMPO_PAR_INSN=1`).
+pub mod insn;
+/// bandaid: the layer's older locks counted where a thread takes them (`TEMPO_PAR_WAITS=1`).
+pub mod locks;
+/// bandaid: the layer's `VirtualQuery` calls timed by place (`TEMPO_PAR_VQ=1`).
+pub mod vq;
+/// bandaid: the title memory known to be writable, for the loader's exception handler (`TEMPO_INSN_RECORD=1`).
+pub mod writable;
+
 /// Whether a profiler is connected now (always false without the feature).
 #[inline(always)]
 pub fn connected() -> bool {

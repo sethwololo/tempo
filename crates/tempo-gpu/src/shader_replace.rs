@@ -3,8 +3,8 @@
 //!
 //! The folder ([`folder`]) is `TEMPO_SHADER_REPLACE=<folder>` when that is
 //! set, else the first that exists of `shader-replace` in the executable's
-//! folder (a distribution's layout) and `..\..\shader-replace` from it (the
-//! build tree: the executable is `target\<target>\<profile>\tempo.exe`,
+//! folder (a distribution's layout), `..\shader-replace` and `..\..\shader-replace` from it (the
+//! build tree: the executable is `target\<profile>\tempo.exe` or `target\<target>\<profile>\tempo.exe`,
 //! and the build compiles the replacements into `target\shader-replace`).
 //! `tempo run` and `translate` stop at their start, with the folders
 //! they looked for, when none is found or it cannot be read ([`open`]):
@@ -208,10 +208,9 @@ fn files() -> &'static HashMap<(String, &'static str), File> {
 }
 
 /// The replacements' folder: `TEMPO_SHADER_REPLACE` when set, else the
-/// first that exists of `<executable's folder>\shader-replace` (a
-/// distribution's) and `<executable's folder>\..\shader-replace`, where
-/// the build writes them (`target\shader-replace`, beside the profiles'
-/// folders such as `target\release`).
+/// first that exists of `<executable's folder>\shader-replace` and
+/// `<executable's folder>\..\shader-replace` and `..\..\shader-replace` (the build's `target\shader-replace`, for an
+/// executable in `target\<profile>` or `target\<target>\<profile>`).
 fn folder() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os("TEMPO_SHADER_REPLACE") {
         return Ok(PathBuf::from(dir));
@@ -220,7 +219,7 @@ fn folder() -> Result<PathBuf, String> {
         format!("no replacement shaders: the executable's folder is not known ({e})")
     })?;
     let at = exe.parent().unwrap_or(Path::new("."));
-    let looked: Vec<PathBuf> = [Some(at), at.parent()]
+    let looked: Vec<PathBuf> = [Some(at), at.parent(), at.parent().and_then(Path::parent)]
         .into_iter()
         .flatten()
         .map(|d| d.join("shader-replace"))
@@ -266,6 +265,7 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
             }
         }
     }
+    nvidia_shadow(dir, &mut files);
     for path in declarations {
         let name = path
             .file_name()
@@ -484,6 +484,150 @@ fn read_interface(path: &Path) -> Result<Interface, String> {
 
 /// A file of the folder: its key (hash, stage) and contents, or why it is
 /// refused.
+/// The tiled cascade shadow program (`CS_ShadowRenderTiledCascades`) whose `-O3` replacement NVIDIA's
+/// shader compiler runs out of memory on, on RTX 50 cards with drivers 616 to 620 (larpcity #249, 56d48d4).
+const NVIDIA_SHADOW: &str = "191ecaed66eea3b1";
+
+/// What is loaded for [`NVIDIA_SHADOW`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NvidiaShadow {
+    /// The `-O3` replacement, as for every other program.
+    O3,
+    /// The `-Od` build in `nvidia-od\` beside the others.
+    Od,
+    /// No replacement: the translation.
+    Skip,
+}
+
+/// The choice for [`NVIDIA_SHADOW`]: `TEMPO_NVIDIA_SHADOW_REPLACE` (`o3`/`1`/`on`, `od`, `0`/`off`/`skip`) when
+/// set; else `-Od` on an RTX 50 card with a 616.00 to 620.99 driver (no replacement there if the `-Od` build
+/// is missing), and `-O3` everywhere else.
+fn nvidia_shadow_choice(
+    asked: Option<&str>,
+    blackwell: bool,
+    driver: Option<u32>,
+    has_od: bool,
+) -> NvidiaShadow {
+    match asked.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "o3" | "on") => return NvidiaShadow::O3,
+        Some("od") => {
+            return if has_od {
+                NvidiaShadow::Od
+            } else {
+                NvidiaShadow::O3
+            };
+        }
+        Some("0" | "off" | "skip") => return NvidiaShadow::Skip,
+        _ => {}
+    }
+    if blackwell && driver.is_some_and(|v| (61600..62100).contains(&v)) {
+        return if has_od {
+            NvidiaShadow::Od
+        } else {
+            NvidiaShadow::Skip
+        };
+    }
+    NvidiaShadow::O3
+}
+
+/// Whether an adapter's name is an RTX 50 (Blackwell) card's.
+fn blackwell_name(description: &str) -> bool {
+    let upper = description.to_ascii_uppercase();
+    if upper.contains("BLACKWELL") {
+        return true;
+    }
+    if upper.contains("QUADRO")
+        || upper.contains("RTX 5000")
+        || upper
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == "ADA")
+    {
+        return false;
+    }
+    upper.contains("RTX 50")
+}
+
+/// The run's card (`crate::host::host_adapter_luid`), if it is NVIDIA's: whether it is an RTX 50, and its
+/// driver's version (61664 for 616.64), read from DXGI without making a device.
+fn nvidia_card() -> Option<(bool, Option<u32>)> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory4,
+    };
+    use windows::core::Interface;
+    if crate::host::on_wine() {
+        return None;
+    }
+    let luid = crate::host::host_adapter_luid()?;
+    // SAFETY: plain DXGI queries.
+    unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory1().ok()?;
+        let adapter: IDXGIAdapter1 = factory.EnumAdapterByLuid(luid).ok()?;
+        let desc = adapter.GetDesc1().ok()?;
+        if desc.VendorId != 0x10de {
+            return None;
+        }
+        let len = desc
+            .Description
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(desc.Description.len());
+        let name = String::from_utf16_lossy(&desc.Description[..len]);
+        let driver = adapter
+            .CheckInterfaceSupport(&IDXGIDevice::IID)
+            .ok()
+            .map(|umd| {
+                let umd = umd as u64;
+                (((umd >> 16) & 0xffff) as u32 % 10) * 10_000 + (umd & 0xffff) as u32
+            });
+        Some((blackwell_name(&name), driver))
+    }
+}
+
+/// Puts the `-Od` build of [`NVIDIA_SHADOW`] (`nvidia-od\` in `dir`) in place of the `-O3` one, or takes the
+/// replacement out, where [`nvidia_shadow_choice`] says so. Every other card keeps it as it is.
+fn nvidia_shadow(dir: &Path, files: &mut HashMap<(String, &'static str), File>) {
+    let key = (NVIDIA_SHADOW.to_owned(), "compute");
+    if !files.contains_key(&key) {
+        return;
+    }
+    let od_path = dir
+        .join("nvidia-od")
+        .join(format!("{NVIDIA_SHADOW}.compute.dxil"));
+    let asked = std::env::var("TEMPO_NVIDIA_SHADOW_REPLACE").ok();
+    let (blackwell, driver) = nvidia_card().unwrap_or((false, None));
+    let driver_text = driver.map_or_else(
+        || "unknown".to_owned(),
+        |v| format!("{}.{:02}", v / 100, v % 100),
+    );
+    match nvidia_shadow_choice(asked.as_deref(), blackwell, driver, od_path.is_file()) {
+        NvidiaShadow::O3 => {}
+        NvidiaShadow::Skip => {
+            files.remove(&key);
+            tracing::warn!(
+                hash = NVIDIA_SHADOW,
+                driver = driver_text,
+                "shader replacement not used (TEMPO_NVIDIA_SHADOW_REPLACE, or an RTX 50 card on driver 616-620 with no \
+                 nvidia-od build): the translation is used"
+            );
+        }
+        NvidiaShadow::Od => match load(&od_path) {
+            Ok((_, file)) => {
+                files.insert(key, file);
+                tracing::info!(
+                    hash = NVIDIA_SHADOW,
+                    driver = driver_text,
+                    "shader replacement: the -Od build is used (RTX 50 on driver 616-620, whose compiler runs out of \
+                     memory on the -O3 one)"
+                );
+            }
+            Err(why) => {
+                files.remove(&key);
+                tracing::warn!(file = %od_path.display(), "shader replacement -Od build refused: {why}; the translation is used");
+            }
+        },
+    }
+}
+
 fn load(path: &Path) -> Result<((String, &'static str), File), String> {
     let name = path
         .file_name()
@@ -979,4 +1123,72 @@ pub(crate) fn report() {
          from the layout), files refused (when the folder was read or at the program's first use), files for \
          programs that do not translate"
     );
+}
+
+#[cfg(test)]
+mod nvidia_shadow_tests {
+    use super::{NvidiaShadow, blackwell_name, nvidia_shadow_choice};
+
+    #[test]
+    fn only_rtx_50_on_616_to_620_takes_the_od_build() {
+        assert_eq!(
+            nvidia_shadow_choice(None, true, Some(61664), true),
+            NvidiaShadow::Od
+        );
+        assert_eq!(
+            nvidia_shadow_choice(None, true, Some(62099), true),
+            NvidiaShadow::Od
+        );
+        assert_eq!(
+            nvidia_shadow_choice(None, true, Some(61664), false),
+            NvidiaShadow::Skip
+        );
+        assert_eq!(
+            nvidia_shadow_choice(None, true, Some(62100), true),
+            NvidiaShadow::O3
+        );
+        assert_eq!(
+            nvidia_shadow_choice(None, true, Some(57602), true),
+            NvidiaShadow::O3
+        );
+        assert_eq!(
+            nvidia_shadow_choice(None, false, Some(61664), true),
+            NvidiaShadow::O3
+        );
+        assert_eq!(
+            nvidia_shadow_choice(None, true, None, true),
+            NvidiaShadow::O3
+        );
+        assert_eq!(
+            nvidia_shadow_choice(Some("o3"), true, Some(61664), true),
+            NvidiaShadow::O3
+        );
+        assert_eq!(
+            nvidia_shadow_choice(Some("od"), false, None, true),
+            NvidiaShadow::Od
+        );
+        assert_eq!(
+            nvidia_shadow_choice(Some("off"), false, None, true),
+            NvidiaShadow::Skip
+        );
+    }
+
+    #[test]
+    fn rtx_50_names() {
+        for yes in [
+            "NVIDIA GeForce RTX 5060 Laptop GPU",
+            "NVIDIA GeForce RTX 5090",
+            "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+        ] {
+            assert!(blackwell_name(yes), "{yes}");
+        }
+        for no in [
+            "NVIDIA GeForce RTX 4070 Ti SUPER",
+            "NVIDIA GeForce RTX 3080",
+            "Quadro RTX 5000",
+            "NVIDIA RTX 5000 Ada Generation",
+        ] {
+            assert!(!blackwell_name(no), "{no}");
+        }
+    }
 }

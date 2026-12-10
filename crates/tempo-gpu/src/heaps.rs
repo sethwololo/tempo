@@ -265,7 +265,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     };
     let mut heap: Option<ID3D12Heap> = None;
     // SAFETY: plain creation.
-    let made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    let made = unsafe { device.par_made(5).CreateHeap(&desc, &mut heap) };
     let Some(heap) = made.as_ref().ok().and(heap) else {
         let error = made.err().map(|err| err.code());
         let notice = pools()[kind as usize]
@@ -494,7 +494,11 @@ pub(crate) fn buffer(
     };
     let mut made: Option<ID3D12Resource> = None;
     // SAFETY: a heap of ours and a piece of it nothing else lies in.
-    let placed = unsafe { device.CreatePlacedResource(&heap, at, &desc, state, None, &mut made) };
+    let placed = unsafe {
+        device
+            .par_made(3)
+            .CreatePlacedResource(&heap, at, &desc, state, None, &mut made)
+    };
     let Some(buffer) = placed.as_ref().ok().and(made) else {
         give(kind as usize, number, at, len);
         static SAID: std::sync::Once = std::sync::Once::new();
@@ -615,6 +619,10 @@ pub(crate) fn counts() -> [u64; 5] {
         COUNT[3].load(Ordering::Relaxed),
     ]
 }
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;
 
 #[cfg(test)]
 mod creation_tests {

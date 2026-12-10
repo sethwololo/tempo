@@ -500,7 +500,7 @@ pub(crate) extern "system" fn increment_size(_: This, kind: u32) -> u32 {
 /// What our render target views hold: the resource and the view
 /// description, turned into a host view when a command uses them.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RtvRecord {
     tag: u32,
     described: u32,
@@ -665,6 +665,11 @@ struct Views {
     /// Entries naming each resource.
     by_resource: std::collections::BTreeMap<usize, Vec<u32>>,
     free: Vec<u32>,
+    /// mikakod (larp-homie 97bf394): table entries of views with no
+    /// resource, oldest first ([`Views::entry`]). A placed view that no
+    /// longer fits in a record becomes one of these, and nothing else ever
+    /// frees it.
+    ownerless: std::collections::VecDeque<(u32, u32)>,
     /// How many shapes of views of placed memory there are
     /// ([`SHAPE_PAGES`]; the number of each: [`SHAPE_INDEX`]).
     shapes: usize,
@@ -675,6 +680,7 @@ static VIEWS: std::sync::Mutex<Views> = std::sync::Mutex::new(Views {
     index: std::collections::BTreeMap::new(),
     by_resource: std::collections::BTreeMap::new(),
     free: Vec::new(),
+    ownerless: std::collections::VecDeque::new(),
     shapes: 0,
 });
 const VIEW_TAG: u32 = u32::from_le_bytes(*b"vVIE");
@@ -970,6 +976,32 @@ fn mip_words(shape: u32, handle: u64) -> [u32; 2] {
     )
 }
 
+/// mikakod (larp-homie 97bf394): how many table entries of views without a
+/// resource are kept ([`Views::ownerless`]). Once the shapes of placed
+/// views are full (the title makes far more of them than it has kinds of
+/// textures when their padding is left as the stack held it: 4,194,304
+/// after half an hour), every placed view it writes becomes such an entry,
+/// some 15,000 a second. Kept for the run they took 16.7 GB after 70
+/// minutes and the frame time doubled. A descriptor names the view it was
+/// written with for a frame or a few, so the oldest of a million are long
+/// out of use. `TEMPO_OWNERLESS_VIEWS=<n>` keeps `n` (0: all, as before);
+/// bandaid: a million by default with `TEMPO_VIEW_LEAKS=1`, else all.
+fn ownerless_cap() -> usize {
+    static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| {
+        std::env::var("TEMPO_OWNERLESS_VIEWS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(
+                if std::env::var("TEMPO_VIEW_LEAKS").is_ok_and(|v| v.trim() == "1") {
+                    1 << 20
+                } else {
+                    0
+                },
+            )
+    })
+}
+
 impl Views {
     /// The number of `shape`, a new one if it is not there yet; `None` when
     /// the shapes are full (the view is then a table entry).
@@ -997,6 +1029,51 @@ impl Views {
     /// The record words of `view` as a table entry: its entry (a new or a
     /// freed one if the view is not there yet) and that entry's generation.
     fn entry(&mut self, view: View) -> [u32; 2] {
+        self.entry_kept(view, ownerless_cap())
+    }
+
+    /// mikakod (larp-homie 97bf394): [`entry`](Self::entry), keeping at
+    /// most `cap` entries of views without a resource (0: all).
+    fn entry_kept(&mut self, view: View, cap: usize) -> [u32; 2] {
+        if cap == 0 {
+            return self.entry_made(view);
+        }
+        let ownerless =
+            view.resources() == [0, 0] && matches!(view, View::Constant(..) | View::Placed(..));
+        let fresh = !self.index.contains_key(&view);
+        let words = self.entry_made(view);
+        if ownerless && fresh {
+            self.ownerless.push_back((words[0], words[1]));
+            while self.ownerless.len() > cap {
+                let Some((i, generation)) = self.ownerless.pop_front() else {
+                    break;
+                };
+                self.free_ownerless(i, generation);
+            }
+        }
+        words
+    }
+
+    /// Frees entry `i` if it still holds the view it had at `generation`
+    /// (it may have been freed and made again for another view since).
+    /// A slot still naming that generation reads as no view. The host
+    /// descriptor stays until the title writes the slot again: these are
+    /// the oldest of a million, and a placed view is rewritten within a
+    /// frame, so telling the heap pass to remake them would null a slot
+    /// the title has not replaced yet.
+    fn free_ownerless(&mut self, i: u32, generation: u32) {
+        let Some((view, current)) = self.list.get(i as usize).cloned() else {
+            return;
+        };
+        if current != generation || self.index.get(&view) != Some(&i) {
+            return;
+        }
+        self.index.remove(&view);
+        self.list[i as usize].1 = ((generation + 1) & GENERATIONS).max(1);
+        self.free.push(i);
+    }
+
+    fn entry_made(&mut self, view: View) -> [u32; 2] {
         let i = match self.index.get(&view) {
             Some(&i) => i,
             None => {
@@ -1293,6 +1370,14 @@ fn write_record(handle: u64, view: View) -> bool {
 /// (not 0); in a view's slot (32 bytes) with the five words `carried`
 /// after them ([`Record::carried`]).
 fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) {
+    crate::parwaits::slot_written();
+    crate::defer::slot_record_written(handle);
+    if crate::defer::on() {
+        // bandaid: a record that named another view is written again (counted).
+        // SAFETY: a descriptor slot, at least 16 bytes.
+        let old = unsafe { (handle as *const [u32; 3]).read_unaligned() };
+        crate::defer::slot_written(old[0] == VIEW_TAG && (old[1], old[2]) != (i, generation));
+    }
     let _writing = writing(handle);
     match carried {
         Some([a, b, c, d, e]) => {
@@ -1374,10 +1459,12 @@ pub(crate) fn writing(handle: u64) -> Writing {
 /// generation; 8: a view's whole record), never parts of two writes
 /// ([`Stripe`]).
 pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
+    crate::noteprobe::read_record(false, handle as usize, 4 * N);
     use std::sync::atomic::{Ordering, fence};
     let stripe = stripe(handle);
     #[cfg(feature = "diagnostics")]
     let mut again = false;
+    let mut spins = 0u32;
     loop {
         let before = stripe.load(Ordering::Acquire);
         if before.is_multiple_of(STRIPE_DONE) {
@@ -1396,8 +1483,28 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
         {
             again = true;
         }
-        std::hint::spin_loop();
+        // bandaid (`TEMPO_SPIN_YIELD=1`): a writer taken off its core mid-write is not waited for by spinning on
+        // this one; after 32 turns the reader gives its core away until the writer has run.
+        spins += 1;
+        if spins >= 32 && spin_yield() {
+            spins = 0;
+            std::thread::yield_now();
+        } else {
+            std::hint::spin_loop();
+        }
     }
+}
+
+/// bandaid: `TEMPO_SPIN_YIELD=1` (off by default: readers of a record spin until its write is done), read once.
+fn spin_yield() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("TEMPO_SPIN_YIELD").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("descriptors: a reader of a record being written yields its core after 32 turns (TEMPO_SPIN_YIELD=1)");
+        }
+        on
+    })
 }
 
 /// The first `N` words at `handle`: at a 16-byte boundary (a slot of the
@@ -1630,6 +1737,13 @@ pub(crate) struct Record {
 /// The record at `handle` (a slot of a view heap), if it names a view that
 /// is no constant buffer view (those name host memory of the draw's own):
 /// what a staged view is found by (`stage`).
+/// bandaid (`TEMPO_BYTES_CHECK=1`): whether a record's 32 bytes as read may name bytes by their place (the test of
+/// `stage::carried_bytes` on the words themselves, before the record is read again under its stripe).
+#[inline]
+pub(crate) fn may_carry_bytes(r: &[u64; 4]) -> bool {
+    r[0] as u32 == VIEW_TAG && r[3] as u32 == stage::BYTES && (r[3] >> 32) as u32 != 0
+}
+
 pub(crate) fn staged_record(handle: u64) -> Option<Record> {
     // (The handle is a view's descriptor slot the title passes back, 32
     // bytes.)
@@ -1649,6 +1763,7 @@ fn words<const N: usize>(desc: *const [u32; N]) -> Option<[u32; N]> {
 
 /// Device method.
 pub(crate) extern "system" fn create_cbv(_: This, desc: *const [u32; 4], handle: u64) {
+    let _part = crate::tparts::part(crate::tparts::HOOK_VIEW);
     let _zone = tempo_tracy::zone_fine!("views: the title creates a view");
     if let Some([lo, hi, size, _]) = words(desc) {
         let address = u64::from(lo) | u64::from(hi) << 32;
@@ -1663,6 +1778,7 @@ pub(crate) extern "system" fn create_srv(
     desc: *const [u32; 10],
     handle: u64,
 ) {
+    let _part = crate::tparts::part(crate::tparts::HOOK_VIEW);
     let _zone = tempo_tracy::zone_fine!("views: the title creates a view");
     record(handle, View::Shader(resource as usize, words(desc)));
 }
@@ -1675,6 +1791,7 @@ pub(crate) extern "system" fn create_uav(
     desc: *const [u32; 10],
     handle: u64,
 ) {
+    let _part = crate::tparts::part(crate::tparts::HOOK_VIEW);
     let _zone = tempo_tracy::zone_fine!("views: the title creates a view");
     let view = View::Unordered(resource as usize, counter as usize, words(desc));
     record(handle, view);
@@ -1831,6 +1948,7 @@ pub(crate) extern "system" fn create_sampler_x(_: This, desc: *const [u32; 27], 
 
 /// Device method: `count` descriptors of `kind` from `src` to `dst`.
 pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u64, kind: u32) {
+    let _part = crate::tparts::part(crate::tparts::HOOK_COPYDESC);
     let _zone = tempo_tracy::zone_fine!("views: the title copies views");
     let step = u64::from(increment(kind).unwrap_or(0));
     let len = u64::from(count) * step;
@@ -1839,6 +1957,11 @@ pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u6
         // the last slot back where the destination overlaps the source past
         // its start, as a copy of the whole range would.
         let back = dst > src && dst < src + len;
+        // bandaid (`crate::defer`): a persistent table is written only once the draws written
+        // down with it bound have been translated.
+        if kind == VIEWS_KIND && crate::defer::on() {
+            crate::tablefill::persistent_in(dst, len, crate::defer::before_table_write);
+        }
         for k in 0..u64::from(count) {
             let at = (if back { u64::from(count) - 1 - k } else { k }) * step;
             let _writing = writing(dst + at);
@@ -1927,6 +2050,11 @@ fn tagged_record(handle: u64, tag: u32) -> Option<RtvRecord> {
     if handle == 0 {
         return None;
     }
+    crate::noteprobe::read(
+        crate::noteprobe::TARGET_VIEW,
+        handle as usize,
+        size_of::<RtvRecord>(),
+    );
     // SAFETY: the handle is a descriptor slot the title passes back.
     let record = unsafe { (handle as *const RtvRecord).read_unaligned() };
     (record.tag == tag).then_some(record)

@@ -118,6 +118,10 @@ pub fn allocated(allocator: usize, at: usize, len: usize) {
         tracing::error!(at = format_args!("{at:#x}"), len, %error, "write-combined heap: an allocation's pages could not be committed");
         return;
     }
+    if matches!(PROTECT.load(Relaxed) as u32 & !0x600, 0x04 | 0x40) {
+        // bandaid: committed read-write (a caching modifier aside), for the record of writable memory.
+        tempo_tracy::writable::writable(from, to - from);
+    }
     let now = COUNTS[0].fetch_add((to - from) as u64, Relaxed) + (to - from) as u64;
     COUNTS[1].fetch_max(now, Relaxed);
 }
@@ -149,6 +153,7 @@ pub fn freeing(allocator: usize, at: usize) {
         // allocation reaches; the allocator has not freed the range yet,
         // so none is handed it meanwhile.
         unsafe { VirtualFree(from as *mut _, to - from, MEM_DECOMMIT) };
+        tempo_tracy::writable::changed(from, to - from);
         COUNTS[DECOMMIT_NS].fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
         COUNTS[DECOMMITS].fetch_add(1, Relaxed);
     }
@@ -210,6 +215,9 @@ fn install() {
         .is_null()
         {
             return EXCEPTION_CONTINUE_SEARCH;
+        }
+        if matches!(PROTECT.load(Relaxed) as u32 & !0x600, 0x04 | 0x40) {
+            tempo_tracy::writable::writable(page, PAGE);
         }
         if COUNTS[2].fetch_add(1, Relaxed) < 8 {
             tracing::warn!(

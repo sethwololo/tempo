@@ -443,6 +443,36 @@ struct State {
     /// What is handed out, by the allocator's own count: blocks of chunks
     /// (their chunks' bytes rounded to 64 KiB), small pages (64 KiB each).
     counted: u64,
+    /// bandaid, [`keep_pages`]: the pages free again but left committed, a
+    /// bit each, and how many.
+    kept_bits: Vec<u64>,
+    kept: u32,
+}
+
+/// bandaid, `TEMPO_ARENA_KEEP=<MB>` (off by default): up to that many MB of
+/// the arena's pages given back stay committed, in place of a decommit
+/// (`VirtualFree`) at each block or small page given back and a commit of
+/// fresh pages, zero-filled by the system at their first touch, at the next
+/// hand-out there. A hand-out still commits its pages as before (which,
+/// for pages still committed, only sets them read-write), so the title
+/// finds them as before but for their bytes: the last owner's, as on the
+/// console, where the pager's pool pages are not cleared either; and an
+/// access to memory given back reads those instead of faulting, again as
+/// on the console. The pages kept count as committed in the line.
+fn keep_pages() -> u32 {
+    static PAGES: OnceLock<u32> = OnceLock::new();
+    *PAGES.get_or_init(|| {
+        let mb: u64 = std::env::var("TEMPO_ARENA_KEEP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let pages = (mb.min(1 << 20) << 20) / PAGE as u64;
+        if pages > 0 {
+            tracing::info!(
+                mb,
+                "streamed memory: up to {mb} MB of the arena given back stays committed, without a decommit and a fresh \
+                 commit (TEMPO_ARENA_KEEP)"
+            );
+        }
+        pages as u32
+    })
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -462,6 +492,47 @@ impl State {
             runs: std::array::from_fn(|_| std::array::from_fn(|_| BTreeSet::new())),
             resting: Vec::new(),
             counted: 0,
+            kept_bits: vec![0; (pages as usize).div_ceil(64)],
+            kept: 0,
+        }
+    }
+
+    /// The `pages` committed pages from `page`, of a block or small page
+    /// going back to the free ones: kept committed while [`keep_pages`]
+    /// has room, else decommitted ([`State::decommit`]).
+    fn let_go(&mut self, page: u32, pages: u32) {
+        let keep = keep_pages();
+        if keep > 0 && self.kept + pages <= keep {
+            for p in page..page + pages {
+                let (w, b) = ((p / 64) as usize, p % 64);
+                if let Some(word) = self.kept_bits.get_mut(w)
+                    && *word & 1 << b == 0
+                {
+                    *word |= 1 << b;
+                    self.kept += 1;
+                }
+            }
+            add(KEPT_GIVEN, 1);
+            return;
+        }
+        self.decommit(page, pages);
+    }
+
+    /// Pages from `page` handed out again: those kept committed are no
+    /// more counted as kept.
+    fn unkeep(&mut self, page: u32, pages: u32) {
+        if self.kept == 0 {
+            return;
+        }
+        for p in page..page + pages {
+            let (w, b) = ((p / 64) as usize, p % 64);
+            if let Some(word) = self.kept_bits.get_mut(w)
+                && *word & 1 << b != 0
+            {
+                *word &= !(1 << b);
+                self.kept -= 1;
+                add(KEPT_TAKEN, 1);
+            }
         }
     }
 
@@ -498,7 +569,7 @@ impl State {
             self.resting.push((page, order, committed));
             add(RESTED, 1);
         } else {
-            self.decommit(page, committed);
+            self.let_go(page, committed);
             self.buddy.give(page, order);
         }
     }
@@ -513,7 +584,7 @@ impl State {
             if self.written(page, order) {
                 self.resting.push((page, order, committed));
             } else {
-                self.decommit(page, committed);
+                self.let_go(page, committed);
                 self.buddy.give(page, order);
             }
         }
@@ -521,7 +592,7 @@ impl State {
 
     /// Commits `pages` pages from `page`, which a hand-out takes from the
     /// free ones (none of them committed); false if the host refused.
-    fn commit(&self, page: u32, pages: u32) -> bool {
+    fn commit(&mut self, page: u32, pages: u32) -> bool {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
         let _zone = tempo_tracy::zone_fine!("streamed: arena pages committed");
         let started = std::time::Instant::now();
@@ -539,7 +610,13 @@ impl State {
             return false;
         }
         add(COMMITS, 1);
-        COMMITTED.fetch_add(len as u64, Relaxed);
+        // Pages kept committed (`keep_pages`) were counted already.
+        let kept_before = self.kept;
+        self.unkeep(page, pages);
+        COMMITTED.fetch_add(
+            len as u64 - u64::from(kept_before - self.kept) * PAGE as u64,
+            Relaxed,
+        );
         true
     }
 
@@ -1059,7 +1136,59 @@ const SYSTEM_NS: usize = 24;
 /// the nanoseconds in them.
 const IN_FLIGHT_ASKS: usize = 25;
 const IN_FLIGHT_NS: usize = 26;
-const COUNTS: usize = 27;
+/// bandaid (`keep_pages`): blocks and small pages given back kept
+/// committed, and kept pages handed out again.
+const KEPT_GIVEN: usize = 27;
+const KEPT_TAKEN: usize = 28;
+const COUNTS: usize = 29;
+/// bandaid: the same counts for the `TEMPO_PAR_WAITS` line ([`par_report`]),
+/// taken apart from the frame line's.
+static PAR: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+const PAR_OF: [usize; 5] = [COMMITS, DECOMMITS, SYSTEM_NS, KEPT_GIVEN, KEPT_TAKEN];
+
+/// bandaid (`TEMPO_PAR_WAITS`, `crate::parwaits::report`): the arena's commits
+/// and decommits a frame, their time, and the pages kept committed
+/// (`TEMPO_ARENA_KEEP`).
+pub(crate) fn par_report(frames: f64) {
+    if ARENA[1].load(Relaxed) == 0 || frames <= 0.0 {
+        return;
+    }
+    let c: [f64; 5] = std::array::from_fn(|i| PAR[i].swap(0, Relaxed) as f64 / frames);
+    let kept = state().as_ref().map_or(0, |s| s.kept);
+    // The process's memory now: committed (private) and in RAM (working set).
+    let (private, working) = {
+        use windows_sys::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: a plain query of our own process into a local structure.
+        let mut m: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
+        m.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let ok =
+            unsafe { GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut m).cast(), m.cb) } != 0;
+        if ok {
+            (
+                m.PrivateUsage as f64 / f64::from(1u32 << 30),
+                m.WorkingSetSize as f64 / f64::from(1u32 << 30),
+            )
+        } else {
+            (0.0, 0.0)
+        }
+    };
+    tracing::info!(
+        "bandaid arena (TEMPO_PAR_WAITS), a frame: commits {:.1}, decommits {:.1}, {:.3} ms in them; given back kept \
+         committed {:.1}, kept pages handed out again {:.1}; kept now {:.1} MB of {} MB (TEMPO_ARENA_KEEP); arena \
+         committed {:.0} MB; the process: committed {private:.2} GB, in RAM {working:.2} GB",
+        c[0],
+        c[1],
+        c[2] / 1e6,
+        c[3],
+        c[4],
+        f64::from(kept) * PAGE as f64 / f64::from(1u32 << 20),
+        (u64::from(keep_pages()) * PAGE as u64) >> 20,
+        COMMITTED.load(Relaxed) as f64 / f64::from(1u32 << 20),
+    );
+}
 
 static FRAME: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 static BREACHES: AtomicU64 = AtomicU64::new(0);
@@ -1068,6 +1197,41 @@ static COMMITTED: AtomicU64 = AtomicU64::new(0);
 
 fn add(i: usize, n: u64) {
     FRAME[i].fetch_add(n, Relaxed);
+    if let Some(k) = PAR_OF.iter().position(|&j| j == i) {
+        PAR[k].fetch_add(n, Relaxed);
+    }
+}
+
+/// Refusals for the budget in one frame line's period from which a budget asked for at launch is said to keep
+/// the pool full; start-up blips are a few (larpcity 1bbec0a, #4320: 7 to 28 million a minute).
+const STARVED_REFUSALS: f64 = 10_000.0;
+
+/// Whether [`budget_starved`] has warned.
+static STARVED_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether `refused` loads in one period show a budget asked for at launch (`asked`, bytes; 0: none) keeping
+/// the pool full.
+fn starved_by_asked(asked: u64, refused: f64) -> bool {
+    asked != 0 && refused >= STARVED_REFUSALS
+}
+
+/// Says once, as a warning, that the budget asked for at launch (options.ini `stream_budget`) refuses the
+/// title's streamed loads by the thousands: the title asks for them again, so models and textures stay
+/// low-detail or missing. `TEMPO_BUDGET_WARN=0` keeps it quiet.
+fn budget_starved(refused: f64) {
+    let asked = ASKED.load(Relaxed) & !0xFFFF;
+    if !starved_by_asked(asked, refused) || STARVED_SAID.load(Relaxed) {
+        return;
+    }
+    if std::env::var("TEMPO_BUDGET_WARN").is_ok_and(|v| v.trim() == "0") {
+        return;
+    }
+    STARVED_SAID.store(true, Relaxed);
+    tracing::warn!(
+        "streamed memory: the budget of {} MB asked for at launch (options.ini stream_budget) refused {:.0}          streamed loads in the last report; the title asks for them again, so models and textures stay          lower-detail or missing. If the card has the memory, raise stream_budget or set it back to default          (TEMPO_BUDGET_WARN=0 hides this)",
+        asked >> 20,
+        refused
+    );
 }
 
 /// The allocator's frame line, in every build, beside the line of changes
@@ -1077,6 +1241,7 @@ pub(crate) fn line(frames: f64) {
         return;
     }
     let c: [f64; COUNTS] = std::array::from_fn(|i| FRAME[i].swap(0, Relaxed) as f64 / frames);
+    budget_starved(c[REFUSED_BUDGET] * frames);
     let (counted, resting) = state()
         .as_ref()
         .map_or((0, 0), |s| (s.counted, s.resting.len()));
@@ -1135,4 +1300,17 @@ pub(crate) fn line(frames: f64) {
         mb(crate::mips::given_up_bytes()),
         BREACHES.load(Relaxed),
     );
+}
+
+#[cfg(test)]
+mod starved_tests {
+    use super::starved_by_asked;
+
+    #[test]
+    fn only_a_budget_asked_for_and_thousands_refused_warn() {
+        assert!(starved_by_asked(2600 << 20, 28_034_417.0));
+        assert!(!starved_by_asked(0, 28_034_417.0));
+        assert!(!starved_by_asked(2600 << 20, 9_999.0));
+        assert!(starved_by_asked(2600 << 20, 10_000.0));
+    }
 }

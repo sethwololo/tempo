@@ -18,12 +18,26 @@ tempo-pe.workspace = true
 tempo-formats.workspace = true
 tempo-game.workspace = true
 opus-pure.workspace = true
+tempo-opus.workspace = true
+tempo-deflate.workspace = true
 zlib-rs.workspace = true
 blake3.workspace = true
 tracing.workspace = true
 tempo-tracy.workspace = true
+# The spatial audio fallback (`spatial_fallback.rs`): the playback devices, by COM.
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Media",

@@ -3,3 +3,6 @@
 /local
 # Local instructions with machine paths and unpublished-source rules.
 CLAUDE.local.md
+# Written beside the program by a run.
+/logs/
+/game-dir.txt

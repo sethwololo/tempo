@@ -28,6 +28,12 @@
 use std::ffi::c_void;
 use std::sync::Mutex;
 
+/// Impulse response partitions of the convolutions active now, for the audio minute line
+/// (`super::audio`). Not counted in this tree's convolver: always 0.
+pub(crate) fn partitions() -> u32 {
+    0
+}
+
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
@@ -73,6 +79,9 @@ pub struct Stream {
     /// A mono convolution of 1024-frame blocks, computed here ([`conv`]);
     /// `None` for every other stream, whose output is silence.
     conv: Option<conv::Convolver>,
+    /// bandaid (`TEMPO_DSP_AHEAD=1`): the convolution and the one command not yet computed, which a thread of
+    /// ours computes after the submit ([`ahead`]); `conv` is `None` then.
+    inner: Mutex<(Option<conv::Convolver>, Option<ahead::Job>)>,
 }
 
 /// CPU convolution of mono 1024-frame blocks with a partitioned
@@ -322,7 +331,12 @@ pub extern "system" fn XDspActivate(
         }
         *active += 1;
     }
-    let conv = if kind == CONVOLUTION && channels == 1 && frames == conv::BLOCK as u32 {
+    // `TEMPO_AUDIO_REVERB=0`: the convolutions are wet only, so silence takes the reverb out.
+    let conv = if super::audio::reverb()
+        && kind == CONVOLUTION
+        && channels == 1
+        && frames == conv::BLOCK as u32
+    {
         let (ir, ir_floats) = (desc.ir, desc.ir_floats);
         // SAFETY: the title's impulse response, `ir_floats` floats, read
         // (copied) here at activation as the hardware takes it.
@@ -332,9 +346,15 @@ pub extern "system" fn XDspActivate(
     } else {
         None
     };
+    let (conv, inner) = if ahead::on() {
+        (None, conv)
+    } else {
+        (conv, None)
+    };
     let new = Box::new(Stream {
         dsp,
         conv,
+        inner: Mutex::new((inner, None)),
         frames: desc.frames,
         channels: desc.channels,
         status: Box::new(Status {
@@ -347,7 +367,11 @@ pub extern "system" fn XDspActivate(
     // SAFETY: checked non-null.
     unsafe {
         status.write(&*new.status);
-        stream.write(Box::into_raw(new));
+        let raw = Box::into_raw(new);
+        if ahead::on() {
+            ahead::listed(raw as usize, true);
+        }
+        stream.write(raw);
     }
     S_OK
 }
@@ -356,8 +380,11 @@ pub extern "system" fn XDspDeactivate(stream: *mut Stream) -> HRESULT {
     if stream.is_null() {
         return E_INVALIDARG;
     }
+    // bandaid (`TEMPO_DSP_AHEAD=1`): no thread of ours computes for it from here on.
+    ahead::listed(stream as usize, false);
     // SAFETY: made by `XDspActivate`; deactivated once.
     let stream = unsafe { Box::from_raw(stream) };
+    drop(stream.inner.lock().unwrap_or_else(|e| e.into_inner()));
     // SAFETY: the connection outlives its streams.
     let dsp = unsafe { &*stream.dsp };
     *dsp.active.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
@@ -374,6 +401,19 @@ pub extern "system" fn XDspSubmitCommand(
     if stream.is_null() || command.is_null() {
         return E_INVALIDARG;
     }
+    let _timed = super::audio::count::DSP.time();
+    // bandaid (`TEMPO_DSP_AHEAD=1`): a convolution's command is computed after the submit by a thread of ours.
+    if ahead::on() {
+        // SAFETY: a stream from `XDspActivate`, the title's command.
+        let (s, c) = unsafe { (&*stream, &*command) };
+        if let Some(next) = ahead::submit(s, stream as usize, c) {
+            if !ticket.is_null() {
+                // SAFETY: optional out parameter.
+                unsafe { ticket.write(next) };
+            }
+            return S_OK;
+        }
+    }
     // SAFETY: a stream from `XDspActivate`, the title's command.
     let (stream, command) = unsafe { (&mut *stream, &*command) };
     if !command.output.is_null() {
@@ -386,7 +426,12 @@ pub extern "system" fn XDspSubmitCommand(
                     std::slice::from_raw_parts_mut(command.output, conv::BLOCK),
                 )
             };
+            // bandaid: timed for the line below (`TEMPO_PAR_WAITS=1`).
+            let began = par_on().then(std::time::Instant::now);
             c.process(input, command.gains, output);
+            if let Some(began) = began {
+                reverb_done(began);
+            }
         } else {
             let samples = (stream.frames * stream.channels) as usize;
             // SAFETY: the title's output buffer holds one block of the stream.
@@ -408,6 +453,199 @@ pub extern "system" fn XDspSubmitCommand(
         unsafe { ticket.write(next) };
     }
     S_OK
+}
+
+/// bandaid (`TEMPO_DSP_AHEAD=1`, off by default): the convolution of a submitted block (the
+/// title's reverb, about 2 ms a frame on the title's mixer thread) is computed by a thread of ours after the
+/// submit: its input is copied at the submit, the status says submitted, and the thread writes the output and then
+/// the status's completed ticket (the title looks at the status one block later, as at the console's coprocessor).
+/// A block still not computed when the stream's next one is submitted is computed there first, on the title's thread
+/// (counted: "late"). Streams that are not a convolution are done at once as before.
+mod ahead {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    pub(super) fn on() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| {
+            let on = std::env::var("TEMPO_DSP_AHEAD").is_ok_and(|v| v.trim() == "1");
+            if on {
+                tracing::info!(
+                    "audio DSP: convolutions computed after the submit on a thread of the layer's, below normal priority, \
+                     the slow class preferred; a block not done by the stream's next submit is done there (TEMPO_DSP_AHEAD=1)"
+                );
+            }
+            on
+        })
+    }
+
+    /// A submitted block not computed yet.
+    pub(crate) struct Job {
+        input: Box<[f32; conv::BLOCK]>,
+        gains: [f32; 2],
+        output: usize,
+        ticket: u32,
+    }
+
+    static LIVE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    static LINE: std::sync::OnceLock<std::sync::mpsc::Sender<usize>> = std::sync::OnceLock::new();
+    /// Blocks computed by the thread, late ones computed at the next submit, the thread's nanoseconds.
+    static N: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+    pub(super) fn listed(stream: usize, live: bool) {
+        let mut l = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+        if live {
+            l.push(stream);
+        } else {
+            l.retain(|&s| s != stream);
+        }
+    }
+
+    /// Computes `job` with `c` and completes it in `status`.
+    fn run(c: &mut conv::Convolver, job: Job, status: *mut Status) {
+        // SAFETY: the title keeps a command's output buffer, one block, until it has seen the command complete.
+        let output = unsafe { std::slice::from_raw_parts_mut(job.output as *mut f32, conv::BLOCK) };
+        c.process(&job.input, job.gains, output);
+        std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
+        // SAFETY: the stream's status block, read by title code on other threads.
+        unsafe {
+            std::ptr::write_volatile(std::ptr::addr_of_mut!((*status).completed), job.ticket)
+        };
+    }
+
+    /// The submit of `command` to stream `s` (at `addr`) for a convolution: its ticket, or `None` when this
+    /// stream is not done here (the caller does it as before).
+    pub(super) fn submit(s: &Stream, addr: usize, command: &Command) -> Option<u32> {
+        if command.output.is_null() || command.input.is_null() {
+            return None;
+        }
+        let status = std::ptr::from_ref(&*s.status).cast_mut();
+        let mut inner = s.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let (conv, pending) = &mut *inner;
+        let conv = conv.as_mut()?;
+        if let Some(late) = pending.take() {
+            N[1].fetch_add(1, Relaxed);
+            run(conv, late, status);
+        }
+        // SAFETY: the title's input buffer holds one block of the stream; copied now.
+        let input = Box::new(unsafe { *command.input.cast::<[f32; conv::BLOCK]>() });
+        // SAFETY: the status block, read by title code on other threads.
+        let next = unsafe { std::ptr::read_volatile(std::ptr::addr_of!((*status).submitted)) }
+            .wrapping_add(1);
+        *pending = Some(Job {
+            input,
+            gains: command.gains,
+            output: command.output as usize,
+            ticket: next,
+        });
+        // SAFETY: as above.
+        unsafe {
+            std::ptr::write_volatile(std::ptr::addr_of_mut!((*status).submitted), next);
+            std::ptr::write_volatile(std::ptr::addr_of_mut!((*status).result), S_OK);
+        }
+        drop(inner);
+        let line = LINE.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<usize>();
+            let _ = std::thread::Builder::new()
+                .name("tempo-dsp-ahead".into())
+                .spawn(move || {
+                    if crate::modules::apu::helper_fast() {
+                        // bandaid (`TEMPO_AUDIO_HELPER=fast`): "Pro Audio", any processor.
+                        crate::modules::apu::helper_thread();
+                    } else {
+                        tempo_gpu::background_thread();
+                        // SAFETY: this thread's pseudo handle and a documented priority (below normal).
+                        unsafe {
+                            windows_sys::Win32::System::Threading::SetThreadPriority(
+                                windows_sys::Win32::System::Threading::GetCurrentThread(),
+                                -1,
+                            )
+                        };
+                    }
+                    while let Ok(a) = rx.recv() {
+                        let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+                        if !live.contains(&a) {
+                            continue;
+                        }
+                        // SAFETY: a live stream: its deactivation takes it off `LIVE` and then waits for its `inner`
+                        // lock, taken here before `LIVE` is let go.
+                        let stream = unsafe { &*(a as *const Stream) };
+                        let mut inner = stream.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        drop(live);
+                        let (conv, pending) = &mut *inner;
+                        if let (Some(c), Some(job)) = (conv.as_mut(), pending.take()) {
+                            let began = std::time::Instant::now();
+                            run(c, job, std::ptr::from_ref(&*stream.status).cast_mut());
+                            N[0].fetch_add(1, Relaxed);
+                            N[2].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
+                            report();
+                        }
+                    }
+                });
+            tx
+        });
+        let _ = line.send(addr);
+        Some(next)
+    }
+
+    /// Every 5 s with `TEMPO_PAR_WAITS=1`: the blocks computed ahead and late.
+    fn report() {
+        static SINCE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+        if !par_on() {
+            return;
+        }
+        let Ok(mut since) = SINCE.try_lock() else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        let then = *since.get_or_insert(now);
+        let secs = now.duration_since(then).as_secs_f64();
+        if secs < 5.0 {
+            return;
+        }
+        *since = Some(now);
+        let v: Vec<f64> = N.iter().map(|n| n.swap(0, Relaxed) as f64).collect();
+        tracing::info!(
+            "bandaid reverb ahead (TEMPO_DSP_AHEAD=1): {:.0} blocks a second computed by the layer's thread ({:.1} us \
+             each), {:.1} a second late (computed at the stream's next submit)",
+            v[0] / secs,
+            if v[0] > 0.0 { v[2] / v[0] / 1e3 } else { 0.0 },
+            v[1] / secs,
+        );
+    }
+}
+
+/// bandaid: `TEMPO_PAR_WAITS=1`, read once.
+fn par_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_PAR_WAITS").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// bandaid: the convolutions computed (the title's reverb, on the title's mixer thread that submits them) and
+/// their nanoseconds; a line every 5 s.
+fn reverb_done(began: std::time::Instant) {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static N: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+    static SINCE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    N[0].fetch_add(1, Relaxed);
+    N[1].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
+    let Ok(mut since) = SINCE.try_lock() else {
+        return;
+    };
+    let now = std::time::Instant::now();
+    let then = *since.get_or_insert(now);
+    let secs = now.duration_since(then).as_secs_f64();
+    if secs < 5.0 {
+        return;
+    }
+    *since = Some(now);
+    let (n, ns) = (N[0].swap(0, Relaxed) as f64, N[1].swap(0, Relaxed) as f64);
+    tracing::info!(
+        "bandaid reverb (TEMPO_PAR_WAITS): {:.0} convolution blocks a second, {:.1} us each, {:.2} ms of processor a second on the submitting thread",
+        n / secs,
+        if n > 0.0 { ns / n / 1e3 } else { 0.0 },
+        ns / 1e6 / secs
+    );
 }
 
 pub(crate) fn module() -> HleModule {

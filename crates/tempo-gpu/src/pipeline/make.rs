@@ -6,7 +6,7 @@
 //! the host driver's compile take from milliseconds to seconds each, and
 //! the title draws with any of its 84,000 pipelines with no word before:
 //! made at the first draw, each held the title's thread for its making
-//! (one run: 1,050 first uses in 19 minutes of driving, 809 made by
+//! (one session: 1,050 first uses in 19 minutes of play, 809 made by
 //! title threads).
 //!
 //! A draw or dispatch whose pipeline is still not made (a first run has no
@@ -58,6 +58,8 @@ pub(crate) struct Pending {
     /// The quad mask variant of this one's pipeline ([`Pending::quad_of`]),
     /// made with its graphics state.
     base: Option<Arc<Pending>>,
+    /// bandaid (`TEMPO_PIPE_SKIP=colour`): the frame its first draw was skipped in (`u64::MAX`: none).
+    skipped_since: AtomicU64,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the graphics state (whose input
@@ -80,6 +82,7 @@ impl Pending {
             key,
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
+            skipped_since: AtomicU64::new(u64::MAX),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: None,
@@ -98,6 +101,7 @@ impl Pending {
             key: quad_key(&base.key),
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
+            skipped_since: AtomicU64::new(u64::MAX),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: Some(base.clone()),
@@ -139,7 +143,11 @@ impl Pending {
         // and released again, 102,687 in 43 to 47 s of the menu's hold
         // (two runs: 17 GB of blobs read). A draw asking for it
         // since makes it now; one asking later finds it released.
-        let warming = !self.computes() && self.asked.load(Ordering::Relaxed) == u64::MAX;
+        // bandaid (hederbrian, larpcity/larp d241fd198, as larp-dilih 1.2.3 carries it): a quad mask
+        // variant is kept once made, as a compute pipeline is: released after the menu's warming, each was made
+        // again at its first draw and drawn whole with its base pipeline until then (dithered clouds flickering).
+        let quad = self.base.is_some();
+        let warming = !self.computes() && !quad && self.asked.load(Ordering::Relaxed) == u64::MAX;
         let (mut made, passed) = super::blobs::unless_on_disk(warming, host);
         if passed {
             let released = {
@@ -159,8 +167,18 @@ impl Pending {
             }
             made = host();
         }
+        // bandaid (`TEMPO_MESH_WARM=1`): a mesh pipeline made in play on a pipeline worker is drawn with once
+        // into a list that never runs, so that the driver's compile of it happens here and not at its first draw.
+        if let Some(p) = made.as_ref()
+            && p.mesh
+            && mesh_warm()
+            && WORKER_THREAD.get()
+            && !HOLD.load(Ordering::Relaxed)
+        {
+            warm_mesh(p);
+        }
         let compute = made.is_some() && self.computes();
-        let keep = made.is_none() || compute || {
+        let keep = made.is_none() || compute || quad || {
             let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
             let asked = self.asked.load(Ordering::Relaxed) != u64::MAX;
             if !asked {
@@ -177,6 +195,7 @@ impl Pending {
             };
             kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
             let _ = self.made.set(made);
+            skip_ended(self);
         } else {
             RELEASED.fetch_add(1, Ordering::Relaxed);
             drop(made);
@@ -261,9 +280,8 @@ pub(crate) fn key_of<'a>(
 }
 
 /// The title's name of a shader (`PS_<name>_<hash>_Wrapped`), as its
-/// container holds it (diagnostics).
-#[cfg(feature = "diagnostics")]
-fn entry_name(container: &[u8]) -> Option<&str> {
+/// container holds it (diagnostics, and the refused-dispatch guard).
+pub(crate) fn entry_name(container: &[u8]) -> Option<&str> {
     const END: &[u8] = b"_Wrapped";
     let end = container.windows(END.len()).position(|w| w == END)? + END.len();
     let start = container[..end]
@@ -348,14 +366,56 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         && p.asked
             .compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
-        && let Some(base) = &p.base
     {
-        // The next start makes the variant with its pipeline ([`listed`]).
-        super::created::note_quad(&base.key);
+        // bandaid (`TEMPO_PIPE_PRELOAD`): the next start makes it at the menu and keeps it.
+        super::created::note_used(&p.key);
+        if let Some(base) = &p.base {
+            // The next start makes the variant with its pipeline ([`listed`]).
+            super::created::note_quad(&base.key);
+        }
     }
     if p.made.get().is_none() {
         start(p, REQUESTED);
-        if waits_for_all() {
+        // bandaid (`TEMPO_PIPE_SKIP=colour`): a draw that writes colour targets alone is skipped while its pipeline
+        // is made, the pipeline put at the front of the makers' queue.
+        // (`TEMPO_CULL_FIRST`, larp-dilih 1.2.3) The culling chain is never skipped and waits however long:
+        // its draws would read another frame's counts, and trees and objects flicker in and out.
+        let cull = p.shaders.iter().any(|s| s.cull) && crate::cullfirst::on();
+        // bandaid (`TEMPO_COMPILE_ASYNC=1`, larp-dilih 1.2.3's and DelusionFix's rule): any graphics draw but the
+        // culling chain's and a pass over the screen is skipped while its pipeline is made.
+        let graphics = p
+            .graphics
+            .as_deref()
+            .or_else(|| p.base.as_ref().and_then(|b| b.graphics.as_deref()));
+        if compile_async() && !cull && !p.lasting() && graphics.is_some_and(|g| !g.screen_pass()) {
+            skipped(p, frame);
+            bump(p);
+            return None;
+        }
+        if pipe_skip() && !cull {
+            match p.colour_only() {
+                Ok(()) => {
+                    skipped(p, frame);
+                    bump(p);
+                    return None;
+                }
+                // bandaid (`TEMPO_PIPE_SKIP=wide`): what colour mode waits for and wide mode does not: a draw that
+                // writes depth or stencil, not a pass over the screen, not inside an occlusion query.
+                Err(NotColour::Depth)
+                    if pipe_skip_mode() == 2
+                        && !QUERY_OPEN.get()
+                        && p.graphics.as_deref().is_some_and(|g| !g.screen_pass())
+                        && p.stores_known_none() =>
+                {
+                    SKIP[SKIP_WIDE].fetch_add(1, Ordering::Relaxed);
+                    skipped(p, frame);
+                    bump(p);
+                    return None;
+                }
+                Err(why) => SKIP[SKIP_WAITED + why as usize].fetch_add(1, Ordering::Relaxed),
+            };
+        }
+        if waits_for_all() || cull {
             wait_for(p, frame);
         } else {
             wait(p, frame);
@@ -392,6 +452,195 @@ fn waits_for_all() -> bool {
         );
         on
     })
+}
+
+// ---------------------------------------------------------------- bandaid: TEMPO_PIPE_SKIP
+//
+// In parts of the world not seen before the title asks for pipelines no run asked for before (the preload list helps only the
+// next start): a list then waits for the pipeline's making, 23-550 ms. `TEMPO_PIPE_SKIP=colour` (off by default):
+// a draw whose pipeline is not made yet is skipped (dropped, as the frame budget's drops are), and the
+// pipeline is put at the front of the makers' queue, ONLY when the draw writes colour targets alone: a graphics
+// pipeline with no depth or stencil write, whose programs (translated already) store nothing to buffers or images,
+// and that is no decoration bake. Every other draw, and every dispatch, waits as before (counted by why). The
+// pipeline is listed for the next start as before, and drawn from the first frame it exists. Counted: draws skipped,
+// pipelines skipped for, the frames each was missing (median and longest, over those made since the last line); the
+// first 16 pipelines skipped for are said with their programs.
+
+/// bandaid, `TEMPO_COMPILE_ASYNC=1` (off by default here; on by default in larp-dilih 1.2.3 and DelusionFix, whose
+/// rule it is): a draw whose pipeline is not made yet is skipped while the workers make it (asked for ahead of the
+/// queue), so no title thread waits for a compile, whatever the draw writes; the culling chain, compute and bakes
+/// (`Pending::lasting`) and passes over the screen still wait. Wider than `TEMPO_PIPE_SKIP=wide`, which also waits
+/// for a draw inside an occlusion query, one whose programs store through memory and one not translated yet.
+fn compile_async() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("TEMPO_COMPILE_ASYNC").is_ok_and(|v| matches!(v.trim(), "1" | "on"));
+        if on {
+            tracing::info!("pipelines: a draw whose pipeline is not made yet is skipped while the workers make it (TEMPO_COMPILE_ASYNC=1)");
+        }
+        on
+    })
+}
+
+/// `TEMPO_PIPE_SKIP=colour`, read once.
+fn pipe_skip() -> bool {
+    pipe_skip_mode() != 0
+}
+
+/// `TEMPO_PIPE_SKIP`: 0 off, 1 `colour`, 2 `wide` (bandaid, the rule of larp-dilih's `TEMPO_COMPILE_ASYNC`, DILIH's
+/// idea: a draw that also writes depth or stencil is skipped too, unless it is a pass over the screen or inside an
+/// occlusion query; compute, bakes and LUTs, draws whose programs store through views or by address, and draws whose
+/// programs are not translated yet still wait).
+fn pipe_skip_mode() -> u8 {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        let m = match std::env::var("TEMPO_PIPE_SKIP").as_deref().map(str::trim) {
+            Ok("colour") => 1,
+            Ok("wide") => 2,
+            _ => 0,
+        };
+        match m {
+            1 => tracing::info!("pipelines: a draw that writes colour targets alone is skipped while its pipeline is made (TEMPO_PIPE_SKIP=colour)"),
+            2 => tracing::info!(
+                "pipelines: a draw whose pipeline is being made is skipped meanwhile unless it is compute, a bake or LUT, a \
+                 pass over the screen, inside an occlusion query, or its programs store or are not translated yet \
+                 (TEMPO_PIPE_SKIP=wide; the rule of larp-dilih's TEMPO_COMPILE_ASYNC, DILIH)"
+            ),
+            _ => {}
+        }
+        m
+    })
+}
+
+thread_local! {
+    /// bandaid (`TEMPO_PIPE_SKIP=wide`): the draw being translated is inside an occlusion query of its list (set by
+    /// the draw state before it asks for its pipeline).
+    static QUERY_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The draw about to ask for its pipeline is (`open`) inside an occlusion query of its list.
+pub(crate) fn set_query_open(open: bool) {
+    if pipe_skip_mode() == 2 {
+        QUERY_OPEN.set(open);
+    }
+}
+
+/// Why a draw is not skipped.
+#[derive(Clone, Copy)]
+enum NotColour {
+    Compute = 0,
+    Depth = 1,
+    Stores = 2,
+    Unknown = 3,
+    Bake = 4,
+}
+
+const SKIP_DRAWS: usize = 0;
+const SKIP_PIPES: usize = 1;
+const SKIP_WAITED: usize = 2; // by `NotColour`, 5
+/// bandaid (`TEMPO_PIPE_SKIP=wide`): draws skipped that write depth or stencil (of `SKIP_DRAWS`).
+const SKIP_WIDE: usize = 7;
+static SKIP: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+/// Frames a skipped-for pipeline was missing, of those made since the last line.
+static MISSING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+impl Pending {
+    /// Whether its programs are translated and none stores through views or by address (`TEMPO_PIPE_SKIP=wide`).
+    fn stores_known_none(&self) -> bool {
+        self.shaders.iter().all(|s| matches!(s.translated.get(), Some(Some(t)) if !(t.stores || t.stores_by_address || t.stores_images)))
+    }
+
+    /// Whether a draw with it writes colour targets alone ([`pipe_skip`]), else why not.
+    fn colour_only(&self) -> Result<(), NotColour> {
+        let Some(graphics) = self.graphics.as_deref() else {
+            return Err(NotColour::Compute);
+        };
+        if self.computes() {
+            return Err(NotColour::Compute);
+        }
+        if self.lasting() {
+            return Err(NotColour::Bake);
+        }
+        if graphics.writes_depth_or_stencil() {
+            return Err(NotColour::Depth);
+        }
+        for s in &self.shaders {
+            match s.translated.get() {
+                Some(Some(t)) if !(t.stores || t.stores_by_address || t.stores_images) => {}
+                Some(Some(_)) => return Err(NotColour::Stores),
+                _ => return Err(NotColour::Unknown),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A draw with `p` was skipped in frame `frame` ([`pipe_skip`]).
+fn skipped(p: &Pending, frame: u64) {
+    SKIP[SKIP_DRAWS].fetch_add(1, Ordering::Relaxed);
+    if p.skipped_since
+        .compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+    {
+        let n = SKIP[SKIP_PIPES].fetch_add(1, Ordering::Relaxed);
+        if n < 16 {
+            tracing::info!(
+                frame,
+                shaders = ?p.shaders,
+                "pipelines: draws skipped while their pipeline is made (TEMPO_PIPE_SKIP, TEMPO_COMPILE_ASYNC; the first 16 pipelines said)"
+            );
+        }
+    }
+}
+
+/// `p` was made: the frames it was missing, if a draw with it was skipped.
+fn skip_ended(p: &Pending) {
+    let since = p.skipped_since.load(Ordering::Relaxed);
+    if since != u64::MAX {
+        MISSING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(crate::frame::current().saturating_sub(since));
+    }
+}
+
+/// bandaid (`TEMPO_PAR_WAITS`, `crate::parwaits::report`): the skips since the last line, over `frames` frames.
+pub(crate) fn skip_report(frames: f64) {
+    if first_draw() {
+        tracing::info!(
+            made_at_once = FIRST_DRAWN.load(Ordering::Relaxed),
+            "bandaid pipelines created in play, so far (TEMPO_FIRST_DRAW=1)"
+        );
+    }
+    if (!pipe_skip() && !compile_async()) || frames <= 0.0 {
+        return;
+    }
+    let c: [f64; 8] = std::array::from_fn(|i| SKIP[i].swap(0, Ordering::Relaxed) as f64);
+    let mut missing = std::mem::take(&mut *MISSING.lock().unwrap_or_else(|e| e.into_inner()));
+    missing.sort_unstable();
+    tracing::info!(
+        "bandaid pipeline skips (TEMPO_PIPE_SKIP={}), over {frames:.0} frames: draws skipped {:.2} a frame ({:.2} of them writing depth or stencil), pipelines skipped for {:.0}; \
+         of those made since, {} missing a median {} frames, the longest {}; waits that still happened, a frame: compute {:.3}, \
+         depth or stencil {:.3}, stores {:.3}, not translated yet {:.3}, bake {:.3}",
+        if compile_async() {
+            "async"
+        } else if pipe_skip_mode() == 2 {
+            "wide"
+        } else {
+            "colour"
+        },
+        c[SKIP_DRAWS] / frames,
+        c[SKIP_WIDE] / frames,
+        c[SKIP_PIPES],
+        missing.len(),
+        missing.get(missing.len() / 2).copied().unwrap_or(0),
+        missing.last().copied().unwrap_or(0),
+        c[SKIP_WAITED] / frames,
+        c[SKIP_WAITED + 1] / frames,
+        c[SKIP_WAITED + 2] / frames,
+        c[SKIP_WAITED + 3] / frames,
+        c[SKIP_WAITED + 4] / frames,
+    );
 }
 
 /// The title's watchdog heartbeat (0: not known for this build).
@@ -699,6 +948,7 @@ fn claim(p: &Pending) -> bool {
 /// title threads made the last ones of world entry, and the "all
 /// made" line after it never came).
 fn make_here(p: &Pending) {
+    let _part = crate::tparts::part(crate::tparts::PIPE_HERE);
     HERE_NOW.fetch_add(1, Ordering::Relaxed);
     p.make();
     HERE_NOW.fetch_sub(1, Ordering::Relaxed);
@@ -842,6 +1092,11 @@ fn queue(p: &Arc<Pending>) {
     if p.warmed.load(Ordering::Relaxed) {
         return;
     }
+    // bandaid (`TEMPO_WARM=used`): a graphics pipeline no draw of an earlier run asked for is made at its first draw.
+    if !p.computes() && warm_used().is_some_and(|used| !used.contains(&p.key)) {
+        WARM_PASSED.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
     if super::skipped_shader(&p.shaders).is_none() && !p.shaders.is_empty() {
         start(p, QUEUED);
     }
@@ -854,9 +1109,75 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     LISTED.call_once(listed);
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
-    queue(&p);
+    if first_draw()
+        && !HOLD.load(Ordering::Relaxed)
+        && LISTED_QUEUED.load(Ordering::Relaxed)
+        && p.made.get().is_none()
+        && !p.shaders.is_empty()
+        && super::skipped_shader(&p.shaders).is_none()
+        && p.asked
+            .compare_exchange(u64::MAX, 0, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        // Kept when made, as a preloaded one is, so its first draw finds it; and listed for the next start's menu.
+        super::created::note_used(&p.key);
+        FIRST_DRAWN.fetch_add(1, Ordering::Relaxed);
+        start(&p, REQUESTED);
+    } else {
+        queue(&p);
+    }
     p
 }
+
+/// bandaid, `TEMPO_FIRST_DRAW=1` (off by default; larp-dilih 1.2.3's rule): a pipeline the title creates in play
+/// (after the menu's hold) is asked for at once, ahead of the queue, and kept when made, so its first draw finds it
+/// made instead of waiting on a title thread while it is made, or loading its blob there.
+fn first_draw() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("TEMPO_FIRST_DRAW")
+            .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "verify"));
+        if on {
+            tracing::info!(
+                "pipelines: creations in play are made at once and kept (TEMPO_FIRST_DRAW=1)"
+            );
+        }
+        on
+    })
+}
+
+/// bandaid, `TEMPO_WARM=used` (off by default; larp-dilih's default rule, `warm --used`): the start makes every
+/// compute pipeline and only the graphics pipelines (and quad mask variants) a draw of an earlier run asked for
+/// (the `TEMPO_PIPE_PRELOAD` file); the others, listed or created by the title, are made at their first draw. With
+/// every listed one queued, a start made some 102,000 pipelines (most read back from their blobs) over its first
+/// 40 s on every worker, where some 4,000 are drawn with. `None` when off, or without a preload file (then all, as
+/// before).
+fn warm_used() -> Option<&'static HashSet<String>> {
+    static USED: OnceLock<Option<HashSet<String>>> = OnceLock::new();
+    USED.get_or_init(|| {
+        if std::env::var("TEMPO_WARM").map(|v| v.trim().to_owned()).as_deref() != Ok("used") {
+            return None;
+        }
+        if super::created::preload_file().is_none() {
+            tracing::warn!("pipelines: TEMPO_WARM=used without TEMPO_PIPE_PRELOAD: every listed pipeline made at the start");
+            return None;
+        }
+        let used = super::created::used();
+        tracing::info!(
+            used = used.len(),
+            "pipelines: the start makes compute pipelines and the graphics ones earlier runs drew with; the rest at their \
+             first draw (TEMPO_WARM=used)"
+        );
+        Some(used)
+    })
+    .as_ref()
+}
+
+/// Graphics pipelines not queued at the start ([`warm_used`]).
+static WARM_PASSED: AtomicU64 = AtomicU64::new(0);
+
+/// Creations in play made at once ([`first_draw`]).
+static FIRST_DRAWN: AtomicU64 = AtomicU64::new(0);
 
 /// Queues every pipeline the list of earlier runs names
 /// (`super::created`), on a thread of its own, and starts the progress
@@ -896,6 +1217,9 @@ fn queue_listed() -> u64 {
     let list = super::created::list();
     let containers = super::created::containers();
     let with_variant = super::created::quads();
+    // bandaid (`TEMPO_PIPE_PRELOAD`): the ones asked for in play before are made now and kept.
+    let used = super::created::used();
+    let mut preloaded = 0u64;
     let target_sets: HashSet<String> = list
         .iter()
         .filter(|listed| with_variant.contains(&listed.key()))
@@ -921,10 +1245,25 @@ fn queue_listed() -> u64 {
             .as_ref()
             .is_some_and(|g| target_sets.contains(&g.target_set()));
         let p = shared(Pending::new(shaders, graphics));
+        if used.contains(&p.key)
+            && p.asked
+                .compare_exchange(u64::MAX, 0, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            preloaded += 1;
+        }
         queue(&p);
         queued += 1;
         if variant {
-            queue(&shared(Pending::quad_of(&p)));
+            let q = shared(Pending::quad_of(&p));
+            if used.contains(&q.key)
+                && q.asked
+                    .compare_exchange(u64::MAX, 0, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok()
+            {
+                preloaded += 1;
+            }
+            queue(&q);
             variants += 1;
         }
     }
@@ -934,6 +1273,9 @@ fn queue_listed() -> u64 {
         quad_mask_variants = variants,
         their_target_sets = target_sets.len(),
         without_a_stored_shader = without_shader,
+        preloaded,
+        preload_keys = used.len(),
+        not_queued_until_drawn = WARM_PASSED.load(Ordering::Relaxed),
         ms = began.elapsed().as_millis() as u64,
         "pipelines: those of the title's creations in earlier runs are queued"
     );
@@ -1237,6 +1579,74 @@ fn next() -> Arc<Pending> {
     }
 }
 
+/// bandaid, `TEMPO_MESH_WARM=1` (off by default): see [`warm_mesh`]. In a heavy scene a frame of 2.9 s
+/// and one of 0.8 s were a translating thread inside `DispatchMesh`, in the driver, for a mesh pipeline the title
+/// had made in play: the driver compiles a mesh pipeline at its first draw, not at its creation.
+fn mesh_warm() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("TEMPO_MESH_WARM").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("pipelines: mesh pipelines made in play are drawn with once on the worker that made them (TEMPO_MESH_WARM=1)");
+        }
+        on
+    })
+}
+
+thread_local! {
+    /// This is a pipeline worker.
+    static WORKER_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The worker's list for [`warm_mesh`] and its allocator's lease.
+    static WARM_LIST: std::cell::RefCell<Option<(crate::allocators::Lease, windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Mesh pipelines warmed, and their ms.
+static WARMED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Records a mesh dispatch with `p` into this worker's own list, which is closed and never run (`TEMPO_MESH_WARM`).
+fn warm_mesh(p: &HostPipeline) {
+    use windows::core::Interface;
+    let Some(host) = crate::host::host() else {
+        return;
+    };
+    let began = Instant::now();
+    WARM_LIST.with_borrow_mut(|slot| {
+        let opened = match slot.take() {
+            Some((lease, list)) => {
+                drop(lease);
+                crate::allocators::open(crate::allocators::DIRECT, &list).map(|lease| (lease, list))
+            }
+            None => crate::allocators::create(crate::allocators::DIRECT, &host.device),
+        };
+        let Ok((lease, list)) = opened else { return };
+        // SAFETY: an open list of ours that is closed below and never executed; live objects.
+        unsafe {
+            list.SetGraphicsRootSignature(&p.root);
+            list.SetPipelineState(&p.pso);
+            if let Ok(l6) =
+                list.cast::<windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList6>()
+            {
+                l6.DispatchMesh(1, 1, 1);
+            }
+            let _ = list.Close();
+        }
+        lease.closed();
+        *slot = Some((lease, list));
+    });
+    WARMED[0].fetch_add(1, Ordering::Relaxed);
+    WARMED[1].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+    let n = WARMED[0].load(Ordering::Relaxed);
+    if n <= 16 || n.is_power_of_two() {
+        tracing::info!(
+            warmed = n,
+            ms_so_far = WARMED[1].load(Ordering::Relaxed) / 1000,
+            this_ms = began.elapsed().as_millis() as u64,
+            "pipelines: a mesh pipeline made in play drawn with once on its worker (TEMPO_MESH_WARM=1)"
+        );
+    }
+}
+
 /// How many workers make pipelines: three quarters of the logical
 /// processors, 2 to 24. A worker is busy for the whole of a compile (the
 /// driver's compiler runs on the calling thread), and the whole set is
@@ -1251,9 +1661,51 @@ fn next() -> Arc<Pending> {
 /// 83,579 listed pipelines anew in 253 s.
 fn worker_count() -> usize {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let workers = (logical * 3 / 4).clamp(2, 24);
-    tracing::info!(workers, "host pipeline workers: started");
+    // bandaid (`TEMPO_THREADS_AUTO=1`; larp-dilih 1.1 `cpus.rs`): the same rule over the process's own processors.
+    let auto = || {
+        if crate::cpus::auto() {
+            crate::cpus::threads(crate::cpus::Pool::Pipelines)
+        } else {
+            (logical * 3 / 4).clamp(2, 24)
+        }
+    };
+    // `TEMPO_PRELOAD_THREADS` (or `TEMPO_PRELOAD_CPU`; larp-dilih 1.2.3 `worker_count`): a count, or low / medium /
+    // high / max of the processors, for more compiles side by side on a cold cache; unset or unread: the rule above.
+    let asked = std::env::var("TEMPO_PRELOAD_THREADS")
+        .or_else(|_| std::env::var("TEMPO_PRELOAD_CPU"))
+        .ok();
+    let workers = preload_threads(asked.as_deref(), logical).unwrap_or_else(auto);
+    tracing::info!(
+        workers,
+        asked = asked.as_deref().unwrap_or(""),
+        "host pipeline workers: started"
+    );
     workers
+}
+
+/// The workers `TEMPO_PRELOAD_THREADS` asks for on a host of `logical` processors, or `None` (unset or unread).
+fn preload_threads(asked: Option<&str>, logical: usize) -> Option<usize> {
+    match asked?.trim().to_ascii_lowercase().as_str() {
+        "low" => Some((logical / 4).max(1)),
+        "medium" | "med" => Some((logical / 2).max(2)),
+        "high" => Some((logical * 3 / 4).clamp(2, 24)),
+        "max" | "full" => Some(logical.clamp(2, 32)),
+        n => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn preload_threads_reads_words_and_counts() {
+    assert_eq!(preload_threads(None, 16), None);
+    assert_eq!(preload_threads(Some("max"), 16), Some(16));
+    assert_eq!(preload_threads(Some(" High "), 16), Some(12));
+    assert_eq!(preload_threads(Some("medium"), 16), Some(8));
+    assert_eq!(preload_threads(Some("low"), 16), Some(4));
+    assert_eq!(preload_threads(Some("20"), 16), Some(20));
+    assert_eq!(preload_threads(Some("99"), 16), Some(32));
+    assert_eq!(preload_threads(Some("junk"), 16), None);
+    assert_eq!(preload_threads(Some("max"), 64), Some(32));
 }
 
 /// Starts the workers ([`worker_count`]) on first use.
@@ -1271,10 +1723,43 @@ fn workers() -> bool {
                     unsafe {
                         use windows::Win32::System::Threading::*;
                         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                        // (bandaid: not `TEMPO_YIELD`'s: at the menu's hold these threads are what the title waits
+                        // for; yielded, the world came 35-50 s later.)
                     }
+                    // bandaid (`TEMPO_YIELD_PIPES=1`, off by default): once the menu's hold is over, the worker also
+                    // prefers the host's lowest efficiency class (`crate::front::background_thread`): in play its
+                    // makings (warming, late pipelines) leave the title's processors alone; at the hold, where the
+                    // title waits for it, it is as before.
+                    let yield_pipes =
+                        std::env::var("TEMPO_YIELD_PIPES").is_ok_and(|v| v.trim() == "1");
+                    // bandaid (`TEMPO_PIPE_PRIO=normal`, off by default): once the menu's hold is over a
+                    // worker runs at normal priority: in play a pipeline it makes is one a draw waits for (one
+                    // new pipeline held a frame 2.9 s).
+                    let normal_in_play =
+                        std::env::var("TEMPO_PIPE_PRIO").is_ok_and(|v| v.trim() == "normal");
+                    let mut yielded = false;
+                    let mut raised = false;
+                    WORKER_THREAD.set(true);
                     loop {
                         let asked = Instant::now();
                         let p = next();
+                        if yield_pipes && !yielded && !HOLD.load(Ordering::Relaxed) {
+                            yielded = true;
+                            crate::front::background_thread_anyway();
+                        }
+                        if normal_in_play
+                            && !raised
+                            && !HOLD.load(Ordering::Relaxed)
+                            && LISTED_QUEUED.load(Ordering::Relaxed)
+                        {
+                            raised = true;
+                            // SAFETY: a plain call on our own thread.
+                            unsafe {
+                                use windows::Win32::System::Threading::*;
+                                let _ =
+                                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+                            }
+                        }
                         let began = Instant::now();
                         BUSY.fetch_add(1, Ordering::Relaxed);
                         p.make();
@@ -1334,4 +1819,9 @@ fn say_drained() {
             "host pipelines: all made"
         );
     }
+}
+
+/// Whether the host refused `p` for good (no host pipeline will be made).
+pub(crate) fn refused(p: &Pending) -> bool {
+    matches!(p.made.get(), Some(None))
 }

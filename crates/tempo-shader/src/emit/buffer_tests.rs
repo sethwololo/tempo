@@ -302,6 +302,7 @@ mod gpu {
                 threads,
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            postfx: Vec::new(),
         };
         if let Some(table_offset_dwords) = extra_uav {
             native.used.push(UsedResource {
@@ -1305,6 +1306,7 @@ mod gpu {
                 lds_bytes: 0,
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            postfx: Vec::new(),
         };
         let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
         let st = structure::structure(&p).expect("structure");
@@ -1476,6 +1478,7 @@ mod gpu {
                 threads: [32, 1, 1],
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            postfx: Vec::new(),
         };
         let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
         let st = structure::structure(&p).expect("structure");

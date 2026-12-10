@@ -405,6 +405,7 @@ fn chunk() -> Option<Chunk> {
     // is read only after the lists that resolve into it have run).
     let made = unsafe {
         device
+            .par_made(9)
             .CreateQueryHeap(
                 &D3D12_QUERY_HEAP_DESC {
                     Type: D3D12_QUERY_HEAP_TYPE_OCCLUSION,
@@ -414,7 +415,7 @@ fn chunk() -> Option<Chunk> {
                 &mut heap,
             )
             .and_then(|()| {
-                device.CreateCommittedResource(
+                device.par_made(2).CreateCommittedResource(
                     &readback,
                     D3D12_HEAP_FLAG_NONE,
                     &desc,
@@ -793,3 +794,7 @@ pub(crate) fn report(frames: f64) {
         },
     );
 }
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;

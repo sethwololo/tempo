@@ -12,6 +12,13 @@ origin in a comment or keeps the licence file it came with.
 | larp, by CNF, a modified version of [VIctory](https://github.com/Marvisak/VIctory) | GPL-3.0-or-later | CNF; VIctory: Marvisak and its contributors | the whole tree (`apps/`, `crates/`, `shaders/`) at its import |
 | Darner, by TrustNo1 | GPL-3.0 | TrustNo1 and its contributors | mouse and keyboard support, ported by larp from its v2026.12.04.01 release (`crates/tempo-hle/src/modules/gameinput/`) |
 | [larp, LarpCity's](https://github.com/larpcity/larp) | GPL-3.0-or-later | the larp contributors | the Agility SDK fallback (`apps/tempo/src/agility.rs`, the delay-load in `apps/tempo/build.rs`) |
+| [bandaid](https://github.com/dasidk/bandaid), by dasidk, a modified version of larp (CNF) | GPL-3.0-or-later | dasidk and the contributors of the forks it carries | merged whole at its efa018b (2026-12-10): its processor and card work (the deferred recording, the heap feed, the batched submissions, the threads it places), HDR10, DLSS Ray Reconstruction, the frame generators, the launch options and the forks below; its README is kept as [docs/bandaid.md](docs/bandaid.md) |
+| larp-dilih 1.2.3, a fork of larp, as bandaid carries it | GPL-3.0 and GPL-3.0-or-later | its contributors: C-GDev (intro skipping), DropItLikeItsHot (DLSS Ray Reconstruction, the translation levers of `crates/tempo-shader/src/emit/levers.rs`), eyyun (the slot-free queue's cursor), Bruno Magalhães (the stripped tiled shadow programs), GIMZZY (spare Opus decoders), hederbrian (quad mask pipelines kept), sov87 (the weather and season fixes), vMohammad24, r32601366, yyc160, Oliwier Kulczycki, dheerajc8073, gamingwithhomie | first-person view, ultrawide output and HUD placement, HDR10, LumaSharpen and vibrance, MVFG, Skodar (DLSS frame generation through Streamline), DittoSR beside FidelityFX, and the fixes named; each item names its author in a comment |
+| larp-homie, a fork of larp, as larp-dilih carries it | GPL-3.0-or-later | its contributors: unluckiestly, mikakod, ktaylor9200 | the view table's fixes (placed views' padding, views without a resource), the audio mix lock |
+| Darner, by TrustNo1, as bandaid carries it | GPL-3.0 | TrustNo1 and its contributors: theforgotten669 (PR #483), cafe, ZiZc3 ("No Dark Edges") | the PostFX switches (`crates/tempo-shader/src/emit/postfx.rs`), the legacy multiply levers, Skodar's Streamline interface |
+| FrancescoGelosoEterea's fork | GPL-3.0 | marquezini | the DualShock 4 and DualSense reading and rumble |
+| jaxe's fork | GPL-3.0 | jaxe | the in-place copy method (`TEMPO_INPLACE`) |
+| [larp, LarpCity's](https://github.com/larpcity/larp) v1.3.0, as bandaid carries it | GPL-3.0-or-later | the larp contributors; its DualSense work Mert Bak and contributors, after lobomfz/VIctory-xmem#273 | the key-cap and PlayStation button prompts (`crates/tempo-game/src/prompts/`), its keyboard and mouse work, the DualSense triggers, rumble, light bar, haptics and touchpad |
 
 larp's own README names [XCL](https://github.com/ivall/xcl) (GPL-2.0-only) as a reference for how
 the title behaves under another layer; no code of it is in larp, whose fixes were written anew.
@@ -25,6 +32,8 @@ the title behaves under another layer; no code of it is in larp, whose fixes wer
 | AMD's address library (addrlib), as shipped in [Mesa](https://gitlab.freedesktop.org/mesa/mesa) | MIT | Advanced Micro Devices, Inc. | `crates/tempo-formats/src/texture.rs` (notice in its header) |
 | Mesa's ACO opcode table (`src/amd/compiler/aco_opcodes.py`) | MIT | Valve Corporation | `crates/tempo-shader/src/gfx10/opcodes.rs` (notice in its header) |
 | [FFmpeg](https://ffmpeg.org/)'s `libavcodec/wmaprodata.h` | LGPL-2.1-or-later, used under GPL-3.0-or-later | the FFmpeg developers | `crates/tempo-formats/src/xma/tables.rs` |
+| [Opus](https://opus-codec.org/) (libopus 1.5.2, unmodified) | BSD-3-Clause | Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon | `third-party/opus-1.5.2/` (`COPYING`), built by `crates/tempo-opus` |
+| [libdeflate](https://github.com/ebiggers/libdeflate) 1.27, unmodified | MIT | Eric Biggers; Google LLC | `third-party/libdeflate-1.27/` (`COPYING`), built by `crates/tempo-deflate` |
 
 ## Fonts
 

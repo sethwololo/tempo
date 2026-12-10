@@ -138,7 +138,7 @@ extern "system" fn adapter_description(_: This, out: *mut AdapterDescription) ->
         return E_INVALIDARG;
     }
     let mut name = [0; 128];
-    for (slot, unit) in name.iter_mut().zip("tempo console GPU".encode_utf16()) {
+    for (slot, unit) in name.iter_mut().zip("bandaid console GPU".encode_utf16()) {
         *slot = unit;
     }
     // shortcut: memory sizes are the title's split (GPU-optimal, standard),
@@ -227,7 +227,18 @@ const _: () = assert!(size_of::<Mode>() == 32);
 fn display_size() -> (u32, u32) {
     static SIZE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
     *SIZE.get_or_init(|| {
-        let size = (3840, 2160);
+        // On a Series X with an output size chosen (`TEMPO_RESOLUTION` or the
+        // settings file), the mode reported is that size, as a Series X on a
+        // set of that size lists. A Series S keeps 3840x2160.
+        // A native ultrawide output (`tempo_core::NATIVE_OUTPUT`) is the mode on either console.
+        let size = match (
+            crate::console::current(),
+            tempo_core::NATIVE_OUTPUT.get().or(CHOSEN_OUTPUT.get()),
+        ) {
+            (_, Some(&wide)) if tempo_core::NATIVE_OUTPUT.get().is_some() => wide,
+            (crate::console::Console::SeriesX, Some(&chosen)) => chosen,
+            _ => (3840, 2160),
+        };
         tracing::info!(
             width = size.0,
             height = size.1,
@@ -235,6 +246,15 @@ fn display_size() -> (u32, u32) {
         );
         size
     })
+}
+
+/// The output size chosen for this run, when one is (the settings' `resolution`).
+static CHOSEN_OUTPUT: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+
+/// Told the output size the title will be given this run, before the title
+/// asks for its display modes; used for a Series X's display mode.
+pub fn output_size_chosen(width: u32, height: u32) {
+    let _ = CHOSEN_OUTPUT.set((width, height));
 }
 
 /// The console's mode list: one 4K mode at 60 Hz (the title looks

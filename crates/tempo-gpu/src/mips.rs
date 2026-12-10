@@ -165,7 +165,7 @@
 //! the system's figure alone, because a dropped texture's piece goes back
 //! to its heap and the heap stays while a texture is in it: the memory in
 //! use does not fall at once, and dropping while it is above a limit
-//! emptied the store (in a driven run with a limit of 15 GB, 3.4 GB of kept
+//! emptied the store (in one run with a limit of 15 GB, 3.4 GB of kept
 //! textures went in six seconds with the use unchanged, and nothing was
 //! kept after). Looked
 //! at once a frame, where a texture is kept or a submission is sent
@@ -1233,6 +1233,12 @@ pub fn landed(into: Destination, ok: bool) {
                 DETILED_BYTES,
                 kept_check(),
             );
+            // bandaid, `TEMPO_TEX_AHEAD=1`: the texture its upload goes into
+            // is made here, with no lock held, before the upload is queued,
+            // so the submission's drain finds it made (`Host::mips_send`).
+            if d.upload.is_some() && tex_ahead() {
+                let _ = hosted.texture(crate::texevents::Maker::Thread);
+            }
             (id, d, shape, new, origin)
         }
     };
@@ -2014,6 +2020,24 @@ pub(crate) fn kept_bytes() -> u64 {
 /// (`Host::mips_send`).
 pub(crate) fn submission() {
     with_mips(|m| m.store.trim());
+}
+
+/// bandaid, `TEMPO_TEX_AHEAD=1` (off by default): a mip handle's texture is
+/// made where its read lands and is detiled ([`landed`], on the storage
+/// worker that served the read), before its upload is queued, in place of
+/// at the first submission that drains the upload (`Host::mips_send`, under
+/// the submission's lock). The same texture, made once (whoever comes first
+/// makes it); a texture made for a change dropped before its drain is let
+/// go with its `Hosted`, as before.
+pub(crate) fn tex_ahead() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("TEMPO_TEX_AHEAD").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("mip handles: textures are made where their reads land, ahead of the submission (TEMPO_TEX_AHEAD=1)");
+        }
+        on
+    })
 }
 
 /// Diagnostics builds with `TEMPO_KEPT_CHECK=1` (read once): a change

@@ -92,26 +92,85 @@ use crate::host::HostList;
 // D3D12_BARRIER_SYNC bits.
 pub(crate) const SYNC_NONE: u32 = 0;
 pub(crate) const SYNC_ALL: u32 = 0x1;
+const SYNC_DRAW: u32 = 0x2;
+const SYNC_INDEX_INPUT: u32 = 0x4;
+const SYNC_VERTEX_SHADING: u32 = 0x8;
+const SYNC_PIXEL_SHADING: u32 = 0x10;
 const SYNC_DEPTH_STENCIL: u32 = 0x20;
+const SYNC_RENDER_TARGET: u32 = 0x40;
 const SYNC_COMPUTE_SHADING: u32 = 0x80;
+const SYNC_RAYTRACING: u32 = 0x100;
 pub(crate) const SYNC_COPY: u32 = 0x200;
+const SYNC_RESOLVE: u32 = 0x400;
 pub(crate) const SYNC_EXECUTE_INDIRECT: u32 = 0x800;
 pub(crate) const SYNC_ALL_SHADING: u32 = 0x1000;
+const SYNC_CLEAR_UAV: u32 = 0x8000;
+const SYNC_BUILD_RTAS: u32 = 0x80_0000;
+const SYNC_COPY_RTAS: u32 = 0x100_0000;
 // D3D12_BARRIER_ACCESS bits.
 pub(crate) const ACCESS_COMMON: u32 = 0;
+const ACCESS_VERTEX_BUFFER: u32 = 0x1;
+const ACCESS_CONSTANT_BUFFER: u32 = 0x2;
+const ACCESS_INDEX_BUFFER: u32 = 0x4;
+const ACCESS_RENDER_TARGET: u32 = 0x8;
 pub(crate) const ACCESS_UNORDERED_ACCESS: u32 = 0x10;
 const ACCESS_DEPTH_STENCIL_WRITE: u32 = 0x20;
+const ACCESS_DEPTH_STENCIL_READ: u32 = 0x40;
 pub(crate) const ACCESS_SHADER_RESOURCE: u32 = 0x80;
 pub(crate) const ACCESS_INDIRECT_ARGUMENT: u32 = 0x200;
 pub(crate) const ACCESS_COPY_DEST: u32 = 0x400;
 pub(crate) const ACCESS_COPY_SOURCE: u32 = 0x800;
+const ACCESS_RESOLVE_DEST: u32 = 0x1000;
+const ACCESS_RESOLVE_SOURCE: u32 = 0x2000;
+const ACCESS_RTAS_READ: u32 = 0x4000;
+const ACCESS_RTAS_WRITE: u32 = 0x8000;
+const ACCESS_SHADING_RATE_SOURCE: u32 = 0x10000;
 const ACCESS_NO_ACCESS: u32 = 0x8000_0000;
+
+const _: () = {
+    use windows::Win32::Graphics::Direct3D12::*;
+    assert!(SYNC_DRAW == D3D12_BARRIER_SYNC_DRAW.0 as u32);
+    assert!(SYNC_INDEX_INPUT == D3D12_BARRIER_SYNC_INDEX_INPUT.0 as u32);
+    assert!(SYNC_VERTEX_SHADING == D3D12_BARRIER_SYNC_VERTEX_SHADING.0 as u32);
+    assert!(SYNC_PIXEL_SHADING == D3D12_BARRIER_SYNC_PIXEL_SHADING.0 as u32);
+    assert!(SYNC_DEPTH_STENCIL == D3D12_BARRIER_SYNC_DEPTH_STENCIL.0 as u32);
+    assert!(SYNC_RENDER_TARGET == D3D12_BARRIER_SYNC_RENDER_TARGET.0 as u32);
+    assert!(SYNC_COMPUTE_SHADING == D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 as u32);
+    assert!(SYNC_RAYTRACING == D3D12_BARRIER_SYNC_RAYTRACING.0 as u32);
+    assert!(SYNC_COPY == D3D12_BARRIER_SYNC_COPY.0 as u32);
+    assert!(SYNC_RESOLVE == D3D12_BARRIER_SYNC_RESOLVE.0 as u32);
+    assert!(SYNC_EXECUTE_INDIRECT == D3D12_BARRIER_SYNC_EXECUTE_INDIRECT.0 as u32);
+    assert!(SYNC_ALL_SHADING == D3D12_BARRIER_SYNC_ALL_SHADING.0 as u32);
+    assert!(SYNC_CLEAR_UAV == D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW.0 as u32);
+    assert!(SYNC_BUILD_RTAS == D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE.0 as u32);
+    assert!(SYNC_COPY_RTAS == D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE.0 as u32);
+    assert!(ACCESS_VERTEX_BUFFER == D3D12_BARRIER_ACCESS_VERTEX_BUFFER.0 as u32);
+    assert!(ACCESS_CONSTANT_BUFFER == D3D12_BARRIER_ACCESS_CONSTANT_BUFFER.0 as u32);
+    assert!(ACCESS_INDEX_BUFFER == D3D12_BARRIER_ACCESS_INDEX_BUFFER.0 as u32);
+    assert!(ACCESS_RENDER_TARGET == D3D12_BARRIER_ACCESS_RENDER_TARGET.0 as u32);
+    assert!(ACCESS_UNORDERED_ACCESS == D3D12_BARRIER_ACCESS_UNORDERED_ACCESS.0 as u32);
+    assert!(ACCESS_DEPTH_STENCIL_WRITE == D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE.0 as u32);
+    assert!(ACCESS_DEPTH_STENCIL_READ == D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ.0 as u32);
+    assert!(ACCESS_SHADER_RESOURCE == D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0 as u32);
+    assert!(ACCESS_INDIRECT_ARGUMENT == D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT.0 as u32);
+    assert!(ACCESS_COPY_DEST == D3D12_BARRIER_ACCESS_COPY_DEST.0 as u32);
+    assert!(ACCESS_COPY_SOURCE == D3D12_BARRIER_ACCESS_COPY_SOURCE.0 as u32);
+    assert!(ACCESS_RESOLVE_DEST == D3D12_BARRIER_ACCESS_RESOLVE_DEST.0 as u32);
+    assert!(ACCESS_RESOLVE_SOURCE == D3D12_BARRIER_ACCESS_RESOLVE_SOURCE.0 as u32);
+    assert!(
+        ACCESS_RTAS_READ == D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ.0 as u32
+    );
+    assert!(
+        ACCESS_RTAS_WRITE == D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE.0 as u32
+    );
+    assert!(ACCESS_SHADING_RATE_SOURCE == D3D12_BARRIER_ACCESS_SHADING_RATE_SOURCE.0 as u32);
+};
 // D3D12_BARRIER_LAYOUT values; 31 is the console's for a back buffer handed
 // to the display.
 pub(crate) const LAYOUT_UNDEFINED: u32 = u32::MAX;
 pub(crate) const LAYOUT_COMMON: u32 = 0;
 const LAYOUT_GENERIC_READ: u32 = 1;
-const LAYOUT_RENDER_TARGET: u32 = 2;
+pub(crate) const LAYOUT_RENDER_TARGET: u32 = 2;
 pub(crate) const LAYOUT_UNORDERED_ACCESS: u32 = 3;
 const LAYOUT_DEPTH_STENCIL_WRITE: u32 = 4;
 const LAYOUT_DEPTH_STENCIL_READ: u32 = 5;
@@ -634,6 +693,7 @@ fn layout_name(layout: u32) -> String {
 pub(crate) struct Read {
     /// Entries kept, as global barriers, in the title's order.
     pub(crate) kept: Vec<Global>,
+    seen_globals: crate::host::FastSet<Global>,
     /// Entries dropped: SyncBefore NONE; SyncAfter NONE (SyncBefore not).
     pub(crate) dropped: [u32; 2],
     /// Whether a kept entry orders execute-indirect after it
@@ -827,6 +887,14 @@ impl Read {
         }
         #[cfg(feature = "diagnostics")]
         stats::add(stats::ANY_ACCESS, u64::from(self.any_access));
+    }
+
+    /// Preserve the first occurrence of each effective global barrier.
+    fn dedup_globals(&mut self) {
+        if self.kept.len() > 1 {
+            self.kept.retain(|g| self.seen_globals.insert(*g));
+            crate::host::Reuse::reuse(&mut self.seen_globals);
+        }
     }
 
     /// One texture entry of a group, as a barrier on the texture's host
@@ -1037,39 +1105,100 @@ pub(crate) enum Wait {
     /// After the clamp's dispatch, before the executions read its scratch
     /// (`crate::indirect`).
     ClampAfter,
-    /// Before a copy on the card (`crate::list` `copy_owned`, the texture
-    /// and buffer copies of memory the GPU owns).
-    CopyBefore,
+    /// Before a buffer-only copy on the card (`crate::list` `copy_owned` and
+    /// `owned_footprint_source`): may use a scoped barrier that does not drain
+    /// `RENDER_TARGET` or `DEPTH_STENCIL` pipelines (`TEMPO_SCOPED_COPY_BARRIER`).
+    BufferCopyBefore,
     /// Between the two copies through a list buffer of `copy_owned`.
     CopyBetween,
-    /// After a copy on the card.
-    CopyAfter,
+    /// After a buffer-only copy on the card (`crate::list` `copy_owned` and
+    /// `crate::passrec` constant copies).
+    BufferCopyAfter,
+    /// Before a texture-involved copy on the card (`crate::list` `read_back`
+    /// `CopyTextureRegion`): always keeps full `SYNC_ALL` because the source
+    /// texture may have just been written by `RENDER_TARGET`/`DEPTH_STENCIL`.
+    TextureCopyBefore,
+    /// After a texture-involved copy on the card (`crate::list` `read_back`
+    /// `CopyTextureRegion`): always keeps full `SYNC_ALL` to guard both buffer
+    /// consumers and subsequent RT/DS writes to the source texture (WAR).
+    TextureCopyAfter,
     /// Before the byte dump's copies (`TEMPO_DUMP_DRAW_BYTES`).
     #[cfg(feature = "diagnostics")]
     Dump,
 }
 
+fn parse_scoped_copy_barriers(value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "on" | "true" | "yes"
+        )
+    })
+}
+
+/// Whether buffer-only copy waits (`Wait::BufferCopyBefore` / `Wait::BufferCopyAfter`)
+/// narrow `SYNC_ALL` to buffer/shader/copy/RT stages so active `RENDER_TARGET` and
+/// `DEPTH_STENCIL` work is not drained (`TEMPO_SCOPED_COPY_BARRIER=1`, opt-in / default off).
+/// Leaving `TEMPO_SCOPED_COPY_BARRIER` unset (or `0`/`off`/`false`/`no`) preserves legacy
+/// full `SYNC_ALL` waits.
+pub(crate) fn scoped_copy_barriers() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on =
+            parse_scoped_copy_barriers(std::env::var("TEMPO_SCOPED_COPY_BARRIER").ok().as_deref());
+        if on {
+            tracing::info!("barriers: TEMPO_SCOPED_COPY_BARRIER=1, using scoped buffer copy waits");
+        }
+        on
+    })
+}
+
 impl Wait {
-    /// The global barrier it is: from the accesses that may have written
-    /// what follows reads, to the access that follows.
-    /// - After the clamp: its compute writes before; the fetch after.
-    /// - Before a copy: earlier accesses, including copies and uploads
-    ///   recorded outside this helper; the copy after, named by its sync.
-    /// - Between the two copies through a list buffer: the first copy's
-    ///   read of a range the second writes.
-    /// - After a copy: its reads and writes before; anything after.
-    /// - Before the dump's copies: anything before; the copies after.
-    ///
-    /// A global barrier whose access before is any (COMMON) has any after:
-    /// D3D12 refuses another (the list does not close; vkd3d-proton takes
-    /// it), so such a wait names what follows by its sync.
-    fn global(self) -> Global {
+    /// Pure helper for [`Wait::global`], parameterized by `scoped` and
+    /// `raytracing` so unit tests can assert every mask bit deterministically.
+    fn global_for(self, scoped: bool, raytracing: bool) -> Global {
+        let buffer_sync = || {
+            let mut sync = SYNC_ALL_SHADING
+                | SYNC_COMPUTE_SHADING
+                | SYNC_COPY
+                | SYNC_INDEX_INPUT
+                | SYNC_EXECUTE_INDIRECT
+                | SYNC_CLEAR_UAV;
+            if raytracing {
+                sync |= SYNC_RAYTRACING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS;
+            }
+            sync
+        };
+        let buffer_access = || {
+            let mut access = ACCESS_VERTEX_BUFFER
+                | ACCESS_CONSTANT_BUFFER
+                | ACCESS_INDEX_BUFFER
+                | ACCESS_UNORDERED_ACCESS
+                | ACCESS_SHADER_RESOURCE
+                | ACCESS_INDIRECT_ARGUMENT
+                | ACCESS_COPY_DEST
+                | ACCESS_COPY_SOURCE;
+            if raytracing {
+                access |= ACCESS_RTAS_READ | ACCESS_RTAS_WRITE;
+            }
+            access
+        };
         match self {
             Wait::ClampAfter => Global {
                 sync: [SYNC_COMPUTE_SHADING, SYNC_EXECUTE_INDIRECT],
                 access: [ACCESS_UNORDERED_ACCESS, ACCESS_INDIRECT_ARGUMENT],
             },
-            Wait::CopyBefore => Global {
+            Wait::BufferCopyBefore if scoped => Global {
+                sync: [buffer_sync(), SYNC_COPY],
+                access: [buffer_access(), ACCESS_COPY_SOURCE | ACCESS_COPY_DEST],
+            },
+            // Off: every access before, copies and uploads recorded outside this helper too.
+            Wait::BufferCopyBefore => Global {
+                sync: [SYNC_ALL, SYNC_COPY],
+                access: [ACCESS_COMMON, ACCESS_COMMON],
+            },
+            // A texture copy's source may have just been a render target or depth: all of it.
+            Wait::TextureCopyBefore => Global {
                 sync: [SYNC_ALL, SYNC_COPY],
                 access: [ACCESS_COMMON, ACCESS_COMMON],
             },
@@ -1077,7 +1206,11 @@ impl Wait {
                 sync: [SYNC_COPY, SYNC_COPY],
                 access: [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST],
             },
-            Wait::CopyAfter => Global {
+            Wait::BufferCopyAfter if scoped => Global {
+                sync: [SYNC_COPY, buffer_sync()],
+                access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, buffer_access()],
+            },
+            Wait::BufferCopyAfter | Wait::TextureCopyAfter => Global {
                 sync: [SYNC_COPY, SYNC_ALL],
                 access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON],
             },
@@ -1089,13 +1222,37 @@ impl Wait {
         }
     }
 
+    /// The global barrier it is: from the accesses that may have written
+    /// what follows reads, to the access that follows.
+    /// - After the clamp: its compute writes before; the fetch after.
+    /// - Before a buffer copy: every access before, copies and uploads
+    ///   recorded outside this helper too (buffer-producing stages alone,
+    ///   never draining `RENDER_TARGET`/`DEPTH_STENCIL`, when
+    ///   `TEMPO_SCOPED_COPY_BARRIER=1`); the copy after.
+    /// - Before a texture copy: full `SYNC_ALL` before; the copy after.
+    /// - Between the two copies through a list buffer: the first copy's
+    ///   read of a range the second writes.
+    /// - After a buffer copy: copy reads and writes before (preserving WAR);
+    ///   buffer-consuming/producing stages after.
+    /// - After a texture copy: copy reads and writes before; anything after.
+    /// - Before the dump's copies: anything before; the copies after.
+    ///
+    /// A global barrier whose access before is any (COMMON) has any after:
+    /// D3D12 refuses another (the list does not close; vkd3d-proton takes
+    /// it), so such a wait names what follows by its sync.
+    fn global(self) -> Global {
+        self.global_for(scoped_copy_barriers(), crate::rt::active())
+    }
+
     #[cfg(feature = "diagnostics")]
     fn name(self) -> &'static str {
         match self {
             Wait::ClampAfter => "after a clamp",
-            Wait::CopyBefore => "before a copy on the card",
+            Wait::BufferCopyBefore => "before a buffer copy on the card",
             Wait::CopyBetween => "between the copies through a list buffer",
-            Wait::CopyAfter => "after a copy on the card",
+            Wait::BufferCopyAfter => "after a buffer copy on the card",
+            Wait::TextureCopyBefore => "before a texture copy on the card",
+            Wait::TextureCopyAfter => "after a texture copy on the card",
             Wait::Dump => "before the dump's copies of the draw above",
         }
     }
@@ -1104,9 +1261,9 @@ impl Wait {
     fn site(self) -> usize {
         match self {
             Wait::ClampAfter => stats::SITE_CLAMP_AFTER,
-            Wait::CopyBefore => stats::SITE_COPY_BEFORE,
+            Wait::BufferCopyBefore | Wait::TextureCopyBefore => stats::SITE_COPY_BEFORE,
             Wait::CopyBetween => stats::SITE_COPY_BETWEEN,
-            Wait::CopyAfter => stats::SITE_COPY_AFTER,
+            Wait::BufferCopyAfter | Wait::TextureCopyAfter => stats::SITE_COPY_AFTER,
             Wait::Dump => stats::SITE_DUMP,
         }
     }
@@ -1187,6 +1344,7 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         self::read(count, groups, read);
         read.widen();
         read.host_access();
+        read.dedup_globals();
         #[cfg(feature = "diagnostics")]
         list.note_op(|| {
             let recorded = if read.kept.is_empty() && read.textures.is_empty() {
@@ -1914,5 +2072,112 @@ mod tests {
             false,
         );
         assert_eq!(sync, SYNC_ALL);
+    }
+
+    #[test]
+    fn dedup_keeps_distinct_global_barriers_in_order() {
+        let one = Global {
+            sync: [SYNC_COPY, SYNC_COPY],
+            access: [ACCESS_COPY_DEST, ACCESS_COPY_SOURCE],
+        };
+        let other_access = Global {
+            access: [ACCESS_COPY_DEST, ACCESS_COPY_DEST],
+            ..one
+        };
+        let other_sync = Global {
+            sync: [SYNC_ALL, SYNC_COPY],
+            ..one
+        };
+        let mut read = Read {
+            kept: vec![one, other_access, one, other_sync, other_access],
+            ..Read::default()
+        };
+        read.dedup_globals();
+        assert_eq!(read.kept, [one, other_access, other_sync]);
+        read.dedup_globals();
+        assert_eq!(read.kept, [one, other_access, other_sync]);
+    }
+
+    #[test]
+    fn scoped_copy_barriers_env_defaults_off_and_honors_enable_values() {
+        assert!(!parse_scoped_copy_barriers(None));
+        assert!(!parse_scoped_copy_barriers(Some("")));
+        assert!(!parse_scoped_copy_barriers(Some("0")));
+        assert!(!parse_scoped_copy_barriers(Some("off")));
+        assert!(!parse_scoped_copy_barriers(Some("FALSE")));
+        assert!(!parse_scoped_copy_barriers(Some(" no ")));
+        assert!(!parse_scoped_copy_barriers(Some("invalid")));
+        assert!(parse_scoped_copy_barriers(Some("1")));
+        assert!(parse_scoped_copy_barriers(Some("on")));
+        assert!(parse_scoped_copy_barriers(Some("TRUE")));
+        assert!(parse_scoped_copy_barriers(Some(" yes ")));
+    }
+
+    #[test]
+    fn scoped_buffer_copy_barriers_exclude_rt_and_ds_while_texture_copy_stays_full() {
+        let forbidden_sync =
+            SYNC_ALL | SYNC_DRAW | SYNC_RENDER_TARGET | SYNC_DEPTH_STENCIL | SYNC_RESOLVE;
+        let forbidden_access = ACCESS_RENDER_TARGET
+            | ACCESS_DEPTH_STENCIL_WRITE
+            | ACCESS_DEPTH_STENCIL_READ
+            | ACCESS_RESOLVE_DEST
+            | ACCESS_RESOLVE_SOURCE
+            | ACCESS_SHADING_RATE_SOURCE;
+        let rt_sync = SYNC_RAYTRACING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS;
+        let rt_access = ACCESS_RTAS_READ | ACCESS_RTAS_WRITE;
+
+        for raytracing in [false, true] {
+            let before = Wait::BufferCopyBefore.global_for(true, raytracing);
+            let after = Wait::BufferCopyAfter.global_for(true, raytracing);
+
+            assert_eq!(before.sync[1], SYNC_COPY);
+            assert_eq!(before.access[1], ACCESS_COPY_SOURCE | ACCESS_COPY_DEST);
+            assert_eq!(after.sync[0], SYNC_COPY);
+            // Preserves both RAW (COPY_DEST) and WAR (COPY_SOURCE) after buffer copies.
+            assert_eq!(after.access[0], ACCESS_COPY_SOURCE | ACCESS_COPY_DEST);
+
+            assert_eq!(before.sync[0], after.sync[1]);
+            assert_eq!(before.access[0], after.access[1]);
+            assert_eq!(before.sync[0] & forbidden_sync, 0);
+            assert_eq!(before.access[0] & forbidden_access, 0);
+            assert_ne!(before.sync[0] & SYNC_ALL_SHADING, 0);
+            assert_ne!(before.sync[0] & SYNC_COMPUTE_SHADING, 0);
+            assert_ne!(before.sync[0] & SYNC_COPY, 0);
+            assert_ne!(before.sync[0] & SYNC_INDEX_INPUT, 0);
+            assert_ne!(before.sync[0] & SYNC_EXECUTE_INDIRECT, 0);
+            assert_ne!(before.sync[0] & SYNC_CLEAR_UAV, 0);
+
+            if raytracing {
+                assert_eq!(before.sync[0] & rt_sync, rt_sync);
+                assert_eq!(before.access[0] & rt_access, rt_access);
+            } else {
+                assert_eq!(before.sync[0] & rt_sync, 0);
+                assert_eq!(before.access[0] & rt_access, 0);
+            }
+
+            // Default off (TEMPO_SCOPED_COPY_BARRIER unset or 0): the earlier shading wait before.
+            let fb_before = Wait::BufferCopyBefore.global_for(false, raytracing);
+            let fb_after = Wait::BufferCopyAfter.global_for(false, raytracing);
+            assert_eq!(fb_before.sync, [SYNC_ALL, SYNC_COPY]);
+            assert_eq!(fb_before.access, [ACCESS_COMMON, ACCESS_COMMON]);
+            assert_eq!(fb_after.sync, [SYNC_COPY, SYNC_ALL]);
+            assert_eq!(
+                fb_after.access,
+                [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON]
+            );
+
+            // Texture-involved copies always preserve full SYNC_ALL regardless of scoped toggle.
+            for scoped in [false, true] {
+                let tex_before = Wait::TextureCopyBefore.global_for(scoped, raytracing);
+                let tex_after = Wait::TextureCopyAfter.global_for(scoped, raytracing);
+                assert_eq!(tex_before.sync, [SYNC_ALL, SYNC_COPY]);
+                assert_eq!(tex_before.access, [ACCESS_COMMON, ACCESS_COMMON]);
+                assert_eq!(tex_after.sync, [SYNC_COPY, SYNC_ALL]);
+                assert_eq!(
+                    tex_after.access,
+                    [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON]
+                );
+            }
+        }
     }
 }

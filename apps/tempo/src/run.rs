@@ -46,7 +46,8 @@ pub fn run(
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = tempo_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();
-    match tempo_game::identify(&hash) {
+    let build = tempo_game::identify(&hash);
+    match build {
         Some(build) => println!("build          {} ({hash})", build.label),
         None => println!("build          unknown ({hash})"),
     }
@@ -120,6 +121,9 @@ pub fn run(
         inner: &resolver,
         dlls: &dlls,
     };
+    // The title's Bink exports go through the movie skipper when
+    // TEMPO_SKIP_BINK / TEMPO_SKIP_INTRO ask for it (bound as before otherwise).
+    let with_dlls = tempo_hle::modules::bink::SkipMovies { inner: &with_dlls };
     let show = |name: &str, report: BindReport| {
         println!(
             "bound          {name}: {} hle, {} host, {} title, {} missing",
@@ -141,10 +145,77 @@ pub fn run(
         println!("not executing (pass --execute to start the title)");
         return Ok(());
     }
+    // The title's button prompts as keyboard key caps or PlayStation symbols
+    // (`tempo_game::prompts`, from larpcity/larp), chosen once at start:
+    //   TEMPO_PROMPTS=auto (default): key caps with TEMPO_CONTROLS=mnk or no pad
+    //     connected, PlayStation symbols with a DualSense / DualShock 4,
+    //     else the title's own Xbox prompts
+    //   TEMPO_PROMPTS=keys|keycaps|keyboard|kb: key caps
+    //   TEMPO_PROMPTS=playstation|ps|dualsense: PlayStation symbols
+    //   TEMPO_PROMPTS=xbox: the title's own prompts
+    // Key caps name the keys controls.ini (or bindings.ini) binds, read once.
+    {
+        use tempo_game::prompts::Style;
+        let style = match prompts_asked(std::env::var("TEMPO_PROMPTS").ok().as_deref()) {
+            PromptsAsked::Auto => auto_prompt_style(),
+            PromptsAsked::Xbox => None,
+            PromptsAsked::Forced(style) => Some(style),
+        };
+        if let Some(style) = style {
+            let label = match style {
+                Style::PlayStation => "PlayStation symbols",
+                Style::KeyCaps => "Keyboard key caps",
+            };
+            if style == Style::KeyCaps {
+                let keys = tempo_hle::modules::gameinput::bound_keys();
+                if !keys.is_empty() {
+                    tempo_game::prompts::use_bound_keys(keys);
+                }
+            }
+            match build {
+                // SAFETY: no title thread runs yet.
+                Some(b) => match unsafe {
+                    tempo_game::prompts::hook::install(&image, b.key_prompts, style)
+                } {
+                    Ok(()) => println!("prompts        {label}: hook placed"),
+                    Err(refused) => println!("prompts        {label}: {refused}"),
+                },
+                None => println!(
+                    "prompts        {label}: not for an unknown build, the title's own prompts"
+                ),
+            }
+        }
+    }
+    // TEMPO_LOW4G_CUSHION=1: address space below 4 GiB kept for the title's 32-bit heap before the host
+    // device is made (AMD's driver can take it all first).
+    tempo_hle::modules::xmem::reserve_low4g_cushion();
+    tempo_hle::modules::gameinput::install_dualsense_triggers();
+    // DualSense triggers released and pad rumble stopped if `run` returns or
+    // unwinds after this (larpcity bb3ce1d).
+    struct PadReleaseGuard;
+    impl Drop for PadReleaseGuard {
+        fn drop(&mut self) {
+            tempo_hle::modules::gameinput::shutdown();
+        }
+    }
+    let _pad_release = PadReleaseGuard;
     // Which processors title threads run on, before anything starts one.
     tempo_hle::modules::placement::start();
     // The settings file before the hooks that read it.
     tempo_hle::settings::load(tempo_hle::runtime::title().settings_file());
+    // An output wider than 16:9 (`TEMPO_RESOLUTION=3440x1440`, 2560x1080,
+    // 5120x1440, a monitor's own size) is made the title's own display mode,
+    // with the back-buffer block sized for it; 16:9 sizes go as before.
+    if let Some(res) = tempo_hle::settings::output_size()
+        && tempo_hle::settings::wider_than_16_9(res)
+    {
+        // SAFETY: the mapped image is live and no title thread has started.
+        unsafe { crate::hooks::ultrawide_output(&hash, image.base(), res)? };
+        crate::hooks::backbuffer_budget(&hash, image.base(), res.0, res.1);
+        let _ = tempo_core::NATIVE_OUTPUT.set(res);
+        println!("resolution     native display mode {}x{}", res.0, res.1);
+        tempo_hle::settings::ultrawide_hud();
+    }
     tempo_loader::report_crashes();
     tempo_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     tempo_hle::modules::kernel::report_host_aborts();
@@ -158,6 +229,9 @@ pub fn run(
     bvh_builder(&image, &hash)?;
     crate::hooks::constant_uploads(&hash, image.base());
     crate::hooks::audio_mix_unlock(&hash, image.base());
+    crate::hooks::spatial_audio_init(&hash, image.base());
+    crate::hooks::first_person(&hash, image.base());
+    crate::hooks::output_budget_check(&hash, image.base());
     crate::hooks::capacities(&hash, image.base());
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20))
@@ -175,7 +249,10 @@ pub fn run(
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
+    // The title's 16-bit range allocator: its slot ensure under the allocator's lock (upstream PR #466, issue #395).
+    crate::hooks::range_allocator(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
+    crate::weather::install(&hash, image.base());
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     #[cfg(feature = "diagnostics")]
     crate::hooks::mip_counts(&hash, image.base());
@@ -270,6 +347,10 @@ fn bvh_builder(image: &tempo_loader::LoadedImage, hash: &str) -> Result<()> {
 fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
     use tempo_hle::dlss;
     if !dlss::wanted() {
+        // The title's own temporal upscaler, never its FidelityFX (`hooks::upscaler_own`).
+        if let Some(mode) = tempo_game::hooks::hooks(hash).and_then(|h| h.upscaler_mode) {
+            crate::hooks::upscaler_own(image.base(), &mode);
+        }
         return Ok(());
     }
     let not_used = |why: &str| {
@@ -302,9 +383,11 @@ fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
     }
     // Each upscaler readied by itself: one missing leaves the other.
     let mut ready = false;
+    let (amd, ditto) = (tempo_hle::ffx::Library::Amd, tempo_hle::ffx::Library::Ditto);
     for (upscaler, name, prepared) in [
         (dlss::DLSS, "DLSS", dlss::prepare()),
-        (dlss::FSR, "FSR", tempo_hle::fsr::prepare()),
+        (dlss::FSR, "FSR", tempo_hle::fsr::prepare(amd)),
+        (dlss::DITTO, "DittoSR", tempo_hle::fsr::prepare(ditto)),
     ] {
         match prepared {
             Ok(line) => {
@@ -318,7 +401,9 @@ fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
         }
     }
     if !ready {
-        not_used("neither DLSS nor FSR is there");
+        not_used("neither DLSS, FSR nor DittoSR is there");
+        // DLSS and FSR are optional: the title's own temporal upscaler then (`hooks::upscaler_own`).
+        crate::hooks::upscaler_own(image.base(), &mode);
         return Ok(());
     }
     // The imports first: only the FidelityFX path calls them, and it is not
@@ -395,6 +480,8 @@ impl LateDlls {
                     inner: &old,
                     dlls: &new,
                 };
+                // As at startup: Bink imports of DLLs loaded later too.
+                let resolver = tempo_hle::modules::bink::SkipMovies { inner: &resolver };
                 for (name, dll) in &new {
                     println!(
                         "title dll      {name} at {:#x} (loaded by the title)",
@@ -525,5 +612,121 @@ mod loader_lock_tests {
         );
         assert_eq!(counter.load(Ordering::SeqCst), 1);
         let _ = worker.join();
+    }
+}
+
+/// What `TEMPO_PROMPTS` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PromptsAsked {
+    /// `auto`, and unset, empty or unknown: chosen at start.
+    Auto,
+    /// `xbox`: the title's own prompts.
+    Xbox,
+    /// `playstation` (`ps`, `dualsense`) or `keys` (`keycaps`, `keyboard`, `kb`).
+    Forced(tempo_game::prompts::Style),
+}
+
+/// `TEMPO_PROMPTS`'s word, case and spaces aside; an unknown word is `auto`
+/// (with a warning).
+fn prompts_asked(value: Option<&str>) -> PromptsAsked {
+    use tempo_game::prompts::Style;
+    let word = value.unwrap_or_default().trim().to_ascii_lowercase();
+    match word.as_str() {
+        "xbox" => PromptsAsked::Xbox,
+        "playstation" | "ps" | "dualsense" => PromptsAsked::Forced(Style::PlayStation),
+        "keys" | "keycaps" | "keyboard" | "kb" => PromptsAsked::Forced(Style::KeyCaps),
+        "" | "auto" => PromptsAsked::Auto,
+        other => {
+            tracing::warn!("TEMPO_PROMPTS={other} is not auto, keys, playstation or xbox; auto");
+            PromptsAsked::Auto
+        }
+    }
+}
+
+/// The prompt style `TEMPO_PROMPTS=auto` picks, once at start.
+fn auto_prompt_style() -> Option<tempo_game::prompts::Style> {
+    use tempo_hle::modules::gameinput;
+    let mode = gameinput::controls_mode();
+    let style = pick_prompt_style(
+        mode,
+        gameinput::playstation_pad_present,
+        gameinput::xinput_pad_present,
+    );
+    tracing::info!(controls = ?mode, style = ?style, "prompts: TEMPO_PROMPTS=auto picked the button style");
+    style
+}
+
+/// [`auto_prompt_style`]'s choice: key caps with the keyboard and mouse asked
+/// for (`TEMPO_CONTROLS=mnk`), PlayStation symbols with a PlayStation pad, the
+/// title's own (`None`) with `TEMPO_CONTROLS=pad` or an Xbox pad, else key caps
+/// (no pad at all). The pads are asked only when needed (an empty XInput slot
+/// is slow to answer).
+fn pick_prompt_style(
+    mode: tempo_hle::modules::gameinput::ControlsMode,
+    playstation_pad: impl FnOnce() -> bool,
+    xinput_pad: impl FnOnce() -> bool,
+) -> Option<tempo_game::prompts::Style> {
+    use tempo_game::prompts::Style;
+    use tempo_hle::modules::gameinput::ControlsMode;
+    if mode == ControlsMode::Mnk {
+        Some(Style::KeyCaps)
+    } else if playstation_pad() {
+        Some(Style::PlayStation)
+    } else if mode == ControlsMode::Pad || xinput_pad() {
+        None
+    } else {
+        Some(Style::KeyCaps)
+    }
+}
+
+#[cfg(test)]
+mod prompt_style_tests {
+    use super::{PromptsAsked, pick_prompt_style, prompts_asked};
+    use tempo_game::prompts::Style;
+    use tempo_hle::modules::gameinput::ControlsMode;
+
+    #[test]
+    fn prompts_variable_maps_each_word_to_its_style() {
+        assert_eq!(prompts_asked(None), PromptsAsked::Auto);
+        assert_eq!(prompts_asked(Some("auto")), PromptsAsked::Auto);
+        assert_eq!(prompts_asked(Some("")), PromptsAsked::Auto);
+        assert_eq!(prompts_asked(Some("key")), PromptsAsked::Auto);
+        assert_eq!(prompts_asked(Some("xbox")), PromptsAsked::Xbox);
+        for v in ["playstation", "ps", "dualsense", " PS "] {
+            assert_eq!(
+                prompts_asked(Some(v)),
+                PromptsAsked::Forced(Style::PlayStation),
+                "{v:?}"
+            );
+        }
+        for v in ["keys", "keycaps", "keyboard", "kb", "Keys\r"] {
+            assert_eq!(
+                prompts_asked(Some(v)),
+                PromptsAsked::Forced(Style::KeyCaps),
+                "{v:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn auto_follows_the_controls_and_the_pads() {
+        let never = || -> bool { panic!("the pad need not be asked") };
+        assert_eq!(
+            pick_prompt_style(ControlsMode::Mnk, never, never),
+            Some(Style::KeyCaps)
+        );
+        assert_eq!(
+            pick_prompt_style(ControlsMode::Auto, || true, never),
+            Some(Style::PlayStation)
+        );
+        assert_eq!(pick_prompt_style(ControlsMode::Pad, || false, never), None);
+        assert_eq!(
+            pick_prompt_style(ControlsMode::Auto, || false, || true),
+            None
+        );
+        assert_eq!(
+            pick_prompt_style(ControlsMode::Auto, || false, || false),
+            Some(Style::KeyCaps)
+        );
     }
 }

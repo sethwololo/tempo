@@ -21,6 +21,16 @@ pub fn main_image() -> Option<usize> {
     }
 }
 
+/// The `SizeOfImage` of the image mapped at `base` (larpcity 076ed5d).
+pub(crate) fn image_size(base: usize) -> usize {
+    // SAFETY: a mapped image keeps its headers: `e_lfanew` at 0x3c, and the
+    // 64-bit optional header's `SizeOfImage` at NT headers + 0x50.
+    unsafe {
+        let nt = base + ((base + 0x3c) as *const u32).read_unaligned() as usize;
+        ((nt + 0x50) as *const u32).read_unaligned() as usize
+    }
+}
+
 /// Original file of each title image we mapped, by base address.
 static IMAGE_PATHS: Mutex<Vec<(usize, PathBuf)>> = Mutex::new(Vec::new());
 
@@ -101,19 +111,105 @@ pub fn use_console_timers() {
         PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
         ProcessPowerThrottling, SetProcessInformation,
     };
+    // bandaid, TEMPO_QOS=high (off by default): the process also opts out of the system's throttling of its
+    // execution speed, which is how a process tags itself High quality of service whatever its window's state
+    // (Windows' "Quality of Service": a window in focus is High, one only visible Medium, "between High and Low",
+    // one covered or minimized Low). The system's own setting, the same call on every processor; nothing about cores or masks.
+    let qos = match std::env::var("TEMPO_QOS").as_deref().map(str::trim) {
+        Ok("high") => true,
+        Ok("" | "0") | Err(_) => false,
+        Ok(other) => {
+            tracing::warn!(
+                "TEMPO_QOS={other}: not known (high); the process's quality of service is left to the system"
+            );
+            false
+        }
+    };
     let keep = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+            | if qos {
+                windows_sys::Win32::System::Threading::PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            } else {
+                0
+            },
         StateMask: 0,
     };
     // SAFETY: plain process settings; `keep` outlives the call.
-    unsafe {
-        SetProcessInformation(
+    let failed = unsafe {
+        let set = SetProcessInformation(
             GetCurrentProcess(),
             ProcessPowerThrottling,
             (&raw const keep).cast(),
             size_of_val(&keep) as u32,
         );
+        let failed = (set == 0).then(std::io::Error::last_os_error);
         timeBeginPeriod(1);
+        failed
+    };
+    // What the process has now, read back.
+    let mut now = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: 0,
+        StateMask: 0,
+    };
+    // SAFETY: a place of the structure's size for the answer.
+    let read = unsafe {
+        windows_sys::Win32::System::Threading::GetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            (&raw mut now).cast(),
+            size_of_val(&now) as u32,
+        )
+    };
+    tracing::info!(
+        "process power throttling: asked to control {:#x} with state 0 (1: execution speed, TEMPO_QOS=high, {}; 4: timer \
+         resolution, always): {}; read back: {}",
+        keep.ControlMask,
+        if qos {
+            "asked"
+        } else {
+            "not asked, the system's own heuristics by the window's state"
+        },
+        failed.map_or("taken".to_owned(), |e| format!("refused ({e})")),
+        if read != 0 {
+            format!("control {:#x}, state {:#x}", now.ControlMask, now.StateMask)
+        } else {
+            "not told".to_owned()
+        },
+    );
+    // bandaid, TEMPO_CPU_CLASS=above|high (off by default): the process's priority class. Windows raises the class
+    // of the foreground window's process over the background ones' ("Priority Boosts"); a process whose window is
+    // behind can only ask for a higher class of its own.
+    let class = match std::env::var("TEMPO_CPU_CLASS").as_deref().map(str::trim) {
+        Ok("above") => Some((
+            "above normal",
+            windows_sys::Win32::System::Threading::ABOVE_NORMAL_PRIORITY_CLASS,
+        )),
+        Ok("high") => Some((
+            "high",
+            windows_sys::Win32::System::Threading::HIGH_PRIORITY_CLASS,
+        )),
+        Ok("" | "0" | "normal") | Err(_) => None,
+        Ok(other) => {
+            tracing::warn!(
+                "TEMPO_CPU_CLASS={other}: not known (above, high); the priority class is left as it is"
+            );
+            None
+        }
+    };
+    if let Some((name, class)) = class {
+        // SAFETY: this process's pseudo handle and a documented class.
+        let set = unsafe {
+            windows_sys::Win32::System::Threading::SetPriorityClass(GetCurrentProcess(), class)
+        };
+        let failed = (set == 0).then(std::io::Error::last_os_error);
+        // SAFETY: a plain query.
+        let now =
+            unsafe { windows_sys::Win32::System::Threading::GetPriorityClass(GetCurrentProcess()) };
+        tracing::info!(
+            "process priority class: asked for {name} (TEMPO_CPU_CLASS): {}; now {now:#x}",
+            failed.map_or("taken".to_owned(), |e| format!("refused ({e})")),
+        );
     }
 }

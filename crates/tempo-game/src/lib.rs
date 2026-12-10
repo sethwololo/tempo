@@ -4,6 +4,7 @@
 
 pub mod hooks;
 pub mod mips;
+pub mod prompts;
 pub mod settings;
 pub mod sgd5;
 pub mod subrender;
@@ -15,13 +16,20 @@ pub struct KnownBuild {
     pub label: &'static str,
     /// The first 16 hex digits of the BLAKE3 of the original executable.
     pub blake3: &'static str,
+    /// Checked offsets for the button prompt hook.
+    pub key_prompts: prompts::HookOffsets,
 }
 
 /// The Series X 1.0.2.1 executable: the build whose per-build addresses
-/// the hooks have (`tempo_loader` `hooks`, [`hooks`]).
+/// the hooks have (`tempo_loader` `hooks`, [`hooks`]), and where LarpCity's
+/// larp (v1.3.0) places its button prompt hook.
 pub const BUILD_1_0_2_1: KnownBuild = KnownBuild {
     label: "1.0.2.1 (Series X)",
     blake3: "b99f876b74d4a77f",
+    key_prompts: prompts::HookOffsets {
+        movie_address_builder: prompts::PointerOffset(0x62f_3388),
+        string_assign: prompts::CodeOffset(0xeb_ba60),
+    },
 };
 
 /// Builds we support.

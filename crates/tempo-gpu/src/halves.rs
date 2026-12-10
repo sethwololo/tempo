@@ -8,6 +8,7 @@
 //! of the stage's list by `crate::draw`, `table_lists`); the title's own
 //! slot keeps the title's format for the programs that read it as floats.
 
+#[cfg(feature = "diagnostics")]
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use crate::descriptor::View;
@@ -145,10 +146,11 @@ pub(crate) enum N {
     Unhandled,
 }
 const COUNTS: usize = 8;
-static COUNT: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
+static COUNT: [crate::hotcount::Counter; COUNTS] =
+    [const { crate::hotcount::Counter::new() }; COUNTS];
 
 pub(crate) fn add(n: N, by: u64) {
-    COUNT[n as usize].fetch_add(by, Relaxed);
+    COUNT[n as usize].add(by);
 }
 
 /// Half places looked at, by the format of their view (0: none, or not a
@@ -159,8 +161,8 @@ static FORMATS: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
 /// The diagnostics report's line.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report(frames: f64) {
-    let at = |n: N| COUNT[n as usize].load(Relaxed);
-    let per_frame = |n: N| COUNT[n as usize].swap(0, Relaxed) as f64 / frames.max(1.0);
+    let at = |n: N| COUNT[n as usize].get();
+    let per_frame = |n: N| COUNT[n as usize].take() as f64 / frames.max(1.0);
     let formats: Vec<String> = FORMATS
         .iter()
         .enumerate()

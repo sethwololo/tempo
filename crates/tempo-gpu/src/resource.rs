@@ -494,7 +494,7 @@ fn twin_texture(
     // SAFETY: the description has the host layout, as in `host_texture`;
     // the out pointer is ours.
     let made = unsafe {
-        host.device.CreateCommittedResource(
+        host.device.par_made(2).CreateCommittedResource(
             &heap,
             D3D12_HEAP_FLAG_NONE,
             (&raw const d).cast(),
@@ -557,7 +557,7 @@ fn twin_texture(
         let mut texture: Option<ID3D12Resource> = None;
         // SAFETY: as for the first twin.
         let made = unsafe {
-            host.device.CreateCommittedResource(
+            host.device.par_made(2).CreateCommittedResource(
                 &heap,
                 D3D12_HEAP_FLAG_NONE,
                 (&raw const d).cast(),
@@ -2416,7 +2416,7 @@ fn host_texture(
             // SAFETY: as the committed creation below, in a live heap at
             // an offset of its layout's.
             let made = unsafe {
-                device.CreatePlacedResource2(
+                device.par_made(3).CreatePlacedResource2(
                     pool_heap,
                     *offset,
                     &desc1,
@@ -2451,7 +2451,7 @@ fn host_texture(
         // same (format, then color or depth and stencil), the formats as
         // many as given; the out pointer is ours.
         let made = unsafe {
-            device.CreateCommittedResource3(
+            device.par_made(2).CreateCommittedResource3(
                 &heap,
                 D3D12_HEAP_FLAG_NONE,
                 &desc1,
@@ -3649,3 +3649,7 @@ static RESOURCE_FUNCTIONS: Table<32> = {
     f[14] = heap_properties as *const (); // 0x70
     Table(f)
 };
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;

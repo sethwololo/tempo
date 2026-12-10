@@ -671,10 +671,12 @@ fn is_view(start: usize, end: usize) -> bool {
         // SAFETY: plain data filled in by the query.
         let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: a valid out pointer of the right size.
+        let vq = tempo_tracy::vq::begin();
         let n = crate::vmcalls::timed(
             || unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) },
             |_| crate::vmcalls::Vm::Query,
         );
+        tempo_tracy::vq::end(vq, tempo_tracy::vq::WATCH_COMMITTED, at, info.RegionSize);
         if n == 0 {
             return false;
         }
@@ -703,7 +705,7 @@ fn protect(g: &mut Guards, from: usize, to: usize) {
     let set = |from: usize, to: usize| {
         let mut old = 0;
         // SAFETY: title view memory; only its protection changes.
-        crate::vmcalls::timed(
+        let done = crate::vmcalls::timed(
             || unsafe {
                 VirtualProtect(
                     (from * BLOCK) as *const _,
@@ -713,7 +715,10 @@ fn protect(g: &mut Guards, from: usize, to: usize) {
                 )
             },
             |_| crate::vmcalls::Vm::Protect,
-        ) != 0
+        ) != 0;
+        // bandaid: no longer writable, for the record of writable memory.
+        tempo_tracy::writable::changed(from * BLOCK, (to - from) * BLOCK);
+        done
     };
     let note = |g: &mut Guards, from: usize, to: usize| {
         g.protected.extend(from..to);
@@ -815,10 +820,15 @@ fn set_block(block: usize, protection: u32) -> bool {
     use windows_sys::Win32::System::Memory::VirtualProtect;
     let mut old = 0;
     // SAFETY: title view memory; only its protection changes.
-    crate::vmcalls::timed(
+    let done = crate::vmcalls::timed(
         || unsafe { VirtualProtect((block * BLOCK) as *const _, BLOCK, protection, &mut old) },
         |_| crate::vmcalls::Vm::Protect,
-    ) != 0
+    ) != 0;
+    if protection != windows_sys::Win32::System::Memory::PAGE_READWRITE {
+        // bandaid: no longer writable, for the record of writable memory.
+        tempo_tracy::writable::changed(block * BLOCK, BLOCK);
+    }
+    done
 }
 
 /// Makes the other addresses of the guarded blocks among `[from, to)`
@@ -880,9 +890,16 @@ fn uncommitted_end(block: usize) -> usize {
     // SAFETY: plain data filled in by the query.
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: a valid out pointer of the right size.
+    let vq = tempo_tracy::vq::begin();
     let n = crate::vmcalls::timed(
         || unsafe { VirtualQuery((block * BLOCK) as *const _, &mut info, size_of_val(&info)) },
         |_| crate::vmcalls::Vm::Query,
+    );
+    tempo_tracy::vq::end(
+        vq,
+        tempo_tracy::vq::WATCH_BLOCK,
+        block * BLOCK,
+        info.RegionSize,
     );
     if n != 0 && matches!(info.State, MEM_RESERVE | MEM_FREE) {
         (info.BaseAddress as usize).saturating_add(info.RegionSize) / BLOCK
@@ -996,7 +1013,7 @@ fn set_blocks(from: usize, to: usize, protection: u32) -> bool {
     use windows_sys::Win32::System::Memory::VirtualProtect;
     let mut old = 0;
     // SAFETY: title view memory; only its protection changes.
-    crate::vmcalls::timed(
+    let done = crate::vmcalls::timed(
         || unsafe {
             VirtualProtect(
                 (from * BLOCK) as *const _,
@@ -1006,7 +1023,12 @@ fn set_blocks(from: usize, to: usize, protection: u32) -> bool {
             )
         },
         |_| crate::vmcalls::Vm::Protect,
-    ) != 0
+    ) != 0;
+    if protection != windows_sys::Win32::System::Memory::PAGE_READWRITE {
+        // bandaid: no longer writable, for the record of writable memory.
+        tempo_tracy::writable::changed(from * BLOCK, (to - from) * BLOCK);
+    }
+    done
 }
 
 /// Before our own write into title memory `[at, at + len)` through the
@@ -1610,6 +1632,8 @@ pub(crate) fn observe(start: usize, end: usize) {
         }
         if old == PAGE_READWRITE {
             observed.insert(block, old);
+            // bandaid: no longer writable, for the record of writable memory.
+            tempo_tracy::writable::changed(block * BLOCK, BLOCK);
         } else {
             // Not plain read-write memory: as it was.
             // SAFETY: as above.
@@ -1655,7 +1679,9 @@ fn accessible(at: usize, write: bool) -> bool {
     // SAFETY: plain data filled in by the query.
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: a valid out pointer of the right size.
+    let vq = tempo_tracy::vq::begin();
     let n = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+    tempo_tracy::vq::end(vq, tempo_tracy::vq::WATCH_ACCESSIBLE, at, info.RegionSize);
     let can = match info.Protect {
         PAGE_READWRITE | PAGE_EXECUTE_READWRITE => true,
         PAGE_READONLY | PAGE_EXECUTE_READ => !write,
@@ -1672,7 +1698,9 @@ fn writable(at: usize) -> bool {
     // SAFETY: plain data filled in by the query.
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: a valid out pointer of the right size.
+    let vq = tempo_tracy::vq::begin();
     let n = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+    tempo_tracy::vq::end(vq, tempo_tracy::vq::WATCH_WRITABLE, at, info.RegionSize);
     n != 0 && info.State == MEM_COMMIT && info.Protect == PAGE_READWRITE
 }
 

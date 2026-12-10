@@ -10,6 +10,7 @@ mod copyback;
 mod heap_events;
 mod hooks;
 mod inspect;
+mod mfg;
 mod mips;
 mod pieces;
 mod precompile;
@@ -17,6 +18,7 @@ mod run;
 mod shader;
 mod subrender;
 mod translate;
+mod weather;
 
 use std::path::PathBuf;
 
@@ -54,7 +56,7 @@ static HEAP: tempo_gpu::Counting<mimalloc::MiMalloc> = tempo_gpu::Counting(mimal
 
 #[derive(Parser)]
 #[command(
-    name = "tempo",
+    name = "bandaid",
     version,
     about = "Run an Xbox Series title natively on Windows"
 )]
@@ -201,9 +203,140 @@ enum Console {
     Devkit,
 }
 
+/// bandaid (`--features pgo-gen`, with `-Cprofile-generate`): the profile counts are written at
+/// `TEMPO_PGO_WRITE_AT` seconds after the start (default 360) by a thread of their own, as the run's end stops the
+/// process without a normal exit.
+#[cfg(feature = "pgo-gen")]
+fn pgo_writer() {
+    unsafe extern "C" {
+        fn __llvm_profile_write_file() -> i32;
+    }
+    let at = std::env::var("TEMPO_PGO_WRITE_AT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(360);
+    let _ = std::thread::Builder::new()
+        .name("tempo-pgo-write".into())
+        .spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(at));
+            // SAFETY: the profiler runtime's own call, linked in by -Cprofile-generate.
+            let r = unsafe { __llvm_profile_write_file() };
+            tracing::info!(r, "profile counts written (pgo-gen)");
+        });
+}
+
+/// bandaid's switches, which a plain `tempo run <exe> --execute` starts with: its code's defaults with its
+/// launcher's additions (`scripts/launch.ps1`), the set measured at 45-60 fps in the city (`docs/bandaid.md`,
+/// "Default switches").
+/// Each is set only if the environment does not name it already, so a value set by the user wins; a
+/// value set to the empty string or to `off` turns the default off (the variable is then removed, as if
+/// it had never been set).
+const DEFAULT_SWITCHES: &[(&str, &str)] = &[
+    ("TEMPO_PERF_OVERLAY", "1"),
+    ("TEMPO_DEFER", "1"),
+    ("TEMPO_DEFER_WORKERS", "8"),
+    ("TEMPO_INSN_RECORD", "1"),
+    ("TEMPO_D3D12_BACKGROUND", "0"),
+    ("TEMPO_PATCH_CLZERO", "1"),
+    ("TEMPO_FEED_COPY", "unlocked"),
+    ("TEMPO_HEAP_LOOKS", "lean"),
+    ("TEMPO_HEAP_AHEAD", "1"),
+    ("TEMPO_FEED_SEND", "prepared"),
+    ("TEMPO_TRIM", "1"),
+    ("TEMPO_QOS", "high"),
+    ("TEMPO_REPLAY", "lean"),
+    ("TEMPO_EXEC_BATCH", "1"),
+    ("TEMPO_OPUS", "lib"),
+    ("TEMPO_INFLATE", "libdeflate"),
+    ("TEMPO_PIECES", "fast"),
+    ("TEMPO_PIECES_TAKE", "apart"),
+    ("TEMPO_TEX_AHEAD", "1"),
+    ("TEMPO_CHAIN_PRIO", "title"),
+    ("TEMPO_LOCK_BOOST", "1"),
+    ("TEMPO_CORES", "smt"),
+    ("TEMPO_XLATE_PLACE", "slow-first"),
+    ("TEMPO_NO_BOOST", "1"),
+    ("TEMPO_ARENA_KEEP", "256"),
+    ("TEMPO_HOST_DEDUPE", "1"),
+    ("TEMPO_EXEC_HELP", "1"),
+    ("TEMPO_COPY_FAST", "1"),
+    ("TEMPO_VIEW_LEAKS", "1"),
+    ("TEMPO_VIEW_FINISH_GUARD", "1"),
+    ("TEMPO_APU_AHEAD", "1"),
+    ("TEMPO_DSP_AHEAD", "1"),
+    ("TEMPO_MADE_YIELD", "1"),
+    ("TEMPO_CARD_MARKS", "lists"),
+    ("TEMPO_MESH_WARM", "1"),
+    ("TEMPO_PIPE_SKIP", "wide"),
+    ("TEMPO_COMPILE_ASYNC", "1"),
+    ("TEMPO_INPLACE", "1"),
+    ("TEMPO_CONTROLS", "mnk"),
+    ("TEMPO_MOUSE_THREAD", "1"),
+    ("TEMPO_AUDIO_HELPER", "fast"),
+    ("TEMPO_WARM", "used"),
+    ("TEMPO_BACKBUFFER_BUDGET", "fit"),
+    ("TEMPO_DRIVER_CACHE_TRIM", "1"),
+    ("TEMPO_COPY_SLABS", "1"),
+    ("TEMPO_ONE_MAKER", "1"),
+    ("TEMPO_BUFFER_AHEAD", "1"),
+    ("TEMPO_PLANE_COMPOSITE", "1"),
+    ("TEMPO_HEAP_COPY_COMPACT", "1"),
+];
+
+/// The file of pipeline keys `TEMPO_PIPE_PRELOAD` names by default: next to the executable when it lies
+/// there, else in the cache folder.
+const PIPE_PRELOAD_FILE: &str = "used-pipelines.txt";
+
+/// Sets [`DEFAULT_SWITCHES`] and `TEMPO_PIPE_PRELOAD` ([`PIPE_PRELOAD_FILE`]) in this process's
+/// environment, as described there.
+fn default_switches() {
+    let wanted = |name: &str| match std::env::var_os(name) {
+        None => true,
+        Some(v) if v.is_empty() || v.eq_ignore_ascii_case("off") => {
+            // SAFETY: see below; the same single-threaded start.
+            unsafe { std::env::remove_var(name) };
+            false
+        }
+        Some(_) => false,
+    };
+    // `tempo precompile` makes every listed pipeline: not only those earlier runs drew with.
+    let precompile = std::env::args().nth(1).as_deref() == Some("precompile");
+    for &(name, value) in DEFAULT_SWITCHES {
+        if precompile && name == "TEMPO_WARM" {
+            continue;
+        }
+        if wanted(name) {
+            // SAFETY: called first thing in `main`, before any thread of this process is started and
+            // before anything reads the environment; nothing else reads or writes it concurrently.
+            unsafe { std::env::set_var(name, value) };
+        }
+    }
+    // The file next to the executable when there is one, else the cache folder's (`TEMPO_CACHE_DIR`, else
+    // `%LOCALAPPDATA%/tempo/cache`, as the other caches): game-derived data, kept outside the source tree.
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join(PIPE_PRELOAD_FILE)));
+    let preload = beside.filter(|f| f.is_file()).or_else(|| {
+        let cache = tempo_core::Config::load()
+            .ok()?
+            .cache_subdir("pipelines")
+            .ok()?;
+        Some(cache.join(PIPE_PRELOAD_FILE))
+    });
+    if wanted("TEMPO_PIPE_PRELOAD")
+        && let Some(file) = preload
+    {
+        // SAFETY: as above.
+        unsafe { std::env::set_var("TEMPO_PIPE_PRELOAD", file) };
+    }
+}
+
 fn main() -> Result<()> {
+    default_switches();
     agility::choose();
     tempo_core::logging::init();
+    #[cfg(feature = "pgo-gen")]
+    pgo_writer();
     tempo_tracy::thread_name("tempo-main");
     tempo_tracy::wait_for_profiler();
     let cli = Cli::parse();
@@ -251,19 +384,25 @@ fn main() -> Result<()> {
             card_budget,
             profile,
             title_args,
-        } => run::run(
-            &exe,
-            unimplemented,
-            strict,
-            execute,
-            run::Launch {
-                console,
-                stream_budget,
-                card_budget,
-                profile: profile.as_deref(),
-            },
-            &title_args,
-        ),
+        } => {
+            if execute {
+                // Before the D3D12 device, NGX and Streamline are made in `run`.
+                mfg::load();
+            }
+            run::run(
+                &exe,
+                unimplemented,
+                strict,
+                execute,
+                run::Launch {
+                    console,
+                    stream_budget,
+                    card_budget,
+                    profile: profile.as_deref(),
+                },
+                &title_args,
+            )
+        }
         Command::Precompile => precompile::run(),
         Command::Check => check::run(),
         Command::ProbeMemory { shader } => {

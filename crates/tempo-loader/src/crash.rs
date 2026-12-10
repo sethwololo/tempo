@@ -124,6 +124,8 @@ pub fn report_crashes() {
     }
     #[cfg(feature = "diagnostics")]
     crate::tls_watch::install();
+    // bandaid: what an exception for a console instruction costs here (`TEMPO_PAR_INSN=1`).
+    crate::console_insn::round_trip();
 }
 
 /// What the vectored handler reports as it happens.
@@ -369,15 +371,28 @@ unsafe fn sse4a(code: *const u8, xmm: &mut [M128A; 16]) -> Option<usize> {
 unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     // an instruction of the console's CPU this one lacks: emulated, the title goes on
     // SAFETY: the system passes valid exception pointers.
+    // bandaid (`tempo_tracy::insn`, `TEMPO_PAR_INSN=1`): the exceptions done in software, counted.
+    let mut timed = None;
+    let mut rip = 0;
     if unsafe { (*(*info).ExceptionRecord).ExceptionCode } == EXCEPTION_ILLEGAL_INSTRUCTION {
+        timed = tempo_tracy::insn::begin();
+        // SAFETY: the faulting thread's context, for the exception being dispatched.
+        rip = unsafe { (*(*info).ContextRecord).Rip };
         // SAFETY: the faulting thread's context, for the exception being dispatched.
         let r = unsafe { crate::console_insn::emulate(&mut *(*info).ContextRecord) };
         if r != 0 {
+            tempo_tracy::insn::end(
+                timed,
+                rip,
+                crate::console_insn::zeroed_last(),
+                crate::console_insn::kind_last(),
+            );
             return r;
         }
     }
     // SAFETY: the system passes valid exception pointers.
     if unsafe { emulate_amd_only(info) } {
+        tempo_tracy::insn::end(timed, rip, 0, tempo_tracy::insn::KIND_OLDER);
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
     // SAFETY: as above.
@@ -662,7 +677,9 @@ fn memory_at(address: usize) -> String {
     // SAFETY: a zeroed MEMORY_BASIC_INFORMATION is valid.
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: reads the address space's bookkeeping, not `address` itself.
+    let vq = tempo_tracy::vq::begin();
     let n = unsafe { VirtualQuery(address as *const _, &mut info, size_of_val(&info)) };
+    tempo_tracy::vq::end(vq, tempo_tracy::vq::CRASH, address, info.RegionSize);
     if n == 0 {
         // Above the process's address space: Windows reports a
         // non-canonical address as all ones.

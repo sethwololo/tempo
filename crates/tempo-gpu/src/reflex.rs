@@ -57,7 +57,7 @@
 //! to a tick, an origin event or a present, so these calls are first made
 //! where the host device is sure to be there. Under Proton NVAPI is not
 //! loaded at all while the mode stays off; on Windows the driver profile
-//! has loaded it before the device (`crate::nvprofile`).
+//! has loaded it before the device.
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -138,7 +138,7 @@ pub enum Mode {
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 /// The mode asked for, the one last given to the driver (`NONE` before the
 /// first), and whether the driver has the mode on.
-static WANTED: AtomicU8 = AtomicU8::new(Mode::On as u8);
+static WANTED: AtomicU8 = AtomicU8::new(Mode::Off as u8);
 static GIVEN: AtomicU8 = AtomicU8::new(NONE);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 const NONE: u8 = u8::MAX;
@@ -170,6 +170,8 @@ pub fn status() -> String {
 enum Backend {
     Nvapi(&'static Api),
     Streamline,
+    /// Streamline's Reflex and PCL as Skodar loaded them (`crate::skodar`).
+    Skodar,
 }
 
 /// The calls while the mode is on. A change of what is asked for is given
@@ -184,6 +186,9 @@ fn api() -> Option<Backend> {
     }
     if crate::streamline::active() {
         return Some(Backend::Streamline);
+    }
+    if crate::skodar::reflex_ready() {
+        return Some(Backend::Skodar);
     }
     API.get()?.as_ref().ok().map(Backend::Nvapi)
 }
@@ -216,6 +221,26 @@ fn give(wanted: u8) {
             );
         } else {
             tracing::warn!("Reflex: Streamline refused the mode; no sleep and no markers");
+        }
+        ACTIVE.store(given, Relaxed);
+        GIVEN.store(wanted, Relaxed);
+        return;
+    }
+    if crate::skodar::reflex_ready() {
+        // Through Skodar's Streamline, whose frame generation sees only its
+        // own sleep and markers: given with the mode off too.
+        let status = crate::skodar::reflex_mode(u32::from(wanted));
+        let given = status == 0;
+        if given {
+            tracing::info!(
+                mode = ?[Mode::Off, Mode::On, Mode::Boost][usize::from(wanted.min(2))],
+                "Reflex: through Skodar's Streamline; the update thread sleeps before each game tick as it says"
+            );
+        } else {
+            tracing::warn!(
+                status,
+                "Reflex: Skodar's Streamline refused the mode (slReflexSetOptions); no sleep and no markers"
+            );
         }
         ACTIVE.store(given, Relaxed);
         GIVEN.store(wanted, Relaxed);
@@ -277,7 +302,7 @@ fn give(wanted: u8) {
 pub(crate) type Query = unsafe extern "C" fn(u32) -> *mut c_void;
 
 /// NVAPI (`nvapi64.dll`), loaded and initialised: its export, for this
-/// module's calls and the driver profile's (`crate::nvprofile`). `Err`
+/// module's calls. `Err`
 /// where the library or its driver is not there.
 pub(crate) fn interface() -> Result<Query, String> {
     static QUERY: OnceLock<Result<Query, String>> = OnceLock::new();
@@ -314,6 +339,7 @@ pub(crate) fn interface() -> Result<Query, String> {
 
 fn load() -> Result<Api, String> {
     let host = crate::host::host().ok_or("no host device")?;
+    crate::vendor::nvidia_only()?;
     let query = interface()?;
     let find = |id: u32, name: &str| {
         // SAFETY: NVAPI's export ([`Query`]).
@@ -405,6 +431,7 @@ static REFUSED: AtomicU64 = AtomicU64::new(0);
 fn mark(api: Backend, frame: u64, kind: Kind) {
     let given = match api {
         Backend::Streamline => crate::streamline::marker(kind as u32, frame),
+        Backend::Skodar => crate::skodar::reflex_marker(kind as u32, frame) == 0,
         Backend::Nvapi(api) => {
             let mut marker = Marker {
                 version: version::<Marker>(),
@@ -433,6 +460,7 @@ pub fn tick_begin() {
         let before = Instant::now();
         let slept_ok = match api {
             Backend::Streamline => crate::streamline::reflex_sleep(frame),
+            Backend::Skodar => crate::skodar::reflex_sleep(frame) == 0,
             // SAFETY: the host device.
             Backend::Nvapi(api) => unsafe { (api.sleep)(api.device as *mut c_void) == 0 },
         };

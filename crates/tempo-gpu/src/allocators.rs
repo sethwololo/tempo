@@ -228,7 +228,7 @@ fn take(kind: usize, taken: bool) -> windows::core::Result<Arc<Pooled>> {
             );
             // SAFETY: plain object creation.
             let allocator: ID3D12CommandAllocator =
-                unsafe { host.device.CreateCommandAllocator(KINDS[kind]) }?;
+                unsafe { host.device.par_made(1).CreateCommandAllocator(KINDS[kind]) }?;
             COUNTS[ALIVE].fetch_add(1, Relaxed);
             Arc::new(Pooled {
                 allocator,
@@ -259,7 +259,9 @@ pub(crate) fn create(
     // SAFETY: plain object creation, on an allocator of its type no other
     // list is recording on.
     open_with(kind, |allocator| unsafe {
-        device.CreateCommandList(0, KINDS[kind], allocator, None)
+        device
+            .par_made(0)
+            .CreateCommandList(0, KINDS[kind], allocator, None)
     })
 }
 
@@ -271,11 +273,10 @@ pub(crate) fn closed_list(
     use windows::core::Interface;
     // SAFETY: plain object creation.
     unsafe {
-        device.cast::<ID3D12Device4>()?.CreateCommandList1(
-            0,
-            KINDS[kind],
-            D3D12_COMMAND_LIST_FLAG_NONE,
-        )
+        device
+            .cast::<ID3D12Device4>()?
+            .par_made(0)
+            .CreateCommandList1(0, KINDS[kind], D3D12_COMMAND_LIST_FLAG_NONE)
     }
 }
 
@@ -338,3 +339,7 @@ pub(crate) fn log(frames: f64) {
         skipped as f64 / frames,
     );
 }
+
+// bandaid: host objects counted where they are made (`crate::parwaits::Made`).
+#[allow(unused_imports)]
+use crate::parwaits::Made as _;
