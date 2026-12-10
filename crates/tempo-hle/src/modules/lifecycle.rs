@@ -56,6 +56,70 @@ pub extern "system" fn UnregisterAppStateChangeNotification(registration: usize)
     routines().retain(|&(id, ..)| id != registration);
 }
 
+/// Registration id, routine and context of each constrained-change routine.
+static CONSTRAINED: Mutex<Vec<(usize, Routine, usize)>> = Mutex::new(Vec::new());
+
+fn constrained_routines() -> MutexGuard<'static, Vec<(usize, Routine, usize)>> {
+    CONSTRAINED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The title is told it is constrained (`1`) or not (`0`), as a console tells it when the
+/// system's own interface covers it: here while the settings menu is open
+/// (`crate::settings::menu`, [`constrain`]). The routine's shape, `(BOOLEAN Constrained, PVOID
+/// Context)`, is the public Windows SDK's (`um/appnotify.h`, `PAPPCONSTRAIN_CHANGE_ROUTINE`); the
+/// title registers one routine (observed: its import, called once before its first screen).
+pub extern "system" fn RegisterAppConstrainedChangeNotification(
+    routine: Option<Routine>,
+    context: *mut c_void,
+    registration: *mut usize,
+) -> u32 {
+    let Some(routine) = routine else {
+        return ERROR_INVALID_PARAMETER;
+    };
+    if registration.is_null() {
+        return ERROR_INVALID_PARAMETER;
+    }
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    constrained_routines().push((id, routine, context as usize));
+    // SAFETY: checked non-null; the title passes room for its registration.
+    unsafe { registration.write(id) };
+    0
+}
+
+pub extern "system" fn UnregisterAppConstrainedChangeNotification(registration: usize) {
+    constrained_routines().retain(|&(id, ..)| id != registration);
+}
+
+/// Tells the title's constrained-change routines that it is now `constrained` or not, in the
+/// order of the calls, on a thread of their own: the call comes from the title's input poll,
+/// and a routine may wait for that thread. A change to what was last said is dropped.
+pub(crate) fn constrain(constrained: bool) {
+    static TELL: Mutex<Option<std::sync::mpsc::Sender<bool>>> = Mutex::new(None);
+    let mut tell = TELL.lock().unwrap_or_else(|e| e.into_inner());
+    let sender = tell.get_or_insert_with(|| {
+        let (sender, changes) = std::sync::mpsc::channel::<bool>();
+        std::thread::spawn(move || {
+            tempo_tracy::thread_name("tempo: title constrained routines");
+            super::placement::title_thread();
+            let mut now = false;
+            for constrained in changes {
+                if constrained == now {
+                    continue;
+                }
+                now = constrained;
+                let routines = constrained_routines().clone();
+                tracing::info!(constrained, routines = routines.len(), "title: constrained");
+                for (_, routine, context) in routines {
+                    routine(u8::from(constrained), context as *mut c_void);
+                }
+            }
+        });
+        sender
+    });
+    let _ = sender.send(constrained);
+}
+
 /// The window procedure a title window had before ours.
 const TITLE_PROC: PCWSTR = w!("tempo.wndproc");
 
@@ -163,6 +227,25 @@ fn hook(hwnd: HWND) {
     // tempo's title bar and icon on the title's window.
     if hwnd_is_top_level(hwnd) {
         tempo_gpu::dress_window(hwnd as usize);
+        // Made visible already (`WS_VISIBLE`): its WM_SHOWWINDOW came before our procedure.
+        // SAFETY: a window this thread just created.
+        if unsafe { wm::IsWindowVisible(hwnd) } != 0 {
+            focus_once(hwnd);
+        }
+    }
+}
+
+/// Brings the title's window to the front the first time it shows, so Play in the launcher
+/// leads straight to the game (the launcher allows it, `AllowSetForegroundWindow`).
+fn focus_once(hwnd: HWND) {
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    if SHOWN.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    // SAFETY: the title's window, on the thread that owns it.
+    unsafe {
+        wm::SetForegroundWindow(hwnd);
+        wm::BringWindowToTop(hwnd);
     }
 }
 
@@ -192,6 +275,10 @@ extern "system" fn window_proc(
     // menu. The mouse still opens it from the title bar.
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
         return 0;
+    }
+    // The title's window takes the focus the first time it shows.
+    if message == wm::WM_SHOWWINDOW && wparam != 0 && hwnd_is_top_level(hwnd) {
+        focus_once(hwnd);
     }
     // The system's colours changed: the title bar follows them.
     if message == wm::WM_SETTINGCHANGE {
@@ -331,6 +418,8 @@ pub(crate) fn module() -> HleModule {
         exports: vec![
             hle_export!(RegisterAppStateChangeNotification),
             hle_export!(UnregisterAppStateChangeNotification),
+            hle_export!(RegisterAppConstrainedChangeNotification),
+            hle_export!(UnregisterAppConstrainedChangeNotification),
             hle_export!(CreateWindowExW),
             hle_export!(CreateWindowExA),
         ],

@@ -3,9 +3,22 @@
 </p>
 
 A compatibility layer that runs a console title's x86-64 code natively on Windows, implementing
-the console's system APIs and its D3D12 variant on the host's D3D12. Its code base is CNF's larp, a
-modified version of [VIctory](https://github.com/Marvisak/VIctory), with the work of the forks
+the console's system APIs and its D3D12 variant on the host's D3D12. Its code base is CNF's larp (a
+modified version of [VIctory](https://github.com/Marvisak/VIctory)) with
+[bandaid](https://github.com/dasidk/bandaid) merged in, and the work of the forks
 [CREDITS.md](CREDITS.md) names.
+
+Our focus is to bring together the fastest and most stable of that work, behind a better
+experience for the player: one launcher and one in-game menu for every option, each with its
+default and a reset, prompts that follow the device in use, and nothing to edit by hand.
+
+<p align="center">
+  <img src="docs/screenshots/launcher-play.webp" alt="The launcher's Play page" width="49%">
+  <img src="docs/screenshots/launcher-settings.webp" alt="The launcher's Settings page" width="49%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/menu.webp" alt="The settings menu over the game, blurred (the background here is simulated)" width="98%">
+</p>
 
 **You need your own copy of the title.** Nothing from any title is in this repository or in its
 releases, and nothing reaches a network server on the title's behalf. This project is not
@@ -81,6 +94,50 @@ The sources of libopus 1.5.2 and libdeflate 1.27 are included, unmodified, under
 and built by `crates/tempo-opus` and `crates/tempo-deflate`; `TEMPO_OPUS_SRC` and
 `TEMPO_DEFLATE_SRC` name other copies. After cloning, enable the repository's hooks once:
 `git config core.hooksPath .githooks`.
+
+## What tempo adds
+
+Over the code base and the forks it carries, for the player:
+
+- **One launcher** for everything: choosing the game and the console, profiles, every setting,
+  the shader caches and precompile, the vendors' runtimes, the run's log, a desktop shortcut.
+  It checks the computer and the game's build before Play, and Play brings the game's window
+  forward.
+- **Settings as controls, not files**: each option grouped by what it changes, shown with the
+  control its values call for (choices, sliders, lists), the default it falls back to named
+  under it, and a reset for the option, the page or everything. The video memory limits say
+  what they do in plain words.
+- **The same options in the game**: the settings menu (F10, or View and Menu together) in the
+  launcher's look, over the game's picture blurred, driven by pad, keyboard or mouse; LB and RB
+  turn its pages, LT and RT Advanced's. Most changes take effect at once.
+- **Prompts of the device in use**: the menu's and the game's own button prompts follow what was
+  last touched: an Xbox pad, a PlayStation pad or the keyboard's keys.
+- **Profiles in the game**: the title's account picker opens tempo's own, in the same look; a new
+  profile is named with the pad or the keyboard.
+- **Components fetched safely**: the vendors' runtimes are downloaded on request from their
+  vendors, checked against pinned SHA-256 sums and their signatures; nothing of theirs is shipped.
+- **The game's window** with a dark title bar and tempo's icon.
+
+And in the code:
+
+- A lean release: the two programs in a 12.5 MB package, built with whole-program optimization;
+  the translator identifies itself by a hash made at build time rather than by its sources
+  carried in the program.
+- Every build (release, diagnostics, profiling, Aftermath) compiles and passes clippy with
+  warnings as errors, and the tests pass.
+- Facts the layer relies on are written down with their sources ([docs/notes/](docs/notes/)).
+
+## History
+
+- **From scratch** (early December 2026): a layer written anew reached the title's first screen,
+  its intro and its loading screen. The facts it established are kept, with their sources, in
+  [docs/notes/](docs/notes/).
+- **CNF's larp as the base** (2026-12-08): rather than redo what the VIctory forks had reached,
+  the code base became CNF's larp, renamed tempo, to be refactored with what the first attempt
+  taught.
+- **bandaid merged in** (2026-12-10): bandaid's processor and card work, HDR10, Ray
+  Reconstruction, the frame generators and the forks it carries, with tempo's launcher, settings
+  menu and profile picker over them.
 
 ## Documents
 

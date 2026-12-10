@@ -210,6 +210,13 @@ impl Job {
         let mut child = cmd
             .spawn()
             .with_context(|| format!("starting {}", cmd.get_program().to_string_lossy()))?;
+        // The game's window takes the focus when it shows (`tempo-hle` `lifecycle`): Windows lets a
+        // process bring its window forward only when the one in front allows it, and the
+        // launcher is in front as Play is pressed.
+        // SAFETY: a plain call with the child's process id.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id())
+        };
         let out = child.stdout.take().expect("piped");
         let err = child.stderr.take().expect("piped");
         read_into(out, self.log.clone(), ctx.clone());
