@@ -675,7 +675,11 @@ fn check(rb: &Readback, nothing_in_air: bool, frame: u64) {
     }
     add(C_READS, 1);
     let seq = rb.seq.load(Relaxed);
-    let have = if seq % 2 == 0 { title_hash(rb) } else { None };
+    let have = if seq.is_multiple_of(2) {
+        title_hash(rb)
+    } else {
+        None
+    };
     let Some(have) = have.filter(|_| rb.seq.load(Relaxed) == seq) else {
         add(C_NOT_HASHED, 1);
         return;

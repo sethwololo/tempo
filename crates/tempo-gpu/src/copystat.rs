@@ -592,12 +592,7 @@ fn log_memory_map() {
         // SAFETY: a valid out pointer of the right size.
         let vq = tempo_tracy::vq::begin();
         let got = unsafe { VirtualQuery(at as *const _, &mut m, size_of_val(&m)) };
-        tempo_tracy::vq::end(
-            vq,
-            tempo_tracy::vq::COPYSTAT_WALK,
-            at as usize,
-            m.RegionSize,
-        );
+        tempo_tracy::vq::end(vq, tempo_tracy::vq::COPYSTAT_WALK, at, m.RegionSize);
         if got == 0 {
             break;
         }
@@ -1639,12 +1634,7 @@ pub(crate) fn log(frames: f64) {
         // SAFETY: a valid out pointer of the right size.
         let vq = tempo_tracy::vq::begin();
         unsafe { VirtualQuery(src as *const _, &mut info, size_of_val(&info)) };
-        tempo_tracy::vq::end(
-            vq,
-            tempo_tracy::vq::COPYSTAT_KIND,
-            src as usize,
-            info.RegionSize,
-        );
+        tempo_tracy::vq::end(vq, tempo_tracy::vq::COPYSTAT_KIND, src, info.RegionSize);
         let kind = info.Type;
         tracing::debug!(
             "  copied from {src:#x}+{len:#x} (memory {kind:#x}): {:.1}x/frame, {:.2} MB/frame, {:.2} ms/frame",
