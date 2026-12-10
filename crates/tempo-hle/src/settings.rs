@@ -86,14 +86,14 @@ impl Opt {
     fn text(&self, pick: Pick) -> String {
         match pick {
             Some(i) => self.def.choices[i].text.to_owned(),
-            None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
+            None if self.def.target.layer_default().is_some() => self.def.default_text(),
             None => match self.title {
                 // A value `floor` raises is not the title's: say what runs.
                 Some(v) => match floor(self.def.key, None, v) {
-                    Some(ours) => format!("default ({})", self.number(ours)),
-                    None => format!("title ({})", self.number(v)),
+                    Some(ours) => format!("default \u{2013} {} (tempo)", self.number(ours)),
+                    None => format!("default \u{2013} {} (title)", self.number(v)),
                 },
-                None => "title".to_owned(),
+                None => self.def.default_text(),
             },
         }
     }
@@ -246,6 +246,10 @@ pub fn ultrawide_hud() {
 }
 
 fn env(s: &Setting) -> Option<(String, f64)> {
+    // A switch given at the launch: its own reader takes the variable.
+    if let Target::Launch { .. } = s.target {
+        return None;
+    }
     let var = s.env?;
     let text = if matches!(s.target, Target::OutputSize { .. }) {
         ["TEMPO_NATIVE_OUTPUT", "TEMPO_NATIVE_SIZE", var]
@@ -326,6 +330,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .or_else(|| wide_size(&text).map(|(w, h)| tempo_game::settings::size(w, h))),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
+        Target::Launch { .. } => None,
         Target::TextureDetail | Target::FirstPerson => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
@@ -368,7 +373,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameGenerator => tempo_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => tempo_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
-        Target::Field { .. } | Target::OutputSize { .. } => {}
+        Target::Field { .. } | Target::OutputSize { .. } | Target::Launch { .. } => {}
     }
 }
 
@@ -384,7 +389,10 @@ fn ours_status(target: Target) -> String {
         Target::HudPlacement | Target::HudScale => String::new(),
         Target::FrameGenerator => tempo_gpu::dlssfg::status(),
         Target::TextureDetail => tempo_gpu::cardmem::texture_drop_status(),
-        Target::FirstPerson | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
+        Target::FirstPerson
+        | Target::Field { .. }
+        | Target::OutputSize { .. }
+        | Target::Launch { .. } => String::new(),
     }
 }
 
@@ -714,7 +722,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FirstPerson
             | Target::Exposure
             | Target::HudPlacement
-            | Target::HudScale => None,
+            | Target::HudScale
+            | Target::Launch { .. } => None,
         }
     }
 }
@@ -747,7 +756,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FirstPerson
             | Target::Exposure
             | Target::HudPlacement
-            | Target::HudScale => {}
+            | Target::HudScale
+            | Target::Launch { .. } => {}
         }
     }
 }

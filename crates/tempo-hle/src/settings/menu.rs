@@ -105,6 +105,19 @@ pub(super) struct Menu {
 
 const PAGES: [Page; Page::ALL.len()] = Page::ALL;
 
+/// The page `step` pages on from `page` (`PAGES.len() - 1` is one back),
+/// past those with no option for the menu (all given at the launch).
+fn turn(s: &State, page: usize, step: usize) -> usize {
+    let mut next = page;
+    for _ in 0..PAGES.len() {
+        next = (next + step) % PAGES.len();
+        if !on_page(s, next).is_empty() {
+            return next;
+        }
+    }
+    page
+}
+
 /// The options of page `page`, by index into the state's: not one given
 /// at the launch alone.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
@@ -270,9 +283,9 @@ fn act_on(s: &mut State, act: u32) {
     } else if act & DOWN != 0 {
         s.menu.cursor[page] = (at + 1) % list.len();
     } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = (page + PAGES.len() - 1) % PAGES.len();
+        s.menu.page = turn(s, page, PAGES.len() - 1);
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = (page + 1) % PAGES.len();
+        s.menu.page = turn(s, page, 1);
     } else if act & CONFIRM != 0 {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
             Some(var) => {
@@ -383,6 +396,9 @@ struct Line {
 #[derive(Clone)]
 struct View {
     page: usize,
+    /// The pages before and after it that have options, by name.
+    before: &'static str,
+    after: &'static str,
     /// The rows shown, [`VISIBLE`] at most.
     lines: Vec<Line>,
     /// "3 / 12": the cursor's option and how many.
@@ -464,6 +480,8 @@ fn view(s: &State) -> View {
     };
     View {
         page,
+        before: PAGES[turn(s, page, PAGES.len() - 1)].name(),
+        after: PAGES[turn(s, page, 1)].name(),
         lines,
         position: if list.is_empty() {
             String::new()
@@ -540,11 +558,18 @@ fn ui_of(ui: &mut egui::Ui, view: &View) {
     );
     let inner = whole.shrink(PAD);
     // The pages as tabs, the one shown filled in ivory.
+    // Thirteen pages do not fit across: the one shown, between the names
+    // of the ones before and after it (the shoulders turn to them).
     let mut x = inner.left();
-    for (n, name) in ["Picture", "Untested"].into_iter().enumerate() {
-        let shown = n == view.page;
+    let names = [
+        format!("\u{2039} {}", view.before),
+        PAGES[view.page].name().to_owned(),
+        format!("{} \u{203A}", view.after),
+    ];
+    for (n, name) in names.into_iter().enumerate() {
+        let shown = n == 1;
         let text = painter.layout_no_wrap(
-            name.to_owned(),
+            name,
             tempo_theme::semibold(17.0),
             if shown { colour::BLACK } else { colour::DIM },
         );
@@ -685,6 +710,8 @@ mod tests {
         };
         View {
             page: 0,
+            before: "Other",
+            after: "Upscaling",
             lines: vec![
                 line("Frame-rate cap", "‹ 60 ›", colour::AMBER, true),
                 line("Upscaler", "DLSS", colour::TEXT, false),

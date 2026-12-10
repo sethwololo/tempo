@@ -15,6 +15,7 @@ mod components;
 mod jobs;
 mod pages;
 mod precompiled;
+mod shortcut;
 mod system;
 
 use std::path::PathBuf;
@@ -30,6 +31,10 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("tempo")
+            .with_icon(std::sync::Arc::new(
+                eframe::icon_data::from_png_bytes(tempo_theme::ICON_PNG)
+                    .expect("the launcher's icon is a PNG"),
+            ))
             .with_inner_size([1040.0, 680.0])
             .with_min_inner_size([760.0, 480.0])
             // Wider, the cards and rows only stretch: past this the window
@@ -147,8 +152,9 @@ pub struct App {
     profiles: Vec<Profile>,
     play: pages::play::Play,
     profiles_page: pages::profiles::ProfilesPage,
-    /// The Settings page's tab.
+    /// The Settings page's tab, and the tab of its Advanced tab.
     settings_tab: usize,
+    settings_advanced: usize,
     logs: pages::logs::LogsPage,
     shaders: pages::shaders::ShadersPage,
     components: pages::components::ComponentsPage,
@@ -183,6 +189,7 @@ impl App {
             play: Default::default(),
             profiles_page: Default::default(),
             settings_tab: 0,
+            settings_advanced: 0,
             logs: Default::default(),
             shaders: Default::default(),
             components: Default::default(),

@@ -63,6 +63,11 @@ pub enum Target {
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
     OutputSize { width_at: usize, height_at: usize },
+    /// One of the layer's switches, read from its variable once at the
+    /// start (where `Setting::env` names it; each choice's
+    /// [`Choice::variable`] is what it is given). `default` says what the
+    /// layer does when it is not given.
+    Launch { default: &'static str },
 }
 
 impl Target {
@@ -72,17 +77,18 @@ impl Target {
     pub const fn layer_default(self) -> Option<&'static str> {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
-            Target::Upscaler => Some("DLSS where the card has it, else FSR"),
+            Target::Upscaler => Some("DLSS on NVIDIA, else FSR"),
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("off"),
             Target::Reflex => Some("on"),
             Target::FrameGeneration => Some("off"),
-            Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
+            Target::FrameGenerator => Some("DLSS on NVIDIA, else FSR"),
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
             Target::Exposure => Some("0.0 EV"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
+            Target::Launch { default } => Some(default),
         }
     }
 
@@ -101,7 +107,8 @@ impl Target {
             | Target::FirstPerson
             | Target::Exposure
             | Target::HudPlacement
-            | Target::HudScale => false,
+            | Target::HudScale
+            | Target::Launch { .. } => false,
         }
     }
 }
@@ -143,13 +150,24 @@ pub enum When {
     Start(&'static str),
 }
 
-/// The page of the menu and the section of the file.
+/// The page of the menu and the section of the file. The first five hold
+/// the options whose effect is known (the layer's own, and the title's
+/// fields read in its code), by what they change, as bandaid's launcher
+/// groups them; the rest are the title's other graphics fields, by topic,
+/// whose effect on this host is not known ([`Page::advanced`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
-    /// Fields whose effect was read in the title's code, and the layer's
-    /// own option.
-    Picture,
-    /// The title's other graphics fields, by topic.
+    /// The output: its size, rate, window, HDR and HUD.
+    Display,
+    /// Render size, anti-aliasing, upscaling and frame generation.
+    Upscaling,
+    /// The finished picture: its brightness, colour and the title's
+    /// screen effects.
+    Effects,
+    /// The game's start and view.
+    Game,
+    /// The pad, the keyboard and the mouse.
+    Controls,
     Shadows,
     RayTracing,
     Lighting,
@@ -162,8 +180,12 @@ pub enum Page {
 
 impl Page {
     /// Every page, in the order of the menu's tabs and the file's sections.
-    pub const ALL: [Page; 9] = [
-        Page::Picture,
+    pub const ALL: [Page; 13] = [
+        Page::Display,
+        Page::Upscaling,
+        Page::Effects,
+        Page::Game,
+        Page::Controls,
         Page::Shadows,
         Page::RayTracing,
         Page::Lighting,
@@ -177,7 +199,11 @@ impl Page {
     /// The page's name, as its tab shows it.
     pub fn name(self) -> &'static str {
         match self {
-            Page::Picture => "Picture",
+            Page::Display => "Display",
+            Page::Upscaling => "Upscaling",
+            Page::Effects => "Effects",
+            Page::Game => "Game",
+            Page::Controls => "Controls",
             Page::Shadows => "Shadows",
             Page::RayTracing => "Ray tracing",
             Page::Lighting => "Lighting",
@@ -189,10 +215,23 @@ impl Page {
         }
     }
 
+    /// One of the title's graphics fields whose effect on this host is not
+    /// known (no reader of it was followed in the title's code).
+    pub const fn advanced(self) -> bool {
+        !matches!(
+            self,
+            Page::Display | Page::Upscaling | Page::Effects | Page::Game | Page::Controls
+        )
+    }
+
     /// The settings file's section of the page's options.
     pub fn section(self) -> &'static str {
         match self {
-            Page::Picture => "picture",
+            Page::Display => "display",
+            Page::Upscaling => "upscaling",
+            Page::Effects => "effects",
+            Page::Game => "game",
+            Page::Controls => "controls",
             Page::Shadows => "shadows",
             Page::RayTracing => "ray_tracing",
             Page::Lighting => "lighting",
@@ -212,6 +251,22 @@ impl Page {
 pub struct Choice {
     pub text: &'static str,
     pub value: f64,
+    /// For an option given at the launch ([`Target::Launch`]): what its
+    /// variable is given for this choice, where that is not `text`; empty,
+    /// the variable is left out (the run's own default).
+    pub sets: Option<&'static str>,
+}
+
+impl Choice {
+    /// What the option's variable is given for this choice; `None` to
+    /// leave it out.
+    pub fn variable(&self) -> Option<&'static str> {
+        match self.sets {
+            Some("") => None,
+            Some(v) => Some(v),
+            None => Some(self.text),
+        }
+    }
 }
 
 /// One option: of the file and the menu, or given at the launch alone
@@ -233,6 +288,18 @@ pub struct Setting {
 }
 
 impl Setting {
+    /// What `default` stands for, as the launcher and the menu say it:
+    /// `default – <value> (tempo)` for one of the layer's own options,
+    /// `default – <value> (title)` for a field of the title's whose
+    /// default is known ([`title_default`]), else `default (title)`.
+    pub fn default_text(&self) -> String {
+        match (self.target.layer_default(), title_default(self.key)) {
+            (Some(ours), _) => format!("default \u{2013} {ours} (tempo)"),
+            (None, Some(title)) => format!("default \u{2013} {title} (title)"),
+            (None, None) => "default (title)".to_owned(),
+        }
+    }
+
     /// Whether the option is given at the launch alone, by its environment
     /// variable: one the title takes only at its start ([`When::Start`]).
     /// It is in neither the file nor the menu, where a choice would do
@@ -241,6 +308,21 @@ impl Setting {
     pub const fn at_launch(&self) -> bool {
         matches!(self.when, When::Start(_))
     }
+}
+
+/// The title's own value of one of its fields, where it is known: read in
+/// its code (the frame-rate cap's 30, the gamma's 15) or said by its
+/// settings' defaults (temporal anti-aliasing 1, the motion blur's limit 16
+/// and scale 1).
+pub fn title_default(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "frame_rate" => "30",
+        "taa" => "1",
+        "gamma" => "15",
+        "motion_blur_limit" => "16",
+        "motion_blur_scale" => "1",
+        _ => return None,
+    })
 }
 
 /// An option given at the launch alone has a variable to be given by.
@@ -253,7 +335,44 @@ const _: () = {
 };
 
 const fn c(text: &'static str, value: f64) -> Choice {
-    Choice { text, value }
+    Choice {
+        text,
+        value,
+        sets: None,
+    }
+}
+
+/// A choice of an option given at the launch whose variable takes `sets`
+/// (empty: the variable is left out).
+const fn v(text: &'static str, value: f64, sets: &'static str) -> Choice {
+    Choice {
+        text,
+        value,
+        sets: Some(sets),
+    }
+}
+
+/// An option of the layer's given at the launch alone, in `env`
+/// ([`Target::Launch`]): the run reads the variable once, at its start.
+const fn launch(
+    page: Page,
+    key: &'static str,
+    label: &'static str,
+    about: &'static str,
+    env: &'static str,
+    default: &'static str,
+    choices: &'static [Choice],
+) -> Setting {
+    Setting {
+        key,
+        page,
+        label,
+        about,
+        target: Target::Launch { default },
+        choices,
+        when: When::Start("the layer reads it once, at the start"),
+        env: Some(env),
+    }
 }
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
@@ -303,7 +422,7 @@ const fn untested(
 pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "resolution",
-        page: Page::Picture,
+        page: Page::Display,
         label: "Resolution",
         about: "Output size the title renders at: its window, its back buffers and the targets sized from the output (the render size is a part of it).",
         // video.resolutionFullscreen: frame_settings_fill_device_cfg copies
@@ -337,7 +456,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "frame_rate",
-        page: Page::Picture,
+        page: Page::Display,
         label: "Frame-rate cap",
         about: "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
         // video.frameRateLimit: frame_settings_apply_display_q makes the
@@ -350,7 +469,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "upscaler",
-        page: Page::Picture,
+        page: Page::Upscaling,
         label: "Upscaler",
         about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off); dlss-rr is DLSS Ray Reconstruction (NVIDIA RTX only). DLSS and dlss-rr on an AMD or Intel card give FSR. dittosr: DittoSR (its folder dittosr beside the program, or TEMPO_DITTOSR_PATH; not included).",
         target: Target::Upscaler,
@@ -366,7 +485,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "upscaler_mode",
-        page: Page::Picture,
+        page: Page::Upscaling,
         label: "Upscaler mode",
         about: "Render size while DLSS or FSR upscales, each side as a part of the output's: DLAA 1.0 (the output's size, anti-aliasing only), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
         target: Target::UpscalerScale,
@@ -383,7 +502,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "upscaler_sharpening",
-        page: Page::Picture,
+        page: Page::Upscaling,
         label: "Upscaler sharpening",
         about: "Sharpening of the upscaled picture: FSR's own under FSR, NVIDIA Image Scaling's under DLSS, none with the title's own upscaler. The title's own sharpening never runs with an upscaler.",
         target: Target::Sharpening,
@@ -405,7 +524,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "exposure",
-        page: Page::Picture,
+        page: Page::Effects,
         label: "Exposure",
         about: "Brightness of the finished picture, in EV steps (-2.0 to +2.0); 0.0 leaves it as the title makes it.",
         target: Target::Exposure,
@@ -429,7 +548,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "hud_placement",
-        page: Page::Picture,
+        page: Page::Display,
         label: "HUD placement (ultrawide)",
         about: "Where the radar goes on a native ultrawide output: centered with the rest of the HUD, or at the screen's left edge. Nothing on a 16:9 output.",
         target: Target::HudPlacement,
@@ -439,7 +558,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "hud_scale",
-        page: Page::Picture,
+        page: Page::Display,
         label: "HUD scale (ultrawide)",
         about: "The radar's size on a native ultrawide output, held at the bottom left. Nothing on a 16:9 output.",
         target: Target::HudScale,
@@ -455,7 +574,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "frame_generation",
-        page: Page::Picture,
+        page: Page::Upscaling,
         label: "Frame generation",
         about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR makes one). Needs DLSS or FSR upscaling.",
         target: Target::FrameGeneration,
@@ -465,7 +584,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "frame_generator",
-        page: Page::Picture,
+        page: Page::Upscaling,
         label: "Frame generator",
         about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (RTX 40 and 50; 3x and 4x on RTX 50), AMD FSR's (any card), MVFG, the layer's own from the title's motion vectors (any card, up to 4x), Ditto (DittoSR's runtime, not included), or Skodar: DLSS frame generation through NVIDIA Streamline, whose swap chain shows and paces the frames (RTX 40 and 50; Streamline's files in a streamline folder beside the program; taken at the next start). Each works with either upscaler; DLSS on an AMD or Intel card gives FSR's.",
         target: Target::FrameGenerator,
@@ -481,7 +600,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "reflex",
-        page: Page::Picture,
+        page: Page::Upscaling,
         label: "NVIDIA Reflex",
         about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.",
         target: Target::Reflex,
@@ -491,7 +610,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "texture_detail",
-        page: Page::Picture,
+        page: Page::Effects,
         label: "Texture detail",
         about: "Streamed textures one or two levels coarser than the title asks for, at every distance: each level down takes about three quarters off the nearest textures' memory on the card. For a card whose memory fills (the VRAM row of the panel, F9).",
         target: Target::TextureDetail,
@@ -505,7 +624,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "first_person",
-        page: Page::Picture,
+        page: Page::Game,
         label: "First-person view",
         about: "The view from the character's eyes, on foot and driving (the title has it, no control of its reaches it). F7 switches it too (TEMPO_FIRST_PERSON_KEY names another key, or off). Game build 1.0.2.1 only.",
         target: Target::FirstPerson,
@@ -515,7 +634,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "scaling_mode",
-        page: Page::Picture,
+        page: Page::Upscaling,
         label: "Render scale (title's)",
         about: "The title's own render size as a part of the output size; while DLSS or FSR upscales its size is used instead.",
         // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q.
@@ -538,7 +657,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "taa",
-        page: Page::Picture,
+        page: Page::Upscaling,
         label: "Temporal anti-aliasing",
         about: "The title's temporal anti-aliasing: 0 turns it off, above 0 on (1 is the title's default).",
         // graphics.taa: frame_settings_apply_sharpen_taa_fsr (> 0, == 1).
@@ -549,7 +668,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "motion_blur",
-        page: Page::Picture,
+        page: Page::Effects,
         label: "Motion blur",
         about: "The title's motion blur.",
         // advancedGraphics.motionBlur: frame_settings_apply_motion_blur.
@@ -560,7 +679,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "motion_blur_limit",
-        page: Page::Picture,
+        page: Page::Effects,
         label: "Motion blur limit",
         about: "Longest blur, the limit of the motion blur's length (the title's default is 16).",
         // advancedGraphics.motionBlurLimit: read every frame by
@@ -579,7 +698,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "motion_blur_scale",
-        page: Page::Picture,
+        page: Page::Effects,
         label: "Motion blur scale",
         about: "Strength of the motion blur, a factor on its length (the title's default is 1).",
         target: field(0x574, Kind::F32),
@@ -596,7 +715,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "gamma",
-        page: Page::Picture,
+        page: Page::Effects,
         label: "Gamma",
         about: "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).",
         // graphics.gamma: frame_render_settings_init_q at the renderer's
@@ -641,7 +760,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "sync_interval",
-        page: Page::Picture,
+        page: Page::Display,
         label: "Sync interval",
         about: "Display refreshes a frame; it sets the frame rate only while the frame-rate cap is 0.",
         // video.vSync: frame_settings_target_fps.
@@ -650,6 +769,268 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Reset,
         env: None,
     },
+    launch(
+        Page::Display,
+        "hdr",
+        "HDR",
+        "HDR10 output: with Windows' HDR on for the display, the game renders HDR and shows it at the display's own brightness; with Windows' HDR off it stays SDR.",
+        "TEMPO_HDR",
+        "off",
+        &[v("off", 0.0, ""), v("on", 1.0, "1")],
+    ),
+    launch(
+        Page::Display,
+        "hdr_paper_white",
+        "HDR paper white",
+        "On an HDR10 output, the brightness in nits of the picture's white (what SDR shows as white): higher is brighter. Nothing in SDR.",
+        "TEMPO_HDR_PAPER_WHITE",
+        "150 nits",
+        &[
+            c("80", 80.0),
+            c("100", 100.0),
+            c("120", 120.0),
+            v("150", 150.0, ""),
+            c("200", 200.0),
+            c("250", 250.0),
+            c("300", 300.0),
+            c("400", 400.0),
+            c("500", 500.0),
+        ],
+    ),
+    launch(
+        Page::Display,
+        "display_mode",
+        "Window",
+        "How the game's window starts: a window with a frame, or borderless over its whole monitor (full screen without exclusive mode). Alt+Enter switches between the two in the game.",
+        "TEMPO_DISPLAY_MODE",
+        "window",
+        &[v("window", 0.0, ""), v("borderless", 1.0, "borderless")],
+    ),
+    launch(
+        Page::Display,
+        "monitor",
+        "Monitor",
+        "The display the game's window opens on, by the number Windows gives it (Settings > System > Display). The output size left at default is that display's.",
+        "TEMPO_MONITOR",
+        "the main display",
+        &[v("main", 1.0, ""), c("2", 2.0), c("3", 3.0), c("4", 4.0)],
+    ),
+    launch(
+        Page::Upscaling,
+        "rr_model",
+        "Ray Reconstruction model",
+        "The model DLSS Ray Reconstruction denoises with (upscaler dlss-rr): D, E or F. The default is the driver's choice.",
+        "TEMPO_DLSS_RR_PRESET",
+        "the driver's",
+        &[c("d", 4.0), c("e", 5.0), c("f", 6.0)],
+    ),
+    launch(
+        Page::Upscaling,
+        "fg_backend",
+        "Frame generation path",
+        "How DLSS frame generation reaches the card: the layer's own (native), or through NVIDIA Streamline (its files in a streamline folder beside the program).",
+        "TEMPO_FG_BACKEND",
+        "native",
+        &[v("native", 0.0, ""), c("streamline", 1.0)],
+    ),
+    launch(
+        Page::Effects,
+        "luma_sharpen",
+        "LumaSharpen",
+        "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
+        "TEMPO_LUMASHARPEN",
+        "off",
+        &[
+            v("off", 0.0, ""),
+            c("0.2", 0.2),
+            c("0.4", 0.4),
+            c("0.65", 0.65),
+            c("0.8", 0.8),
+            c("1.0", 1.0),
+        ],
+    ),
+    launch(
+        Page::Effects,
+        "vibrance",
+        "Vibrance",
+        "Colour of the finished picture, raised most where it is least saturated: below 0 less colour, 0.15 light, 0.3 medium, 0.5 strong.",
+        "TEMPO_VIBRANCE",
+        "off",
+        &[
+            c("-0.3", -0.3),
+            c("-0.15", -0.15),
+            v("off", 0.0, ""),
+            c("0.15", 0.15),
+            c("0.3", 0.3),
+            c("0.5", 0.5),
+        ],
+    ),
+    launch(
+        Page::Effects,
+        "vignette",
+        "Vignette",
+        "The title's darkening toward the picture's corners.",
+        "TEMPO_NO_VIGNETTE",
+        "on",
+        &[v("on", 1.0, ""), v("off", 0.0, "1")],
+    ),
+    launch(
+        Page::Effects,
+        "screen_gradient",
+        "Dark screen edges",
+        "The title's gradient that darkens the top and bottom of the picture.",
+        "TEMPO_NO_SCREEN_GRADIENT",
+        "on",
+        &[v("on", 1.0, ""), v("off", 0.0, "1")],
+    ),
+    launch(
+        Page::Effects,
+        "screen_overlay",
+        "Screen overlay",
+        "The title's overlay over the whole picture.",
+        "TEMPO_NO_SCREEN_OVERLAY",
+        "on",
+        &[v("on", 1.0, ""), v("off", 0.0, "1")],
+    ),
+    launch(
+        Page::Effects,
+        "lens_flare",
+        "Lens flare",
+        "The title's ghosts, halos and star streaks around bright lights.",
+        "TEMPO_NO_LENS_FLARE",
+        "on",
+        &[v("on", 1.0, ""), v("off", 0.0, "1")],
+    ),
+    launch(
+        Page::Effects,
+        "depth_of_field",
+        "Depth of field",
+        "The title's blur of what is nearer or farther than what the camera looks at.",
+        "TEMPO_NO_DOF",
+        "on",
+        &[v("on", 1.0, ""), v("off", 0.0, "1")],
+    ),
+    launch(
+        Page::Game,
+        "movies",
+        "Intro movies",
+        "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
+        "TEMPO_SKIP_BINK",
+        "play",
+        &[
+            v("play", 0.0, ""),
+            v("skip intros", 1.0, "1"),
+            v("skip all", 2.0, "all"),
+        ],
+    ),
+    launch(
+        Page::Game,
+        "warm_up",
+        "Pipelines made at the start",
+        "Used: those earlier runs drew with, about 5,000 (a quick start; others are made the first time they are drawn, which can stutter once). All: every pipeline the game is known to make, about 100,000 (a longer start, no compiling in play).",
+        "TEMPO_WARM",
+        "used",
+        &[v("used", 0.0, ""), c("all", 1.0)],
+    ),
+    launch(
+        Page::Game,
+        "log_level",
+        "Log detail",
+        "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
+        "TEMPO_LOG",
+        "full",
+        &[v("full", 0.0, ""), v("warnings", 1.0, "warn")],
+    ),
+    launch(
+        Page::Controls,
+        "prompts",
+        "Button prompts",
+        "The buttons the game's prompts show: those of the device in use, key caps, a PlayStation pad's, or an Xbox pad's.",
+        "TEMPO_PROMPTS",
+        "auto",
+        &[
+            v("auto", 0.0, ""),
+            c("keys", 1.0),
+            c("playstation", 2.0),
+            c("xbox", 3.0),
+        ],
+    ),
+    launch(
+        Page::Controls,
+        "mouse_look",
+        "Mouse look",
+        "The mouse turns the camera one to one (direct), or as the right stick does (stick). controls.ini's mouse_mode wins over this.",
+        "TEMPO_MOUSE_MODE",
+        "direct",
+        &[v("direct", 0.0, ""), c("stick", 1.0)],
+    ),
+    launch(
+        Page::Controls,
+        "mouse_sensitivity",
+        "Look sensitivity",
+        "How far the camera turns for a move of the mouse, 1.0 the layer's own. controls.ini's sensitivity wins over this.",
+        "TEMPO_MOUSE_SENS",
+        "1.0",
+        &[
+            c("0.1", 0.1),
+            c("0.25", 0.25),
+            c("0.5", 0.5),
+            c("0.75", 0.75),
+            v("1.0", 1.0, ""),
+            c("1.25", 1.25),
+            c("1.5", 1.5),
+            c("2", 2.0),
+            c("3", 3.0),
+        ],
+    ),
+    launch(
+        Page::Controls,
+        "mouse_invert",
+        "Invert mouse Y",
+        "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
+        "TEMPO_MOUSE_INVERT_Y",
+        "off",
+        &[v("off", 0.0, ""), v("on", 1.0, "1")],
+    ),
+    launch(
+        Page::Controls,
+        "vehicle_camera",
+        "Vehicle camera",
+        "After the mouse turns the camera in a vehicle: it centres again after 1.5 s (recentre), stays where it was turned (stay), or centres as the title does with a pad (title's).",
+        "TEMPO_VEHICLE_AUTO_CENTER",
+        "recentre",
+        &[
+            v("recentre", 0.0, ""),
+            v("stay", 1.0, "off"),
+            v("title's", 2.0, "on"),
+        ],
+    ),
+    launch(
+        Page::Controls,
+        "ds_triggers",
+        "DualSense triggers",
+        "A DualSense's adaptive triggers (weapons, the notch of the throttle when driving, trigger rumble): on whenever one is connected (auto), always on, or off.",
+        "TEMPO_DS_TRIGGERS",
+        "auto",
+        &[v("auto", 0.0, ""), v("on", 1.0, "1"), v("off", 2.0, "0")],
+    ),
+    launch(
+        Page::Controls,
+        "ds_lightbar",
+        "Light bar",
+        "The light bar of a DualSense or DualShock 4: the title's own effects (dynamic), a colour, or left as the pad has it (off).",
+        "TEMPO_DS_LIGHTBAR",
+        "dynamic",
+        &[
+            v("dynamic", 0.0, ""),
+            c("red", 1.0),
+            c("amber", 2.0),
+            c("white", 3.0),
+            c("magenta", 4.0),
+            c("blue", 5.0),
+            c("off", 6.0),
+        ],
+    ),
     untested(
         Page::Other,
         "desired_fps",
