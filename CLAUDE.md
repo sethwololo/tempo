@@ -9,8 +9,8 @@ stable, as a PC game would.
 Since 2026-12-08 the code is CNF's larp (a modified VIctory), renamed tempo (`apps/tempo`,
 `crates/tempo-*`, `TEMPO_*` switches, user files in `%LOCALAPPDATA%\tempo\{data,cache}`) and
 otherwise imported whole, to be refactored and simplified with what the earlier, from-scratch
-base taught. That base lives on in git history (`main`) and in [docs/notes/](docs/notes/), whose
-facts still hold. [docs/architecture.md](docs/architecture.md) maps this tree first, then describes
+base taught. History starts at the import (rewritten 2026-12-09); that base lives on in
+[docs/notes/](docs/notes/), whose facts still hold, and in a local archive (`CLAUDE.local.md`). [docs/architecture.md](docs/architecture.md) maps this tree first, then describes
 the earlier base: read that part for its decisions, not for the shape of this tree.
 [docs/switches.md](docs/switches.md) lists this tree's switches.
 
