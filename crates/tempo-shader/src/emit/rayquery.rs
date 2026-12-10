@@ -238,7 +238,7 @@ impl<'a> Lower<'a> {
         let handle = self.s.rtas_handle(SLOT_RTAS + k as u8);
         let mut bits = Vec::with_capacity(8);
         for &r in &site.ray {
-            let v = inst.read(Reg::V(r)).ok_or("an unread ray register")?;
+            let v = inst.read(site.ray_reg(r)).ok_or("an unread ray register")?;
             bits.push(self.i32_of(v)?);
         }
         let tmin_bits = match site.tmin {

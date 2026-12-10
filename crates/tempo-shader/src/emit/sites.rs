@@ -76,6 +76,7 @@ const FORCE_NON_OPAQUE: u32 = 0x2;
 const ACCEPT_FIRST_HIT_AND_END_SEARCH: u32 = 0x4;
 const CULL_BACK_FACING_TRIANGLES: u32 = 0x10;
 const CULL_FRONT_FACING_TRIANGLES: u32 = 0x20;
+const CULL_NON_OPAQUE: u32 = 0x80;
 
 /// What a register holds: after X, of the committed hit; at a candidate body's first
 /// instruction, of the candidate.
@@ -245,6 +246,10 @@ pub(crate) struct Site {
     /// sites, listed with the first.
     pub loads: &'static [(usize, Field)],
     pub body: Option<Body>,
+    /// Ray registers the walk itself fills from a scalar, one value for the wave (a VGPR of
+    /// `ray`, the SGPR): the node test reads the VGPR as a `v_mov_b32` in the walk made it
+    /// from the SGPR, which the walk does not write; the query reads the SGPR at E.
+    pub uniform: &'static [(u8, u8)],
     /// The other site of a pair (its place in the program): the two write the same field
     /// registers, each under its own lanes.
     pub pair: Option<usize>,
@@ -272,9 +277,17 @@ impl Site {
         }
     }
 
+    /// The register the query reads the ray's `r` from at E.
+    pub(crate) fn ray_reg(&self, r: u8) -> Reg {
+        match self.uniform.iter().find(|u| u.0 == r) {
+            Some(u) => Reg::S(u.1),
+            None => Reg::V(r),
+        }
+    }
+
     /// The registers the query's trace reads besides EXEC: the ray and t min's register.
     fn ray_inputs(&self) -> Vec<Reg> {
-        let mut regs: Vec<Reg> = self.ray.iter().map(|&r| Reg::V(r)).collect();
+        let mut regs: Vec<Reg> = self.ray.iter().map(|&r| self.ray_reg(r)).collect();
         if let Tmin::Reg { reg, .. } = self.tmin {
             regs.push(Reg::V(reg));
         }
@@ -509,6 +522,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
         outputs,
         loads,
         body,
+        uniform,
         pair,
     } = s;
     let at = |f: &mut super::by_hash::Feed, at: &Option<usize>| match at {
@@ -541,6 +555,10 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
     f.usize(*test);
     at(f, bottom);
     f.list(ray, |f, &r| f.u8(r));
+    f.list(uniform, |f, &(v, s)| {
+        f.u8(v);
+        f.u8(s);
+    });
     f.usize(*view);
     f.list(roots, |f, &r| f.usize(r));
     f.u32(*flags);
@@ -1770,6 +1788,33 @@ fn check_site(site: &Site, p: &Program) -> Result<Vec<bool>, String> {
         .collect();
     if regs.len() != node_dwords + 10 || regs[node_dwords..node_dwords + 7] != site.ray {
         return Err("ray: the node test names other registers than the listed ones".into());
+    }
+    // A ray register from a scalar: the value the test reads is a plain copy of the scalar
+    // made in the walk, which does not write the scalar.
+    for &(v, s) in site.uniform {
+        if !site.ray.contains(&v) {
+            return Err(format!(
+                "ray: v{v}, listed as from a scalar, is not a ray register"
+            ));
+        }
+        if walk().any(|i| i.write(Reg::S(s)).is_some()) {
+            return Err(format!(
+                "ray: the walk writes s{s}, which v{v} is listed as from"
+            ));
+        }
+        let read = test.read(Reg::V(v));
+        let from = Operand::Scalar { code: s, dwords: 1 };
+        let copy = walk().any(|i| {
+            i.name() == "v_mov_b32"
+                && read.is_some()
+                && i.write(Reg::V(v)) == read
+                && matches!(&i.fields, Fields::Valu(m) if m.src[..] == [from] && m.sdwa.is_none() && m.dpp.is_none())
+        });
+        if !copy {
+            return Err(format!(
+                "ray: the test does not read v{v} as a copy of s{s}"
+            ));
+        }
     }
     // T min from a register: one the walk does not write, read by the listed test in W.
     if let Tmin::Reg { reg, test } = site.tmin {

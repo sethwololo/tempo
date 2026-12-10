@@ -34,6 +34,7 @@
                 outputs: &[(7, Meaning::Hit)],
                 loads: &[],
                 body: None,
+                uniform: &[],
                 pair: None,
             },
             // Far: structure view at table +0x60 (s[0:3], loaded at 0xb58); the root pointer
@@ -56,6 +57,7 @@
                 outputs: &[(7, Meaning::Hit)],
                 loads: &[],
                 body: None,
+                uniform: &[],
                 pair: None,
             },
         ],
@@ -98,6 +100,7 @@
                 outputs: &[(15, Meaning::Hit)],
                 loads: &[],
                 body: None,
+                uniform: &[],
                 pair: None,
             },
             // Second structure, alone: view at table +0x20 (s[4:7], loaded at 0x5dc); the
@@ -120,6 +123,7 @@
                 outputs: &[(14, Meaning::Hit)],
                 loads: &[],
                 body: None,
+                uniform: &[],
                 pair: None,
             },
             // Second structure after the first: the same view load as the site before; the
@@ -143,6 +147,7 @@
                 outputs: &[(14, Meaning::Hit)],
                 loads: &[],
                 body: None,
+                uniform: &[],
                 pair: None,
             },
         ],
@@ -182,6 +187,7 @@
                 outputs: &[(7, Meaning::Hit), (14, Meaning::Zero), (4, Meaning::CommittedTOrEntry)],
                 loads: &[],
                 body: None,
+                uniform: &[],
                 pair: None,
             },
         ],
@@ -264,6 +270,7 @@
                         (0xce4, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // Second structure: view at table +0x60 (s[28:31], loaded at 0x248); the root
@@ -323,6 +330,7 @@
                         (0x1d0c, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(2),
             },
             // First structure again, on the lanes the second site committed nothing, from
@@ -370,6 +378,7 @@
                         (0x281c, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(1),
             },
             // Second structure, straight up from the cell: the view load of site 2; the root
@@ -410,6 +419,7 @@
                         (0x416c, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: None,
             },
         ],
@@ -500,6 +510,7 @@
                         (0x1764, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // Far structure, alone: view at table +0x40 (s[24:27], loaded at 0x344); the root pointer
@@ -559,6 +570,7 @@
                         (0x23e4, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // Second phase, far structure alone: the view load of site 2; the root pointer loaded at
@@ -618,6 +630,7 @@
                         (0x3314, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // Second phase, near structure: the view load of site 1; the root pointer loaded at 0x39a8.
@@ -680,6 +693,7 @@
                         (0x4344, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(5),
             },
             // First phase, near structure, before site 8: the view load of site 1; the root pointer
@@ -742,6 +756,7 @@
                         (0x4f44, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(7),
             },
             // Second phase, far structure after site 4, on the lanes it committed nothing, from where
@@ -792,6 +807,7 @@
                         (0x5a54, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(3),
             },
             // Last, the third view at table +0xc0 (s[0:3], loaded at 0x7724); the root pointer loaded at
@@ -833,6 +849,7 @@
                     scalars: &[],
                     loads: &[],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // First phase, far structure after site 5, on the lanes it committed nothing, from where the
@@ -884,6 +901,7 @@
                         (0x9524, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(4),
             },
         ],
@@ -966,6 +984,7 @@
                         (0x1684, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // Far structure, alone: view at table +0x40 (s[52:55], loaded at 0x7c); the root pointer
@@ -1025,6 +1044,7 @@
                         (0x2304, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // Second phase, far structure alone: the view load of site 2; the root pointer loaded at
@@ -1084,6 +1104,7 @@
                         (0x3234, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // Second phase, near structure: the view load of site 1; the root pointer loaded at 0x38c8.
@@ -1146,6 +1167,7 @@
                         (0x4264, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(5),
             },
             // First phase, near structure, before site 8: the view load of site 1; the root pointer
@@ -1208,6 +1230,7 @@
                         (0x4e64, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(7),
             },
             // Second phase, far structure after site 4, on the lanes it committed nothing, from where
@@ -1258,6 +1281,7 @@
                         (0x5974, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(3),
             },
             // Last, the third view at table +0xc0 (s[0:3], loaded at 0x6f90); the root pointer loaded at
@@ -1296,6 +1320,7 @@
                     scalars: &[],
                     loads: &[],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // First phase, far structure after site 5, on the lanes it committed nothing, from where the
@@ -1346,6 +1371,7 @@
                         (0x8cec, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(4),
             },
         ],
@@ -1433,6 +1459,7 @@
                         (0x1014, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // Inside the sphere: view at table +0x60 (s[24:27], loaded at 0x1620); the root pointer
@@ -1496,6 +1523,7 @@
                         (0x1fdc, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(2),
             },
             // The structure of site 1 again, on the lanes the previous site committed nothing, from
@@ -1547,6 +1575,7 @@
                         (0x2a84, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: Some(1),
             },
             // The structure at table +0xc0 (s[20:23], loaded at 0x2ef4) from the probe's position,
@@ -1590,6 +1619,7 @@
                     scalars: &[],
                     loads: &[],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // The structure of site 4 again, on the lanes site 2 hit: the view load of site 4; the
@@ -1628,6 +1658,7 @@
                     scalars: &[],
                     loads: &[],
                 }),
+                uniform: &[],
                 pair: None,
             },
         ],
@@ -1663,6 +1694,7 @@
                 outputs: &[(17, Meaning::Hit), (24, Meaning::Zero), (15, Meaning::CommittedTOrEntry)],
                 loads: &[],
                 body: None,
+                uniform: &[],
                 pair: None,
             },
         ],
@@ -1726,6 +1758,7 @@
                         (0x150c, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
                 pair: None,
             },
             // Structure view at table +0x20 (s[56:59], loaded at 0x19c4); the root pointer
@@ -1765,6 +1798,536 @@
                         (0x2634, Field::InstanceId),
                     ],
                 }),
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // CS_RTDistantShadowTrace32_Tiled (wave32, 32-bit node tests, as
+    // CS_RTDistantShadowTraceTemporalUpsample4X32_Tiled above): the same pair of shadow rays
+    // against the two structures, twice (sites 1 and 2, then 3 and 4), each walk with the
+    // same candidate body.
+    Entry {
+        hash: 0xa1b2_0bc4_7e3c_9597,
+        sites: &[
+            // Structure view at table +0x60 (s[80:83], loaded at 0x780; its words masked into
+            // s[36:37] at 0x7b8); the root pointer loaded at 0x7f8 from header +48 into s92 (a
+            // root not above 0 skips the walk, 0x874). Entered at 0x908, the loop head; leaves
+            // to 0x1720. Top-level node test at 0x96c, bottom-level at 0x1050. Instance mask:
+            // +48 above 0x3fffffff (0xb80): 0xc0. The cull multiplier at 0xfcc is 1: cull back
+            // faces. A triangle is a candidate at v22 <= t < t max (0x12c0, 0x12c8); a
+            // non-opaque one runs the body from 0x1318, whose v43 = -1 commits at 0x1524. A
+            // commit sets v24 to the triangle's pointer, v25 to the instance's (s92), v27 to t,
+            // and ends the lane's walk. v26 counts iterations from 0. After X the instance's
+            // +52 and +60 and the triangle's +48 are read through v25 and v24.
+            Site {
+                entry: 0x908,
+                exit: 0x1720,
+                test: 0x96c,
+                bottom: Some(0x1050),
+                ray: [27, 12, 17, 18, 14, 15, 16],
+                view: 0x780,
+                roots: &[0x7f8],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 22, test: 0x12c0 },
+                outputs: &[
+                    (24, Meaning::Hit),
+                    (25, Meaning::Instance),
+                    (27, Meaning::CommittedTOrEntry),
+                    (26, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x1778, Field::Contribution),
+                    (0x1798, Field::Base),
+                    (0x17c4, Field::Geometry),
+                ],
+                body: Some(Body {
+                    c: 0x1318,
+                    j: 0x1524,
+                    decision: 43,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(45, Meaning::T), (29, Meaning::Hit)],
+                    scalars: &[(92, Meaning::Instance), (40, Meaning::Instance), (41, Meaning::Instance)],
+                    loads: &[
+                        (0x134c, Field::Contribution),
+                        (0x1384, Field::Base),
+                        (0x13b4, Field::Geometry),
+                        (0x144c, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Structure view at table +0x20 (s[76:79], loaded at 0x790); the root pointer
+            // loaded at 0x1934 into s93 (0x1958 skips the walk). Entered at 0x19a0; leaves to
+            // 0x27a8. Node tests at 0x1a04 and 0x20e8; mask 0xc0 (0x1c18); cull multiplier 1
+            // (0x2064). Candidate at v20 <= t < t max (0x2358, 0x2360); the body from 0x23b0,
+            // v42 = -1 commits at 0x25bc; a commit sets v25 to the triangle's pointer and v21
+            // to t and ends the walk. v26 counts iterations.
+            Site {
+                entry: 0x19a0,
+                exit: 0x27a8,
+                test: 0x1a04,
+                bottom: Some(0x20e8),
+                ray: [21, 12, 17, 18, 14, 15, 16],
+                view: 0x790,
+                roots: &[0x1934],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 20, test: 0x2358 },
+                outputs: &[
+                    (25, Meaning::Hit),
+                    (21, Meaning::CommittedTOrEntry),
+                    (26, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x23b0,
+                    j: 0x25bc,
+                    decision: 42,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(44, Meaning::T), (28, Meaning::Hit)],
+                    scalars: &[(93, Meaning::Instance), (40, Meaning::Instance), (41, Meaning::Instance)],
+                    loads: &[
+                        (0x23e4, Field::Contribution),
+                        (0x241c, Field::Base),
+                        (0x244c, Field::Geometry),
+                        (0x24e4, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // The second pair, as the first. The view of site 1 (0x780); the root loaded at
+            // 0x2c10 into s87. Entered at 0x2d18; leaves to 0x3b30. Node tests at 0x2d7c and
+            // 0x3460; mask 0xc0 (0x2f90); cull multiplier 1 (0x33dc). Candidate at
+            // v23 <= t < t max (0x36d0, 0x36d8); the body from 0x3728, v44 = -1 commits at
+            // 0x3934; a commit sets v25 to the triangle's pointer, v26 to the instance's and
+            // v28 to t. v27 counts iterations. After X the fields are read through v26 and v25.
+            Site {
+                entry: 0x2d18,
+                exit: 0x3b30,
+                test: 0x2d7c,
+                bottom: Some(0x3460),
+                ray: [28, 17, 18, 19, 14, 15, 16],
+                view: 0x780,
+                roots: &[0x2c10],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 23, test: 0x36d0 },
+                outputs: &[
+                    (25, Meaning::Hit),
+                    (26, Meaning::Instance),
+                    (28, Meaning::CommittedTOrEntry),
+                    (27, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x3b88, Field::Contribution),
+                    (0x3ba8, Field::Base),
+                    (0x3bd4, Field::Geometry),
+                ],
+                body: Some(Body {
+                    c: 0x3728,
+                    j: 0x3934,
+                    decision: 44,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(46, Meaning::T), (30, Meaning::Hit)],
+                    scalars: &[(87, Meaning::Instance), (16, Meaning::Instance), (17, Meaning::Instance)],
+                    loads: &[
+                        (0x375c, Field::Contribution),
+                        (0x3794, Field::Base),
+                        (0x37c4, Field::Geometry),
+                        (0x385c, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // The view of site 2 (0x790); the root loaded at 0x3d40 into s86. Entered at
+            // 0x3db0; leaves to 0x4bb8. Node tests at 0x3e14 and 0x44f8; mask 0xc0 (0x4028);
+            // cull multiplier 1 (0x4474). Candidate at v21 <= t < t max (0x4768, 0x4770); the
+            // body from 0x47c0, v43 = -1 commits at 0x49cc; a commit sets v26 to the triangle's
+            // pointer and v22 to t. v27 counts iterations.
+            Site {
+                entry: 0x3db0,
+                exit: 0x4bb8,
+                test: 0x3e14,
+                bottom: Some(0x44f8),
+                ray: [22, 17, 18, 19, 14, 15, 16],
+                view: 0x790,
+                roots: &[0x3d40],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 21, test: 0x4768 },
+                outputs: &[
+                    (26, Meaning::Hit),
+                    (22, Meaning::CommittedTOrEntry),
+                    (27, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x47c0,
+                    j: 0x49cc,
+                    decision: 43,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(45, Meaning::T), (29, Meaning::Hit)],
+                    scalars: &[(86, Meaning::Instance), (16, Meaning::Instance), (17, Meaning::Instance)],
+                    loads: &[
+                        (0x47f4, Field::Contribution),
+                        (0x482c, Field::Base),
+                        (0x485c, Field::Geometry),
+                        (0x48f4, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // CS_RTDistantShadowTraceLeakPlugTemporalUpsample4X32_Tiled (wave32, 32-bit node tests):
+    // a short ray towards the light that takes opaque triangles alone (site 1), then the
+    // shadow ray against two structures (sites 2 and 3), each with the candidate body of
+    // CS_RTDistantShadowTraceTemporalUpsample4X32_Tiled above.
+    Entry {
+        hash: 0xafee_a48b_bb99_13ad,
+        sites: &[
+            // Structure view at table +0xa0 (s[28:31], loaded at 0x830); the root pointer
+            // loaded at 0x870 from header +48 into s67 (0x88c skips the walk). Entered at
+            // 0x978; leaves to 0x15b8. Node tests at 0x9e4 and 0x1118. The ray's direction is
+            // the wave's: x and z are copied from s61 and s60 inside the walk (0x9c0, 0x9c4).
+            // Instance mask 0xc0 (0xc08). The cull multiplier at 0x108c is 0: no face is
+            // culled. A triangle is tested only where its geometry's bit 0 or the instance's
+            // flags make it opaque (0x1374, 0x139c): non-opaque ones are culled. A hit at
+            // 0 <= t < t max (0x13c4, 0x13d0) sets v33 to the triangle's pointer and v36 to t,
+            // and ends the lane's walk. v35 counts iterations from 0. v8, in whose lanes the
+            // walk parks scalars (v_writelane_b32), is written at X (0x15b8) by every lane that
+            // ran the walk before any read: listed as 0.
+            Site {
+                entry: 0x978,
+                exit: 0x15b8,
+                test: 0x9e4,
+                bottom: Some(0x1118),
+                ray: [36, 24, 30, 32, 41, 63, 44],
+                view: 0x830,
+                roots: &[0x870],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_NON_OPAQUE,
+                mask: 0xc0,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (33, Meaning::Hit),
+                    (36, Meaning::CommittedTOrEntry),
+                    (35, Meaning::Zero),
+                    (8, Meaning::Zero),
+                ],
+                loads: &[],
+                body: None,
+                uniform: &[(41, 61), (44, 60)],
+                pair: None,
+            },
+            // Structure view at table +0x60 (s[60:63], loaded at 0x160c); the root pointer
+            // loaded at 0x1698 into s83. Entered at 0x1788; leaves to 0x25d8. Node tests at
+            // 0x17e0 and 0x1f18; mask 0xc0 (0x1a00); cull multiplier 1 (0x1e88). Candidate at
+            // v28 <= t < t max (0x2188, 0x2190); the body from 0x21e0, v52 = -1 commits at
+            // 0x23dc; a commit sets v30 to the triangle's pointer, v34 to the instance's and
+            // v38 to t. v35 counts iterations. After X the fields are read through v34 and v30.
+            Site {
+                entry: 0x1788,
+                exit: 0x25d8,
+                test: 0x17e0,
+                bottom: Some(0x1f18),
+                ray: [38, 21, 22, 23, 18, 19, 20],
+                view: 0x160c,
+                roots: &[0x1698],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 28, test: 0x2188 },
+                outputs: &[
+                    (30, Meaning::Hit),
+                    (34, Meaning::Instance),
+                    (38, Meaning::CommittedTOrEntry),
+                    (35, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x2630, Field::Contribution),
+                    (0x264c, Field::Base),
+                    (0x267c, Field::Geometry),
+                ],
+                body: Some(Body {
+                    c: 0x21e0,
+                    j: 0x23dc,
+                    decision: 52,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(54, Meaning::T), (37, Meaning::Hit)],
+                    scalars: &[(83, Meaning::Instance), (12, Meaning::Instance), (13, Meaning::Instance)],
+                    loads: &[
+                        (0x2214, Field::Contribution),
+                        (0x224c, Field::Base),
+                        (0x227c, Field::Geometry),
+                        (0x230c, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Structure view at table +0x20 (s[52:55], loaded at 0x27b8); the root pointer
+            // loaded at 0x281c into s73. Entered at 0x2888; leaves to 0x36c8. Node tests at
+            // 0x28e0 and 0x3018; mask 0xc0 (0x2b00); cull multiplier 1 (0x2f8c). Candidate at
+            // v27 <= t < t max (0x3288, 0x3290); the body from 0x32e0, v51 = -1 commits at
+            // 0x34dc; a commit sets v30 to the triangle's pointer and v25 to t. v35 counts
+            // iterations.
+            Site {
+                entry: 0x2888,
+                exit: 0x36c8,
+                test: 0x28e0,
+                bottom: Some(0x3018),
+                ray: [25, 21, 22, 23, 18, 19, 20],
+                view: 0x27b8,
+                roots: &[0x281c],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 27, test: 0x3288 },
+                outputs: &[
+                    (30, Meaning::Hit),
+                    (25, Meaning::CommittedTOrEntry),
+                    (35, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x32e0,
+                    j: 0x34dc,
+                    decision: 51,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(53, Meaning::T), (37, Meaning::Hit)],
+                    scalars: &[(73, Meaning::Instance), (12, Meaning::Instance), (13, Meaning::Instance)],
+                    loads: &[
+                        (0x3314, Field::Contribution),
+                        (0x334c, Field::Base),
+                        (0x337c, Field::Geometry),
+                        (0x340c, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // CS_RTDistantShadowTraceLeakPlug32_Tiled (wave32, 32-bit node tests, as
+    // CS_RTDistantShadowTraceLeakPlugTemporalUpsample4X32_Tiled above): the short ray that
+    // takes opaque triangles alone (site 1), then the shadow ray against the two structures
+    // for a pixel (sites 2 and 3) and for its neighbour (sites 4 and 5), each with the
+    // candidate body.
+    Entry {
+        hash: 0xe8c9_6235_8d86_2e3f,
+        sites: &[
+            // Structure view at table +0xa0 (s[0:3], loaded at 0x7d0); the root pointer loaded
+            // at 0x810 from header +48 into s67 (0x81c skips the walk). Entered at 0x908;
+            // leaves to 0x1500. Node tests at 0x978 and 0x1060. The ray's direction is the
+            // wave's, copied from s46, s45 and s74 inside the walk (0x95c, 0x94c, 0x954).
+            // Instance mask 0xc0 (0xb90). The cull multiplier at 0xfdc is 0: no face is
+            // culled. A triangle is tested only where it is opaque (0x12bc, 0x12e4):
+            // non-opaque ones are culled. A hit at 0 <= t < t max (0x130c, 0x1318) sets v31 to
+            // the triangle's pointer and v33 to t, and ends the lane's walk. v32 counts
+            // iterations from 0. v12, in whose lanes the walk parks scalars
+            // (v_writelane_b32), is written at X (0x1500) by every lane that ran the walk
+            // before any read: listed as 0.
+            Site {
+                entry: 0x908,
+                exit: 0x1500,
+                test: 0x978,
+                bottom: Some(0x1060),
+                ray: [33, 17, 26, 29, 41, 37, 39],
+                view: 0x7d0,
+                roots: &[0x810],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_NON_OPAQUE,
+                mask: 0xc0,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (31, Meaning::Hit),
+                    (33, Meaning::CommittedTOrEntry),
+                    (32, Meaning::Zero),
+                    (12, Meaning::Zero),
+                ],
+                loads: &[],
+                body: None,
+                uniform: &[(41, 46), (37, 45), (39, 74)],
+                pair: None,
+            },
+            // Structure view at table +0x60 (s[80:83], loaded at 0x1554); the root pointer
+            // loaded at 0x15c4 into s85. Entered at 0x16d0; leaves to 0x24e0. Node tests at
+            // 0x1728 and 0x1e10; mask 0xc0 (0x1940); cull multiplier 1 (0x1d8c). Candidate at
+            // v24 <= t < t max (0x2080, 0x2088); the body from 0x20d8, v48 = -1 commits at
+            // 0x22e4; a commit sets v26 to the triangle's pointer, v27 to the instance's and
+            // v32 to t. v31 counts iterations. After X the fields are read through v27 and v26.
+            // v29, in whose lanes the walk parks scalars, is written after X (0x24f8, 0x26b0)
+            // by every lane that ran the walk before any read: listed as 0.
+            Site {
+                entry: 0x16d0,
+                exit: 0x24e0,
+                test: 0x1728,
+                bottom: Some(0x1e10),
+                ray: [32, 18, 19, 20, 14, 15, 16],
+                view: 0x1554,
+                roots: &[0x15c4],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 24, test: 0x2080 },
+                outputs: &[
+                    (26, Meaning::Hit),
+                    (27, Meaning::Instance),
+                    (32, Meaning::CommittedTOrEntry),
+                    (31, Meaning::Zero),
+                    (29, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x2538, Field::Contribution),
+                    (0x2558, Field::Base),
+                    (0x2584, Field::Geometry),
+                ],
+                body: Some(Body {
+                    c: 0x20d8,
+                    j: 0x22e4,
+                    decision: 48,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(50, Meaning::T), (34, Meaning::Hit)],
+                    scalars: &[(85, Meaning::Instance), (40, Meaning::Instance), (41, Meaning::Instance)],
+                    loads: &[
+                        (0x210c, Field::Contribution),
+                        (0x2144, Field::Base),
+                        (0x2174, Field::Geometry),
+                        (0x220c, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Structure view at table +0x20 (s[76:79], loaded at 0x1564); the root pointer
+            // loaded at 0x26f4 into s86. Entered at 0x2760; leaves to 0x3560. Node tests at
+            // 0x27b8 and 0x2ea0; mask 0xc0 (0x29d0); cull multiplier 1 (0x2e1c). Candidate at
+            // v23 <= t < t max (0x3110, 0x3118); the body from 0x3168, v47 = -1 commits at
+            // 0x3374; a commit sets v29 to the triangle's pointer and v21 to t. v31 counts
+            // iterations. v28, in whose lanes the walk parks scalars, is written at X (0x358c)
+            // by every lane that ran the walk before any read: listed as 0.
+            Site {
+                entry: 0x2760,
+                exit: 0x3560,
+                test: 0x27b8,
+                bottom: Some(0x2ea0),
+                ray: [21, 18, 19, 20, 14, 15, 16],
+                view: 0x1564,
+                roots: &[0x26f4],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 23, test: 0x3110 },
+                outputs: &[
+                    (29, Meaning::Hit),
+                    (21, Meaning::CommittedTOrEntry),
+                    (31, Meaning::Zero),
+                    (28, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x3168,
+                    j: 0x3374,
+                    decision: 47,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(49, Meaning::T), (33, Meaning::Hit)],
+                    scalars: &[(86, Meaning::Instance), (40, Meaning::Instance), (41, Meaning::Instance)],
+                    loads: &[
+                        (0x319c, Field::Contribution),
+                        (0x31d4, Field::Base),
+                        (0x3204, Field::Geometry),
+                        (0x329c, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // The neighbour's pair, as sites 2 and 3. The view of site 2 (0x1554); the root
+            // loaded at 0x39cc into s83. Entered at 0x3ad0; leaves to 0x48d8. Node tests at
+            // 0x3b28 and 0x4208; mask 0xc0 (0x3d38); cull multiplier 1 (0x4180). Candidate at
+            // v23 <= t < t max (0x4478, 0x4480); the body from 0x44d0, v47 = -1 commits at
+            // 0x46dc; a commit sets v25 to the triangle's pointer, v29 to the instance's and
+            // v31 to t. v30 counts iterations. After X the fields are read through v29 and v25.
+            Site {
+                entry: 0x3ad0,
+                exit: 0x48d8,
+                test: 0x3b28,
+                bottom: Some(0x4208),
+                ray: [31, 17, 18, 19, 14, 15, 16],
+                view: 0x1554,
+                roots: &[0x39cc],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 23, test: 0x4478 },
+                outputs: &[
+                    (25, Meaning::Hit),
+                    (29, Meaning::Instance),
+                    (31, Meaning::CommittedTOrEntry),
+                    (30, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x4930, Field::Contribution),
+                    (0x494c, Field::Base),
+                    (0x497c, Field::Geometry),
+                ],
+                body: Some(Body {
+                    c: 0x44d0,
+                    j: 0x46dc,
+                    decision: 47,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(49, Meaning::T), (33, Meaning::Hit)],
+                    scalars: &[(83, Meaning::Instance), (16, Meaning::Instance), (17, Meaning::Instance)],
+                    loads: &[
+                        (0x4504, Field::Contribution),
+                        (0x453c, Field::Base),
+                        (0x456c, Field::Geometry),
+                        (0x4600, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // The view of site 3 (0x1564); the root loaded at 0x4ae8 into s82. Entered at
+            // 0x4b50; leaves to 0x5950. Node tests at 0x4ba8 and 0x5290; mask 0xc0 (0x4dc0);
+            // cull multiplier 1 (0x5208). Candidate at v21 <= t < t max (0x5500, 0x5508); the
+            // body from 0x5558, v46 = -1 commits at 0x5764; a commit sets v28 to the triangle's
+            // pointer and v22 to t. v30 counts iterations. v27, in whose lanes the walk parks
+            // scalars, is written at X (0x595c) by every lane that ran the walk before any
+            // read: listed as 0.
+            Site {
+                entry: 0x4b50,
+                exit: 0x5950,
+                test: 0x4ba8,
+                bottom: Some(0x5290),
+                ray: [22, 17, 18, 19, 14, 15, 16],
+                view: 0x1564,
+                roots: &[0x4ae8],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                tmin: Tmin::Reg { reg: 21, test: 0x5500 },
+                outputs: &[
+                    (28, Meaning::Hit),
+                    (22, Meaning::CommittedTOrEntry),
+                    (30, Meaning::Zero),
+                    (27, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x5558,
+                    j: 0x5764,
+                    decision: 46,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(48, Meaning::T), (32, Meaning::Hit)],
+                    scalars: &[(82, Meaning::Instance), (16, Meaning::Instance), (17, Meaning::Instance)],
+                    loads: &[
+                        (0x558c, Field::Contribution),
+                        (0x55c4, Field::Base),
+                        (0x55f4, Field::Geometry),
+                        (0x5688, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
                 pair: None,
             },
         ],
