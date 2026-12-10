@@ -2,8 +2,6 @@
   <img src="docs/banner.webp" alt="tempo" width="720">
 </p>
 
-# tempo-core
-
 A compatibility layer that runs a console title's x86-64 code natively on Windows, implementing
 the console's system APIs and its D3D12 variant on the host's D3D12. Its code base is CNF's larp, a
 modified version of [VIctory](https://github.com/Marvisak/VIctory), being refactored with what an
@@ -11,7 +9,7 @@ earlier, from-scratch attempt learned (its facts are in [docs/notes/](docs/notes
 
 Windows 11 and NVIDIA GPUs only for now.
 
-You need your own legally obtained copy of a title to run it. Nothing from any title is in this
+You need your own copy of a title to run it. Nothing from any title is in this
 repository, and nothing reaches a network server on the title's behalf.
 
 - [docs/notes/](docs/notes/): facts the code relies on, each with its source.
