@@ -2290,8 +2290,11 @@ fn create() -> windows::core::Result<Host> {
         let device = host_device()?;
         // The card's maker, before Streamline (`crate::vendor`).
         crate::vendor::at_device(&device);
-        // Before any swap chain is made (`TEMPO_FG_BACKEND=streamline`).
-        crate::streamline::init(&device);
+        // Before any swap chain is made (`TEMPO_FG_BACKEND=streamline`); not with Intel's
+        // swap chain (`crate::xefg`), which takes the place of Streamline's.
+        if !crate::xefg::on() {
+            crate::streamline::init(&device);
+        }
         // Before anything else has a static sampler.
         crate::pipeline::samplers::prime(&device);
         #[cfg(feature = "aftermath")]
@@ -15868,6 +15871,18 @@ impl Host {
                 unread.extend(from);
             }
             crate::barriers::record_textures(list, &read);
+            // Intel's swap chain (`crate::xefg`) takes the frame's depth, motion vectors and
+            // the picture before the interface planes; the copies it reads stay with the list.
+            if crate::xefg::presents() {
+                let state = if whole {
+                    D3D12_RESOURCE_STATE_COPY_SOURCE
+                } else {
+                    D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE
+                };
+                if let Some(inputs) = crate::xefg::tag(list, texture, state, [own.0, own.1]) {
+                    copy.hold(Box::new(inputs));
+                }
+            }
             // The picture: the first plane, then the others over it. With
             // planes drawn, a saved frame is read from the picture.
             let drawn = !whole || !over.is_empty();
@@ -15982,7 +15997,9 @@ impl Host {
             {
                 let _zone = tempo_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
+                crate::xefg::before_present();
                 presented(p.swap_chain.Present(0, present_flags()));
+                crate::xefg::after_present();
                 crate::skodar::presented();
                 // bandaid: how DXGI says the frames reach the screen, asked once a logged line.
                 crate::front::presented(&p.swap_chain);
@@ -16014,7 +16031,9 @@ impl Host {
             let mut factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
             // With Streamline, its proxy: the swap chain made through it is
             // Streamline's, which presents and paces DLSS-G's frames.
-            if let Some(proxy) = crate::streamline::upgrade_factory(&factory) {
+            if !crate::xefg::on()
+                && let Some(proxy) = crate::streamline::upgrade_factory(&factory)
+            {
                 factory = proxy;
             }
             // Presents that the screen's refresh does not hold, where the
@@ -16045,14 +16064,28 @@ impl Host {
             };
             // Through Skodar's (Streamline's) proxies where its frame
             // generation runs: its swap chain then shows the frames it makes.
-            let proxied = crate::skodar::swap_chain_factory(&factory).map(|(proxy, queue)| {
-                proxy
-                    .CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None)
-                    .and_then(|s| s.cast::<IDXGISwapChain3>())
-            });
+            // Intel's where XeSS frame generation is asked for (`crate::xefg`): its swap
+            // chain generates and paces the frames at each present.
+            let intel = crate::xefg::swap_chain(
+                &factory,
+                &self.device,
+                &self.queues[crate::queues::GRAPHICS],
+                hwnd,
+                &desc,
+            );
+            let proxied = match intel {
+                Some(intel) => Some(Ok(intel)),
+                None => crate::skodar::swap_chain_factory(&factory).map(|(proxy, queue)| {
+                    proxy
+                        .CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None)
+                        .and_then(|s| s.cast::<IDXGISwapChain3>())
+                }),
+            };
             let swap_chain = match proxied {
                 Some(Ok(swap_chain)) => {
-                    crate::skodar::swap_chain_made(true, None);
+                    if !crate::xefg::presents() {
+                        crate::skodar::swap_chain_made(true, None);
+                    }
                     swap_chain
                 }
                 made => {
