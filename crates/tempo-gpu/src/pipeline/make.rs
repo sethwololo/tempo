@@ -659,13 +659,16 @@ pub(crate) fn feed_watchdog_at(at: usize) {
 /// second to a second with no title thread in [`wait_for`], and the
 /// world's first frame outlasts the watchdog's 30 seconds (one run
 /// was ended by the watchdog). A frame's time under validation
-/// says nothing the watchdog should judge.
+/// says nothing the watchdog should judge. So with PIX's capture library
+/// loaded (`TEMPO_PIX`, `crate::pix`): taking a GPU capture held a
+/// submission for 17 s and more, no frame began meanwhile, and the watchdog
+/// ended the title in both runs that tried (2026-12-11).
 fn feeds_always() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         std::env::var_os("TEMPO_D3D12_DEBUG").is_some()
             && std::env::var_os("TEMPO_D3D12_GBV").is_some()
-    })
+    }) || crate::pix::capturing()
 }
 
 /// Title threads waiting in [`wait_for`] now.
@@ -867,7 +870,7 @@ fn feeder() {
                     if !fed {
                         fed = true;
                         if feeds_always() {
-                            tracing::info!("title's watchdog: fed for the whole run (GPU-based validation is on)");
+                            tracing::info!("title's watchdog: fed for the whole run (GPU-based validation or PIX's capture library is on)");
                         } else {
                             tracing::info!("title's watchdog: fed while pipelines are being made");
                         }
