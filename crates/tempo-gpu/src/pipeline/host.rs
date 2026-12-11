@@ -757,7 +757,14 @@ impl HostPipeline {
                     .any(|&s| tempo_shader::emit::sites::is_rtas_slot(s))
                     && u64::from_str_radix(&shader.hash, 16)
                         .is_ok_and(tempo_shader::emit::sites::listed),
-                heap_structures: crate::shader_replace::heap_structures(&shader.hash),
+                // (a replacement that says so, or a translation whose sites do: one that
+                // queries host structures, among them the view heap's)
+                heap_structures: crate::shader_replace::heap_structures(&shader.hash)
+                    || t.root_srvs
+                        .iter()
+                        .any(|&s| tempo_shader::emit::sites::is_rtas_slot(s))
+                        && u64::from_str_radix(&shader.hash, 16)
+                            .is_ok_and(tempo_shader::emit::sites::heap_views),
                 quad,
                 plan: Plan::of(translated),
             };

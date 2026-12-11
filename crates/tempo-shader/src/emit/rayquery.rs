@@ -246,15 +246,25 @@ impl<'a> Lower<'a> {
     }
 
     fn site_ray(&mut self, inst: &Inst, s: Synthetic, site: &sites::Site) -> Result<Ray, Why> {
-        let k = sites::view_slot(s.site).ok_or("a ray-query site not in the table")?;
-        if k >= u32::from(RTAS_VIEWS) {
-            return Err("more structure views in a program than structure slots");
-        }
-        // The structure the site's view names: the host's, bound at `t<SLOT_RTAS + k>`; the
-        // user-data dword tells the host which view that is.
-        let (slot, dword) = self.rtas_view(site.view)?;
-        self.host_word(RootType::Other(USER_RTAS + k), slot, dword);
-        let handle = self.s.rtas_handle(SLOT_RTAS + k as u8);
+        let handle = if site.heap {
+            // The structure in the view heap's slot the program's load names: the host
+            // shows its top level in that slot of its own heap.
+            let load = self.inst_at(site.view)?;
+            let src = crate::resource::Source::Loaded { load, first: 0 };
+            let h = self.handle(load, &src, false, (16, 0))?;
+            self.s.flags |= super::super::shader::flags::RAYTRACING_TIER_1_1;
+            h
+        } else {
+            let k = sites::view_slot(s.site).ok_or("a ray-query site not in the table")?;
+            if k >= u32::from(RTAS_VIEWS) {
+                return Err("more structure views in a program than structure slots");
+            }
+            // The structure the site's view names: the host's, bound at `t<SLOT_RTAS + k>`;
+            // the user-data dword tells the host which view that is.
+            let (slot, dword) = self.rtas_view(site.view)?;
+            self.host_word(RootType::Other(USER_RTAS + k), slot, dword);
+            self.s.rtas_handle(SLOT_RTAS + k as u8)
+        };
         let mut bits = Vec::with_capacity(8);
         for &r in &site.ray {
             let v = inst.read(site.ray_reg(r)).ok_or("an unread ray register")?;
@@ -307,11 +317,9 @@ impl<'a> Lower<'a> {
         )
     }
 
-    /// The root parameter slot and table dword of the structure view the scalar load at
-    /// `offset` reads (as `Self::view_address` takes it).
-    fn rtas_view(&mut self, offset: usize) -> Result<(u8, u32), Why> {
-        let at = self
-            .x
+    /// The view load of a site, at `offset`: its block and index.
+    fn inst_at(&self, offset: usize) -> Result<(usize, usize), Why> {
+        self.x
             .p
             .blocks
             .iter()
@@ -323,7 +331,13 @@ impl<'a> Lower<'a> {
                     .position(|i| i.machine.offset == offset)
                     .map(|i| (b, i))
             })
-            .ok_or("a ray-query site's structure view load is gone")?;
+            .ok_or("a ray-query site's structure view load is gone")
+    }
+
+    /// The root parameter slot and table dword of the structure view the scalar load at
+    /// `offset` reads (as `Self::view_address` takes it).
+    fn rtas_view(&mut self, offset: usize) -> Result<(u8, u32), Why> {
+        let at = self.inst_at(offset)?;
         let a = self
             .scalar
             .get(&at)

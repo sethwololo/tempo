@@ -239,6 +239,11 @@ pub(crate) struct Body {
     /// over the lanes' descriptors, which the lowering takes per lane as it does a 32-bit
     /// form's body ([`own_lane_bodies`]): each lane's own descriptor, one pass.
     pub own: bool,
+    /// The outputs the body reads of the committed hit (a body that leaves a candidate
+    /// which is no nearer than a committed front face, say). Only where the query ends at
+    /// its first commit: no hit is committed while a body runs, so these hold their values
+    /// at E, which the query leaves in them until X.
+    pub committed: &'static [u8],
     /// The loads through the candidate pointers inside the body.
     pub loads: &'static [(usize, Field)],
 }
@@ -286,6 +291,11 @@ pub(crate) struct Site {
     /// instance's mask (`s_lshl_b32 sX, sN, 24`), which the walk does not write; the query
     /// reads it at E. `mask` is then unused (0).
     pub mask_from: Option<u8>,
+    /// The view is loaded from the view heap at a slot the program computes (the load at
+    /// `view` has a register offset): the query traces the top level the host shows in
+    /// that slot of its own view heap ([`heap_views`]). The dwords the load writes are 0:
+    /// what the program makes of them only addresses the walk's reads and the roots.
+    pub heap: bool,
     pub tmin: Tmin,
     pub outputs: &'static [(u8, Meaning)],
     /// The loads of committed fields after X. For a pair, those after both
@@ -393,6 +403,15 @@ fn dedup(regs: Vec<Reg>) -> Vec<Reg> {
 
 struct Entry {
     hash: u64,
+    /// Selects in the code after the walks whose destination no lane still holds from a
+    /// walk, though each select alone keeps it: `(offset, n)`, a `v_cndmask_b32` that writes
+    /// vN and keeps vN's old value where its mask is clear. The case is a loop of a known
+    /// number of passes that writes one register of a group per pass in every lane (its mask
+    /// the pass number's compare, all lanes or none): after its passes every register of the
+    /// group is new, which the lane conditions cannot say. What derives from a structure
+    /// address ([`Kept::derive`]) is not followed through vN's old value there. The table's
+    /// word, as a meaning is: only the instruction's shape is checked.
+    stale: &'static [(usize, u8)],
     sites: &'static [Site],
 }
 
@@ -482,6 +501,20 @@ pub fn listed(hash: u64) -> bool {
     TABLE.iter().any(|e| e.hash == hash)
 }
 
+/// Whether a site of the program with this hash takes its structure from the view heap
+/// ([`Site::heap`]): the host then shows its top levels in the heap slots whose views
+/// name them.
+pub fn heap_views(hash: u64) -> bool {
+    TABLE
+        .iter()
+        .any(|e| e.hash == hash && e.sites.iter().any(|s| s.heap))
+}
+
+/// Whether `offset` is the view load of a site that takes its structure from the view heap.
+pub(crate) fn heap_view_load(site: u32, offset: usize) -> bool {
+    self::site(site).is_some_and(|s| s.heap && s.view == offset)
+}
+
 /// Whether the program with this hash has a site with a candidate body: its translation
 /// counts in diagnostics builds ([`counted`]).
 pub fn has_bodies(hash: u64) -> bool {
@@ -523,10 +556,11 @@ pub fn view_slot(n: u32) -> Option<u32> {
     None
 }
 
-/// The distinct view loads of a program's sites, in table order.
+/// The distinct view loads of a program's sites, in table order; not those of the view
+/// heap ([`Site::heap`]), which take no structure slot.
 fn program_views(sites: &[Site]) -> Vec<usize> {
     let mut views: Vec<usize> = Vec::new();
-    for s in sites {
+    for s in sites.iter().filter(|s| !s.heap) {
         if !views.contains(&s.view) {
             views.push(s.view);
         }
@@ -554,10 +588,19 @@ fn first_ordinal(hash: u64) -> u32 {
 /// entries before it (a release build reads an ordinal only to find the site again). Whether the
 /// program is listed.
 pub(super) fn feed(hash: u64, f: &mut super::by_hash::Feed) -> bool {
-    let Some(Entry { hash: _, sites }) = TABLE.iter().find(|e| e.hash == hash) else {
+    let Some(Entry {
+        hash: _,
+        stale,
+        sites,
+    }) = TABLE.iter().find(|e| e.hash == hash)
+    else {
         return false;
     };
-    f.u64(7);
+    f.u64(8);
+    f.list(stale, |f, &(at, r)| {
+        f.usize(at);
+        f.u8(r);
+    });
     f.list(sites, feed_site);
     if counted() {
         f.u32(first_ordinal(hash));
@@ -577,6 +620,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
         flags,
         mask,
         mask_from,
+        heap,
         tmin,
         outputs,
         loads,
@@ -617,6 +661,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
     f.usize(*test);
     at(f, bottom);
     f.list(ray, |f, &r| f.u8(r));
+    f.u64(u64::from(*heap));
     f.list(uniform, |f, &(v, s)| {
         f.u8(v);
         f.u8(s);
@@ -661,6 +706,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
             candidates,
             scalars,
             own,
+            committed,
             loads,
         }) => {
             f.u64(1);
@@ -686,6 +732,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
                 f.u64(meaning(m));
             });
             f.u64(u64::from(*own));
+            f.list(committed, |f, &r| f.u8(r));
             f.list(loads, |f, &(at, x)| {
                 f.usize(at);
                 f.u64(field(x));
@@ -1208,16 +1255,22 @@ fn lane_checks(
     for (k, (w, end)) in walks.iter().zip(ends).enumerate() {
         let defined = walk_defs(p, w, end.body.as_ref(), end.vcc_kept);
         let x = x_reach(lanes, k, end.x);
-        let read = live[end.x].iter().find(|(r, reads)| {
-            **r != Reg::S(EXEC)
-                && defined.contains(r)
-                && !end.site.output(**r)
-                && may_read(lanes, x, reads)
-        });
-        if let Some((r, _)) = read {
+        let mut read: Vec<String> = live[end.x]
+            .iter()
+            .filter(|(r, reads)| {
+                **r != Reg::S(EXEC)
+                    && defined.contains(r)
+                    && !end.site.output(**r)
+                    && may_read(lanes, x, reads)
+            })
+            .map(|(r, _)| format!("{r:?}"))
+            .collect();
+        if !read.is_empty() {
+            read.sort();
             return Err(format!(
-                "site {k} (E {:#x}): live out: {r:?}, which the walk defines, may be read after X and is not listed",
-                end.site.entry
+                "site {k} (E {:#x}): live out: {}, which the walk defines, may be read after X and is not listed",
+                end.site.entry,
+                read.join(", ")
             ));
         }
         if let Some(range) = &end.body {
@@ -1225,6 +1278,11 @@ fn lane_checks(
                 *r != Reg::S(EXEC)
                     && defined.contains(r)
                     && !end.site.candidate(*r)
+                    && !end
+                        .site
+                        .body
+                        .as_ref()
+                        .is_some_and(|b| matches!(r, Reg::V(v) if b.committed.contains(v)))
                     && reads.keys().any(|&b| b == ANYWHERE || range.blocks[b])
             };
             if let Some(r) = at_c[k]
@@ -1351,10 +1409,23 @@ fn meanings_check(site: &Site) -> Result<(), String> {
         if twice(body.candidates) {
             return Err("meanings: a candidate register listed twice".into());
         }
-        if let Some(c) = body.candidates.iter().find(|c| site.output(Reg::V(c.0))) {
+        // (a candidate register may be a scratch output, 0 after X: nothing of the
+        // candidate's value is kept there)
+        if let Some(c) = body.candidates.iter().find(|c| {
+            site.meaning(Reg::V(c.0))
+                .is_some_and(|m| m != Meaning::Zero)
+        }) {
             return Err(format!(
                 "meanings: v{} is both an output and a candidate register",
                 c.0
+            ));
+        }
+        if let Some(&r) = body.committed.iter().find(|&&r| {
+            site.flags & ACCEPT_FIRST_HIT_AND_END_SEARCH == 0
+                || !site.meaning(Reg::V(r)).is_some_and(Meaning::reads_entry)
+        }) {
+            return Err(format!(
+                "meanings: v{r} is not a committed value a body may read"
             ));
         }
         if site.output(Reg::V(body.decision)) {
@@ -1470,7 +1541,12 @@ fn check_body(site: &Site, body: &Body, p: &Program, w: &[bool]) -> Result<Range
                 inst.name()
             ));
         }
-        if let Some(&(r, _)) = inst.writes.iter().find(|w| site.output(w.0)) {
+        // (a scratch output, 0 after X, may be the body's scratch too)
+        if let Some(&(r, _)) = inst
+            .writes
+            .iter()
+            .find(|w| site.meaning(w.0).is_some_and(|m| m != Meaning::Zero))
+        {
             return Err(format!(
                 "body: it writes the output {r:?} at {:#x}",
                 inst.machine.offset
@@ -3082,6 +3158,7 @@ fn constant(op: &Operand) -> Option<u32> {
 /// walks, and the bodies; each walk taken as its query.
 struct Kept<'a> {
     p: &'a Program,
+    stale: &'a [(usize, u8)],
     sites: &'a [Site],
     walks: &'a [Vec<bool>],
     ranges: &'a [Option<Range>],
@@ -3089,6 +3166,13 @@ struct Kept<'a> {
 }
 
 impl Kept<'_> {
+    /// Whether `inst` is a stale select ([`Entry::stale`]) and `r` the register it keeps.
+    fn stale_at(&self, inst: &Inst, r: Reg) -> bool {
+        self.stale
+            .iter()
+            .any(|&(o, n)| o == inst.machine.offset && r == Reg::V(n))
+    }
+
     fn inst(&self, b: usize, i: usize) -> bool {
         !self.walks.iter().any(|w| w[b]) || self.ranges.iter().flatten().any(|r| r.contains(b, i))
     }
@@ -3197,7 +3281,11 @@ impl Kept<'_> {
                     .filter(|(i, _)| self.inst(b, *i))
                 {
                     let new = match data_sources(inst) {
-                        Some(data) => lanes.sources(&of, inst, b, &data),
+                        Some(mut data) => {
+                            // (a stale select carries nothing of its destination's old value)
+                            data.retain(|&d| !self.stale_at(inst, d));
+                            lanes.sources(&of, inst, b, &data)
+                        }
                         None => Bool::FALSE,
                     };
                     for &(r, w) in &inst.writes {
@@ -3321,8 +3409,23 @@ fn memory_check(
     let sites = entry.sites;
     let inside = |b: usize| walks.iter().any(|w| w[b]);
     let order = crate::ir::reverse_postorder(&p.blocks);
+    for &(o, r) in entry.stale {
+        let shape = unique_inst(p, o).is_some_and(|(b, i)| {
+            let inst = &p.blocks[b].insts[i];
+            !inside(b)
+                && inst.name() == "v_cndmask_b32"
+                && inst.write(Reg::V(r)).is_some()
+                && data_sources(inst).is_some_and(|d| d.contains(&Reg::V(r)))
+        });
+        if !shape {
+            return Err(format!(
+                "the stale select at {o:#x} is not a v_cndmask_b32 outside the walks that writes and keeps v{r}"
+            ));
+        }
+    }
     let kept = Kept {
         p,
+        stale: entry.stale,
         sites,
         walks,
         ranges,
@@ -3476,10 +3579,17 @@ fn memory_check(
                 | Fields::Ds { .. }
         );
         if memory && !at.contains_key(&inst.machine.offset) {
+            let operands = crate::ir::operand_reads(p, inst);
+            let through: Vec<String> = lanes
+                .used(&tainted, inst, b, &operands)
+                .iter()
+                .map(|u| format!("{:?}", u.0))
+                .collect();
             return Err(format!(
-                "an unlisted access at {:#x} ({}) through an address from a structure view or a node pointer",
+                "an unlisted access at {:#x} ({}) through an address from a structure view or a node pointer, in {}",
                 inst.machine.offset,
-                inst.name()
+                inst.name(),
+                through.join(", ")
             ));
         }
         if matches!(inst.fields, Fields::Exp { .. }) {
@@ -3719,7 +3829,8 @@ fn pointer_uses(
                 .filter(|(i, _)| kept.inst(b, *i))
             {
                 let operands = reads_of(p, inst);
-                let read = lanes.used(&made, inst, b, &operands);
+                let mut read = lanes.used(&made, inst, b, &operands);
+                read.retain(|&(r, _)| !kept.stale_at(inst, r));
                 let conditions: Vec<(Reg, Bool)> = lanes
                     .used(&chooser, inst, b, &operands)
                     .into_iter()
