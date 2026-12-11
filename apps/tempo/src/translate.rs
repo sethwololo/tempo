@@ -590,8 +590,9 @@ fn translate_program(
 }
 
 /// The `--list` line of a compute program's form ([`emit::Form`]): the form that translated,
-/// how the console's waves sit in the host's, the wave size required, and each place whose
-/// value of the console's whole wave was taken over a host wave.
+/// how the console's waves sit in the host's, the wave size required, each place whose value
+/// of the console's whole wave was taken over a host wave, and the loops that keep the
+/// iteration limit.
 fn form_line(label: &str, console: &str, form: &emit::Form) -> String {
     let wave = form
         .wave
@@ -609,6 +610,10 @@ fn form_line(label: &str, console: &str, form: &emit::Form) -> String {
             }
         }
         line.push_str(&format!("; per host wave: {}", places.join(", ")));
+    }
+    if !form.limited.is_empty() {
+        let headers: Vec<String> = form.limited.iter().map(|at| format!("{at:#x}")).collect();
+        line.push_str(&format!("; loops with the limit: {}", headers.join(", ")));
     }
     line
 }

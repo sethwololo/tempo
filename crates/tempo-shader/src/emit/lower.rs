@@ -84,6 +84,8 @@ pub(crate) struct Lowered {
     pub layout: &'static str,
     /// See [`super::Form::per_host_wave`].
     pub per_host_wave: Vec<(usize, Why)>,
+    /// See [`super::Form::limited`].
+    pub limited: Vec<usize>,
     pub user_data: Vec<UserData>,
     pub samplers: Vec<[u32; 4]>,
     /// The wave size the shader requires of the host, if any.
@@ -439,6 +441,9 @@ struct Lower<'a> {
     /// The cross-lane instructions whose value was taken over this host wave where the
     /// console's is over its whole wave ([`super::Form::per_host_wave`]).
     per_host_wave: Vec<(usize, Why)>,
+    /// The loop headers that count their passes against the iteration limit
+    /// ([`super::Form::limited`]), by console offset.
+    limited: Vec<usize>,
     /// A console wave64 program run as two host waves of 32 that exchange through LDS: the first
     /// of two exchange dwords, whether the group has no upper half (32 threads or fewer), and per
     /// IR block whether every lane runs it (exchanges need both halves there).
@@ -3263,6 +3268,7 @@ impl<'a> Lower<'a> {
             lds_left,
             lds_counts: [0; 2],
             per_host_wave: Vec::new(),
+            limited: Vec::new(),
             local: exchange.is_some() && LOCAL_WAVES.get(),
             local_ok: false,
             local_any: LOCAL_ANY.get(),
@@ -3977,20 +3983,20 @@ impl<'a> Lower<'a> {
             });
         }
         // Loop headers count iterations (`LOOP_LIMIT`), but those of loops
-        // that count to a literal (`super::counted`): they end by what
-        // the code states.
+        // that count to a literal, or that no lane stays in past a count
+        // (`super::counted`): they end by what the code states.
         let mut counted = None;
         for &b in &order {
             let back = |q: usize| self.block[q].is_some() && self.rpo[b] <= self.rpo[q];
-            let header = p.blocks[b].preds.iter().any(|&q| back(q))
-                && counted
-                    .get_or_insert_with(|| super::counted::Counted::new(p))
-                    .passes(b, back)
-                    .is_none();
+            let header = p.blocks[b].preds.iter().any(|&q| back(q)) && {
+                let c = counted.get_or_insert_with(|| super::counted::Counted::new(p));
+                c.passes(b, back).is_none() && c.bounded(self.x.st, b, back).is_none()
+            };
             if header {
                 let blk = self.block[b].expect("reachable");
                 let phi = self.s.m.phi(blk, self.s.t.i32);
                 self.counters.insert(b, (phi, Vec::new()));
+                self.limited.push(p.blocks[b].offset);
             }
         }
         if !self.left.is_empty() {
@@ -4156,6 +4162,7 @@ impl<'a> Lower<'a> {
             lds_meetings: self.lds_counts,
             layout,
             per_host_wave: std::mem::take(&mut self.per_host_wave),
+            limited: std::mem::take(&mut self.limited),
             constant_reads: self
                 .constant_reads
                 .iter()
