@@ -339,6 +339,20 @@ impl Site {
         self.loads.iter().any(|l| l.1.wide().is_some())
     }
 
+    /// A site without a candidate body whose outputs or field loads need the committed
+    /// hit's getters: it is a trace at E and the committed hit's registers after it, as a
+    /// site with a body is, with no candidate between them.
+    pub(crate) fn staged(&self) -> bool {
+        self.body.is_none()
+            && (!self.loads.is_empty()
+                || self.outputs.iter().any(|o| {
+                    !matches!(
+                        o.1,
+                        Meaning::Hit | Meaning::Zero | Meaning::CommittedTOrEntry
+                    )
+                }))
+    }
+
     /// Whether the lowering takes the body's scalar code per lane ([`own_lane_bodies`]).
     fn own_lanes(&self) -> bool {
         self.bottom.is_some() || self.body.as_ref().is_some_and(|b| b.own)
@@ -411,6 +425,12 @@ struct Entry {
     /// group is new, which the lane conditions cannot say. What derives from a structure
     /// address ([`Kept::derive`]) is not followed through vN's old value there. The table's
     /// word, as a meaning is: only the instruction's shape is checked.
+    ///
+    /// Or a `v_readfirstlane_b32` of vN after the walks whose first lane an instruction after
+    /// the walks wrote (the count an atomic gives the one lane a wave picks with `s_ff1`,
+    /// read back through the first lane of the same lanes): it sees no value a walk left,
+    /// which the lane conditions, following one lane, cannot say. A node pointer output read
+    /// there is not read as a pointer ([`lane_checks`]). The table's word likewise.
     stale: &'static [(usize, u8)],
     sites: &'static [Site],
 }
@@ -1116,7 +1136,7 @@ fn check_all(entry: &Entry, native: &crate::NativeProgram, p: &Program) -> Resul
         };
         walks.push(w);
         ranges.push(range.clone());
-        if site.body.is_some() && spare + u16::from(SPARES) > 256 {
+        if (site.body.is_some() || site.staged()) && spare + u16::from(SPARES) > 256 {
             return Err("no spare VGPR for the queries".into());
         }
         let fields = match site.pair {
@@ -1315,6 +1335,7 @@ fn lane_checks(
     let skip = |inst: &Inst, r: Reg| {
         pointers.contains(&r)
             && (status_test(inst, r)
+                || stale_first_lane(entry.stale, inst, r)
                 || fields && data_sources(inst).is_some_and(|d| d.contains(&r)))
     };
     let other = lane_live_in(p, lanes, ends, &skip)?.0;
@@ -1366,8 +1387,17 @@ fn lane_checks(
     memory_check(entry, p, lanes, walks, ranges).map_err(|why| format!("structure memory: {why}"))
 }
 
-/// The meanings a site may give: a site without a body only the hit, zero and the
-/// committed t, and no field loads (its query gives no more); a body's candidate registers
+/// Whether `inst` is a first-lane read listed as stale ([`Entry::stale`]) and `r` the
+/// register it reads.
+fn stale_first_lane(stale: &[(usize, u8)], inst: &Inst, r: Reg) -> bool {
+    inst.name() == "v_readfirstlane_b32"
+        && inst.read(r).is_some()
+        && stale
+            .iter()
+            .any(|&(o, n)| o == inst.machine.offset && Reg::V(n) == r)
+}
+
+/// The meanings a site may give: its outputs no candidate's t; a body's candidate registers
 /// no committed t, and exactly one candidate node pointer to the triangle. Each register
 /// has one meaning: no output twice, no candidate register twice, none both (an output
 /// takes its value at E where the query misses, and the edge into the body writes the
@@ -1377,11 +1407,7 @@ fn lane_checks(
 fn meanings_check(site: &Site) -> Result<(), String> {
     use Meaning::*;
     let bad = match &site.body {
-        None => site
-            .outputs
-            .iter()
-            .find(|o| !matches!(o.1, Hit | Zero | CommittedTOrEntry))
-            .map(|o| o.1),
+        None => site.outputs.iter().find(|o| o.1 == T).map(|o| o.1),
         Some(body) => site
             .outputs
             .iter()
@@ -1391,9 +1417,6 @@ fn meanings_check(site: &Site) -> Result<(), String> {
     };
     if let Some(m) = bad {
         return Err(format!("meanings: {m:?} where this site cannot give it"));
-    }
-    if site.body.is_none() && !site.loads.is_empty() {
-        return Err("meanings: field loads at a site without a candidate body".into());
     }
     let twice = |list: &[(u8, Meaning)]| {
         list.iter()
@@ -3411,13 +3434,14 @@ fn memory_check(
         let shape = unique_inst(p, o).is_some_and(|(b, i)| {
             let inst = &p.blocks[b].insts[i];
             !inside(b)
-                && inst.name() == "v_cndmask_b32"
-                && inst.write(Reg::V(r)).is_some()
-                && data_sources(inst).is_some_and(|d| d.contains(&Reg::V(r)))
+                && (inst.name() == "v_cndmask_b32"
+                    && inst.write(Reg::V(r)).is_some()
+                    && data_sources(inst).is_some_and(|d| d.contains(&Reg::V(r)))
+                    || stale_first_lane(entry.stale, inst, Reg::V(r)))
         });
         if !shape {
             return Err(format!(
-                "the stale select at {o:#x} is not a v_cndmask_b32 outside the walks that writes and keeps v{r}"
+                "the stale row at {o:#x} is not, outside the walks, a v_cndmask_b32 that writes and keeps v{r} or a v_readfirstlane_b32 of it"
             ));
         }
     }
@@ -4134,11 +4158,21 @@ fn edit(
             body_loop(planned, range, blocks, wave64, vgprs)?;
             init(planned, blocks, wave64);
         } else {
-            let q = planned.synthetic(Kind::Query);
-            blocks[e].insts = vec![q.inst(site.entry, wave64)];
-            blocks[e].exit = Exit::Jump(x);
             for &r in site.roots {
                 replace_load(blocks, r, Source::Const(1), wave64, vgprs)?;
+            }
+            blocks[e].insts = if site.staged() {
+                committed_loads(planned, blocks, wave64, vgprs)?;
+                vec![
+                    planned.synthetic(Kind::Trace).inst(site.entry, wave64),
+                    planned.synthetic(Kind::Committed).inst(site.entry, wave64),
+                ]
+            } else {
+                vec![planned.synthetic(Kind::Query).inst(site.entry, wave64)]
+            };
+            blocks[e].exit = Exit::Jump(x);
+            if site.staged() {
+                init(planned, blocks, wave64);
             }
         }
     }
@@ -4264,6 +4298,27 @@ fn encoded(
     Ok(inst)
 }
 
+/// The listed loads of committed fields after X as copies of the field registers (or the
+/// fetch of what a load of several dwords reads).
+fn committed_loads(
+    planned: &Planned,
+    blocks: &mut [Block],
+    wave64: bool,
+    vgprs: u16,
+) -> Result<(), &'static str> {
+    for &(o, field) in planned.site.loads {
+        if let Some((_, _, what)) = field.wide() {
+            replace_fetch(blocks, o, planned, what, wave64)?;
+            continue;
+        }
+        let from = field
+            .slot()
+            .map_or(Source::Const(0), |k| Source::Reg(planned.fields + k));
+        replace_load(blocks, o, from, wave64, vgprs)?;
+    }
+    Ok(())
+}
+
 /// The substitution of a site with a candidate body: E traces the ray and goes to
 /// the loop head P; P steps the query and, where it has a candidate, goes to P' (the
 /// candidate's registers) and the body from C; the body goes from J to the commit and back
@@ -4280,16 +4335,7 @@ fn body_loop(
     let body = site.body.as_ref().ok_or("body")?;
     let (e, x) = (planned.e, planned.x);
     let s = planned.synthetic(Kind::Candidate);
-    for &(o, field) in site.loads {
-        if let Some((_, _, what)) = field.wide() {
-            replace_fetch(blocks, o, planned, what, wave64)?;
-            continue;
-        }
-        let from = field
-            .slot()
-            .map_or(Source::Const(0), |k| Source::Reg(planned.fields + k));
-        replace_load(blocks, o, from, wave64, vgprs)?;
-    }
+    committed_loads(planned, blocks, wave64, vgprs)?;
     for &(o, field) in body.loads {
         let from = field.slot().map_or(Source::Const(0), |k| {
             Source::Reg(s.spare + CANDIDATE_FIELDS + k)
