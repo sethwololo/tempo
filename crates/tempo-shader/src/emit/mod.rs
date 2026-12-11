@@ -444,6 +444,9 @@ pub struct Form {
     /// The cross-lane instructions (console offsets) whose value was taken over the host
     /// wave where the console's is over its whole wave of 64, with what was taken.
     pub per_host_wave: Vec<(usize, &'static str)>,
+    /// The loops that count their passes against the iteration limit (`lower::LOOP_LIMIT`),
+    /// by the console offset of their header: those whose end the code does not state.
+    pub limited: Vec<usize>,
 }
 
 /// The entry of [`HostShader::slot_views`] that stands for every entry of
@@ -1418,6 +1421,7 @@ fn emit_program(
             layout: l.layout,
             wave: wave_size,
             per_host_wave: l.per_host_wave,
+            limited: l.limited,
         },
     };
     Ok((shader, wave_size))
@@ -1819,6 +1823,115 @@ mod widen_tests {
                 shader.form.per_host_wave, listed,
                 "host_wave32 {host_wave32}"
             );
+        }
+    }
+
+    /// The console's lane loop that also ends on a count of its passes, as the title's
+    /// compiler writes it: the lanes still in the loop kept in `s[78:79]`, a counter `s20`
+    /// from 0 stepped once a pass, and each pass the lanes that leave (`v0 == v1`, `v1`
+    /// stepped) ORed with every lane once the counter compares (`s_cselect_b64 s[2:3], exec,
+    /// 0`), EXEC set to them, the leavers taken out of `s[78:79]` and the back edge taken
+    /// while some lane is left, through a block of its own that sets EXEC to those lanes.
+    /// `literal`: the counter is compared with 9999 (`s_cmpk_gt_i32`), else with `s21`. The
+    /// loop's header is at 0x20.
+    fn lane_loop_with_a_count(literal: bool) -> Vec<u32> {
+        let compare = if literal {
+            // s_cmpk_gt_i32 s20, 0x270f
+            0xB000_0000 | 0x05 << 23 | 20 << 16 | 0x270F
+        } else {
+            // s_cmp_gt_i32 s20, s21
+            0xBF00_0000 | 0x02 << 16 | 21 << 8 | 20
+        };
+        vec![
+            s_mov_b32(20, 128),
+            // s_mov_b64 s[74:75], exec; s_mov_b64 s[78:79], exec
+            0xBE80_0000 | 74 << 16 | 0x04 << 8 | EXEC_LO,
+            0xBE80_0000 | 78 << 16 | 0x04 << 8 | EXEC_LO,
+            // s_branch to the header
+            0xBF82_0001,
+            // the back edge's block: s_and_b64 exec, s[0:1], s[78:79]
+            0x8000_0000 | 0x0F << 23 | EXEC_LO << 16 | 78 << 8,
+            // the header (0x20): v_add_nc_u32 v1, 1, v1; v_cmp_eq_u32 vcc, v0, v1
+            0x4A00_0000 | 1 << 17 | 1 << 9 | 129,
+            0x7C00_0000 | 0xC2 << 17 | 1 << 9 | 256,
+            // s_add_i32 s20, s20, 1
+            0x8000_0000 | 0x02 << 23 | 20 << 16 | 129 << 8 | 20,
+            compare,
+            // s_cselect_b64 s[2:3], exec, 0; s_or_b64 s[0:1], s[2:3], vcc
+            0x8000_0000 | 0x0B << 23 | 2 << 16 | 128 << 8 | EXEC_LO,
+            0x8000_0000 | 0x11 << 23 | VCC_LO << 8 | 2,
+            // s_and_saveexec_b64 s[0:1], s[0:1]; s_andn2_b64 s[78:79], s[78:79], exec
+            0xBE80_0000 | 0x24 << 8,
+            0x8000_0000 | 0x15 << 23 | 78 << 16 | EXEC_LO << 8 | 78,
+            // s_cbranch_scc1 to the back edge's block
+            0xBF85_0000 | u32::from(-10i16 as u16),
+            // s_mov_b64 exec, s[74:75]
+            0xBE80_0000 | EXEC_LO << 16 | 0x04 << 8 | 74,
+        ]
+    }
+
+    /// [`super::Form::limited`]: the loop of [`lane_loop_with_a_count`] keeps no iteration
+    /// limit where it counts to a literal, whether each lane leaves on its own or the whole
+    /// console wave takes the back edge while some lane is left (the masks then data: a lane
+    /// of `s[78:79]` is one of EXEC's at every pass); it keeps it where the counter is
+    /// compared with a register.
+    #[test]
+    fn a_lane_loop_that_ends_on_a_count_keeps_no_limit() {
+        for literal in [true, false] {
+            let limited: &[usize] = if literal { &[] } else { &[0x20] };
+            let body = lane_loop_with_a_count(literal);
+            let shader = with_host_wave32(true, || emitted(&body, 64, true))
+                .expect("the program translates");
+            assert_eq!(shader.form.limited, limited, "literal {literal}, per lane");
+            // The back edge taken by the whole wave, as `widen` leaves it.
+            let b = build_fixture(&body, 64, true);
+            let latch =
+                b.p.blocks
+                    .iter()
+                    .position(|block| {
+                        block
+                            .insts
+                            .last()
+                            .is_some_and(|i| i.name() == "s_cbranch_scc1")
+                    })
+                    .expect("the back edge's branch");
+            let st = structure::structure_wide(&b.p, &std::iter::once(latch).collect())
+                .expect("structure_wide");
+            let shader = with_host_wave32(true, || {
+                super::lower::with_console_branches(|| {
+                    super::emit_program(&empty_container(), &b.native, &b.p, &st, &b.io, &b.res)
+                })
+            })
+            .expect("the program translates")
+            .0;
+            assert_eq!(shader.form.limited, limited, "literal {literal}, wave-wide");
+        }
+    }
+
+    /// [`super::Form::limited`]: a loop that counts `s20` from 0 to 4 (`s_cmp_eq_u32 s20, 4`,
+    /// `s_cbranch_scc0` back) keeps no iteration limit where its back edge goes through a
+    /// block of its own that does the end of a pass (a `v_add_nc_u32` before the header, at
+    /// 0x18); it keeps it where the counter is compared with `s21`.
+    #[test]
+    fn a_loop_that_counts_to_a_literal_through_a_block_of_its_own_keeps_no_limit() {
+        for literal in [true, false] {
+            let limited: &[usize] = if literal { &[] } else { &[0x18] };
+            let to = if literal { 132 } else { 21 };
+            let body = [
+                s_mov_b32(20, 128),
+                // s_branch to the header
+                0xBF82_0001,
+                // the back edge's block: v_add_nc_u32 v0, 1, v0
+                0x4A00_0000 | 129,
+                // the header (0x18): s_add_i32 s20, s20, 1; s_cmp_eq_u32 s20, 4 (or s21)
+                0x8000_0000 | 0x02 << 23 | 20 << 16 | 129 << 8 | 20,
+                0xBF06_0000 | to << 8 | 20,
+                // s_cbranch_scc0 to the back edge's block
+                0xBF84_0000 | u32::from(-4i16 as u16),
+            ];
+            let shader = with_host_wave32(true, || emitted(&body, 64, true))
+                .expect("the program translates");
+            assert_eq!(shader.form.limited, limited, "literal {literal}");
         }
     }
 

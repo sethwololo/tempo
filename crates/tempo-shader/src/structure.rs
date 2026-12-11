@@ -210,6 +210,12 @@ impl Bools {
         r
     }
 
+    /// The condition that is `atom`'s lane bit, where an earlier condition used it.
+    pub fn of(&self, atom: Atom) -> Option<Bool> {
+        let v = *self.ids.get(&atom)?;
+        self.unique.get(&(v, Bool::FALSE, Bool::TRUE)).copied()
+    }
+
     /// The atom tested at the top of `b` and the results when it is false
     /// and true; `None` for the constants.
     pub fn node(&self, b: Bool) -> Option<(Atom, Bool, Bool)> {

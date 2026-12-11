@@ -19,11 +19,23 @@
 //! scalar instruction runs in every thread that reaches it
 //! (`structure::Structured::guards`), so every thread makes the same
 //! passes.
+//!
+//! A lane loop the title also ends on such a count is left the limit off
+//! too ([`Counted::bounded`]): its back edge is a lane branch, and the
+//! counter's compare is made a mask of every lane and ORed into the lanes
+//! that leave. 48 compute programs of a gameplay census loop that way for
+//! up to 10,000 passes (#136986812880cead at 0x13d0, #7c1419b5888b6d38 at
+//! 0x3114: `s_cmpk_gt_i32 s, 0x270f`, then `s_cselect` of EXEC or 0), past
+//! the compute stage's 4,096, where the limit took a lane out of the
+//! program before its stores. Most such loops end within 8 passes
+//! (#002f8eb4802deb36 at 0x3a74 walks the eight corners of a cell, and a
+//! lane leaves early on a threshold).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::gfx10::{Fields, Operand};
 use crate::ir::{Exit, Inst, Program, Reg, Value};
+use crate::structure::{Atom, Bool, Bools, LaneExit, Structured};
 
 /// The most passes a count is followed for. A loop that counts further is
 /// not told from one that does not end, and keeps the limit.
@@ -199,17 +211,12 @@ impl<'a> Counted<'a> {
     /// counts to a literal (the module's comment). `back` tells the
     /// header's predecessors that are back edges.
     pub(super) fn passes(&self, header: usize, back: impl Fn(usize) -> bool) -> Option<u32> {
-        let h = &self.p.blocks[header];
-        let mut latches = h.preds.iter().enumerate().filter(|&(_, &q)| back(q));
-        let (at, &latch) = latches.next()?;
-        if latches.next().is_some() {
-            return None;
-        }
-        let l = &self.p.blocks[latch];
+        let (at, from, via) = self.latch(header, back)?;
+        let l = &self.p.blocks[from];
         let Exit::Branch { taken, not_taken } = l.exit else {
             return None;
         };
-        if (taken == header) == (not_taken == header) {
+        if (taken == via) == (not_taken == via) {
             return None;
         }
         let branch = l.insts.last()?;
@@ -219,8 +226,96 @@ impl<'a> Counted<'a> {
             _ => return None,
         };
         // The back edge is taken while the compare gives this.
-        let stays = on == (taken == header);
+        let stays = on == (taken == via);
         let scc = branch.reads.iter().find(|r| r.0 == Reg::Scc)?.1;
+        self.first_pass(header, at, scc, !stays)
+    }
+
+    /// The passes after which no lane is left in the loop at `header`, each time it is
+    /// entered, where its one back edge is a lane branch that no lane takes once a counter of
+    /// the loop's passes compares as it leaves on: the console's lane loop that also ends on a
+    /// count, the counter's compare made a mask of every lane (`s_cmpk_gt_i32 s, 9999`,
+    /// `s_cselect_b64 m, exec, 0`) and ORed into the lanes that leave. The counter has the
+    /// shape of [`Self::passes`]'s, so every lane makes the same count of passes it is in the
+    /// loop for (it starts with the loop and is stepped once a pass), and the limit of
+    /// `lower::LOOP_LIMIT` is for a loop whose end depends on data only. The lane masks the
+    /// loop carries take what [`Joins`] finds they can be together.
+    pub(super) fn bounded(
+        &self,
+        st: &Structured,
+        header: usize,
+        back: impl Fn(usize) -> bool,
+    ) -> Option<u32> {
+        let (at, from, via) = self.latch(header, back)?;
+        let LaneExit::Branch {
+            when,
+            taken,
+            not_taken,
+        } = *st.exits.get(from)?
+        else {
+            return None;
+        };
+        if (taken == via) == (not_taken == via) {
+            return None;
+        }
+        // A lane goes back where `when` is this.
+        let stays = taken == via;
+        let counts: Vec<(Bool, u32)> = st
+            .bools
+            .support(when)
+            .into_iter()
+            .filter_map(|atom| match atom {
+                Atom::Uniform(scc) => Some((st.bools.of(atom)?, scc)),
+                _ => None,
+            })
+            .filter_map(|(counted, scc)| Some((counted, self.first_pass(header, at, scc, true)?)))
+            .collect();
+        if counts.is_empty() {
+            return None;
+        }
+        let joins = Joins::new(st, &self.p.blocks[header], at, when)?;
+        counts
+            .into_iter()
+            .filter(|&(counted, _)| !joins.meet(&st.bools, &[(counted, true), (when, stays)]))
+            .map(|(_, n)| n)
+            .min()
+    }
+
+    /// The one back edge into `header` (`back` tells which predecessors are): its place among
+    /// the header's predecessors, the block whose branch it leaves from, and the block that
+    /// side of the branch goes to. The back edge's own block is that block, or the end of a
+    /// chain of blocks that each have one predecessor and jump on, which every pass that goes
+    /// back runs whole: the title's compiler gives a back edge a block of its own, before the
+    /// header, that sets EXEC to the lanes still in a lane loop (`s_and_b64 exec, ..`) or
+    /// does the end of a pass (the selects of a loop that counts to 4).
+    fn latch(&self, header: usize, back: impl Fn(usize) -> bool) -> Option<(usize, usize, usize)> {
+        let h = &self.p.blocks[header];
+        let mut latches = h.preds.iter().enumerate().filter(|&(_, &q)| back(q));
+        let (at, &latch) = latches.next()?;
+        if latches.next().is_some() {
+            return None;
+        }
+        let (mut from, mut via) = (latch, header);
+        for _ in 0..8 {
+            let block = &self.p.blocks[from];
+            if !matches!(block.exit, Exit::Jump(_)) {
+                break;
+            }
+            let [q] = block.preds.as_slice() else {
+                return None;
+            };
+            (from, via) = (*q, from);
+        }
+        Some((at, from, via))
+    }
+
+    /// The first pass (1, 2, ...) of the loop at `header` (its back edge the predecessor at
+    /// `at`) in which the compare that makes SCC `scc` gives `gives`, where it compares a
+    /// counter of the loop's passes with a literal: one of the header's joins plus a
+    /// constant, the join taking a constant from every entry and itself plus a constant from
+    /// the back edge. None past [`FOLLOWED`] passes, or for any other compare.
+    fn first_pass(&self, header: usize, at: usize, scc: Value, gives: bool) -> Option<u32> {
+        let h = &self.p.blocks[header];
         let (rel, signed, k, tested) = compare(self.inst(scc)?)?;
         // The join the test reads, and what the back edge gives it.
         let (join, ahead) = self.plus(tested);
@@ -246,11 +341,99 @@ impl<'a> Counted<'a> {
         }
         let mut c = start?;
         for n in 1..=FOLLOWED {
-            if holds(rel, signed, c.wrapping_add(ahead), k) != stays {
+            if holds(rel, signed, c.wrapping_add(ahead), k) == gives {
                 return Some(n);
             }
             c = c.wrapping_add(step);
         }
         None
+    }
+}
+
+/// The lane masks a loop carries ([`Atom::Phi`]s of its header) that a condition reads, and
+/// the values a lane's bits of them can take together at the header: those from the loop's
+/// entries, and those the back edge gives from them, until no more come. A mask the loop
+/// keeps beside EXEC (the lanes still in it, `s[78:79]` of the title's lane loop) is then no
+/// longer free: a lane in it is in EXEC at every pass, which the masks' values one by one do
+/// not say. The values found are all a lane can have, and may be more: the back edge's
+/// conditions over other atoms take every value of those.
+struct Joins {
+    /// The masks' conditions, and each one's condition at each predecessor of the header.
+    masks: Vec<(Bool, Vec<Bool>)>,
+    /// The values found, a bit a mask.
+    found: Vec<u32>,
+}
+
+impl Joins {
+    /// The most masks followed: past that, the loop keeps the limit.
+    const MOST: usize = 4;
+
+    /// The masks at `header` that `when` reads, and those their conditions over the back
+    /// edge (the predecessor at `at`) read in turn.
+    fn new(st: &Structured, header: &crate::ir::Block, at: usize, when: Bool) -> Option<Self> {
+        let mut masks: Vec<(Bool, Vec<Bool>)> = Vec::new();
+        let (mut seen, mut next) = (HashSet::new(), st.bools.support(when));
+        while let Some(atom) = next.pop() {
+            let Atom::Phi(v) = atom else { continue };
+            if !seen.insert(v) || !header.phis.iter().any(|f| f.value == v) {
+                continue;
+            }
+            let ins = st.phi_masks.get(&v)?;
+            if ins.len() != header.preds.len() || masks.len() == Self::MOST {
+                return None;
+            }
+            next.extend(st.bools.support(ins[at]));
+            masks.push((st.bools.of(atom)?, ins.clone()));
+        }
+        let k = masks.len();
+        let mut found: Vec<u32> = Vec::new();
+        for (i, _) in header.preds.iter().enumerate().filter(|&(i, _)| i != at) {
+            for values in 0..1u32 << k {
+                let all: Vec<(Bool, bool)> = masks
+                    .iter()
+                    .enumerate()
+                    .map(|(j, (_, ins))| (ins[i], values >> j & 1 != 0))
+                    .collect();
+                if !found.contains(&values) && st.bools.meet(&all) {
+                    found.push(values);
+                }
+            }
+        }
+        let mut done = 0;
+        while done < found.len() {
+            let now = found[done];
+            done += 1;
+            for values in 0..1u32 << k {
+                if found.contains(&values) {
+                    continue;
+                }
+                let all: Vec<(Bool, bool)> = masks
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(j, (b, ins))| {
+                        [(*b, now >> j & 1 != 0), (ins[at], values >> j & 1 != 0)]
+                    })
+                    .collect();
+                if st.bools.meet(&all) {
+                    found.push(values);
+                }
+            }
+        }
+        Some(Self { masks, found })
+    }
+
+    /// Whether some lane meets every condition of `all` ([`Bools::meet`]) with its masks at
+    /// one of the values found.
+    fn meet(&self, bools: &Bools, all: &[(Bool, bool)]) -> bool {
+        self.found.iter().any(|&values| {
+            let mut with = all.to_vec();
+            with.extend(
+                self.masks
+                    .iter()
+                    .enumerate()
+                    .map(|(j, (b, _))| (*b, values >> j & 1 != 0)),
+            );
+            bools.meet(&with)
+        })
     }
 }
