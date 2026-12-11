@@ -49,6 +49,7 @@ start.
 | `TEMPO_RESIDENCY_PRIORITY=0` | No WDDM residency priorities: every heap and committed resource stays at the default, for an A/B against the tiers (`crate::residency`, on by default). |
 | `TEMPO_RESIDENCY_ALIAS_POOL=0` | The shared alias pool's heaps stay at the default residency priority instead of the render targets' (`crate::residency::alias_pool`, on by default; needs the tiers on). |
 | `TEMPO_ALIAS_OVERLAP_LIMIT=0` | Two members of the alias pool that share a console page may overlap on the host by any amount, as before, instead of by their common console bytes (`crate::poolheap`, on by default). |
+| `TEMPO_TURN_LIMIT=1` | The title's limit on the camera's turn between two frames stays in place (`tempo_game::hooks::Hooks::turn_limit`); without it the limit is taken out, so the motion vectors of a fast turn are whole. For an A/B. |
 | `TEMPO_PERF_OVERLAY=1` | The performance panel shows from the start (F9 toggles it). |
 | `TEMPO_CORES` | Thread placement: `fast` (default; the title's threads on the host's better cores), `title` (the title's masks passed on), `free` (nothing bound). |
 | `TEMPO_SUBRENDER_WORKERS` | Recording threads, 6 to 8 (5 leaves the title's count). |
