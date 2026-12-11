@@ -109,6 +109,30 @@ pub(crate) fn enabled() -> bool {
     })
 }
 
+/// From LarpCity (`residency.rs`, GPL-3.0-or-later). Whether the shared alias pool's
+/// heaps (`crate::poolheap`) are tagged [`Priority::Critical`], as the committed render
+/// targets and depth buffers they stand for are (`TEMPO_RESIDENCY_ALIAS_POOL`, default
+/// on, `0` turns it off; needs `TEMPO_RESIDENCY_PRIORITY` on).
+///
+/// Left at the default priority, that heap (about 0.5 GiB of every pass's targets) ranks
+/// under the card buffer heaps and is what the system moves to the PC's memory when a new
+/// heap needs room. LarpCity's measurements on cards of 8 GB: a kernel trace (its issue
+/// #3789) shows a 512 MiB heap of aliased placed resources at the default class moved off
+/// the card for two new 128 MiB heaps of the high class, 22 failed moves back, and the
+/// wait for the card at 90 to 128 ms a frame from then on; a compared run (its issue
+/// #4650) fell from 25.9 fps to 7.7 without it and from 26.5 only to 18 to 20 with it.
+pub(crate) fn alias_pool() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = enabled() && flag_on(std::env::var_os("TEMPO_RESIDENCY_ALIAS_POOL").as_deref());
+        tracing::info!(
+            on,
+            "residency: the shared alias pool's heaps at the render targets' priority (TEMPO_RESIDENCY_ALIAS_POOL)"
+        );
+        on
+    })
+}
+
 /// Classifies a committed texture's `D3D12_RESOURCE_FLAGS` bitmask into a
 /// residency tier, or `None` to leave read-only/streamed textures at WDDM's
 /// default `NORMAL` priority.
