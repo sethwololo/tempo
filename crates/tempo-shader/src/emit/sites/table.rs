@@ -4023,4 +4023,184 @@
             },
         ],
     },
+    // DeferredGather_Shared (wave64, 64-bit node tests): per thread one ray for its nearest hit,
+    // from the position moved a ten-thousandth of the direction along it, t max v17 (10000 where it
+    // is negative). The walk keeps a short stack in LDS and has no candidate body: every triangle
+    // hit in range is committed (force opaque), and the walk goes on for a nearer one.
+    Entry {
+        hash: 0xbe1e_7049_f0bd_75d0,
+        stale: &[],
+        sites: &[
+            // The view at table +0x20, loaded at 0x610; the root pointer at 0x6b4 from header +48.
+            // Entered at 0x710 from 0x704 (0x708, which puts EXEC back, is reached only by the back
+            // edge from 0xeac); leaves to 0xeb0, which sets EXEC again. Node test at 0x988.
+            // Instance mask: +48 above 0x3fffffff (0xaf4), mask 0xc0. The cull multiplier at 0xc68
+            // is 1: cull back faces. A triangle is committed at 0 <= t < t max (0xd04, 0xd14) with
+            // no opacity test. Committed: triangle pointer v21, instance pointer v23, t max v17,
+            // hit kind v18, barycentrics v19 and v20. v37 is the cap flag: all ones where the
+            // walk's passes reach the count the constant buffer gives (0x8d0), which the query,
+            // with no passes, never does: 0. After X the committed pointers give the instance's +60
+            // and +112 and the triangle's +48 and primitive index.
+            Site {
+                entry: 0x710,
+                exit: 0xeb0,
+                test: 0x988,
+                bottom: None,
+                ray: [17, 28, 29, 30, 31, 32, 33],
+                view: 0x610,
+                roots: &[0x6b4],
+                flags: FORCE_OPAQUE | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (21, Meaning::Hit),
+                    (23, Meaning::Instance),
+                    (17, Meaning::CommittedTOrEntry),
+                    (18, Meaning::HitKind),
+                    (19, Meaning::BaryI),
+                    (20, Meaning::BaryJ),
+                    (37, Meaning::Zero),
+                ],
+                loads: &[
+                    (0xf4c, Field::Base),
+                    (0xf7c, Field::Geometry),
+                    (0xfc4, Field::InstanceIndex),
+                    (0xff0, Field::Base),
+                    (0x103c, Field::Primitive),
+                ],
+                body: None,
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // DeferredGather_Mixed (wave64, 64-bit node tests): the code of DeferredGather_Shared above,
+    // offset for offset.
+    Entry {
+        hash: 0xc446_97c4_f620_d86e,
+        stale: &[],
+        sites: &[
+            // As DeferredGather_Shared's site.
+            Site {
+                entry: 0x710,
+                exit: 0xeb0,
+                test: 0x988,
+                bottom: None,
+                ray: [17, 28, 29, 30, 31, 32, 33],
+                view: 0x610,
+                roots: &[0x6b4],
+                flags: FORCE_OPAQUE | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (21, Meaning::Hit),
+                    (23, Meaning::Instance),
+                    (17, Meaning::CommittedTOrEntry),
+                    (18, Meaning::HitKind),
+                    (19, Meaning::BaryI),
+                    (20, Meaning::BaryJ),
+                    (37, Meaning::Zero),
+                ],
+                loads: &[
+                    (0xf4c, Field::Base),
+                    (0xf7c, Field::Geometry),
+                    (0xfc4, Field::InstanceIndex),
+                    (0xff0, Field::Base),
+                    (0x103c, Field::Primitive),
+                ],
+                body: None,
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // IrradianceCache_ShadowTrace (wave32, 64-bit node test): the near query of
+    // IrradianceCache_ShadowTrace_WithFar above alone. Per thread a shadow ray from the probe's
+    // position towards the light; the code after the walk reads only whether the committed
+    // triangle's pointer, v10, is 0.
+    Entry {
+        hash: 0x5f13_c955_0dc4_ab39,
+        stale: &[],
+        sites: &[
+            // Structure view at table +0x80 (s[16:19], loaded at 0x5c); the root pointer loaded at
+            // 0x17c from header +48. Entered at 0x3c8 from 0x3bc (0x3c0, which puts EXEC back, is
+            // reached only by the back edge from 0xacc); leaves to 0xad0, which sets EXEC again.
+            // Node test at 0x618. Instance mask: the instance's bit 30 of +48 (0x760), mask bit 6.
+            // The cull multiplier at 0x8d8 is 0: no culling. A triangle is taken at 0 <= t < t max
+            // (0x970, 0x988) with no opacity test (force opaque), and a commit ends the lane's walk
+            // (0x990, 0xac0: accept the first hit).
+            Site {
+                entry: 0x3c8,
+                exit: 0xad0,
+                test: 0x618,
+                bottom: None,
+                ray: [12, 16, 41, 46, 24, 40, 23],
+                view: 0x5c,
+                roots: &[0x17c],
+                flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH,
+                mask: 0x40,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (10, Meaning::Hit),
+                ],
+                loads: &[],
+                body: None,
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // TraceShadowRays_Fullres (wave64, 64-bit node test): per thread one shadow ray, for whether it
+    // hits and at what t. The walk keeps a short stack in LDS and has no candidate body.
+    Entry {
+        hash: 0x4e81_6e1e_f600_ddcf,
+        stale: &[(0x21d4, 9)],
+        sites: &[
+            // Structure view at table +0x60 (loaded at 0x138c); the root pointer loaded at 0x1414
+            // from header +48. Entered at 0x1460 from 0x1450 (0x1458, which puts EXEC back, is
+            // reached only by the back edge from 0x1c14); leaves to 0x1c18, which sets EXEC again.
+            // Node test at 0x1700. Instance mask: +48 above 0x3fffffff (0x186c), mask 0xc0. The
+            // cull multiplier at 0x19f8 is 1: cull back faces. A triangle is taken at 0 <= t < t
+            // max (0x1aa0, 0x1ab4) with no opacity test (force opaque), and a commit ends the
+            // lane's walk (0x1ac0, 0x1c08: accept the first hit). Committed: triangle pointer v9,
+            // which the code after X reads only to form 0 for none, 1 for a triangle and 2 for
+            // another node type; t max v8. v34 is the cap flag (all ones past 0xfffe passes, which
+            // the query never has: 0). Long after X v9 is the count an atomic add gives the one
+            // lane the wave picks (0x2198, 0x21b4), read back through the first lane of the same
+            // lanes at 0x21d4: not the pointer (`stale`). The other zero outputs are scratch the
+            // code after X writes before first-lane reads of them.
+            Site {
+                entry: 0x1460,
+                exit: 0x1c18,
+                test: 0x1700,
+                bottom: None,
+                ray: [8, 47, 48, 49, 50, 51, 5],
+                view: 0x138c,
+                roots: &[0x1414],
+                flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (9, Meaning::Hit),
+                    (8, Meaning::CommittedTOrEntry),
+                    (34, Meaning::Zero),
+                    (5, Meaning::Zero),
+                    (7, Meaning::Zero),
+                    (10, Meaning::Zero),
+                ],
+                loads: &[],
+                body: None,
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
 ]

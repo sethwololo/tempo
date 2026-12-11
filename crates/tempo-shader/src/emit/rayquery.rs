@@ -13,6 +13,10 @@
 //! else: a miss
 //! ```
 //!
+//! A site without a candidate body whose outputs or field loads need more of the committed
+//! hit ([`sites::Site::staged`]) is the E and X' steps below with the `Proceed` loop of the
+//! query above between them.
+//!
 //! A site with a candidate body is a loop the program's own control flow makes
 //! ([`sites`]' substitution); each synthetic instruction of it does one step, under its
 //! lane guard:
@@ -402,7 +406,7 @@ impl<'a> Lower<'a> {
             direction,
             tmax,
         );
-        if sites::counted() {
+        if sites::counted() && site.body.is_some() {
             self.body_count(trace, s, 0);
         }
         self.s.m.terminate(trace, Term::Br(join));
@@ -795,7 +799,18 @@ impl<'a> Lower<'a> {
             None => traced,
         };
         let gate = self.begin_guarded(Some(run));
-        let d = self.cur;
+        let mut d = self.cur;
+        if site.body.is_none() {
+            // No candidate body: no candidate is looked at between the steps.
+            let (walk, done) = (self.s.m.new_block(), self.s.m.new_block());
+            self.s.m.terminate(d, Term::Br(walk));
+            let more = self
+                .s
+                .op(walk, "rayQuery_Proceed.i1", Attr::NoUnwind, i1, 180, &[rq]);
+            self.s.m.terminate(walk, Term::CondBr(more, walk, done));
+            d = done;
+            self.cur = done;
+        }
         let status = self.s.op(
             d,
             "rayQuery_StateScalar.i32",
@@ -892,7 +907,7 @@ impl<'a> Lower<'a> {
         vals.extend(fields.iter().copied());
         regs.extend(s.position_regs());
         vals.extend(positions);
-        if sites::counted() {
+        if sites::counted() && site.body.is_some() {
             let (count, after) = (self.s.m.new_block(), self.s.m.new_block());
             self.s.m.terminate(j, Term::CondBr(hit, count, after));
             self.body_count(count, s, 3);
