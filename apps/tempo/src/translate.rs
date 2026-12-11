@@ -11,7 +11,8 @@ use tempo_shader::emit::host::{self, Host};
 use tempo_shader::emit::{self, validator::Validator};
 use tempo_shader::structure::{self, Atom, LaneExit};
 use tempo_shader::{
-    Container, FourCC, HwStage, NativeProgram, RootType, ShaderError, ir, native_programs,
+    Container, FourCC, HwStage, NativeProgram, RootType, ShaderError, ir, native::StageIo,
+    native_programs,
 };
 use tempo_shader::{io, resource};
 
@@ -508,6 +509,17 @@ fn translate_program(
                                 ));
                             }
                         }
+                        if t.list
+                            && let StageIo::Cs(cs) = &p.io
+                        {
+                            let [x, y, z] = cs.threads;
+                            let console = format!(
+                                "wave{} {x}x{y}x{z}, LDS {} B",
+                                if p.wave64 { 64 } else { 32 },
+                                cs.lds_bytes()
+                            );
+                            t.lines.push(form_line(&label(), &console, &shader.form));
+                        }
                         let [made, left] = shader.lds_meetings;
                         if made + left > 0 {
                             t.lds_split += 1;
@@ -575,6 +587,30 @@ fn translate_program(
         }
     }
     emitted
+}
+
+/// The `--list` line of a compute program's form ([`emit::Form`]): the form that translated,
+/// how the console's waves sit in the host's, the wave size required, and each place whose
+/// value of the console's whole wave was taken over a host wave.
+fn form_line(label: &str, console: &str, form: &emit::Form) -> String {
+    let wave = form
+        .wave
+        .map_or_else(|| "any".to_owned(), |w| w.to_string());
+    let mut line = format!(
+        "{label}  form ({console}): {}; {}; host wave {wave}",
+        form.name, form.layout
+    );
+    if !form.per_host_wave.is_empty() {
+        let mut places: Vec<String> = Vec::new();
+        for &(at, why) in &form.per_host_wave {
+            let place = format!("{at:#x} {why}");
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        line.push_str(&format!("; per host wave: {}", places.join(", ")));
+    }
+    line
 }
 
 /// Validates an emitted shader if asked to.

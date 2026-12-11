@@ -419,6 +419,31 @@ pub struct HostShader {
     /// lie in place of a view ([`BYTES_IN_HEAP`]): the program makes only
     /// raw handles of it, which take the dword either way, or none.
     pub slot_views: Vec<(u8, u32)>,
+    /// How [`emit`] took the program, for `translate --list`. Not kept by the shader cache.
+    pub form: Form,
+}
+
+/// How [`emit`] took a program: which of its forms translated, how the console's waves sit
+/// in the host's, and where a value of the console's whole wave was taken over a host wave.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Form {
+    /// The form [`emit_forms`] returned: "as is" for the program as it is, else the name of
+    /// the form tried ("" where `emit` was not the way).
+    pub name: &'static str,
+    /// How the console's waves sit in the host's: "console waves" (the host's waves are the
+    /// console's), "host waves" (a console wave64 program that declares no wave size, in
+    /// whatever waves the host makes), "halves" (a console wave64 in two host waves of 32 that exchange
+    /// nothing), "halves exchanging" (the two exchange through group memory), "halves,
+    /// local" (each a wave of its own where the program's wave values are the allocation
+    /// idiom's), "halves, local, any" (each a wave of its own whatever the values), "one host
+    /// wave" (a group of 32 threads or fewer), "lane pairs" (two console lanes per host
+    /// thread).
+    pub layout: &'static str,
+    /// The wave size the translation requires of the host, if any.
+    pub wave: Option<u32>,
+    /// The cross-lane instructions (console offsets) whose value was taken over the host
+    /// wave where the console's is over its whole wave of 64, with what was taken.
+    pub per_host_wave: Vec<(usize, &'static str)>,
 }
 
 /// The entry of [`HostShader::slot_views`] that stands for every entry of
@@ -537,6 +562,7 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
         lds_meetings: [0; 2],
+        form: Form::default(),
     })
 }
 
@@ -765,7 +791,10 @@ fn emit_forms(
             let tracked = resource::track(p, &native.layout, native.stage, Some(&exact))?;
             #[cfg(test)]
             WIDENED.set(wide.len());
-            return emit_program(c, native, p, &exact, io, &tracked).map(|(shader, _)| shader);
+            return named(
+                "wave-wide scalar votes",
+                emit_program(c, native, p, &exact, io, &tracked),
+            );
         }
     }
     // A program named in [`by_hash`]: each host wave as a wave of its own, where its wave-wide
@@ -779,7 +808,7 @@ fn emit_forms(
     {
         let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res));
         if matches!(&local, Ok((_, wave)) if *wave != Some(64)) {
-            return local.map(|(shader, _)| shader);
+            return named("local waves (by hash)", local);
         }
     }
     let original = emit_program(c, native, p, st, io, res);
@@ -803,7 +832,7 @@ fn emit_forms(
         if by_hash::rule(c) == Some(by_hash::Rule::LanePairs) {
             let paired = lane_pairs(c, native, p);
             if done(&paired) {
-                return paired.map(|(shader, _)| shader);
+                return named("lane pairs (by hash)", paired);
             }
         }
         // Each host wave as a wave of its own (`lower::with_local_waves`),
@@ -833,7 +862,7 @@ fn emit_forms(
         if by_hash::rule(c) == Some(by_hash::Rule::WaveWide) {
             let again = widen(c, native, p, false);
             if done(&again) {
-                return again.map(|(shader, _)| shader);
+                return named("wave-wide (by hash)", again);
             }
         }
         // A program named in [`by_hash`]: as the console runs it. No skip is left out (a
@@ -844,17 +873,31 @@ fn emit_forms(
         if by_hash::rule(c) == Some(by_hash::Rule::WaveWideMade) {
             let again = lower::with_made(|| widen(c, native, p, false));
             if done(&again) {
-                return again.map(|(shader, _)| shader);
+                return named("wave-wide made (by hash)", again);
             }
         }
         let forms = [
             form(ir::without_early_outs(p)),
             form(ir::without_skips(p, false)),
         ];
-        for (p, st, io, res) in forms.iter().flatten() {
-            let again = emit_program(c, native, p, st, io, res);
-            if done(&again) {
-                return again.map(|(shader, _)| shader);
+        const FORMS: [[&str; 3]; 2] = [
+            [
+                "without early-outs",
+                "local waves without early-outs",
+                "APPROXIMATE local waves, any, without early-outs",
+            ],
+            [
+                "without skips",
+                "local waves without skips",
+                "APPROXIMATE local waves, any, without skips",
+            ],
+        ];
+        for (f, names) in forms.iter().zip(FORMS) {
+            if let Some((p, st, io, res)) = f {
+                let again = emit_program(c, native, p, st, io, res);
+                if done(&again) {
+                    return named(names[0], again);
+                }
             }
         }
         // exact first: each host wave on its own where that is exact (the idiom, every
@@ -869,7 +912,7 @@ fn emit_forms(
                 if let Some((p, st, io, res)) = &deep {
                     let again = emit_program(c, native, p, st, io, res);
                     if done(&again) {
-                        return again.map(|(shader, _)| shader);
+                        return named("without deep skips", again);
                     }
                 }
                 // A program named in [`by_hash`]: as the console runs it. The branches around
@@ -880,7 +923,7 @@ fn emit_forms(
                 if by_hash::rule(c) == Some(by_hash::Rule::ConsoleBranches) {
                     let again = lower::with_console_branches(|| widen(c, native, p, true));
                     if done(&again) {
-                        return again.map(|(shader, _)| shader);
+                        return named("console branches (by hash)", again);
                     }
                 }
             }
@@ -894,34 +937,51 @@ fn emit_forms(
             // few loads walk every loop on whatever their records hold
             // (CS_Prop_BatchCull and CS_Tree_BatchCull: counts and offsets
             // read from the heap, in loops nested three deep).
+            // (not the idiom: each half's own wave values, approximate)
+            let local_name = |name: &'static str| {
+                if exact {
+                    name
+                } else {
+                    match name {
+                        "local waves" => "APPROXIMATE local waves, not the idiom",
+                        "local waves without early-outs" => {
+                            "APPROXIMATE local waves, not the idiom, without early-outs"
+                        }
+                        _ => "APPROXIMATE local waves, not the idiom, without skips",
+                    }
+                }
+            };
             if idiom(p, st) == exact {
                 let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res));
                 if done(&local) {
-                    return local.map(|(shader, _)| shader);
+                    return named(local_name("local waves"), local);
                 }
             }
-            for f in &forms {
+            for (f, names) in forms.iter().zip(FORMS) {
                 if let Some((p, st, io, res)) = f
                     && idiom(p, st) == exact
                 {
                     let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res));
                     if done(&local) {
-                        return local.map(|(shader, _)| shader);
+                        return named(local_name(names[1]), local);
                     }
                 }
             }
         }
         if !exact_only {
             // Last: every mask and lane read per host wave.
-            for (p, st, io, res) in forms.iter().flatten() {
-                let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
-                if done(&local) {
-                    return local.map(|(shader, _)| shader);
+            for (f, names) in forms.iter().zip(FORMS) {
+                if let Some((p, st, io, res)) = f {
+                    let local =
+                        lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
+                    if done(&local) {
+                        return named(names[2], local);
+                    }
                 }
             }
             let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
             if done(&local) {
-                return local.map(|(shader, _)| shader);
+                return named("APPROXIMATE local waves, any", local);
             }
         }
         // Last of all: the per-lane branches around the places still stopped taken as the
@@ -944,7 +1004,7 @@ fn emit_forms(
         if let Some(base) = bases.into_iter().flatten().next() {
             let again = widen(c, native, base, false);
             if done(&again) {
-                return again.map(|(shader, _)| shader);
+                return named("widened, last", again);
             }
         }
         // Still at 64 lanes: the host refuses the pipeline (E_INVALIDARG) and the program
@@ -979,15 +1039,17 @@ fn emit_forms(
         {
             let again = widen(c, native, p, false);
             match again {
-                Ok(_) => again,
+                Ok(_) => named("widened at a lane mask", again),
                 // (a descriptor joined after a per-lane skip: each lane's own, non-uniform,
                 // rather than no translation)
-                Err(_) => lower::with_split_joins(|| emit_program(c, native, p, st, io, res)),
+                Err(_) => named(
+                    "split joins",
+                    lower::with_split_joins(|| emit_program(c, native, p, st, io, res)),
+                ),
             }
         }
-        other => other,
+        other => named("as is", other),
     };
-    let original = original.map(|(shader, _)| shader);
     // Retry unsupported programs only. Threading can separate an unknown
     // register value from its apparent use on a mutually exclusive path.
     if !matches!(original, Err(ShaderError::Unsupported { .. })) {
@@ -1004,12 +1066,23 @@ fn emit_forms(
     match emit_program(c, native, &p, &st, &io, &res) {
         // (a descriptor joined after a per-lane skip, as above: each lane's own rather than
         // no translation)
-        Err(ShaderError::Unsupported { what, .. }) if what == lower::LANE_MASK => {
-            lower::with_split_joins(|| emit_program(c, native, &p, &st, &io, &res))
-        }
-        r => r,
+        Err(ShaderError::Unsupported { what, .. }) if what == lower::LANE_MASK => named(
+            "threaded edges, split joins",
+            lower::with_split_joins(|| emit_program(c, native, &p, &st, &io, &res)),
+        ),
+        r => named("threaded edges", r),
     }
-    .map(|(shader, _)| shader)
+}
+
+/// `r`'s shader, named as the form of [`emit_forms`] it is ([`Form::name`]).
+fn named(
+    name: &'static str,
+    r: Result<(HostShader, Option<u32>), ShaderError>,
+) -> Result<HostShader, ShaderError> {
+    r.map(|(mut shader, _)| {
+        shader.form.name = name;
+        shader
+    })
 }
 
 #[cfg(test)]
@@ -1340,6 +1413,12 @@ fn emit_program(
         lds_meetings: l.lds_meetings,
         constant_reads: l.constant_reads,
         slot_views: l.slot_views,
+        form: Form {
+            name: "as is",
+            layout: l.layout,
+            wave: wave_size,
+            per_host_wave: l.per_host_wave,
+        },
     };
     Ok((shader, wave_size))
 }
@@ -1713,6 +1792,34 @@ mod widen_tests {
         let (shader, _) = super::widen(&c, &b.native, &b.p, false)?;
         validate_dxil(&shader.dxil);
         Ok(shader)
+    }
+
+    /// [`super::Form`]: a first-lane read of a value of each lane's own (its thread index) in a
+    /// console wave of 64, in a program that declares no wave size, is the host wave's on a
+    /// host of 32-lane waves and is listed so; on a host of 64-lane waves it is the console's.
+    #[test]
+    fn a_first_lane_read_in_a_console_wave_cut_in_two_is_listed() {
+        let body = [
+            // v_readfirstlane_b32 s20, v0
+            0x7E00_0000 | 20 << 17 | 0x02 << 9 | 256,
+            // v_mov_b32 v0, s20
+            0x7E00_0000 | 0x001 << 9 | 20,
+        ];
+        let cases: [(bool, &str, &[(usize, &str)]); 2] = [
+            (true, "host waves", &[(0xc, "first lane of the host wave")]),
+            (false, "console waves", &[]),
+        ];
+        for (host_wave32, layout, listed) in cases {
+            let shader = with_host_wave32(host_wave32, || emitted(&body, 64, true))
+                .expect("the program translates");
+            assert_eq!(shader.form.name, "as is", "host_wave32 {host_wave32}");
+            assert_eq!(shader.form.layout, layout, "host_wave32 {host_wave32}");
+            assert_eq!(shader.form.wave, None, "host_wave32 {host_wave32}");
+            assert_eq!(
+                shader.form.per_host_wave, listed,
+                "host_wave32 {host_wave32}"
+            );
+        }
     }
 
     /// Derives the initial widening set the same way as `emit_forms`.
