@@ -36,12 +36,21 @@ RTX 4090); a driver that holds to the limit would refuse the pipeline, and the G
 and counts their draws, so what they draw would be missing. Nothing was run on another vendor's
 card.
 
-Ways to bring them under the limit, none tried:
+Ways to bring them under the limit, none tried, and what each depends on:
 
-- leave out the elements no pixel program drawn with them reads, if 2 to 4 components are unread;
-- share one element between two short ones (an `xy` and an `xy`, a `float3` and the scalar after
-  it), which changes the inputs of the pixel programs paired with them;
-- run the program as two shaders of 64 lanes each, two draws for one.
+- leave out the components no pixel program drawn with them reads. It changes nothing a draw
+  uses, and whether 2 to 4 components are unread can be settled offline, from the inputs of the
+  pixel programs of their pipelines. Not looked at yet;
+- declare fewer vertices: the size counts the declared maximum in steps of 32, and 96 vertices
+  take 66 or 68 components. That holds only if no draw of theirs writes more than 96, which is
+  not known;
+- pack components that are not interpolated: `72da…` has three unsigned scalars and the other
+  two one each, so this alone does not free the 2 or 4 needed, and it needs their value ranges.
+  Sharing a row between two short float elements frees nothing: the size counts components,
+  not rows;
+- run the program as two shaders of 64 lanes, two draws for one. A primitive of one half may
+  name vertices the other half's lanes write, so this holds only if their primitives do not
+  cross the halves, which is not known.
 
 Source: observed — `tempo translate --validate --list` over the three containers saved from a run
 (the validator's message above), and `dxc -dumpbin` of their translations (the output signatures,
