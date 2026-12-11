@@ -110,6 +110,12 @@ pub(crate) enum Meaning {
     /// Committed: the register's value at E on a miss.
     BaryI,
     BaryJ,
+    /// A candidate's reciprocal of the denominator, where the walk leaves it to a body that
+    /// reads only its sign, positive for a front face before the instance's
+    /// counter-clockwise flag (which the body then takes from a [`Meaning::Zero`]
+    /// register): 1.0 on the query's front face, -1.0 on a back face. That the body reads
+    /// no more than the sign is the table's word.
+    FrontSign,
 }
 
 impl Meaning {
@@ -664,6 +670,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
         Meaning::HitKind => 5,
         Meaning::BaryI => 6,
         Meaning::BaryJ => 7,
+        Meaning::FrontSign => 8,
     };
     let field = |x: Field| match x {
         Field::InstanceId => 0,
@@ -1407,11 +1414,15 @@ fn stale_first_lane(stale: &[(usize, u8)], inst: &Inst, r: Reg) -> bool {
 fn meanings_check(site: &Site) -> Result<(), String> {
     use Meaning::*;
     let bad = match &site.body {
-        None => site.outputs.iter().find(|o| o.1 == T).map(|o| o.1),
+        None => site
+            .outputs
+            .iter()
+            .find(|o| matches!(o.1, T | FrontSign))
+            .map(|o| o.1),
         Some(body) => site
             .outputs
             .iter()
-            .find(|o| o.1 == T)
+            .find(|o| matches!(o.1, T | FrontSign))
             .or_else(|| body.candidates.iter().find(|o| o.1 == CommittedTOrEntry))
             .map(|o| o.1),
     };
@@ -2946,7 +2957,9 @@ fn lane_live_in(
                 let (to, mut now) = if b == range.j.0 {
                     let mut after = head(lanes, &live, &at_c, k);
                     let decision = ends[k].site.body.as_ref().map_or(0, |body| body.decision);
-                    add_read(lanes, &mut after, Reg::V(decision), b, Bool::TRUE);
+                    // (the commit runs under J's guard, as the instruction it replaces)
+                    let guard = lanes.guards[b][range.j.1].unwrap_or(Bool::TRUE);
+                    add_read(lanes, &mut after, Reg::V(decision), b, guard);
                     (range.j.1, after)
                 } else {
                     (p.blocks[b].insts.len(), successors(lanes, &live, b)?)
