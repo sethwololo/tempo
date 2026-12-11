@@ -1087,9 +1087,6 @@ struct End<'a> {
 }
 
 fn check_all(entry: &Entry, native: &crate::NativeProgram, p: &Program) -> Result<Plan, String> {
-    if p.wave64 {
-        return Err("a wave64 program (the sites are read for wave32)".into());
-    }
     let first = first_ordinal(entry.hash);
     // Spare VGPRs: above every register the program names.
     let mut spare = p.vgprs.max(highest_vgpr(p).map_or(0, |v| u16::from(v) + 1));
@@ -1258,7 +1255,8 @@ fn lane_checks(
         let mut read: Vec<String> = live[end.x]
             .iter()
             .filter(|(r, reads)| {
-                **r != Reg::S(EXEC)
+                // (a wave64 program's EXEC is two registers)
+                !matches!(**r, Reg::S(n) if n == EXEC || n == EXEC + 1)
                     && defined.contains(r)
                     && !end.site.output(**r)
                     && may_read(lanes, x, reads)
@@ -1275,7 +1273,7 @@ fn lane_checks(
         }
         if let Some(range) = &end.body {
             let into = |r: &Reg, reads: &Reads| {
-                *r != Reg::S(EXEC)
+                !matches!(*r, Reg::S(n) if n == EXEC || n == EXEC + 1)
                     && defined.contains(r)
                     && !end.site.candidate(*r)
                     && !end
@@ -2108,7 +2106,7 @@ fn check_site(site: &Site, p: &Program) -> Result<Vec<bool>, String> {
 fn exec_kept(p: &Program, w: &[bool], e: usize, x: usize) -> bool {
     let exec = Reg::S(EXEC);
     if let Some(first) = p.blocks[x].insts.first()
-        && first.name() == "s_mov_b32"
+        && matches!(first.name(), "s_mov_b32" | "s_mov_b64")
         && first.write(exec).is_some()
         && first.read(exec).is_none()
     {

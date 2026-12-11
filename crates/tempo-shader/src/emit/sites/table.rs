@@ -3797,4 +3797,230 @@
             },
         ],
     },
+    // CS_TraceShadowRays_Full (wave64, 64-bit node tests: each lane walks alone, its stack in LDS).
+    // The full-resolution sibling of the four above: per thread a shadow ray towards the light,
+    // flags accept-first and cull-back, instance mask 0xd5, over the structure in the light's slot
+    // of the view heap (site 1) or, where that slot is 0, the pass's view at table +0x60 (site 2).
+    // Each walk has the same candidate body, which here reads its descriptors through the first
+    // lane of waterfall loops (`own`). The walk restores the ray (which the bottom level turns into
+    // the instance's space) from registers it does not write. A walk stops at 0xfffe iterations,
+    // counted in a scalar, and then sets a flag register to all ones; the query has no cap, so the
+    // flag is 0.
+    Entry {
+        hash: 0x07c9_3bfb_77fe_cebb,
+        stale: &[],
+        sites: &[
+            // Site 1: the structure in the light's slot of the view heap (the view loaded at 0x1d44
+            // at a register offset); the root pointer loaded at 0x1dc0 from header +48. Entered at
+            // 0x1e08 from outside (the back edges enter eight bytes before, at the AND that narrows
+            // EXEC to the lanes still walking); leaves to 0x4398, which sets EXEC again. Node test
+            // at 0x2070; instance mask 0xd5 (0x21b4); the cull multiplier at 0x232c is 1. A
+            // triangle is a candidate at v27 <= t < t max (0x23d0, 0x23e0); a non-opaque one runs
+            // the body from 0x2450 (after the opacity test at 0x2448) to the select at 0x4224,
+            // which commits where v65 is all ones; a commit ends the lane's walk. Committed:
+            // triangle pointer v32, instance pointer v33, t max v22, hit kind v37, barycentrics v31
+            // and v30; v53 is the cap flag. The candidate: t v50, kind v61, pointers v34 and v36,
+            // barycentrics v59 and v60; the body also compares the committed hit kind with 0xfe
+            // (its value at E). v51 and v58 are scratch the code after X writes before it reads.
+            Site {
+                entry: 0x1e08,
+                exit: 0x4398,
+                test: 0x2070,
+                bottom: None,
+                ray: [22, 39, 41, 47, 38, 40, 42],
+                view: 0x1d44,
+                roots: &[0x1dc0],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xd5,
+                mask_from: None,
+                heap: true,
+                tmin: Tmin::Reg { reg: 27, test: 0x23d0 },
+                outputs: &[
+                    (32, Meaning::Hit),
+                    (33, Meaning::Instance),
+                    (22, Meaning::CommittedTOrEntry),
+                    (37, Meaning::HitKind),
+                    (31, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (53, Meaning::Zero),
+                    (51, Meaning::Zero),
+                    (58, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x4410, Field::Contribution),
+                    (0x443c, Field::Base),
+                    (0x446c, Field::Geometry),
+                    (0x45d8, Field::Base),
+                    (0x4624, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x2450,
+                    j: 0x4224,
+                    decision: 65,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(50, Meaning::T), (61, Meaning::HitKind), (34, Meaning::Hit), (36, Meaning::Instance), (59, Meaning::BaryI), (60, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    committed: &[37],
+                    loads: &[
+                        (0x2484, Field::Contribution),
+                        (0x24b8, Field::Base),
+                        (0x24e8, Field::Geometry),
+                        (0x2518, Field::InstanceId),
+                        (0x2610, Field::Base),
+                        (0x2640, Field::Geometry),
+                        (0x26a4, Field::Base),
+                        (0x26f0, Field::Primitive),
+                        (0x3458, Field::Base),
+                        (0x3488, Field::Geometry),
+                        (0x34ec, Field::Base),
+                        (0x3538, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Site 2: the pass's view at table +0x60 (loaded at 0x4748); the root pointer loaded at
+            // 0x47c4 from header +48. Entered at 0x4808 from outside (the back edges enter eight
+            // bytes before, at the AND that narrows EXEC to the lanes still walking); leaves to
+            // 0x6d98, which sets EXEC again. Node test at 0x4a70; instance mask 0xd5 (0x4bb4); the
+            // cull multiplier at 0x4d2c is 1. A triangle is a candidate at v27 <= t < t max
+            // (0x4dd0, 0x4de0); a non-opaque one runs the body from 0x4e50 (after the opacity test
+            // at 0x4e48) to the select at 0x6c24, which commits where v65 is all ones; a commit
+            // ends the lane's walk. Committed: triangle pointer v32, instance pointer v33, t max
+            // v22, hit kind v37, barycentrics v31 and v30; v53 is the cap flag. The candidate: t
+            // v50, kind v61, pointers v34 and v35, barycentrics v59 and v60; the body also compares
+            // the committed hit kind with 0xfe (its value at E). v51 and v58 are scratch the code
+            // after X writes before it reads.
+            Site {
+                entry: 0x4808,
+                exit: 0x6d98,
+                test: 0x4a70,
+                bottom: None,
+                ray: [22, 39, 41, 47, 38, 40, 42],
+                view: 0x4748,
+                roots: &[0x47c4],
+                flags: ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xd5,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Reg { reg: 27, test: 0x4dd0 },
+                outputs: &[
+                    (32, Meaning::Hit),
+                    (33, Meaning::Instance),
+                    (22, Meaning::CommittedTOrEntry),
+                    (37, Meaning::HitKind),
+                    (31, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (53, Meaning::Zero),
+                    (51, Meaning::Zero),
+                    (58, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x6e10, Field::Contribution),
+                    (0x6e3c, Field::Base),
+                    (0x6e6c, Field::Geometry),
+                    (0x6fd8, Field::Base),
+                    (0x7024, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x4e50,
+                    j: 0x6c24,
+                    decision: 65,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(50, Meaning::T), (61, Meaning::HitKind), (34, Meaning::Hit), (35, Meaning::Instance), (59, Meaning::BaryI), (60, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    committed: &[37],
+                    loads: &[
+                        (0x4e84, Field::Contribution),
+                        (0x4eb8, Field::Base),
+                        (0x4ee8, Field::Geometry),
+                        (0x4f18, Field::InstanceId),
+                        (0x5010, Field::Base),
+                        (0x5040, Field::Geometry),
+                        (0x50a4, Field::Base),
+                        (0x50f0, Field::Primitive),
+                        (0x5e58, Field::Base),
+                        (0x5e88, Field::Geometry),
+                        (0x5eec, Field::Base),
+                        (0x5f38, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // CollisionRaytraced (wave64, 64-bit node tests): per thread one ray against the view at table
+    // +0x60, for its nearest hit: no ray flag (the cull multiplier at 0x28f0 is 0, and a commit
+    // does not end the walk), the instance mask the low byte of s41 (0x2770), t min 0.
+    Entry {
+        hash: 0xcaf9_6a32_2914_5fa6,
+        stale: &[],
+        sites: &[
+            // The view loaded at 0x227c; the root pointer at 0x233c from header +48. Entered at
+            // 0x23c8 from outside (the back edge enters eight bytes before); leaves to 0x3210,
+            // which sets EXEC again. Node test at 0x2630. A triangle is a candidate at 0 <= t < t
+            // max (0x2984, 0x2994); a non-opaque one runs the body from 0x29e8 (after the opacity
+            // test at 0x29dc; its descriptors read through the first lane of waterfall loops,
+            // `own`) to the select at 0x30a4, which commits where v69 is all ones. Committed:
+            // triangle pointer v43, instance pointer v44, t max v42, barycentrics v39 and v40; v57
+            // is the cap flag (all ones past 0xfffe iterations, which the query never has: 0). The
+            // candidate: t v59, pointers v34 and v35, barycentrics v67 and v68. After X the
+            // committed pointers give the instance's +52, +60 and +112 and the triangle's +48 and
+            // primitive index.
+            Site {
+                entry: 0x23c8,
+                exit: 0x3210,
+                test: 0x2630,
+                bottom: None,
+                ray: [42, 46, 48, 51, 45, 47, 49],
+                view: 0x227c,
+                roots: &[0x233c],
+                flags: 0,
+                mask: 0x0,
+                mask_from: Some(41),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (43, Meaning::Hit),
+                    (44, Meaning::Instance),
+                    (42, Meaning::CommittedTOrEntry),
+                    (39, Meaning::BaryI),
+                    (40, Meaning::BaryJ),
+                    (57, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x32a0, Field::Contribution),
+                    (0x32cc, Field::Base),
+                    (0x32fc, Field::Geometry),
+                    (0x3348, Field::Base),
+                    (0x3378, Field::Geometry),
+                    (0x33c4, Field::InstanceIndex),
+                    (0x33f4, Field::Base),
+                    (0x3434, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x29e8,
+                    j: 0x30a4,
+                    decision: 69,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(59, Meaning::T), (34, Meaning::Hit), (35, Meaning::Instance), (67, Meaning::BaryI), (68, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    committed: &[],
+                    loads: &[
+                        (0x2a1c, Field::Contribution),
+                        (0x2a48, Field::Base),
+                        (0x2a78, Field::Geometry),
+                        (0x2b08, Field::Base),
+                        (0x2b50, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
 ]
