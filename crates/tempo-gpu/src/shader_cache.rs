@@ -434,5 +434,6 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
         lds_meetings,
         constant_reads,
         slot_views,
+        form: Default::default(),
     })
 }

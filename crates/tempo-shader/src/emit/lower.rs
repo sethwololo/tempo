@@ -80,6 +80,10 @@ pub(crate) struct Lowered {
     pub slot_views: Vec<(u8, u32)>,
     /// See [`super::HostShader::lds_meetings`].
     pub lds_meetings: [u32; 2],
+    /// See [`super::Form::layout`].
+    pub layout: &'static str,
+    /// See [`super::Form::per_host_wave`].
+    pub per_host_wave: Vec<(usize, Why)>,
     pub user_data: Vec<UserData>,
     pub samplers: Vec<[u32; 4]>,
     /// The wave size the shader requires of the host, if any.
@@ -432,6 +436,9 @@ struct Lower<'a> {
     lds_left: LdsLeft,
     /// With `split_lds`: the LDS meetings made and those left out, for the log.
     lds_counts: [u32; 2],
+    /// The cross-lane instructions whose value was taken over this host wave where the
+    /// console's is over its whole wave ([`super::Form::per_host_wave`]).
+    per_host_wave: Vec<(usize, Why)>,
     /// A console wave64 program run as two host waves of 32 that exchange through LDS: the first
     /// of two exchange dwords, whether the group has no upper half (32 threads or fewer), and per
     /// IR block whether every lane runs it (exchanges need both halves there).
@@ -3255,6 +3262,7 @@ impl<'a> Lower<'a> {
             lds_meet,
             lds_left,
             lds_counts: [0; 2],
+            per_host_wave: Vec::new(),
             local: exchange.is_some() && LOCAL_WAVES.get(),
             local_ok: false,
             local_any: LOCAL_ANY.get(),
@@ -3709,10 +3717,14 @@ impl<'a> Lower<'a> {
             // this host wave's own result (and prefix): each wave on its own, or a group of
             // 32 threads or fewer, which one host wave holds whole (combining with the 0 a
             // missing half "gives" broke AND, MIN and signed MAX)
+            if self.local && self.local_any && !self.exchange.as_ref().is_some_and(|e| e.1) {
+                self.note_per_host_wave("wave reduction over the host wave");
+            }
             r
         } else if own && prefix.is_none() && op == Op::Or && !self.all_lanes(self.cur_ir) {
             // each thread walks the bits of this value and works only at its own, which the
             // host wave's OR holds: the same run as with the console wave's OR
+            self.note_per_host_wave("wave OR of the host wave, a walk of each lane's own bits");
             r
         } else if self.exchange.is_some() {
             if !self.all_lanes(self.cur_ir) {
@@ -3781,6 +3793,9 @@ impl<'a> Lower<'a> {
                 }
             }
         } else {
+            if self.split_wave() {
+                self.note_per_host_wave("wave reduction over the host wave");
+            }
             r
         };
         Ok(if float { self.as_int(r) } else { r })
@@ -4110,6 +4125,7 @@ impl<'a> Lower<'a> {
         let root_uavs = self.s.root_uavs.iter().map(|r| r.0).collect();
         let cmp_samplers = self.s.cmp_samplers;
         let wave_size = self.s.wave_size;
+        let layout = self.layout();
         #[cfg(all(test, windows))]
         let typed_buffer_accesses = self
             .s
@@ -4138,6 +4154,8 @@ impl<'a> Lower<'a> {
             half_views: std::mem::take(&mut self.half_views).into_iter().collect(),
             half_accesses: self.half_accesses,
             lds_meetings: self.lds_counts,
+            layout,
+            per_host_wave: std::mem::take(&mut self.per_host_wave),
             constant_reads: self
                 .constant_reads
                 .iter()
@@ -5106,6 +5124,9 @@ impl<'a> Lower<'a> {
                     if self.local {
                         if !self.local_ok && !self.local_any {
                             return Err("a lane mask read as data in a half-wave");
+                        }
+                        if self.local_any {
+                            self.note_per_host_wave("lane mask of the host wave");
                         }
                     } else if !self.exchange.as_ref().is_some_and(|e| e.1)
                         && !b.is_none_or(|b| self.all_lanes(b))
@@ -6170,6 +6191,45 @@ impl<'a> Lower<'a> {
             .s
             .m
             .cmp(c, if any { pred::NE } else { pred::EQ }, both, z))
+    }
+
+    /// How the console's waves sit in the host's ([`super::Form::layout`]).
+    fn layout(&self) -> &'static str {
+        match (&self.exchange, self.halves) {
+            _ if LANE_PAIRS.get() => "lane pairs",
+            (None, None) if self.split_wave() => "host waves",
+            (None, None) => "console waves",
+            (None, Some(_)) => "halves",
+            (Some((_, true, _)), _) => "one host wave",
+            (Some(_), _) if self.local && self.local_any => "halves, local, any",
+            (Some(_), _) if self.local => "halves, local",
+            (Some(_), _) => "halves exchanging",
+        }
+    }
+
+    /// Whether a console wave of 64 runs as host waves of 32 here: a wave64 compute program on
+    /// such a host, not as lane pairs (with or without [`Self::halves`]: one that declares no
+    /// wave size runs in whatever waves the host makes).
+    fn split_wave(&self) -> bool {
+        self.x.native.wave64
+            && self.x.native.stage == HwStage::Cs
+            && host_uses_wave32()
+            && !LANE_PAIRS.get()
+            && !self.exchange.as_ref().is_some_and(|e| e.1)
+    }
+
+    /// Notes the instruction being lowered as one whose cross-lane value is taken over this
+    /// host wave where the console's is over its whole wave ([`super::Form::per_host_wave`]).
+    fn note_per_host_wave(&mut self, why: Why) {
+        let (b, i) = self.cur_site;
+        let at = self
+            .x
+            .p
+            .blocks
+            .get(b)
+            .and_then(|blk| blk.insts.get(i))
+            .map_or(0, |inst| inst.machine.offset);
+        self.per_host_wave.push((at, why));
     }
 
     /// Whether every lane runs IR block `b` (always true without `exchange`).
@@ -11872,6 +11932,7 @@ impl<'a> Lower<'a> {
                 if let Some(slot) = self.exchange.as_ref().map(|e| e.0) {
                     if self.local && self.local_any {
                         // this host wave's lane of that number (lanes 32..63 are 0..31 here)
+                        self.note_per_host_wave("lane read in the host wave");
                         let k31 = self.s.m.i32(31);
                         let here = self.s.m.bin(self.cur, Bin::And, lane, k31);
                         let r = self.read_lane(a, here);
@@ -11947,6 +12008,9 @@ impl<'a> Lower<'a> {
             {
                 // The bits a loop over a wave OR has still to visit (`own_bits`): every lane of
                 // the host wave holds the same, so the first lane's is the lane's own.
+                if self.split_wave() {
+                    self.note_per_host_wave("first lane of the host wave, a walk of own bits");
+                }
                 let a = s(self, 0)?;
                 int(self, a)
             }
@@ -12007,12 +12071,19 @@ impl<'a> Lower<'a> {
                 }
                 let (mine, any) = self.first_lane(a, guard);
                 let halves = self.exchange.as_ref().is_some_and(|e| !e.1) && !self.local;
+                if !alike
+                    && self.split_wave()
+                    && (self.exchange.is_none() || self.local && self.local_any)
+                {
+                    self.note_per_host_wave("first lane of the host wave");
+                }
                 let r = if halves && !alike {
                     if !self.all_lanes(self.cur_ir) {
                         // shortcut: this takes the host wave's own first lane, exact when
                         // the value is the same in every lane of the console wave (the
                         // ray-tracing builder's scans read a sum of scalars this way, inside
                         // a loop whose exit is per console wave).
+                        self.note_per_host_wave("first lane of the host wave, not every lane here");
                         return int(self, mine);
                     }
                     let c = self.cur;

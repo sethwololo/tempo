@@ -998,6 +998,7 @@ pub fn without_translation(hash: &str, stage: &str, native: &NativeProgram) -> O
         lds_meetings: [0; 2],
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
+        form: Default::default(),
     };
     for p in &native.layout {
         match p.root {
