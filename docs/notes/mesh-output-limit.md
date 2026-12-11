@@ -36,6 +36,19 @@ RTX 4090); a driver that holds to the limit would refuse the pipeline, and the G
 and counts their draws, so what they draw would be missing. Nothing was run on another vendor's
 card.
 
+## Fifty of the mesh programs of play are past it, these three among them
+
+Over the mesh programs saved from play with ray tracing (6,685 containers), the validator refuses
+50 with the same message, the three above among them. The other 47 are not measured yet: their
+lane counts, their components a vertex, and how far past the limit each is. The three are the
+ones a run binds up to the first screen, which is why they were seen first; whatever is decided
+for them has to hold for the 50.
+
+Source: observed — `tempo translate --validate --list` over those containers, 2026-12-11
+(6,685 emitted, 6,635 validated, 50 refused).
+
+## Ways under the limit
+
 Ways to bring them under the limit, none tried, and what each depends on:
 
 - leave out the components no pixel program drawn with them reads. It changes nothing a draw
