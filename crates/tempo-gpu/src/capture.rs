@@ -15,7 +15,14 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 pub(crate) fn folder() -> Option<&'static PathBuf> {
     static FOLDER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     FOLDER
-        .get_or_init(|| std::env::var_os("TEMPO_CAPTURE").map(PathBuf::from))
+        .get_or_init(|| {
+            let folder = std::env::var_os("TEMPO_CAPTURE").map(PathBuf::from)?;
+            // (made here: a folder that is not there saved nothing, one warning a frame)
+            if let Err(error) = std::fs::create_dir_all(&folder) {
+                tracing::warn!(%error, path = %folder.display(), "capture: the folder cannot be made");
+            }
+            Some(folder)
+        })
         .as_ref()
 }
 
