@@ -670,6 +670,25 @@ fn viewport() -> Viewport {
     }
 }
 
+/// From vodka (skuza-oss/vodka 901ec6c, GPL-3.0-or-later): frame generation's options and state
+/// calls still do their work when they answer `eWarnOutOfVRAM` (39, `sl_result.h`), as a card
+/// short of memory does; taken as a failure, the state looked stuck and frame generation was
+/// turned off while it worked.
+const RESULT_WARN_OUT_OF_VRAM: i32 = 39;
+
+const fn dlssg_result_ok(result: i32) -> bool {
+    result == 0 || result == RESULT_WARN_OUT_OF_VRAM
+}
+
+#[cfg(test)]
+#[test]
+fn dlssg_result_accepts_ok_and_out_of_vram_warning() {
+    assert!(dlssg_result_ok(0));
+    assert!(dlssg_result_ok(RESULT_WARN_OUT_OF_VRAM));
+    assert!(!dlssg_result_ok(24));
+    assert!(!dlssg_result_ok(1));
+}
+
 /// Results other than success, said once each per call.
 fn said(call: &'static str, result: i32) {
     use std::sync::Mutex;
@@ -892,11 +911,11 @@ pub(crate) fn dlssg(on: bool, count: u32) -> bool {
     // SAFETY: options of the SDK's layout, alive for the call.
     let result = unsafe { (api.dlssg_set_options)(&viewport, &options) };
     said("slDLSSGSetOptions", result);
-    if result == 0 {
+    if dlssg_result_ok(result) {
         GIVEN.store(key, Relaxed);
         tracing::debug!(on, count, "Streamline: DLSS-G options given");
     }
-    result == 0
+    dlssg_result_ok(result)
 }
 
 /// DLSS-G's state: its status bits (`DLSSGStatus`, 0 fine), the frames it
@@ -929,7 +948,7 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
     // SAFETY: a state of the SDK's layout for it to write; no options.
     let result = unsafe { (api.dlssg_get_state)(&viewport, &mut state, std::ptr::null()) };
     said("slDLSSGGetState", result);
-    (result == 0).then_some((
+    dlssg_result_ok(result).then_some((
         state.status,
         state.num_frames_actually_presented,
         state.num_frames_to_generate_max,

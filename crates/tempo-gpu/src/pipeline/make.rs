@@ -1708,6 +1708,78 @@ fn preload_threads_reads_words_and_counts() {
     assert_eq!(preload_threads(Some("max"), 64), Some(32));
 }
 
+/// The PC's memory left in bytes: what Windows can still commit, and physical memory free.
+fn memory_headroom() -> Option<(u64, u64)> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: plain data the call fills in.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: a sized structure.
+    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some((m.ullAvailPageFile, m.ullAvailPhys))
+}
+
+/// The memory left under which the bulk compile goes on with [`THROTTLED_WORKERS`] only.
+const MEMORY_LOW_BYTES: u64 = 2 << 30;
+/// The workers that keep compiling while memory is low.
+const THROTTLED_WORKERS: usize = 2;
+
+/// Whether the bulk compile of a start is on: the menu's hold, or the wait at the phases.
+fn bulk_building() -> bool {
+    HOLD.load(Ordering::Relaxed) || AT_PHASES.load(Ordering::Relaxed)
+}
+
+/// From vodka (skuza-oss/vodka 5120b1b and 901ec6c, GPL-3.0-or-later): during the bulk compile
+/// of a start, the workers past the first two wait while Windows has under 2 GiB left to commit
+/// or under 2 GiB of physical memory free, until both are back over 3 GiB or the bulk compile
+/// ends. The driver's compiles take 400 to 600 MB each, and on a PC of many processors they ran
+/// the commit out or sent it to the page file. Called before a worker takes a pipeline, so no
+/// pipeline taken waits.
+fn wait_for_memory_headroom(worker: usize) {
+    const RESUME_BYTES: u64 = 3 << 30;
+    const SAMPLE_STRIDE: u64 = 8;
+
+    static CHECKS: AtomicU64 = AtomicU64::new(0);
+    static THROTTLED: AtomicBool = AtomicBool::new(false);
+    static WARNED: AtomicBool = AtomicBool::new(false);
+
+    if worker < THROTTLED_WORKERS {
+        return;
+    }
+    let already = THROTTLED.load(Ordering::Relaxed);
+    if !already
+        && !CHECKS
+            .fetch_add(1, Ordering::Relaxed)
+            .is_multiple_of(SAMPLE_STRIDE)
+    {
+        return;
+    }
+    let Some((mut commit, mut phys)) = memory_headroom() else {
+        return;
+    };
+    if !already && commit >= MEMORY_LOW_BYTES && phys >= MEMORY_LOW_BYTES {
+        return;
+    }
+    THROTTLED.store(true, Ordering::Relaxed);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            avail_commit_mb = commit >> 20,
+            avail_phys_mb = phys >> 20,
+            "host pipeline workers: little memory left; the bulk compile goes on with 2 workers until it is back"
+        );
+    }
+    while (commit < RESUME_BYTES || phys < RESUME_BYTES) && bulk_building() {
+        std::thread::sleep(Duration::from_millis(100));
+        match memory_headroom() {
+            Some((c, p)) => {
+                commit = c;
+                phys = p;
+            }
+            None => break,
+        }
+    }
+    THROTTLED.store(false, Ordering::Relaxed);
+}
+
 /// Starts the workers ([`worker_count`]) on first use.
 fn workers() -> bool {
     static RUNNING: OnceLock<bool> = OnceLock::new();
@@ -1717,7 +1789,7 @@ fn workers() -> bool {
         for i in 0..workers {
             let spawned = std::thread::Builder::new()
                 .name(format!("tempo-pipelines-{i}"))
-                .spawn(|| {
+                .spawn(move || {
                     // Below the title's own threads (loading, recording).
                     // SAFETY: a plain call on our own thread.
                     unsafe {
@@ -1741,6 +1813,9 @@ fn workers() -> bool {
                     let mut raised = false;
                     WORKER_THREAD.set(true);
                     loop {
+                        if bulk_building() {
+                            wait_for_memory_headroom(i);
+                        }
                         let asked = Instant::now();
                         let p = next();
                         if yield_pipes && !yielded && !HOLD.load(Ordering::Relaxed) {
