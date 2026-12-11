@@ -1,6 +1,7 @@
 //! The pipelines' progress in the top right corner while they are being
 //! made (`crate::pipeline`): a ring that fills as they are, and "Preparing
-//! shaders" with the count; with the easter egg on
+//! shaders" with the count, and that the title gets no input yet while it
+//! is kept at its menu (`crate::pipeline::holding_input`); with the easter egg on
 //! (`tempo_theme::easter_egg`), its loop to their left, framed by a
 //! one-pixel line. Painted with egui at the corners' scale
 //! ([`super::corner_scale`]).
@@ -37,8 +38,9 @@ const MOST_W: f32 = 900.0;
 /// Shows `made` of `of` from the next present on, with the easter egg's
 /// frame `frame` if it is on.
 pub(crate) fn show(made: u64, of: u64, frame: Option<usize>) {
+    let held = crate::pipeline::holding_input();
     super::show_in_top_right(Arc::new(move |width, height| {
-        paint(made, of, frame, super::corner_scale(height), width)
+        paint(made, of, held, frame, super::corner_scale(height), width)
     }));
 }
 
@@ -60,8 +62,16 @@ fn thousands(n: u64) -> String {
     out
 }
 
-/// The picture, at `scale` pixels a point, no wider than `output_width`.
-fn paint(made: u64, of: u64, frame: Option<usize>, scale: f32, output_width: u32) -> Picture {
+/// The picture, at `scale` pixels a point, no wider than `output_width`; `held`: the title gets
+/// no input yet, which is said after the count.
+fn paint(
+    made: u64,
+    of: u64,
+    held: bool,
+    frame: Option<usize>,
+    scale: f32,
+    output_width: u32,
+) -> Picture {
     let clip = frame.map(|n| (n, tempo_theme::easter_egg::clip()));
     let height = HEIGHT;
     let most = ((MOST_W * scale) as u32).min(output_width);
@@ -121,7 +131,18 @@ fn paint(made: u64, of: u64, frame: Option<usize>, scale: f32, output_width: u32
                 FontId::monospace(TEXT),
                 colour::IVORY,
             );
-            right = count.right() + PAD_X;
+            let last = if held {
+                painter.text(
+                    pos2(count.right(), middle),
+                    Align2::LEFT_CENTER,
+                    " · input waits until they are ready",
+                    FontId::proportional(TEXT),
+                    colour::TEXT,
+                )
+            } else {
+                count
+            };
+            right = last.right() + PAD_X;
             ui.allocate_rect(
                 Rect::from_min_size(Pos2::ZERO, vec2(right, height)),
                 egui::Sense::hover(),
@@ -222,12 +243,12 @@ mod tests {
 
     #[test]
     fn the_panel_is_cut_to_its_text_and_widens_with_the_loop() {
-        let plain = paint(18_502, 60_620, None, 1.0, 3840);
+        let plain = paint(18_502, 60_620, false, None, 1.0, 3840);
         assert_eq!(plain.height, HEIGHT as u32);
         assert!(plain.width > 200 && plain.width < (MOST_W as u32) / 2);
         // The ring's filled part is amber.
         assert!(count(&plain, colour::AMBER) > 10);
-        let egg = paint(18_502, 60_620, Some(0), 1.0, 3840);
+        let egg = paint(18_502, 60_620, true, Some(0), 1.0, 3840);
         // The loop fits the count's height.
         assert_eq!(egg.height, plain.height);
         let clip_w = (CLIP_H * tempo_theme::easter_egg::clip().aspect()).round() as u32;
@@ -235,6 +256,6 @@ mod tests {
         // The loop's line is drawn around it.
         assert!(count(&egg, colour::LINE_STRONG) > 2 * clip_w as usize);
         // A narrow output cuts it.
-        assert!(paint(1, 2, None, 1.0, 100).width <= 100);
+        assert!(paint(1, 2, true, None, 1.0, 100).width <= 100);
     }
 }
