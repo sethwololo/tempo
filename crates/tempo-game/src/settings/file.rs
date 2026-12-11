@@ -111,6 +111,13 @@ pub fn pick(s: &Setting, value: &str) -> Option<Option<usize>> {
     if value.eq_ignore_ascii_case("default") {
         return Some(None);
     }
+    // An earlier file's name for DLSS with Ray Reconstruction, which is now a row of its own
+    // ([`names_ray_reconstruction`]).
+    let value = if names_ray_reconstruction(s, value) {
+        "dlss"
+    } else {
+        value
+    };
     if let Some(i) = s
         .choices
         .iter()
@@ -123,6 +130,13 @@ pub fn pick(s: &Setting, value: &str) -> Option<Option<usize>> {
         .iter()
         .position(|c| (c.value - n).abs() < 1e-4)
         .map(Some)
+}
+
+/// Whether `value` for `s` is an earlier file's `upscaler = dlss-rr` (or its number, 3): DLSS,
+/// with the Ray Reconstruction row on.
+pub fn names_ray_reconstruction(s: &Setting, value: &str) -> bool {
+    s.target == super::Target::Upscaler
+        && (value.eq_ignore_ascii_case("dlss-rr") || value.trim() == "3")
 }
 
 /// Writes the file's text at `path`, through a new file put in its place,
