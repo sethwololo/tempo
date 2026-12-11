@@ -473,7 +473,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Upscaling,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off); dlss-rr is DLSS Ray Reconstruction (NVIDIA RTX only). DLSS and dlss-rr on an AMD or Intel card give FSR. dittosr: DittoSR (its folder dittosr beside the program, or TEMPO_DITTOSR_PATH; not included).",
+        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off); dlss-rr is DLSS Ray Reconstruction (NVIDIA RTX only). DLSS and dlss-rr on an AMD or Intel card give FSR. dittosr: DittoSR (its folder dittosr beside the program, or TEMPO_DITTOSR_PATH; not included). xess: Intel XeSS, on any card (libxess.dll in a folder xess beside the program, or TEMPO_XESS_PATH; not included).",
         target: Target::Upscaler,
         choices: &[
             c("off", 0.0),
@@ -481,6 +481,7 @@ pub const SETTINGS: &[Setting] = &[
             c("fsr", 2.0),
             c("dlss-rr", 3.0),
             c("dittosr", 4.0),
+            c("xess", 5.0),
         ],
         when: When::Reset,
         env: Some("TEMPO_UPSCALER"),

@@ -403,6 +403,7 @@ fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
         (dlss::DLSS, "DLSS", dlss::prepare()),
         (dlss::FSR, "FSR", tempo_hle::fsr::prepare(amd)),
         (dlss::DITTO, "DittoSR", tempo_hle::fsr::prepare(ditto)),
+        (dlss::XESS, "XeSS", tempo_hle::xess::prepare()),
     ] {
         match prepared {
             Ok(line) => {
@@ -416,7 +417,7 @@ fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
         }
     }
     if !ready {
-        not_used("neither DLSS, FSR nor DittoSR is there");
+        not_used("none of DLSS, FSR, DittoSR and XeSS is there");
         // DLSS and FSR are optional: the title's own temporal upscaler then (`hooks::upscaler_own`).
         crate::hooks::upscaler_own(image.base(), &mode);
         return Ok(());

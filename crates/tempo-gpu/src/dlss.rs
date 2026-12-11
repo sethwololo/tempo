@@ -73,6 +73,9 @@ pub const DLSS_RR: u32 = 3;
 /// DittoSR, on the FSR path with its own FidelityFX runtime
 /// ([`crate::ffx::Library::Ditto`]): only when asked for, `dittosr`.
 pub const DITTO: u32 = 4;
+/// Intel XeSS ([`crate::xess`]; from vodka, skuza-oss/vodka b199bad, GPL-3.0-or-later): only
+/// when asked for, `xess`.
+pub const XESS: u32 = 5;
 /// Asked for: the default ([`ask_upscaler`]).
 const DEFAULT: u32 = u32::MAX;
 
@@ -87,9 +90,9 @@ static TAKEN: AtomicU64 = AtomicU64::new(NOT_TAKEN);
 const NOT_TAKEN: u64 = u64::MAX;
 const UPSCALER_SHIFT: u32 = 32;
 
-/// Why DLSS, FSR, DLSS Ray Reconstruction and DittoSR, by their number less
-/// one, cannot answer in this run.
-static MISSING: [OnceLock<String>; 4] = [const { OnceLock::new() }; 4];
+/// Why DLSS, FSR, DLSS Ray Reconstruction, DittoSR and XeSS, by their number
+/// less one, cannot answer in this run.
+static MISSING: [OnceLock<String>; 5] = [const { OnceLock::new() }; 5];
 
 /// The title's request for its frame reset (`g_frame_reset_request`, a
 /// byte), as an address; 0 where the reset is not hooked, and what is asked
@@ -115,6 +118,7 @@ fn ready(upscaler: u32) -> bool {
         FSR => crate::fsr::ready(crate::ffx::Library::Amd),
         DLSS_RR => NGX.get().is_some_and(|ngx| ngx.rr),
         DITTO => crate::fsr::ready(crate::ffx::Library::Ditto),
+        XESS => crate::xess::ready(),
         _ => true,
     }
 }
@@ -125,6 +129,7 @@ fn name(upscaler: u32) -> &'static str {
         FSR => "FSR",
         DLSS_RR => "DLSS Ray Reconstruction",
         DITTO => "DittoSR",
+        XESS => "XeSS",
         _ => "the title's own",
     }
 }
@@ -158,7 +163,7 @@ fn asked_for() -> u64 {
 /// reset (module comment).
 pub fn ask_upscaler(which: Option<u32>) {
     let which = which
-        .filter(|w| matches!(*w, OWN | DLSS | FSR | DLSS_RR | DITTO))
+        .filter(|w| matches!(*w, OWN | DLSS | FSR | DLSS_RR | DITTO | XESS))
         .unwrap_or(DEFAULT);
     ASKED_UPSCALER.store(which, Relaxed);
 }
@@ -212,12 +217,15 @@ pub fn status() -> String {
     }
     let mut said = Vec::new();
     let asked = ASKED_UPSCALER.load(Relaxed);
-    if matches!(asked, DLSS | FSR | DLSS_RR | DITTO) && !ready(asked) {
+    if matches!(asked, DLSS | FSR | DLSS_RR | DITTO | XESS) && !ready(asked) {
         // Ray reconstruction without DLSS: DLSS's reason.
-        let why = MISSING[asked as usize - 1]
-            .get()
-            .or(MISSING[0].get())
-            .map_or("not readied", String::as_str);
+        let own = MISSING[asked as usize - 1].get();
+        let why = if asked == DLSS_RR {
+            own.or(MISSING[0].get())
+        } else {
+            own
+        }
+        .map_or("not readied", String::as_str);
         said.push(format!("{} not there: {why}.", name(asked)));
     }
     match TAKEN.load(Relaxed) {
@@ -254,6 +262,10 @@ pub fn status() -> String {
                     }
                     None => "DLSS Ray Reconstruction answers.".to_owned(),
                 },
+            ),
+            XESS => said.push(
+                crate::xess::version()
+                    .map_or("XeSS answers.".to_owned(), |v| format!("XeSS {v} answers.")),
             ),
             FSR => said.push(
                 crate::fsr::version(crate::ffx::Library::Amd)
@@ -1052,6 +1064,8 @@ struct Context {
     refused: Mutex<Option<([u32; 2], [u32; 2], bool, bool)>>,
     /// Made for FSR: the runtime's side ([`crate::fsr`]); none, for DLSS.
     fsr: Option<crate::fsr::Context>,
+    /// Made for XeSS: the runtime's side ([`crate::xess`]).
+    xess: Option<crate::xess::Context>,
     /// Made for DLSS Ray Reconstruction: Super Resolution stands in for
     /// frames without guides or camera.
     rr: bool,
@@ -1178,7 +1192,15 @@ pub unsafe extern "system" fn create_context(
             .unwrap_or(DLSS),
         u => u,
     };
+    let (xess, xess_code) = match upscaler {
+        XESS => {
+            let (xess, code) = crate::xess::create(desc);
+            (Some(xess), code)
+        }
+        _ => (None, FFX_OK),
+    };
     let (fsr, code) = match upscaler {
+        XESS => (None, xess_code),
         FSR | DITTO => {
             let library = if upscaler == DITTO {
                 crate::ffx::Library::Ditto
@@ -1197,6 +1219,7 @@ pub unsafe extern "system" fn create_context(
         feature: Mutex::new(None),
         refused: Mutex::new(None),
         fsr,
+        xess,
         rr: upscaler == DLSS_RR,
     };
     // The G-buffer is watched, and the guide decode pass made, only for ray
@@ -1592,7 +1615,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         resource(0x138),
     );
     let mut jitter: [f32; 2] = [read(desc, 0x168), read(desc, 0x16C)];
-    if ctx.fsr.is_none() && NGX.get().is_some_and(|ngx| ngx.negate_jitter) {
+    if ctx.fsr.is_none() && ctx.xess.is_none() && NGX.get().is_some_and(|ngx| ngx.negate_jitter) {
         jitter = [-jitter[0], -jitter[1]];
     }
     let scale: [f32; 2] = [read(desc, 0x170), read(desc, 0x174)];
@@ -1602,7 +1625,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     let pre_exposure: f32 = read(desc, 0x194);
     let reset = read::<u8>(desc, 0x198) != 0;
     let dispatch_flags: u32 = read(desc, 0x1AC);
-    if dispatch_flags != 0 && ctx.fsr.is_none() {
+    if dispatch_flags != 0 && ctx.fsr.is_none() && ctx.xess.is_none() {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
             tracing::warn!(
@@ -1636,7 +1659,13 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
                 pre_exposure,
                 reset,
                 exposure_given = !exposure.is_null(),
-                upscaler = if ctx.fsr.is_some() { "FSR" } else { "DLSS" },
+                upscaler = if ctx.fsr.is_some() {
+                    "FSR"
+                } else if ctx.xess.is_some() {
+                    "XeSS"
+                } else {
+                    "DLSS"
+                },
                 "upscaler: the title's first upscaler dispatch"
             );
         }
@@ -1657,6 +1686,58 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     );
     if let Some(fsr) = &ctx.fsr {
         return crate::fsr::dispatch(fsr, ctx.flags, desc, title_list);
+    }
+    if let Some(xess) = &ctx.xess {
+        let mut code = FFX_ERROR;
+        let mut ran = false;
+        crate::list::with_state(title_list, |list, state| {
+            ran = true;
+            let asked = crate::xess::Dispatch {
+                color,
+                depth,
+                vectors,
+                exposure,
+                output: out,
+                jitter,
+                vectors_scale: scale,
+                render,
+                upscale,
+                pre_exposure,
+                reset,
+            };
+            if crate::xess::dispatch(xess, list, state, &asked).is_err() {
+                return;
+            }
+            code = FFX_OK;
+            crate::dlssfg::dispatched(
+                list,
+                title_list,
+                &crate::dlssfg::Dispatched {
+                    depth,
+                    vectors,
+                    render,
+                    upscale,
+                    vectors_scale: scale,
+                    jitter,
+                    reset,
+                    planes: [read(desc, 0x19C), read(desc, 0x1A0)],
+                    fov: read(desc, 0x1A4),
+                    depth_inverted: ctx.flags & FFX_DEPTH_INVERTED != 0,
+                    vectors_jittered: ctx.flags & FFX_MV_JITTERED != 0,
+                    vectors_at_output: ctx.flags & FFX_DISPLAY_RESOLUTION_MV != 0,
+                },
+            );
+        });
+        if !ran {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::warn!(
+                    list = format_args!("{:#x}", title_list as usize),
+                    "XeSS: a dispatch recorded nothing; the list the title named has no host list (said once)"
+                );
+            }
+        }
+        return code;
     }
     let Some(ngx) = NGX.get() else {
         return FFX_ERROR;
@@ -1953,6 +2034,7 @@ pub(crate) fn report(frames: f64) {
     if NGX.get().is_none()
         && !crate::fsr::ready(crate::ffx::Library::Amd)
         && !crate::fsr::ready(crate::ffx::Library::Ditto)
+        && !crate::xess::ready()
     {
         return;
     }
@@ -1969,7 +2051,11 @@ pub(crate) fn report(frames: f64) {
     let pre = pre.map_or("none".to_owned(), |(p, bad)| {
         format!("{}..{}, {bad} not finite", p[0], p[1])
     });
-    let fsr = crate::fsr::report(frames);
+    let fsr = format!(
+        "{}; {}",
+        crate::fsr::report(frames),
+        crate::xess::report(frames)
+    );
     tracing::debug!(
         "  upscaler (TEMPO_UPSCALER) per frame: DLSS {:.2} evaluated ({:.2} by Ray Reconstruction), {:.2} failed, {:.2} resets, {:.2} dispatches \
          with nothing recorded (no host list or resource), {:.2} without an exposure texture; {fsr}; queries {:.2} \
