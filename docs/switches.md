@@ -17,6 +17,7 @@ of the code) and gets a row when it is added.
 | `TEMPO_STREAMLINE_DIR` | NVIDIA Streamline's files, in place of `streamline\` beside `tempo.exe` (`tempo_core::vendor`). |
 | `TEMPO_DLSS_PATH` | The DLSS model's folder, in place of `dlss\` beside `tempo.exe`. |
 | `TEMPO_FSR_PATH` | AMD FidelityFX's folder, in place of `fsr\` beside `tempo.exe`. |
+| `TEMPO_XESS_PATH` | Intel XeSS's folder (`libxess.dll`), in place of `xess\` beside `tempo.exe`. |
 | `TEMPO_SDL_PATH` | The folder of `SDL3.dll` for host pads, in place of the executable's. |
 | `TEMPO_SHADER_REPLACE` | Our compiled replacement shaders, in place of `shader-replace` beside the executable or in the build tree (`shaders/replace/README.md`). |
 | `TEMPO_SHADERS_DIR` | At build time: the local folder holding `replace\` (replacement shader sources, kept out of the repository), compiled into `target\shader-replace`. |
@@ -50,6 +51,7 @@ start.
 | `TEMPO_RESIDENCY_ALIAS_POOL=0` | The shared alias pool's heaps stay at the default residency priority instead of the render targets' (`crate::residency::alias_pool`, on by default; needs the tiers on). |
 | `TEMPO_ALIAS_OVERLAP_LIMIT=0` | Two members of the alias pool that share a console page may overlap on the host by any amount, as before, instead of by their common console bytes (`crate::poolheap`, on by default). |
 | `TEMPO_TURN_LIMIT=1` | The title's limit on the camera's turn between two frames stays in place (`tempo_game::hooks::Hooks::turn_limit`); without it the limit is taken out, so the motion vectors of a fast turn are whole. For an A/B. |
+| `TEMPO_XESS_JITTER=negate` | XeSS is given the title's jitter with its sign turned, to look for a sign slip (`crate::xess`). |
 | `TEMPO_PERF_OVERLAY=1` | The performance panel shows from the start (F9 toggles it). |
 | `TEMPO_CORES` | Thread placement: `fast` (default; the title's threads on the host's better cores), `title` (the title's masks passed on), `free` (nothing bound). |
 | `TEMPO_SUBRENDER_WORKERS` | Recording threads, 6 to 8 (5 leaves the title's count). |

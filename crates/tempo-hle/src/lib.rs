@@ -73,6 +73,7 @@ pub use tempo_gpu::texevents;
 pub use tempo_gpu::title_wc_heap;
 pub use tempo_gpu::wcdemand;
 pub use tempo_gpu::wcheap;
+pub use tempo_gpu::xess;
 
 use tempo_loader::{ImportResolver, Provenance, Resolution};
 use tempo_pe::ImportSymbol;

@@ -77,7 +77,9 @@ impl Opt {
                 if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale)
                     && !tempo_gpu::dlss::live() =>
             {
-                When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
+                When::Start(
+                    "none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset",
+                )
             }
             w => w,
         }

@@ -153,6 +153,7 @@ pub mod texevents;
 mod texlevels;
 mod texture;
 mod titleviews;
+pub mod xess;
 // Frame generation from larp-dilih 1.2.3 (GPL-3.0-or-later): MVFG, the layer's own from the title's motion
 // vectors; Skodar, DLSS frame generation through NVIDIA Streamline; the title's picture without its interface; the
 // card's maker for what only NVIDIA's cards have.
