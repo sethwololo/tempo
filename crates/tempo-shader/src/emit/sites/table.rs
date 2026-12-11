@@ -4203,4 +4203,254 @@
             },
         ],
     },
+    // RaytraceShadows_Shared (wave32, 32-bit node tests: the top level walked by the whole wave
+    // together, the bottom level per lane). CS_RaytraceShadows_Mixed's shadow ray (direction the
+    // negated constant vector at +0x110 of the constant buffer at table +0, t min v7, which no walk
+    // writes): by a uniform root constant either the first structure's query, then the second
+    // structure's for the lanes it missed that the shadow test before it does not settle; or the
+    // second structure's query alone. Each walk keeps the committed triangle's node pointer (0
+    // before the walk) and leaves a lane at its first commit; the code after it reads the pointer
+    // only to form 0 for none, 1 for a triangle and 2 for another node type, or to test it against
+    // 0.
+    Entry {
+        hash: 0x51ad_a146_938b_49a2,
+        stale: &[],
+        sites: &[
+            // Structure view at table +0x80 (loaded at 0x620); the root pointer loaded at 0x66c
+            // from header +48 into a scalar (a root not above 0 skips the walk). Entered at 0x6c0,
+            // the loop head, by falling in and by back edges from inside the walk; leaves to
+            // 0x1218. Top-level node test at 0x718, bottom-level at 0xdc8. Instance mask: bit 31 of
+            // +48 (0x90c), mask 0x80. The cull multiplier at 0xd40 is 0: no culling. No opaque test
+            // on the triangle path: force opaque. A triangle is taken at v7 <= t < t max (0x1040,
+            // 0x104c); it sets v14 to its node pointer and ends the lane's walk (0x1054). v19
+            // counts iterations from 0.
+            Site {
+                entry: 0x6c0,
+                exit: 0x1218,
+                test: 0x718,
+                bottom: Some(0xdc8),
+                ray: [22, 4, 5, 6, 8, 9, 10],
+                view: 0x620,
+                roots: &[0x66c],
+                flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH,
+                mask: 0x80,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Reg { reg: 7, test: 0x1040 },
+                outputs: &[
+                    (14, Meaning::Hit),
+                ],
+                loads: &[],
+                body: None,
+                uniform: &[],
+                pair: None,
+            },
+            // Structure view at table +0x20 (loaded at 0x5dc); the root pointer loaded at 0x1250
+            // from header +48 into a scalar (a root not above 0 skips the walk). Entered at 0x12c0,
+            // the loop head, by falling in and by back edges from inside the walk; leaves to
+            // 0x1e20. Top-level node test at 0x1318, bottom-level at 0x19d0. Instance mask: bit 30
+            // of +48 (0x150c), mask 0x40. The cull multiplier at 0x1948 is 1: cull back faces. No
+            // opaque test on the triangle path: force opaque. A triangle is taken at v7 <= t < t
+            // max (0x1c48, 0x1c54); it sets v13 to its node pointer and ends the lane's walk
+            // (0x1c5c). v18 counts iterations from 0.
+            Site {
+                entry: 0x12c0,
+                exit: 0x1e20,
+                test: 0x1318,
+                bottom: Some(0x19d0),
+                ray: [11, 4, 5, 6, 8, 9, 10],
+                view: 0x5dc,
+                roots: &[0x1250],
+                flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0x40,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Reg { reg: 7, test: 0x1c48 },
+                outputs: &[
+                    (13, Meaning::Hit),
+                ],
+                loads: &[],
+                body: None,
+                uniform: &[],
+                pair: None,
+            },
+            // Structure view at table +0x20 (loaded at 0x5dc); the root pointer loaded at 0x1efc
+            // from header +48 into a scalar (a root not above 0 skips the walk). Entered at 0x1f70,
+            // the loop head, by falling in and by back edges from inside the walk; leaves to
+            // 0x2ad0. Top-level node test at 0x1fc8, bottom-level at 0x2680. Instance mask: bit 30
+            // of +48 (0x21bc), mask 0x40. The cull multiplier at 0x25f8 is 1: cull back faces. No
+            // opaque test on the triangle path: force opaque. A triangle is taken at v7 <= t < t
+            // max (0x28f8, 0x2904); it sets v12 to its node pointer and ends the lane's walk
+            // (0x290c). v18 counts iterations from 0.
+            Site {
+                entry: 0x1f70,
+                exit: 0x2ad0,
+                test: 0x1fc8,
+                bottom: Some(0x2680),
+                ray: [11, 4, 5, 6, 8, 9, 10],
+                view: 0x5dc,
+                roots: &[0x1efc],
+                flags: FORCE_OPAQUE | ACCEPT_FIRST_HIT_AND_END_SEARCH | CULL_BACK_FACING_TRIANGLES,
+                mask: 0x40,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Reg { reg: 7, test: 0x28f8 },
+                outputs: &[
+                    (12, Meaning::Hit),
+                ],
+                loads: &[],
+                body: None,
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // A wave32 gather with DeferredGather_Shared's walk (64-bit node test, a short stack in LDS, no
+    // candidate body): per thread one ray for its nearest hit.
+    Entry {
+        hash: 0x645f_9200_02a6_a43f,
+        stale: &[],
+        sites: &[
+            // The view at table +0x20, loaded at 0x610; the root pointer at 0x6b4 from header +48.
+            // Entered at 0x708 from 0x6fc (0x700, which puts EXEC back, is reached only by the back
+            // edge from 0xea4); leaves to 0xea8, which sets EXEC again. Node test at 0x984.
+            // Instance mask: +48 above 0x3fffffff (0xaec), mask 0xc0. The cull multiplier at 0xc5c
+            // is 1: cull back faces. A triangle is committed at 0 <= t < t max (0xcfc, 0xd0c) with
+            // no opacity test (force opaque), and the walk goes on for a nearer one. Committed:
+            // triangle pointer v21, instance pointer v22, t max v17, hit kind v18, barycentrics v19
+            // and v20. v37 is the cap flag: all ones where the walk's passes reach the count the
+            // constant buffer gives (0x8c8), which the query, with no passes, never does: 0. After
+            // X the committed pointers give the instance's +60 and +112 and the triangle's +48 and
+            // primitive index.
+            Site {
+                entry: 0x708,
+                exit: 0xea8,
+                test: 0x984,
+                bottom: None,
+                ray: [17, 28, 29, 30, 31, 32, 33],
+                view: 0x610,
+                roots: &[0x6b4],
+                flags: FORCE_OPAQUE | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (21, Meaning::Hit),
+                    (22, Meaning::Instance),
+                    (17, Meaning::CommittedTOrEntry),
+                    (18, Meaning::HitKind),
+                    (19, Meaning::BaryI),
+                    (20, Meaning::BaryJ),
+                    (37, Meaning::Zero),
+                ],
+                loads: &[
+                    (0xf44, Field::Base),
+                    (0xf74, Field::Geometry),
+                    (0xfbc, Field::InstanceIndex),
+                    (0xfe8, Field::Base),
+                    (0x1034, Field::Primitive),
+                ],
+                body: None,
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // A wave32 compute program with 32-bit node tests (the top level walked by the whole wave
+    // together, the bottom level per lane): per thread eight rays, one a pass of the loop from
+    // 0x150 to 0xff8, each for its nearest hit's t and hit kind.
+    Entry {
+        hash: 0x0273_7aba_304c_298a,
+        stale: &[],
+        sites: &[
+            // Structure view at table +0 (s[16:19], loaded at 0x98); the root pointer loaded at
+            // 0x374 from header +48 into a scalar (a root not above 0 skips the walk). Entered at
+            // 0x3f8, the loop head, by falling in and by back edges from inside the walk; leaves to
+            // 0xfc0. Top-level node test at 0x450, bottom-level at 0xb08. Instance mask: +48
+            // against 0xd5000000 (0x644): 0xd5. The cull multiplier at 0xa78 is 0: no culling. No
+            // opaque test on the triangle path: force opaque. A triangle is taken at v26 <= t < t
+            // max (0xda4, 0xdac); it sets v28 to its node pointer (0 before the walk), v25 to t and
+            // v18 to the hit kind, and the walk goes on for a nearer one. v33 counts iterations
+            // from 0.
+            Site {
+                entry: 0x3f8,
+                exit: 0xfc0,
+                test: 0x450,
+                bottom: Some(0xb08),
+                ray: [25, 24, 23, 22, 37, 36, 35],
+                view: 0x98,
+                roots: &[0x374],
+                flags: FORCE_OPAQUE,
+                mask: 0xd5,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Reg { reg: 26, test: 0xda4 },
+                outputs: &[
+                    (28, Meaning::Hit),
+                    (25, Meaning::CommittedTOrEntry),
+                    (18, Meaning::HitKind),
+                    (33, Meaning::Zero),
+                ],
+                loads: &[],
+                body: None,
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // A wave32 gather with 32-bit node tests (the top level walked by the whole wave together, the
+    // bottom level per lane) and no candidate body: per thread one ray for its nearest hit, as
+    // DeferredGather_Shared's.
+    Entry {
+        hash: 0x47c4_6db3_87f3_0d7e,
+        stale: &[],
+        sites: &[
+            // Structure view at table +0x20 (s[12:15], loaded at 0x608); the root pointer loaded at
+            // 0x664 from header +48 into a scalar (a root not above 0 skips the walk). Entered at
+            // 0x6f8, the loop head, by falling in and by back edges from inside the walk; leaves to
+            // 0x1290. Top-level node test at 0x750, bottom-level at 0xdf8. Instance mask: +48 above
+            // 0x3fffffff (0x948), mask 0xc0. The cull multiplier at 0xd6c is 1: cull back faces. No
+            // opaque test on the triangle path: force opaque. A triangle is committed at 0 <= t < t
+            // max (0x1054, 0x105c), and the walk goes on for a nearer one. Committed: triangle
+            // pointer v19, instance pointer v22 (from the scalar the top level keeps it in), t max
+            // v12, hit kind v15, barycentrics v14 and v16. v20 counts iterations from 0; the code
+            // after X compares it with a count the constant buffer gives (0x129c). After X the
+            // committed pointers give the instance's +60 and +112 and the triangle's +48 and
+            // primitive index.
+            Site {
+                entry: 0x6f8,
+                exit: 0x1290,
+                test: 0x750,
+                bottom: Some(0xdf8),
+                ray: [12, 21, 23, 24, 2, 4, 3],
+                view: 0x608,
+                roots: &[0x664],
+                flags: FORCE_OPAQUE | CULL_BACK_FACING_TRIANGLES,
+                mask: 0xc0,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (19, Meaning::Hit),
+                    (22, Meaning::Instance),
+                    (12, Meaning::CommittedTOrEntry),
+                    (15, Meaning::HitKind),
+                    (14, Meaning::BaryI),
+                    (16, Meaning::BaryJ),
+                    (20, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x1334, Field::Base),
+                    (0x1364, Field::Geometry),
+                    (0x13ac, Field::InstanceIndex),
+                    (0x13d0, Field::Base),
+                    (0x1420, Field::Primitive),
+                ],
+                body: None,
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
 ]

@@ -2988,10 +2988,25 @@ fn backward(
     skip: &dyn Fn(&Inst, Reg) -> bool,
 ) {
     let block = &p.blocks[b];
+    // The registers whose reads from any lane so far are all first-lane reads in these
+    // instructions under one guard (the guard): an earlier write under that guard wrote
+    // every lane that runs them, the first among them, so it ends those reads too. A
+    // register with such a read from elsewhere is not among them.
+    let mut first: HashMap<Reg, Option<Option<Bool>>> = now
+        .iter()
+        .filter(|(_, reads)| reads.contains_key(&ANYWHERE))
+        .map(|(r, _)| (*r, None))
+        .collect();
     for k in range.rev() {
         let inst = &block.insts[k];
         let guard = lanes.guards[b][k];
         for (r, _) in &inst.writes {
+            if first.get(r) == Some(&Some(guard)) {
+                first.remove(r);
+                if let Some(reads) = now.get_mut(r) {
+                    reads.remove(&ANYWHERE);
+                }
+            }
             let Some(reads) = now.get_mut(r) else {
                 continue;
             };
@@ -3018,6 +3033,15 @@ fn backward(
                 continue;
             }
             if anywhere && matches!(r, Reg::V(_)) {
+                let one = inst.name() == "v_readfirstlane_b32";
+                first
+                    .entry(r)
+                    .and_modify(|g| {
+                        if !one || *g != Some(guard) {
+                            *g = None;
+                        }
+                    })
+                    .or_insert(one.then_some(guard));
                 add_read(lanes, now, r, ANYWHERE, Bool::TRUE);
             } else {
                 add_read(lanes, now, r, b, guard.unwrap_or(Bool::TRUE));
