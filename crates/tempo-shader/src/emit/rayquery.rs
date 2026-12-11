@@ -34,8 +34,8 @@
 
 use super::super::sites::{
     self, Kind, Meaning, NO_COPY, RTAS_VIEWS, SAMPLE_DWORDS, SAMPLE_SITES, SAMPLES_AT,
-    SAMPLES_KEPT, SITE_SAMPLES, SLOT_INSTANCES, SLOT_POOL, SLOT_RT_COUNTS, SLOT_RTAS, SPARES,
-    Synthetic, Tmin, USER_RTAS,
+    SAMPLES_KEPT, SITE_SAMPLES, SLOT_INSTANCES, SLOT_POOL, SLOT_RT_COUNTS, SLOT_RTAS, Synthetic,
+    Tmin, USER_RTAS,
 };
 use super::{Attr, Bin, Cast, Inst, Lower, Reg, Term, V, Why, pred};
 use crate::native::RootType;
@@ -83,12 +83,14 @@ impl<'a> Lower<'a> {
         match s.kind {
             Kind::Init => {
                 let zero = self.s.m.i32(0);
-                for k in 0..SPARES {
-                    self.write_placed(inst, Reg::V(s.spare + k), zero, None);
+                let positions = s.position_regs();
+                let plain = s.spares().len() - positions.len();
+                for reg in s.spares().into_iter().take(plain) {
+                    self.write_placed(inst, reg, zero, None);
                 }
                 // (no triangle, rows of 0)
                 let none = self.s.m.i32(NO_COPY);
-                for (k, reg) in s.position_regs().into_iter().enumerate() {
+                for (k, reg) in positions.into_iter().enumerate() {
                     self.write_placed(inst, reg, if k == 0 { none } else { zero }, None);
                 }
                 Ok(())
@@ -179,6 +181,7 @@ impl<'a> Lower<'a> {
             &[flags],
         );
         let mask = self.site_mask(inst, site, trace)?;
+        let flags = self.site_flags(inst, site, trace, flags)?;
         emit_trace_ray_inline(
             &mut self.s,
             trace,
@@ -249,6 +252,39 @@ impl<'a> Lower<'a> {
         Ok(self.s.m.bin(block, Bin::And, v, byte))
     }
 
+    /// The flags site's trace passes (in `block`): the constant ones `flags` the query was
+    /// made with, and with them the bits a lane chooses ([`sites::Site::flags_from`]).
+    fn site_flags(
+        &mut self,
+        inst: &Inst,
+        site: &sites::Site,
+        block: usize,
+        flags: V,
+    ) -> Result<V, Why> {
+        let Some(r) = site.flags_from else {
+            return Ok(flags);
+        };
+        let v = inst.read(Reg::V(r)).ok_or("an unread flags register")?;
+        let v = self.i32_of(v)?;
+        let bits = self.s.m.i32(sites::LANE_FLAGS);
+        let v = self.s.m.bin(block, Bin::And, v, bits);
+        let v = self.s.m.bin(block, Bin::Or, v, flags);
+        if site.body.is_some() {
+            return Ok(v);
+        }
+        // No candidate body: the walk takes the non-opaque triangles its lane does not
+        // cull, as a lane that forces opacity does.
+        let (zero, one) = (self.s.m.i32(0), self.s.m.i32(1));
+        let other = self
+            .s
+            .m
+            .i32(sites::FORCE_NON_OPAQUE | sites::CULL_NON_OPAQUE);
+        let chosen = self.s.m.bin(block, Bin::And, v, other);
+        let free = self.s.m.cmp(block, pred::EQ, chosen, zero);
+        let force = self.s.m.select(block, free, one, zero);
+        Ok(self.s.m.bin(block, Bin::Or, v, force))
+    }
+
     fn site_ray(&mut self, inst: &Inst, s: Synthetic, site: &sites::Site) -> Result<Ray, Why> {
         let handle = if site.heap {
             // The structure in the view heap's slot the program's load names: the host
@@ -266,6 +302,11 @@ impl<'a> Lower<'a> {
             // The structure the site's view names: the host's, bound at `t<SLOT_RTAS + k>`;
             // the user-data dword tells the host which view that is.
             let (slot, dword) = self.rtas_view(site.view)?;
+            if let Some(o) = site.view_as
+                && self.rtas_view(o)? != (slot, dword)
+            {
+                return Err("a site's view is not the one it shares a slot with");
+            }
             self.host_word(RootType::Other(USER_RTAS + k), slot, dword);
             self.s.rtas_handle(SLOT_RTAS + k as u8)
         };
@@ -394,6 +435,7 @@ impl<'a> Lower<'a> {
         let (trace, join) = (self.s.m.new_block(), self.s.m.new_block());
         self.s.m.terminate(c, Term::CondBr(traced, trace, join));
         let mask = self.site_mask(inst, site, c)?;
+        let flags = self.site_flags(inst, site, c, flags)?;
         emit_trace_ray_inline(
             &mut self.s,
             trace,

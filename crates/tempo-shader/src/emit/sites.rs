@@ -28,7 +28,8 @@
 //!   again, the register whose value decides a commit and the value (or the value it must
 //!   not have) that commits, the candidate registers the body reads with their meanings, and
 //!   the body's loads of the candidate's fields;
-//! - the other site of a pair: two sites whose committed hits one block after both reads.
+//! - another site of its group: sites whose committed hits one block after them all reads;
+//! - the view load of an earlier site that reads the same view, whose structure slot it shares.
 //!
 //! Checked against the code before anything is replaced ([`plan`]), each by name in the
 //! reason a program is left as it was: one entry and one exit; the node tests in W are
@@ -72,11 +73,14 @@ pub fn counted() -> bool {
 
 /// D3D12 ray flags.
 const FORCE_OPAQUE: u32 = 0x1;
-const FORCE_NON_OPAQUE: u32 = 0x2;
+pub(crate) const FORCE_NON_OPAQUE: u32 = 0x2;
 const ACCEPT_FIRST_HIT_AND_END_SEARCH: u32 = 0x4;
+/// The ray flags a lane may choose ([`Site::flags_from`]): force opaque or non-opaque, cull
+/// back or front faces, cull opaque or non-opaque triangles.
+pub(crate) const LANE_FLAGS: u32 = 0xf3;
 const CULL_BACK_FACING_TRIANGLES: u32 = 0x10;
 const CULL_FRONT_FACING_TRIANGLES: u32 = 0x20;
-const CULL_NON_OPAQUE: u32 = 0x80;
+pub(crate) const CULL_NON_OPAQUE: u32 = 0x80;
 
 /// What a register holds: after X, of the committed hit; at a candidate body's first
 /// instruction, of the candidate.
@@ -297,6 +301,14 @@ pub(crate) struct Site {
     /// instance's mask (`s_lshl_b32 sX, sN, 24`), which the walk does not write; the query
     /// reads it at E. `mask` is then unused (0).
     pub mask_from: Option<u8>,
+    /// Ray flags a lane chooses: the VGPR that holds them in D3D12's encoding (the console's
+    /// is the same), from which the walk takes its cull multiplier and what it does with a
+    /// triangle's opacity, and which the walk does not write. The query reads it at E and
+    /// traces with its bits [`LANE_FLAGS`] beside `flags`. That the walk reads those bits
+    /// as the flags they are is the table's word. A site with no candidate body takes the
+    /// non-opaque triangles its lane does not cull: such a lane, unless it forces
+    /// non-opacity, traces with opacity forced.
+    pub flags_from: Option<u8>,
     /// The view is loaded from the view heap at a slot the program computes (the load at
     /// `view` has a register offset): the query traces the top level the host shows in
     /// that slot of its own view heap ([`heap_views`]). The dwords the load writes are 0:
@@ -304,17 +316,23 @@ pub(crate) struct Site {
     pub heap: bool,
     pub tmin: Tmin,
     pub outputs: &'static [(u8, Meaning)],
-    /// The loads of committed fields after X. For a pair, those after both
-    /// sites, listed with the first.
+    /// The loads of committed fields after X. For a group ([`Site::pair`]), those of all
+    /// its sites, listed with the first.
     pub loads: &'static [(usize, Field)],
     pub body: Option<Body>,
     /// Ray registers the walk itself fills from a scalar, one value for the wave (a VGPR of
     /// `ray`, the SGPR): the node test reads the VGPR as a `v_mov_b32` in the walk made it
     /// from the SGPR, which the walk does not write; the query reads the SGPR at E.
     pub uniform: &'static [(u8, u8)],
-    /// The other site of a pair (its place in the program): the two write the same field
-    /// registers, each under its own lanes.
+    /// Another site of its group (its place in the program): the sites these links join
+    /// write the same field registers, each under its own lanes, so that a block after
+    /// them reads the hit of whichever a lane ran last ([`group`]).
     pub pair: Option<usize>,
+    /// The view load of an earlier site that reads the same table entry (a program may load
+    /// one view before each of its walks): the two sites share a structure slot
+    /// ([`program_views`]). The lowering refuses the program unless the two loads name one
+    /// table slot and dword.
+    pub view_as: Option<usize>,
 }
 
 impl Site {
@@ -376,6 +394,7 @@ impl Site {
     fn ray_inputs(&self) -> Vec<Reg> {
         let mut regs: Vec<Reg> = self.ray.iter().map(|&r| self.ray_reg(r)).collect();
         regs.extend(self.mask_from.map(Reg::S));
+        regs.extend(self.flags_from.map(Reg::V));
         if let Tmin::Reg { reg, .. } = self.tmin {
             regs.push(Reg::V(reg));
         }
@@ -476,8 +495,11 @@ pub const SLOT_RTAS: u8 = 248;
 pub const SLOT_RT_COUNTS: u8 = 252;
 /// Dwords of the [`SLOT_RT_COUNTS`] buffer.
 pub const RT_COUNTS: u32 = 4 * 64;
-/// Spare VGPRs per site with a candidate body ([`Synthetic::spares`]).
-pub(crate) const SPARES: u8 = 16;
+/// Spare VGPRs the sites of a program share ([`Synthetic::spares`]): the proceed flag and
+/// the candidate's fields, which hold nothing outside a walk's own loop, and no walk runs
+/// inside another's. Each group of sites has besides them the [`FIELD_REGS`] registers of
+/// its committed hit.
+pub(crate) const SPARES: u8 = COMMITTED_FIELDS;
 /// The samples of the committed hits, in the [`SLOT_RT_COUNTS`] buffer from this dword
 /// (after the counters and the instance pass's misses): for each of the first
 /// [`SAMPLE_SITES`] sites by ordinal, [`SITE_SAMPLES`] dwords: the count of lanes that left
@@ -574,7 +596,10 @@ pub fn view_slot(n: u32) -> Option<u32> {
             let views = program_views(e.sites);
             return views
                 .iter()
-                .position(|&v| v == e.sites[(n - first) as usize].view)
+                .position(|&v| {
+                    let s = &e.sites[(n - first) as usize];
+                    v == s.view_as.unwrap_or(s.view)
+                })
                 .map(|k| k as u32);
         }
         first += len;
@@ -587,8 +612,9 @@ pub fn view_slot(n: u32) -> Option<u32> {
 fn program_views(sites: &[Site]) -> Vec<usize> {
     let mut views: Vec<usize> = Vec::new();
     for s in sites.iter().filter(|s| !s.heap) {
-        if !views.contains(&s.view) {
-            views.push(s.view);
+        let view = s.view_as.unwrap_or(s.view);
+        if !views.contains(&view) {
+            views.push(view);
         }
     }
     views
@@ -646,6 +672,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
         flags,
         mask,
         mask_from,
+        flags_from,
         heap,
         tmin,
         outputs,
@@ -653,6 +680,7 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
         body,
         uniform,
         pair,
+        view_as,
     } = s;
     let at = |f: &mut super::by_hash::Feed, at: &Option<usize>| match at {
         None => f.u64(0),
@@ -702,6 +730,13 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
         Some(s) => {
             f.u64(1);
             f.u8(*s);
+        }
+    }
+    match flags_from {
+        None => f.u64(0),
+        Some(v) => {
+            f.u64(1);
+            f.u8(*v);
         }
     }
     match *tmin {
@@ -767,6 +802,29 @@ fn feed_site(f: &mut super::by_hash::Feed, s: &Site) {
         }
     }
     at(f, pair);
+    at(f, view_as);
+}
+
+/// The group of site `k` among `sites`: the sites [`Site::pair`] links join to it, in
+/// program order (itself alone where none does).
+fn group(sites: &[Site], k: usize) -> Vec<usize> {
+    let mut g = vec![k];
+    loop {
+        let n = g.len();
+        for (i, s) in sites.iter().enumerate() {
+            if !g.contains(&i)
+                && (s.pair.is_some_and(|m| g.contains(&m))
+                    || g.iter().any(|&j| sites[j].pair == Some(i)))
+            {
+                g.push(i);
+            }
+        }
+        if g.len() == n {
+            break;
+        }
+    }
+    g.sort_unstable();
+    g
 }
 
 /// What a synthetic instruction does.
@@ -917,12 +975,13 @@ impl Synthetic {
         )
     }
 
-    /// The spare registers ([`SPARES`] from [`Self::spare`]): the proceed flag and the
-    /// candidate's fields ([`PROCEED`], [`CANDIDATE_FIELDS`]), then the committed hit's;
-    /// and the position registers.
-    fn spares(self) -> Vec<Reg> {
+    /// The spare registers: the proceed flag and the candidate's fields ([`SPARES`] from
+    /// [`Self::spare`]: [`PROCEED`], [`CANDIDATE_FIELDS`]), the committed hit's fields, and
+    /// the position registers.
+    pub(crate) fn spares(self) -> Vec<Reg> {
         (0..SPARES)
             .map(|k| Reg::V(self.spare + k))
+            .chain(self.committed_fields())
             .chain(self.position_regs())
             .collect()
     }
@@ -1117,6 +1176,11 @@ fn check_all(entry: &Entry, native: &crate::NativeProgram, p: &Program) -> Resul
     let first = first_ordinal(entry.hash);
     // Spare VGPRs: above every register the program names.
     let mut spare = p.vgprs.max(highest_vgpr(p).map_or(0, |v| u16::from(v) + 1));
+    if spare + u16::from(SPARES) > 256 {
+        return Err("no spare VGPR for the queries".into());
+    }
+    let shared = spare as u8;
+    spare += u16::from(SPARES);
     let st = crate::structure::structure(p).map_err(|e| format!("structurisation: {e}"))?;
     // The resources as the program translates with its walks (its per-lane loops proven
     // there are lowered as one pass). Untracked, none is taken as proven.
@@ -1128,10 +1192,18 @@ fn check_all(entry: &Entry, native: &crate::NativeProgram, p: &Program) -> Resul
         let at = |why: String| format!("site {k} (E {:#x}): {why}", site.entry);
         let w = check_site(site, p).map_err(at)?;
         meanings_check(site).map_err(at)?;
-        if let Some(m) = site.pair
-            && (m == k || entry.sites.get(m).is_none_or(|o| o.pair != Some(k)))
+        if site.pair.is_some_and(|m| m == k || m >= entry.sites.len()) {
+            return Err(at("pair: not another site of the program".into()));
+        }
+        if let Some(o) = site.view_as
+            && (site.heap
+                || !entry.sites[..k]
+                    .iter()
+                    .any(|e| e.view == o && e.view_as.is_none() && !e.heap))
         {
-            return Err(at("pair: the other site does not name this one".into()));
+            return Err(at(
+                "view: the load it shares a slot with is not an earlier site's view".into(),
+            ));
         }
         let range = match &site.body {
             Some(body) => Some(check_body(site, body, p, &w).map_err(at)?),
@@ -1143,17 +1215,22 @@ fn check_all(entry: &Entry, native: &crate::NativeProgram, p: &Program) -> Resul
         };
         walks.push(w);
         ranges.push(range.clone());
-        if (site.body.is_some() || site.staged()) && spare + u16::from(SPARES) > 256 {
+        let head = group(entry.sites, k)[0];
+        if (site.body.is_some() || site.staged())
+            && head == k
+            && spare + u16::from(FIELD_REGS) > 256
+        {
             return Err("no spare VGPR for the queries".into());
         }
-        let fields = match site.pair {
-            Some(m) if m < k => sites[m].fields,
-            _ => spare as u8 + COMMITTED_FIELDS,
+        let fields = if head < k {
+            sites[head].fields
+        } else {
+            spare += u16::from(FIELD_REGS);
+            (spare - u16::from(FIELD_REGS)) as u8
         };
-        let own = spare as u8;
-        spare += u16::from(SPARES);
-        let positions = match site.pair {
-            Some(m) if m < k => sites[m].positions,
+        let own = shared;
+        let positions = match head {
+            m if m < k => sites[m].positions,
             _ if site.positions() => {
                 if spare + u16::from(POSITION_REGS) > 256 {
                     return Err("no spare VGPR for the positions".into());
@@ -2056,6 +2133,12 @@ fn check_site(site: &Site, p: &Program) -> Result<Vec<bool>, String> {
                 "mask: the walk does not read s{m} only as `s_lshl_b32 _, s{m}, 24`"
             ));
         }
+    }
+    // The flags from a register: the walk does not write it.
+    if let Some(v) = site.flags_from
+        && walk().any(|i| i.write(Reg::V(v)).is_some())
+    {
+        return Err(format!("flags: the walk writes v{v}, listed as the flags"));
     }
     // A ray register from a scalar: the value the test reads is a plain copy of the scalar
     // made in the walk, which does not write the scalar.
@@ -3661,7 +3744,7 @@ fn memory_check(
     // Each listed load's address from its own site: a root from its view (followed outside
     // the walks), a field from its site's (or pair's) pointers and the bases loaded through
     // them.
-    let group = |k: usize| -> Vec<usize> { std::iter::once(k).chain(sites[k].pair).collect() };
+    let group = |k: usize| -> Vec<usize> { group(sites, k) };
     for (&o, &(k, what, b, i)) in &at {
         let (from, whose) = match what {
             Listed::Root => (views[k].clone(), "view"),
