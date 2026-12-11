@@ -61,7 +61,45 @@ pub fn shown(text: &str) -> String {
     }
 }
 
+/// What an option needs of another to be listed: the other option's choice is one of
+/// `any_of` (its choices' texts; `default` for none chosen).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Needs {
+    pub key: &'static str,
+    pub any_of: &'static [&'static str],
+}
+
+/// Every upscaler of the layer's, and the default (one of them).
+const AN_UPSCALER: &[&str] = &["default", "dlss", "fsr", "dittosr", "xess"];
+
 impl Setting {
+    /// What it needs to be listed, in the launcher and the menu alike: an option that only
+    /// does something with another one's choice is not shown without it.
+    pub fn needs(&self) -> Option<Needs> {
+        let (key, any_of): (_, &'static [&'static str]) = match self.key {
+            "ray_reconstruction" => ("upscaler", &["default", "dlss"]),
+            "rr_model" => ("ray_reconstruction", &["on"]),
+            "sr_model" => ("upscaler", &["default", "dlss"]),
+            "upscaler_mode" | "upscaler_sharpening" => ("upscaler", AN_UPSCALER),
+            "frame_generator" => ("frame_generation", &["2x", "3x", "4x"]),
+            "fg_backend" => ("frame_generator", &["default", "dlss"]),
+            _ => return None,
+        };
+        Some(Needs { key, any_of })
+    }
+
+    /// Whether it is listed: what it needs is chosen, and the option it needs is listed
+    /// itself. `chosen` gives an option's choice as its text, `default` for none.
+    pub fn listed(&self, chosen: &dyn Fn(&Setting) -> &'static str) -> bool {
+        let Some(needs) = self.needs() else {
+            return true;
+        };
+        let Some(other) = super::SETTINGS.iter().find(|s| s.key == needs.key) else {
+            return true;
+        };
+        needs.any_of.contains(&chosen(other)) && other.listed(chosen)
+    }
+
     /// The control for its choices: a slider for five or more numbers (a
     /// scale whose steps are many), buttons for up to four short choices
     /// (all seen at once), a list for the rest (names too many or too long
@@ -195,6 +233,55 @@ mod tests {
         assert_eq!(setting("exposure").default_choice(), Some(6));
         assert_eq!(setting("mouse_sensitivity").default_choice(), Some(4));
         assert_eq!(setting("lighting_quality").default_choice(), None);
+    }
+
+    #[test]
+    fn what_an_option_needs_is_a_choice_of_an_option_listed_before_it() {
+        for (i, s) in SETTINGS.iter().enumerate() {
+            let Some(needs) = s.needs() else { continue };
+            let at = SETTINGS
+                .iter()
+                .position(|o| o.key == needs.key)
+                .unwrap_or_else(|| panic!("{}: no option {}", s.key, needs.key));
+            // (so that choosing in a row never moves the rows above it)
+            assert!(
+                at < i || s.page != SETTINGS[at].page,
+                "{} is listed before {}",
+                s.key,
+                needs.key
+            );
+            for text in needs.any_of {
+                assert!(
+                    *text == "default" || SETTINGS[at].choices.iter().any(|c| c.text == *text),
+                    "{}: {} is no choice of {}",
+                    s.key,
+                    text,
+                    needs.key
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn options_of_another_ones_choice_are_listed_with_it() {
+        let with = |upscaler: &'static str, rr: &'static str| {
+            move |s: &Setting| match s.key {
+                "upscaler" => upscaler,
+                "ray_reconstruction" => rr,
+                _ => "default",
+            }
+        };
+        assert!(setting("ray_reconstruction").listed(&with("dlss", "default")));
+        assert!(setting("ray_reconstruction").listed(&with("default", "default")));
+        assert!(!setting("ray_reconstruction").listed(&with("fsr", "default")));
+        assert!(!setting("rr_model").listed(&with("dlss", "default")));
+        assert!(setting("rr_model").listed(&with("dlss", "on")));
+        // Ray Reconstruction left on under another upscaler: its model goes with it.
+        assert!(!setting("rr_model").listed(&with("xess", "on")));
+        assert!(!setting("upscaler_mode").listed(&with("off", "default")));
+        assert!(setting("upscaler_mode").listed(&with("xess", "default")));
+        assert!(!setting("frame_generator").listed(&with("dlss", "default")));
+        assert!(setting("resolution").listed(&with("off", "default")));
     }
 
     #[test]

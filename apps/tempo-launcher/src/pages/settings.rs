@@ -88,7 +88,14 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink(false)
         .max_height(ui.available_height() - footer)
         .show(ui, |ui| {
-            let shown = SETTINGS.iter().filter(|s| s.page == page);
+            // An option of another one's choice is listed only with it (`Setting::listed`).
+            let chosen = |s: &Setting| match current(&parsed, s) {
+                Ok(Some(i)) => s.choices[i].text,
+                _ => "default",
+            };
+            let shown = SETTINGS
+                .iter()
+                .filter(|s| s.page == page && s.listed(&chosen));
             for (n, s) in shown.enumerate() {
                 let now = current(&parsed, s);
                 row(ui, n, ROW, |ui| {

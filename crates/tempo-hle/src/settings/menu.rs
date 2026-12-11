@@ -172,9 +172,22 @@ fn turn_sub(s: &State, page: usize, forward: bool) -> usize {
 
 /// The options of page `page`, by index into the state's; those given at the launch among
 /// them, changed for the next start.
+///
+/// An option of another one's choice is listed only with it (`Setting::listed`): by what is
+/// asked for here, or by the environment's value where that holds the option.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
+    let chosen = |def: &tempo_game::settings::Setting| {
+        let Some(o) = s.opts.iter().find(|o| o.def.key == def.key) else {
+            return "default";
+        };
+        let pick = match &o.env {
+            Some((_, value)) => def.choices.iter().position(|c| c.value == *value),
+            None => o.wanted,
+        };
+        pick.map_or("default", |i| def.choices[i].text)
+    };
     (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == PAGES[page])
+        .filter(|&i| s.opts[i].def.page == PAGES[page] && s.opts[i].def.listed(&chosen))
         .collect()
 }
 
@@ -440,7 +453,10 @@ fn edit_start(opt: &Opt) -> usize {
 /// Every option of page `page` back to its default (one not fixed by the
 /// environment), each as a change of its own ([`change`]).
 fn reset_page(s: &mut State, page: usize) {
-    let list = on_page(s, page);
+    // (those not listed now too: one left on under another option's choice goes back with it)
+    let list: Vec<usize> = (0..s.opts.len())
+        .filter(|&i| s.opts[i].def.page == PAGES[page])
+        .collect();
     let mut reset = 0;
     for o in list {
         if s.opts[o].env.is_some() || s.opts[o].wanted.is_none() {
