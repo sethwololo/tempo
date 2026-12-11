@@ -2701,6 +2701,38 @@ pub fn settings(blake3_hex: &str, base: usize) {
     tempo_hle::settings::hooked(m, live);
 }
 
+/// From SAS CNF LARP LAUNCHER 1.4.2 (SASKOMANDO, GPL-3.0, 3c3ed03):
+/// takes out the title's limit on the camera's turn between two frames,
+/// which made the motion vectors of fast turns far too short
+/// (`tempo_game::hooks::Hooks::turn_limit`; `TEMPO_TURN_LIMIT=1` leaves it).
+/// Call before the title runs.
+pub fn turn_limit(blake3_hex: &str, base: usize) {
+    let Some(l) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.turn_limit) else {
+        tracing::warn!(
+            "hook: none for this build (turn limit): the motion vectors of fast turns stay short"
+        );
+        return;
+    };
+    if tempo_core::switch::on("TEMPO_TURN_LIMIT") {
+        tracing::info!(
+            "hook: the title's limit on the camera's turn between frames is left (TEMPO_TURN_LIMIT)"
+        );
+        return;
+    }
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
+    // code runs yet; the bytes are checked before they are changed.
+    match unsafe { tempo_loader::patch(base + l.rva, l.old, l.new) } {
+        Ok(()) => tracing::info!(
+            "hook: motion vectors follow the camera through fast turns (title+{:#x})",
+            l.rva
+        ),
+        Err(e) => tracing::warn!(
+            "hook: the turn limit at title+{:#x} not patched: {e}; the motion vectors of fast turns stay short",
+            l.rva
+        ),
+    }
+}
+
 /// Mip streaming's decisions as they were, for the diagnostics counts
 /// (`tempo_gpu::texevents::mips`): add entry, eligible, lower caps,
 /// records' expiry, handle release, record init, owner band (the swap-in's
