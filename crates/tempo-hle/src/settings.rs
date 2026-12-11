@@ -74,8 +74,10 @@ impl Opt {
                 When::Start("no hook of the condition of the settings manager's update")
             }
             When::Reset
-                if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale)
-                    && !tempo_gpu::dlss::live() =>
+                if matches!(
+                    self.def.target,
+                    Target::Upscaler | Target::UpscalerScale | Target::RayReconstruction
+                ) && !tempo_gpu::dlss::live() =>
             {
                 When::Start(
                     "none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset",
@@ -277,6 +279,9 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         // One of the option's own values, by its text, or its number; off
         // also leaves the title's upscaler unhooked
         // (`tempo_gpu::dlss::wanted`).
+        // (The earlier name for DLSS with Ray Reconstruction: `tempo_gpu::dlss::ask_upscaler`
+        // turns it on.)
+        Target::Upscaler if text.trim().eq_ignore_ascii_case("dlss-rr") => Some(3.0),
         Target::Upscaler | Target::FrameGenerator => match text.trim() {
             "0" if s.target == Target::Upscaler => Some(0.0),
             "1" => Some(1.0),
@@ -303,7 +308,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t => t.parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
         },
         // One of the option's own values, by its text.
-        Target::Reflex => s
+        Target::Reflex | Target::RayReconstruction => s
             .choices
             .iter()
             .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
@@ -367,6 +372,7 @@ fn ours(target: Target, value: Option<f64>) {
             tempo_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
         Target::Upscaler => tempo_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
+        Target::RayReconstruction => tempo_gpu::dlss::ask_rr(value == Some(1.0)),
         Target::UpscalerScale => tempo_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
         Target::Sharpening => tempo_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::Exposure => tempo_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
@@ -386,6 +392,7 @@ fn ours_status(target: Target) -> String {
         Target::Reflex => tempo_gpu::reflex::status(),
         Target::FrameGeneration => tempo_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => tempo_gpu::dlss::status(),
+        Target::RayReconstruction => tempo_gpu::dlss::rr_status(),
         Target::Sharpening => tempo_gpu::sharpen::status(),
         Target::Exposure => tempo_gpu::planes::exposure_status(),
         Target::HudPlacement | Target::HudScale => String::new(),
@@ -444,6 +451,9 @@ pub fn load(path: PathBuf) {
             path.display()
         );
     }
+    // An earlier file's `upscaler = dlss-rr`: DLSS, and the Ray Reconstruction row on unless
+    // the file has that row itself.
+    let mut rr_named = false;
     for e in file.entries() {
         let Some(o) = opts.iter_mut().find(|o| o.def.key == e.key) else {
             tracing::warn!(
@@ -454,6 +464,9 @@ pub fn load(path: PathBuf) {
             );
             continue;
         };
+        if file::names_ray_reconstruction(o.def, e.value) {
+            rr_named = true;
+        }
         match file::pick(o.def, e.value) {
             // One given at the launch: the launcher read this same value from the file and
             // gave it in the option's variable, which its own reader takes; here it is what the
@@ -472,6 +485,13 @@ pub fn load(path: PathBuf) {
                 file::values(o.def)
             ),
         }
+    }
+    if rr_named
+        && let Some(o) = opts
+            .iter_mut()
+            .find(|o| o.def.target == Target::RayReconstruction && o.wanted.is_none())
+    {
+        o.wanted = o.def.choices.iter().position(|c| c.value == 1.0);
     }
     let mut auto_output = None;
     for o in &mut opts {
@@ -711,6 +731,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             Target::UpscalerScale
             | Target::Reflex
             | Target::Upscaler
+            | Target::RayReconstruction
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator
@@ -745,6 +766,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             Target::UpscalerScale
             | Target::Reflex
             | Target::Upscaler
+            | Target::RayReconstruction
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator

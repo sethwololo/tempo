@@ -144,7 +144,50 @@ fn upscaler_of(taken: u64) -> u32 {
 /// not ready is the default's choice ([`status`] says why), so DLSS asked on
 /// an AMD or Intel card, a GeForce GTX card (no DLSS) or a saved setting is FSR.
 fn asked_upscaler() -> u32 {
-    pick(ASKED_UPSCALER.load(Relaxed), ready)
+    with_rr(
+        pick(ASKED_UPSCALER.load(Relaxed), ready),
+        ASKED_RR.load(Relaxed),
+        ready,
+    )
+}
+
+/// Whether Ray Reconstruction is asked for with DLSS ([`ask_rr`]).
+static ASKED_RR: AtomicBool = AtomicBool::new(false);
+
+/// `picked` with Ray Reconstruction where it is asked for: DLSS becomes
+/// [`DLSS_RR`] where its model is there; any other upscaler stays.
+fn with_rr(picked: u32, rr: bool, ready: impl Fn(u32) -> bool) -> u32 {
+    if picked == DLSS && rr && ready(DLSS_RR) {
+        DLSS_RR
+    } else {
+        picked
+    }
+}
+
+/// Asks for DLSS Ray Reconstruction in place of Super Resolution while DLSS
+/// is the upscaler. From any thread, taken at the title's frame reset as a
+/// change of upscaler is.
+pub fn ask_rr(on: bool) {
+    ASKED_RR.store(on, Relaxed);
+}
+
+/// For the settings menu: how Ray Reconstruction stands against what was
+/// asked; empty with nothing to say.
+pub fn rr_status() -> String {
+    if !ASKED_RR.load(Relaxed) {
+        return String::new();
+    }
+    if pick(ASKED_UPSCALER.load(Relaxed), ready) != DLSS {
+        return "Only with DLSS as the upscaler.".to_owned();
+    }
+    if !ready(DLSS_RR) {
+        let why = MISSING[DLSS_RR as usize - 1]
+            .get()
+            .or(MISSING[0].get())
+            .map_or("not readied", String::as_str);
+        return format!("Not there: {why}.");
+    }
+    status()
 }
 
 fn pick(asked: u32, ready: impl Fn(u32) -> bool) -> u32 {
@@ -158,13 +201,19 @@ fn asked_for() -> u64 {
     u64::from(ASKED_SCALE.load(Relaxed)) | u64::from(asked_upscaler()) << UPSCALER_SHIFT
 }
 
-/// Asks for an upscaler: [`OWN`], [`DLSS`], [`FSR`] or [`DLSS_RR`]; `None` (or any other
-/// number) for the default. From any thread, taken at the title's frame
-/// reset (module comment).
+/// Asks for an upscaler: [`OWN`], [`DLSS`], [`FSR`], [`DITTO`] or [`XESS`]; `None` (or any
+/// other number) for the default. [`DLSS_RR`], the earlier way to ask for Ray Reconstruction,
+/// is DLSS with it asked for ([`ask_rr`]). From any thread, taken at the title's frame reset
+/// (module comment).
 pub fn ask_upscaler(which: Option<u32>) {
-    let which = which
-        .filter(|w| matches!(*w, OWN | DLSS | FSR | DLSS_RR | DITTO | XESS))
-        .unwrap_or(DEFAULT);
+    let which = match which {
+        Some(DLSS_RR) => {
+            ask_rr(true);
+            DLSS
+        }
+        Some(w) if matches!(w, OWN | DLSS | FSR | DITTO | XESS) => w,
+        _ => DEFAULT,
+    };
     ASKED_UPSCALER.store(which, Relaxed);
 }
 
@@ -217,15 +266,10 @@ pub fn status() -> String {
     }
     let mut said = Vec::new();
     let asked = ASKED_UPSCALER.load(Relaxed);
-    if matches!(asked, DLSS | FSR | DLSS_RR | DITTO | XESS) && !ready(asked) {
-        // Ray reconstruction without DLSS: DLSS's reason.
-        let own = MISSING[asked as usize - 1].get();
-        let why = if asked == DLSS_RR {
-            own.or(MISSING[0].get())
-        } else {
-            own
-        }
-        .map_or("not readied", String::as_str);
+    if matches!(asked, DLSS | FSR | DITTO | XESS) && !ready(asked) {
+        let why = MISSING[asked as usize - 1]
+            .get()
+            .map_or("not readied", String::as_str);
         said.push(format!("{} not there: {why}.", name(asked)));
     }
     match TAKEN.load(Relaxed) {
@@ -1062,13 +1106,39 @@ struct Context {
     /// and output size, auto exposure): not tried again as long as the
     /// title asks the same.
     refused: Mutex<Option<([u32; 2], [u32; 2], bool, bool)>>,
-    /// Made for FSR: the runtime's side ([`crate::fsr`]); none, for DLSS.
-    fsr: Option<crate::fsr::Context>,
-    /// Made for XeSS: the runtime's side ([`crate::xess`]).
-    xess: Option<crate::xess::Context>,
-    /// Made for DLSS Ray Reconstruction: Super Resolution stands in for
-    /// frames without guides or camera.
-    rr: bool,
+    /// What answers the title's dispatches.
+    backend: Backend,
+}
+
+/// What a context was made for: one of the three runtimes, with its side of
+/// the context where it has one.
+enum Backend {
+    /// DLSS through NGX. `rr`: made for Ray Reconstruction; Super Resolution
+    /// stands in for frames without guides or camera.
+    Ngx { rr: bool },
+    /// FSR or DittoSR: a FidelityFX runtime's context ([`crate::fsr`]).
+    Ffx(crate::fsr::Context),
+    /// XeSS: Intel's runtime's context ([`crate::xess`]).
+    Xess(crate::xess::Context),
+}
+
+impl Backend {
+    fn name(&self) -> &'static str {
+        match self {
+            Backend::Ngx { .. } => "DLSS",
+            Backend::Ffx(_) => "FSR",
+            Backend::Xess(_) => "XeSS",
+        }
+    }
+
+    /// Made for DLSS Ray Reconstruction.
+    fn rr(&self) -> bool {
+        matches!(self, Backend::Ngx { rr: true })
+    }
+
+    fn ngx(&self) -> bool {
+        matches!(self, Backend::Ngx { .. })
+    }
 }
 
 /// Since the start: features made and released, the detour's answers that
@@ -1192,15 +1262,11 @@ pub unsafe extern "system" fn create_context(
             .unwrap_or(DLSS),
         u => u,
     };
-    let (xess, xess_code) = match upscaler {
+    let (backend, code) = match upscaler {
         XESS => {
             let (xess, code) = crate::xess::create(desc);
-            (Some(xess), code)
+            (Backend::Xess(xess), code)
         }
-        _ => (None, FFX_OK),
-    };
-    let (fsr, code) = match upscaler {
-        XESS => (None, xess_code),
         FSR | DITTO => {
             let library = if upscaler == DITTO {
                 crate::ffx::Library::Ditto
@@ -1208,9 +1274,14 @@ pub unsafe extern "system" fn create_context(
                 crate::ffx::Library::Amd
             };
             let (fsr, code) = crate::fsr::create(library, desc);
-            (Some(fsr), code)
+            (Backend::Ffx(fsr), code)
         }
-        _ => (None, FFX_OK),
+        _ => (
+            Backend::Ngx {
+                rr: upscaler == DLSS_RR,
+            },
+            FFX_OK,
+        ),
     };
     let ctx = Context {
         flags: read(desc, 0x10),
@@ -1218,14 +1289,12 @@ pub unsafe extern "system" fn create_context(
         max_upscale: [read(desc, 0x1C), read(desc, 0x20)],
         feature: Mutex::new(None),
         refused: Mutex::new(None),
-        fsr,
-        xess,
-        rr: upscaler == DLSS_RR,
+        backend,
     };
     // The G-buffer is watched, and the guide decode pass made, only for ray
     // reconstruction.
-    crate::gbuffer::watch(ctx.rr);
-    if ctx.rr {
+    crate::gbuffer::watch(ctx.backend.rr());
+    if ctx.backend.rr() {
         crate::rrdecode::prepare();
     }
     tracing::info!(
@@ -1298,7 +1367,7 @@ pub unsafe extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) ->
         // SAFETY: made by `create_context`, alive until the title destroys
         // it.
         let ctx = unsafe { &*ctx.cast::<Context>() };
-        if let Some(fsr) = &ctx.fsr
+        if let Backend::Ffx(fsr) = &ctx.backend
             && let Some(code) = crate::fsr::query(fsr, desc)
         {
             let i = match header_type(desc) {
@@ -1615,7 +1684,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         resource(0x138),
     );
     let mut jitter: [f32; 2] = [read(desc, 0x168), read(desc, 0x16C)];
-    if ctx.fsr.is_none() && ctx.xess.is_none() && NGX.get().is_some_and(|ngx| ngx.negate_jitter) {
+    if ctx.backend.ngx() && NGX.get().is_some_and(|ngx| ngx.negate_jitter) {
         jitter = [-jitter[0], -jitter[1]];
     }
     let scale: [f32; 2] = [read(desc, 0x170), read(desc, 0x174)];
@@ -1625,7 +1694,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     let pre_exposure: f32 = read(desc, 0x194);
     let reset = read::<u8>(desc, 0x198) != 0;
     let dispatch_flags: u32 = read(desc, 0x1AC);
-    if dispatch_flags != 0 && ctx.fsr.is_none() && ctx.xess.is_none() {
+    if dispatch_flags != 0 && ctx.backend.ngx() {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
             tracing::warn!(
@@ -1659,13 +1728,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
                 pre_exposure,
                 reset,
                 exposure_given = !exposure.is_null(),
-                upscaler = if ctx.fsr.is_some() {
-                    "FSR"
-                } else if ctx.xess.is_some() {
-                    "XeSS"
-                } else {
-                    "DLSS"
-                },
+                upscaler = ctx.backend.name(),
                 "upscaler: the title's first upscaler dispatch"
             );
         }
@@ -1684,10 +1747,10 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         pre_exposure,
         frame_ms,
     );
-    if let Some(fsr) = &ctx.fsr {
+    if let Backend::Ffx(fsr) = &ctx.backend {
         return crate::fsr::dispatch(fsr, ctx.flags, desc, title_list);
     }
-    if let Some(xess) = &ctx.xess {
+    if let Backend::Xess(xess) = &ctx.backend {
         let mut code = FFX_ERROR;
         let mut ran = false;
         crate::list::with_state(title_list, |list, state| {
@@ -1784,7 +1847,8 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         // there, else Super Resolution. A change of kind is a feature made
         // anew: its history starts over (the camera came or went).
         let rr_inputs = ctx
-            .rr
+            .backend
+            .rr()
             .then(|| rr_inputs(render, planes, fov, depth_inverted));
         if let Some(inputs) = &rr_inputs {
             rr_fell_back(inputs.as_ref().err().copied());
@@ -2132,12 +2196,23 @@ mod tests {
     }
 
     #[test]
-    fn rr_is_asked_only_by_name() {
+    fn rr_is_dlss_with_its_switch() {
+        // The earlier name for it asks for DLSS and turns the switch on.
+        ask_rr(false);
         ask_upscaler(Some(DLSS_RR));
-        assert_eq!(ASKED_UPSCALER.load(Relaxed), DLSS_RR);
+        assert_eq!(ASKED_UPSCALER.load(Relaxed), DLSS);
+        assert!(ASKED_RR.load(Relaxed));
+        ask_rr(false);
         ask_upscaler(Some(9));
         assert_eq!(ASKED_UPSCALER.load(Relaxed), DEFAULT);
         assert_eq!(name(DLSS_RR), "DLSS Ray Reconstruction");
+        // Only DLSS takes it, and only where its model is there.
+        let all = |_: u32| true;
+        assert_eq!(with_rr(DLSS, true, all), DLSS_RR);
+        assert_eq!(with_rr(DLSS, false, all), DLSS);
+        assert_eq!(with_rr(FSR, true, all), FSR);
+        assert_eq!(with_rr(XESS, true, all), XESS);
+        assert_eq!(with_rr(DLSS, true, |u: u32| u != DLSS_RR), DLSS);
     }
 
     #[test]

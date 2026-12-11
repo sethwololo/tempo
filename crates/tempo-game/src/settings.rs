@@ -41,6 +41,9 @@ pub enum Target {
     /// What answers the title's upscaler (`tempo_gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
+    /// DLSS Ray Reconstruction in place of Super Resolution while DLSS
+    /// upscales (`tempo_gpu::dlss` `ask_rr`): 0 off, 1 on.
+    RayReconstruction,
     /// The upscaled picture's sharpening (`tempo_gpu::sharpen`): 0 off
     /// to 1.
     Sharpening,
@@ -81,6 +84,7 @@ impl Target {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS on NVIDIA, else FSR"),
+            Target::RayReconstruction => Some("off"),
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("off"),
             Target::Reflex => Some("on"),
@@ -103,6 +107,7 @@ impl Target {
             Target::UpscalerScale
             | Target::Reflex
             | Target::Upscaler
+            | Target::RayReconstruction
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator
@@ -473,18 +478,27 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Upscaling,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off); dlss-rr is DLSS Ray Reconstruction (NVIDIA RTX only). DLSS and dlss-rr on an AMD or Intel card give FSR. dittosr: DittoSR (its folder dittosr beside the program, or TEMPO_DITTOSR_PATH; not included). xess: Intel XeSS, on any card (libxess.dll in a folder xess beside the program, or TEMPO_XESS_PATH; not included).",
+        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off). DLSS on an AMD or Intel card gives FSR. dittosr: DittoSR (its folder dittosr beside the program, or TEMPO_DITTOSR_PATH; not included). xess: Intel XeSS, on any card (libxess.dll in a folder xess beside the program, or TEMPO_XESS_PATH; not included).",
         target: Target::Upscaler,
         choices: &[
             c("off", 0.0),
             c("dlss", 1.0),
             c("fsr", 2.0),
-            c("dlss-rr", 3.0),
             c("dittosr", 4.0),
             c("xess", 5.0),
         ],
         when: When::Reset,
         env: Some("TEMPO_UPSCALER"),
+    },
+    Setting {
+        key: "ray_reconstruction",
+        page: Page::Upscaling,
+        label: "Ray Reconstruction",
+        about: "With DLSS as the upscaler: DLSS Ray Reconstruction denoises the ray-traced light and upscales in one pass, in place of Super Resolution (NVIDIA RTX only; costs frames). Frames it has no guides for are upscaled by Super Resolution.",
+        target: Target::RayReconstruction,
+        choices: SWITCH,
+        when: When::Reset,
+        env: None,
     },
     Setting {
         key: "upscaler_mode",
@@ -823,7 +837,7 @@ pub const SETTINGS: &[Setting] = &[
         Page::Upscaling,
         "rr_model",
         "Ray Reconstruction model",
-        "The model DLSS Ray Reconstruction denoises with (upscaler dlss-rr): D, E or F. The default is the driver's choice.",
+        "The model DLSS Ray Reconstruction denoises with (Ray Reconstruction on): D, E or F. The default is the driver's choice.",
         "TEMPO_DLSS_RR_PRESET",
         "the driver's",
         &[c("d", 4.0), c("e", 5.0), c("f", 6.0)],
