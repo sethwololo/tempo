@@ -9302,6 +9302,21 @@ impl<'a> Lower<'a> {
                 }
                 return Ok(());
             }
+            // The structure view a query site takes from the view heap
+            // ([`sites::Site::heap`]): its dwords only address what the site replaced.
+            let offset = inst.machine.offset;
+            let heap_view = count <= 4
+                && self.x.p.blocks.iter().flat_map(|b| &b.insts).any(|i| {
+                    super::sites::Synthetic::of(&i.machine)
+                        .is_some_and(|s| super::sites::heap_view_load(s.site, offset))
+                });
+            if heap_view {
+                let zero = self.s.m.i32(0);
+                for k in 0..count {
+                    self.write(inst, Reg::S(code + k as u8), zero, None);
+                }
+                return Ok(());
+            }
             // An image the program only measures (it reads the size bits of a descriptor
             // nothing samples): eight dwords are an image descriptor, taken here as 2D. Only
             // for programs refused otherwise ([`with_measured_descriptors`]).

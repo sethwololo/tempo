@@ -131,7 +131,9 @@ impl Hasher for Fx {
 }
 
 const TERMINAL: u32 = u32::MAX;
-const MAX_NODES: usize = 1 << 21;
+/// Nodes before a condition overflows (the largest listed program, four walks with their
+/// bodies in 64 KiB of code, needs more than 1 << 23).
+const MAX_NODES: usize = 1 << 24;
 /// Case splits [`Bools::meet`] makes before it gives up.
 const MAX_MEET: usize = 1 << 16;
 /// Conditions [`Meets`] keeps; past that, they are searched anew.
