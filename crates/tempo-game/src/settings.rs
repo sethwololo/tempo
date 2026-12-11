@@ -835,6 +835,15 @@ pub const SETTINGS: &[Setting] = &[
     ),
     launch(
         Page::Upscaling,
+        "sr_model",
+        "DLSS model",
+        "The model DLSS upscales with (the upscaler on DLSS): K, L or M, the transformer models. The default is M, and K at 100% (DLAA), which M is not made for.",
+        "TEMPO_DLSS_PRESET",
+        "M, K for DLAA",
+        &[c("k", 11.0), c("l", 12.0), c("m", 13.0)],
+    ),
+    launch(
+        Page::Upscaling,
         "rr_model",
         "Ray Reconstruction model",
         "The model DLSS Ray Reconstruction denoises with (Ray Reconstruction on): D, E or F. The default is the driver's choice.",
