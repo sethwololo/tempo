@@ -690,6 +690,13 @@ impl<'a> Lower<'a> {
             let v = match meaning {
                 Meaning::T => self.as_int(t),
                 Meaning::HitKind => self.hit_kind(c, front),
+                Meaning::FrontSign => {
+                    let (f, k) = (
+                        self.s.m.i32(1f32.to_bits()),
+                        self.s.m.i32((-1f32).to_bits()),
+                    );
+                    self.s.m.select(c, front, f, k)
+                }
                 Meaning::Hit | Meaning::Instance => self.s.m.i32(1),
                 Meaning::BaryI | Meaning::BaryJ => {
                     let [bi, bj] = bary.ok_or("barycentrics not read")?;
@@ -898,7 +905,9 @@ impl<'a> Lower<'a> {
                     let v = bary[usize::from(meaning == Meaning::BaryJ)];
                     self.s.m.select(j, hit, v, e)
                 }
-                Meaning::T => return Err("an output the committed hit cannot give"),
+                Meaning::T | Meaning::FrontSign => {
+                    return Err("an output the committed hit cannot give");
+                }
             };
             regs.push(Reg::V(reg));
             vals.push(v);
