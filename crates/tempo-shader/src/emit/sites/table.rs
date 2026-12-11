@@ -7203,4 +7203,1632 @@
             },
         ],
     },
+    // RaytraceVBuffer_RayBinning_ShaderBinning (wave32, 32-bit node tests: the top level walked by
+    // the whole wave together, the bottom level per lane): the V-buffer of traced hits, as
+    // RaytraceVBuffer_ShaderBinning (0fa0), with a thread's pixel read from a list (the word at
+    // table +0x40 for the group, 0x50, gives a start and a count; the lanes below the count read
+    // the pixel at table +0x60, 0x90). Three walks. The first two are over the view at table +0x80
+    // (s[24:27], loaded at 0x600), and a wave runs one of them: site 1 where the uniform kept in
+    // s13 (from s6, 0x44) is 2, else site 2 (the branch at 0x684 on s14, made at 0x304). Each has
+    // the alpha-test body. Their instance mask is the low byte of s12 against +48's top byte: s12
+    // is read once, at 0x46c, from the first lane of 0xc5 where s13 is 2 and 0xd5 otherwise (0x390,
+    // 0x430), so site 1 traces with 0xc5 and site 2 with 0xd5. Back faces are culled (the cull
+    // multiplier is 1), a triangle is taken at 0 <= t < t max, and a commit shortens t max and goes
+    // on: no state is set on a commit, a lane leaves at the pass cap alone (cb +0x1ac in s67, read
+    // at 0x5f0). The query has no cap, so the pass count a walk leaves is 0. A body keeps what it
+    // finds among the candidates in registers only it writes, which the code after the exit reads
+    // as the body left them. The last walk (site 3) is over the view at table +0xe0.
+    //
+    // After each of the first two exits a block of its own reads the committed hit, as the blocks
+    // of the model: instance +52, +60 and triangle +48 as in the bodies; then, where the pointer's
+    // kind is a triangle's (`4 > pointer & 7`), bottom level +60 (the scale and frame of quantised
+    // vertices: 0, none), triangle +60 (where the vertices lie among the node's slots, which only
+    // addresses the vertex loads) and the triangle's three vertices, for its geometric normal; a
+    // register set to all ones at that block's end marks the lanes that ran it, which then read the
+    // instance's three rows (+0, +16, +32) to turn the normal; last instance +112 and the primitive
+    // index. The vertex load whose slot comes from the order byte's bits 1:0 is vertex 1, the one
+    // from bits 3:2 vertex 2, the one from the constant 0x10218 vertex 0. The three loads between
+    // the vertices and the rows (0x3b68 on, 0x4224 on) read a table in the program's own code
+    // (s_getpc_b64), not the structure.
+    Entry {
+        hash: 0x08e5_0a38_1bf0_a55d,
+        stale: &[],
+        sites: &[
+            // Site 1 (s13 is 2: mask 0xc5): view +0x80; the root pointer loaded at 0x81c from
+            // header +48 into s73 (a root not above 0 skips the walk, 0x840 and 0x850, to 0x3684,
+            // which falls into X). Entered at 0x8d8, the loop head, by falling in and by the back
+            // edges at 0xee4, 0x1efc and 0x1f14; leaves to 0x36b0 (0xee8, 0x1f00, 0x1f18). Top-
+            // level node test at 0x930, bottom-level at 0xff8. The mask at 0xb28 (`s_lshl_b32 s3,
+            // s12, 24`, the walk's one read of s12); the cull multiplier 1 at 0xf68; t at 0x1254 (0
+            // <= t) and 0x125c (t < v32). The opacity test at 0x12d0 is of the geometry's bit 0
+            // with the instance's flags: no flag forces either way. The body runs from 0x12d8 to
+            // the select at 0x1d14, which commits where v66 is all ones (the candidate's pointer
+            // v35 on the set side, 0x1d28); the walk after it only copies the candidate (0x1d3c to
+            // 0x1d50). Committed: triangle pointer v33, instance pointer v42, t max v32, hit kind
+            // v31, the barycentrics v40 and v37; v21 counts passes (read against the cap at
+            // 0x3714). The candidate: t v60, kind v63 (the instance's counter-clockwise bit already
+            // in it, 0x12c8), triangle pointer v35, barycentrics v61 and v62. The scalars: the
+            // instance's pointer s73 and the pieces of its address, s26 and s27 (its offset, 0x960)
+            // and s3 (the constant 0xff, set at 0x12a4 before the opacity test, which masks the
+            // base's high word at 0x12e0). Only the body writes v30, v34, v38, v39, v43, v44, v45
+            // and v46. The loads after the exit are the block from 0x3780 to 0x3d08.
+            Site {
+                entry: 0x8d8,
+                exit: 0x36b0,
+                test: 0x930,
+                bottom: Some(0xff8),
+                ray: [32, 19, 20, 24, 0, 7, 9],
+                view: 0x600,
+                roots: &[0x81c],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(12),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (33, Meaning::Hit),
+                    (42, Meaning::Instance),
+                    (32, Meaning::CommittedTOrEntry),
+                    (31, Meaning::HitKind),
+                    (40, Meaning::BaryI),
+                    (37, Meaning::BaryJ),
+                    (21, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x3780, Field::Contribution),
+                    (0x37ac, Field::Base),
+                    (0x37e0, Field::Geometry),
+                    (0x3828, Field::Base),
+                    (0x385c, Field::Geometry),
+                    (0x38a8, Field::Base),
+                    (0x38ec, Field::Frame),
+                    (0x38f4, Field::Base),
+                    (0x39c8, Field::Vertex(1)),
+                    (0x39d0, Field::Vertex(0)),
+                    (0x39e4, Field::Vertex(2)),
+                    (0x3bf0, Field::Row(0)),
+                    (0x3c08, Field::Row(1)),
+                    (0x3c14, Field::Row(2)),
+                    (0x3c94, Field::InstanceIndex),
+                    (0x3cc0, Field::Base),
+                    (0x3d08, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x12d8,
+                    j: 0x1d14,
+                    decision: 66,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(60, Meaning::T), (63, Meaning::HitKind), (35, Meaning::Hit), (61, Meaning::BaryI), (62, Meaning::BaryJ)],
+                    scalars: &[(73, Meaning::Instance), (3, Meaning::Instance), (26, Meaning::Instance), (27, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x1308, Field::Contribution),
+                        (0x133c, Field::Base),
+                        (0x136c, Field::Geometry),
+                        (0x1410, Field::InstanceId),
+                        (0x14a0, Field::Base),
+                        (0x14e8, Field::Primitive),
+                        (0x1564, Field::InstanceId),
+                        (0x1608, Field::InstanceId),
+                        (0x1654, Field::Base),
+                        (0x1684, Field::Geometry),
+                        (0x16f0, Field::Base),
+                        (0x1738, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Site 2 (s13 is not 2: mask 0xd5): view +0x80; the root pointer loaded at 0x20b0 into
+            // s79 (0x20d4 and 0x20e4 skip the walk to 0x3d40, which falls into X). Entered at
+            // 0x2170, the loop head, by falling in and by the back edges at 0x277c, 0x3664 and
+            // 0x367c; leaves to 0x3d68 (0x2780, 0x3668, 0x3680). Top-level node test at 0x21c8,
+            // bottom-level at 0x2890. The walk outside its body is site 1's: mask at 0x23c0, cull
+            // multiplier 1 at 0x2800, t at 0x2aec and 0x2af4, opacity test at 0x2b68. The body runs
+            // from 0x2b70 to the select at 0x347c, which commits where v64 is all ones (the
+            // candidate's pointer v34 on the set side, 0x3490). Committed: triangle pointer v37,
+            // instance pointer v41, t max v32, hit kind v31, the barycentrics v33 and v38; v21
+            // counts passes (read at 0x3dd0). The candidate: t v58, kind v61, triangle pointer v34,
+            // barycentrics v59 and v60. The scalars: the instance's pointer s79, its offset s26 and
+            // s27 (0x21f8) and s16 (the constant 0xff, 0x2b3c, read at 0x2b78). The body also reads
+            // s15, a lane mask made before the walk (0x2104, 0x215c), which the walk does not
+            // write. Only the body writes v30, v36, v39, v40, v42, v43 and v44. The loads after the
+            // exit are the block from 0x3e3c to 0x43c4.
+            Site {
+                entry: 0x2170,
+                exit: 0x3d68,
+                test: 0x21c8,
+                bottom: Some(0x2890),
+                ray: [32, 19, 20, 24, 0, 7, 9],
+                view: 0x600,
+                roots: &[0x20b0],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(12),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (37, Meaning::Hit),
+                    (41, Meaning::Instance),
+                    (32, Meaning::CommittedTOrEntry),
+                    (31, Meaning::HitKind),
+                    (33, Meaning::BaryI),
+                    (38, Meaning::BaryJ),
+                    (21, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x3e3c, Field::Contribution),
+                    (0x3e68, Field::Base),
+                    (0x3e9c, Field::Geometry),
+                    (0x3ee4, Field::Base),
+                    (0x3f18, Field::Geometry),
+                    (0x3f64, Field::Base),
+                    (0x3fa8, Field::Frame),
+                    (0x3fb0, Field::Base),
+                    (0x4084, Field::Vertex(1)),
+                    (0x408c, Field::Vertex(0)),
+                    (0x40a0, Field::Vertex(2)),
+                    (0x42ac, Field::Row(0)),
+                    (0x42c4, Field::Row(1)),
+                    (0x42d0, Field::Row(2)),
+                    (0x4350, Field::InstanceIndex),
+                    (0x437c, Field::Base),
+                    (0x43c4, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x2b70,
+                    j: 0x347c,
+                    decision: 64,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(58, Meaning::T), (61, Meaning::HitKind), (34, Meaning::Hit), (59, Meaning::BaryI), (60, Meaning::BaryJ)],
+                    scalars: &[(79, Meaning::Instance), (16, Meaning::Instance), (26, Meaning::Instance), (27, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x2ba0, Field::Contribution),
+                        (0x2bd4, Field::Base),
+                        (0x2c04, Field::Geometry),
+                        (0x2ce0, Field::Base),
+                        (0x2d28, Field::Primitive),
+                        (0x3328, Field::Base),
+                        (0x3370, Field::Primitive),
+                        (0x33ec, Field::InstanceId),
+                        (0x3458, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Site 3: the view at table +0xe0 (s[12:15], loaded at 0x560c); the root pointer loaded
+            // at 0x5658 into s56 (0x5664 and 0x5674 skip the walk to 0x6284, which falls into X).
+            // Entered at 0x56c0, the loop head; leaves to 0x6290 (0x5cc0, 0x6268, 0x6280). Top-
+            // level node test at 0x5718, bottom-level at 0x5dc8. Instance mask: any bit of +48's
+            // top byte (0x590c): 0xff. The cull multiplier at 0x5d34 is 0: no culling. The opacity
+            // bits are the constant 8 before the shift (0x5d3c), so the opacity test at 0x6070
+            // takes every triangle: force non-opaque. A triangle is taken at 0 <= t < t max
+            // (0x6024, 0x602c). The non-opaque path is code inside one block, as the model's site
+            // 3: it keeps the nearest front face's t in v13 (0x60a4) and commits a back face, by
+            // the select at 0x60a8, which takes the candidate's triangle pointer where the hit kind
+            // v53 is not 0xfe. The body runs from 0x6078, where it takes the sign of the reciprocal
+            // of the denominator in v56 for the kind (0xfe where positive, 0x6090) and XORs in bit
+            // 1 of the walk's flags word v50, the instance's counter-clockwise bit (0x6084,
+            // 0x6098), and takes the minimum of v13 and the candidate's t (0x608c, before the kind
+            // select). Committed: triangle pointer v36, t max v12; v31 counts passes (read against
+            // the cap at 0x6294). The candidate: t v55, the sign v56, the flags word v50 (0: the
+            // query's front face holds the instance's winding), triangle pointer v39. Nothing reads
+            // structure memory outside the walk but the root.
+            Site {
+                entry: 0x56c0,
+                exit: 0x6290,
+                test: 0x5718,
+                bottom: Some(0x5dc8),
+                ray: [12, 8, 10, 11, 0, 7, 9],
+                view: 0x560c,
+                roots: &[0x5658],
+                flags: FORCE_NON_OPAQUE,
+                mask: 0xff,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (36, Meaning::Hit),
+                    (12, Meaning::CommittedTOrEntry),
+                    (31, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x6078,
+                    j: 0x60a8,
+                    decision: 53,
+                    commit: Commit::Ne(0xfe),
+                    candidates: &[(55, Meaning::T), (56, Meaning::FrontSign), (50, Meaning::Zero), (39, Meaning::Hit)],
+                    scalars: &[],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed (wave32, 64-bit node tests): the V-buffer of
+    // traced hits, as RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar above. Three walks.
+    // The first two are over the view at table +0x80 (s[12:15], loaded at 0x600), t max 10000
+    // (0x814, 0xa78), and a wave runs one of them: site 1 where the uniform s6 (an input the
+    // program does not write) is 2, else site 2 (the branch at 0x684 on s7, made at 0x2dc and
+    // 0x304). Each has the alpha-test body. Their instance mask is the low byte of s40 against
+    // +48's top byte: s40 is read once, at 0x46c, from the first lane of 0xc5 where s6 is 2 and
+    // 0xd5 otherwise (0x390, 0x430), so site 1 traces with 0xc5 and site 2 with 0xd5. Back faces
+    // are culled (the cull multiplier is 1), a triangle is taken at 0 <= t < t max, and a commit
+    // shortens t max and goes on: no state is set on a commit, a lane leaves at the pass cap alone
+    // (cb +0x1ac in s63, read at 0x5f0). The query has no cap, so the cap flag a walk leaves is 0.
+    // Each body reads its descriptors through the first lane of a waterfall loop (`own`); it keeps
+    // what it finds among the candidates in registers only it writes (set before E), which the code
+    // after the exit reads as the body left them. The last walk (site 3) is over the view at table
+    // +0xe0.
+    //
+    // After each of the first two exits a block of its own reads the committed hit, as the blocks
+    // of the program above: instance +52, +60 and triangle +48 as in the bodies; then, where the
+    // pointer's kind is a triangle's (`4 > pointer & 7`), instance +60, bottom level +60 (the scale
+    // and frame of quantised vertices: 0, none), triangle +60 (where the vertices lie among the
+    // node's slots, which only addresses the vertex loads) and the triangle's three vertices, for
+    // its geometric normal; a register set to all ones at that block's end marks the lanes that ran
+    // it, which then read the instance's three rows (+0, +16, +32) to turn the normal; then
+    // instance +112. Site 1's block then branches (0x22e4) into the tail of site 2's (0x39a8),
+    // which reads instance +60 and the primitive index for both: the two sites are a pair, and all
+    // their committed loads are listed with site 1. The vertex load whose slot comes from the order
+    // byte's bits 1:0 is vertex 1, the one from bits 3:2 vertex 2, the one from the constant
+    // 0x10218 vertex 0. The three loads between the vertices and the rows (0x21a0 on, 0x385c on)
+    // read a table in the program's own code (s_getpc_b64), not the structure.
+    Entry {
+        hash: 0x41d9_4341_5588_0e8a,
+        stale: &[],
+        sites: &[
+            // Site 1 (s6 is 2: mask 0xc5): view +0x80; the root pointer loaded at 0x81c from header
+            // +48 (s24 | 48, 0x7fc) into v54, the first node (0x8cc). Entered at 0xb30 from 0x8d0
+            // (0xb28, which puts EXEC back, is reached only by the back edge from 0x1d0c); leaves
+            // to 0x1d10, which sets EXEC again. Node test at 0xd9c. The mask at 0xed8 (`s_lshl_b32
+            // s3, s40, 24`, ANDed with +48 at 0xee4); the cull multiplier 1 at 0x1050; t at 0x10e4
+            // (t < 0 refused) and 0x10f4 (t >= v31 refused). The opacity test at 0x115c is of the
+            // geometry's bit 0 with the instance's flags (0x1134): no flag forces either way. The
+            // body runs from 0x1168 (after the s_nop at 0x1164) to the select at 0x1b9c, which
+            // commits where v69 is all ones: where the record of the contribution plus the geometry
+            // index (0x1214) has bits 0x1000, 0x800 and 0x3c000 clear and bit 9 clear, and then
+            // where the alpha test passes or is not asked (v41, set before E at 0x55c and 0x5b4,
+            // which the walk does not write). Otherwise it notes the candidate in its own registers
+            // (v25, v27 and v28, v37 and v38, v30 and v46), which the walk does not write.
+            // Committed: triangle pointer v40, instance pointer v43, t max v31, hit kind v39, the
+            // barycentrics v32 and v33 (0x1bbc to 0x1bd0); v42 is the cap flag (all ones where the
+            // pass count s53 reaches s63, 0xcf4 and 0xd14; read at 0x1d68). The candidate: t v56,
+            // kind v66 (the instance's counter-clockwise bit already in it, 0x1154), triangle
+            // pointer v24 (0xe10), instance pointer v34 (0xe0c), barycentrics v64 and v65 (the
+            // test's I and J over the denominator, 0x113c and 0x1120). The loads after the exit are
+            // the block from 0x1dc8 to 0x22c8 and the tail at 0x39b8 and 0x3a00.
+            Site {
+                entry: 0xb30,
+                exit: 0x1d10,
+                test: 0xd9c,
+                bottom: None,
+                ray: [31, 35, 36, 44, 45, 47, 53],
+                view: 0x600,
+                roots: &[0x81c],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(40),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (40, Meaning::Hit),
+                    (43, Meaning::Instance),
+                    (31, Meaning::CommittedTOrEntry),
+                    (39, Meaning::HitKind),
+                    (32, Meaning::BaryI),
+                    (33, Meaning::BaryJ),
+                    (42, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x1dc8, Field::Contribution),
+                    (0x1df8, Field::Base),
+                    (0x1e28, Field::Geometry),
+                    (0x1e74, Field::Base),
+                    (0x1ea4, Field::Geometry),
+                    (0x1ef0, Field::Base),
+                    (0x1f34, Field::Frame),
+                    (0x1f3c, Field::Base),
+                    (0x2000, Field::Vertex(1)),
+                    (0x2008, Field::Vertex(0)),
+                    (0x2018, Field::Vertex(2)),
+                    (0x2224, Field::Row(0)),
+                    (0x2238, Field::Row(1)),
+                    (0x2244, Field::Row(2)),
+                    (0x22c8, Field::InstanceIndex),
+                    (0x3484, Field::Contribution),
+                    (0x34b4, Field::Base),
+                    (0x34e4, Field::Geometry),
+                    (0x3530, Field::Base),
+                    (0x3560, Field::Geometry),
+                    (0x35ac, Field::Base),
+                    (0x35f0, Field::Frame),
+                    (0x35f8, Field::Base),
+                    (0x36bc, Field::Vertex(1)),
+                    (0x36c4, Field::Vertex(0)),
+                    (0x36d4, Field::Vertex(2)),
+                    (0x38e4, Field::Row(0)),
+                    (0x38f8, Field::Row(1)),
+                    (0x3904, Field::Row(2)),
+                    (0x3988, Field::InstanceIndex),
+                    (0x39b8, Field::Base),
+                    (0x3a00, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x1168,
+                    j: 0x1b9c,
+                    decision: 69,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(56, Meaning::T), (66, Meaning::HitKind), (24, Meaning::Hit), (34, Meaning::Instance), (64, Meaning::BaryI), (65, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    committed: &[],
+                    loads: &[
+                        (0x119c, Field::Contribution),
+                        (0x11c8, Field::Base),
+                        (0x11f8, Field::Geometry),
+                        (0x1294, Field::InstanceId),
+                        (0x131c, Field::Base),
+                        (0x1364, Field::Primitive),
+                        (0x13e4, Field::InstanceId),
+                        (0x1480, Field::InstanceId),
+                        (0x14d0, Field::Base),
+                        (0x1500, Field::Geometry),
+                        (0x155c, Field::Base),
+                        (0x15a8, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(1),
+            },
+            // Site 2 (s6 is not 2: mask 0xd5): view +0x80; the root pointer loaded at 0xa68 into
+            // v46, the first node (0xb1c). Entered at 0x22f0 from 0xb20 (0x22e8 only by the back
+            // edge from 0x33c4); leaves to 0x33c8. Node test at 0x255c. The walk outside its body
+            // is site 1's: mask at 0x2698, cull multiplier 1 at 0x2810, t at 0x28a4 and 0x28b4,
+            // opacity test at 0x291c. The body runs from 0x2928 (after the s_nop at 0x2924) to the
+            // select at 0x3254, which commits where v69 is all ones: where the record (0x29d4) has
+            // bits 0x200, 0x800 and 0x3c000 clear and the alpha test (asked where s78, made before
+            // E at 0xafc from v41, is clear and the count v30 is below v22, 0x2a20) passes or is
+            // not asked (0x3080). Otherwise it notes the candidate in its own registers (v25 and
+            // v26, v37 and v38, v28 and v36, v30), which the walk does not write. Committed:
+            // triangle pointer v40, instance pointer v42, t max v31, hit kind v39, the barycentrics
+            // v32 and v33 (0x3274 to 0x3288); v41 is the cap flag (0x24b4, 0x24d4; read at 0x342c).
+            // The candidate: t v54, kind v64, triangle pointer v24 (0x25d0), instance pointer v29
+            // (0x25cc), barycentrics v62 and v63. Its committed loads (0x3484 on) are listed with
+            // site 1, its pair.
+            Site {
+                entry: 0x22f0,
+                exit: 0x33c8,
+                test: 0x255c,
+                bottom: None,
+                ray: [31, 34, 35, 43, 44, 45, 52],
+                view: 0x600,
+                roots: &[0xa68],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(40),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (40, Meaning::Hit),
+                    (42, Meaning::Instance),
+                    (31, Meaning::CommittedTOrEntry),
+                    (39, Meaning::HitKind),
+                    (32, Meaning::BaryI),
+                    (33, Meaning::BaryJ),
+                    (41, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x2928,
+                    j: 0x3254,
+                    decision: 69,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(54, Meaning::T), (64, Meaning::HitKind), (24, Meaning::Hit), (29, Meaning::Instance), (62, Meaning::BaryI), (63, Meaning::BaryJ)],
+                    scalars: &[],
+                    own: true,
+                    committed: &[],
+                    loads: &[
+                        (0x295c, Field::Contribution),
+                        (0x2988, Field::Base),
+                        (0x29b8, Field::Geometry),
+                        (0x2a8c, Field::Base),
+                        (0x2ad4, Field::Primitive),
+                        (0x3104, Field::Base),
+                        (0x314c, Field::Primitive),
+                        (0x31cc, Field::InstanceId),
+                        (0x3234, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(0),
+            },
+            // Site 3: the view at table +0xe0 (s[12:15], loaded at 0x4c5c); the root pointer loaded
+            // at 0x4cdc from header +48 into v46, the first node (0x4d10). Entered at 0x4d20 from
+            // 0x4d14 (0x4d18 only by the back edge from 0x549c); leaves to 0x54a0. Node test at
+            // 0x4f8c, t max 10000 (0x4cec). Instance mask: +48 above 0x00ffffff (0x50cc): 0xff. The
+            // cull multiplier at 0x5238 is 0: no culling. The opacity bits are the constant 8
+            // (0x523c), so the opacity test at 0x5318 takes every triangle: force non-opaque. A
+            // triangle is taken at 0 <= t < t max (0x52cc, 0x52dc refuse the others). As the
+            // program above's site 7: the body, from the v_min_f32 at 0x533c to the select at
+            // 0x5350, keeps the nearest front face's t in v13 (0x534c) and commits where the hit
+            // kind v52 is not 0xfe, a back face; it XORs the instance's counter-clockwise bit v54
+            // (0x532c) into the kind from the denominator's sign (0x5334, 0x5340). Committed:
+            // triangle pointer v23, t max v12, cap flag v51 (0x4f04; read at 0x54a8). The
+            // candidate: t v48, the kind v52, the bit v54 (0: the query's front face holds the
+            // instance's winding), triangle pointer v16 (0x5000). Nothing reads structure memory
+            // outside the walk but the root.
+            Site {
+                entry: 0x4d20,
+                exit: 0x54a0,
+                test: 0x4f8c,
+                bottom: None,
+                ray: [12, 36, 38, 45, 33, 37, 40],
+                view: 0x4c5c,
+                roots: &[0x4cdc],
+                flags: FORCE_NON_OPAQUE,
+                mask: 0xff,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (23, Meaning::Hit),
+                    (12, Meaning::CommittedTOrEntry),
+                    (51, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x533c,
+                    j: 0x5350,
+                    decision: 52,
+                    commit: Commit::Ne(0xfe),
+                    candidates: &[(48, Meaning::T), (52, Meaning::HitKind), (54, Meaning::Zero), (16, Meaning::Hit)],
+                    scalars: &[],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // RaytraceVBuffer_RayBinning_ShaderBinning_Shared_WithFar (wave32, 32-bit node tests: the top
+    // level walked by the whole wave together, the bottom level per lane): the V-buffer of traced
+    // hits, with the walks of RaytraceVBuffer_ShaderBinning above. Seven walks. The first six are
+    // over the views at table +0x20 (s[24:27], loaded at 0x5fc) and +0x80 (s[28:31], loaded at
+    // 0x604), each with the alpha-test body, and a wave takes one of two paths: sites 1, 3 and 4
+    // where the uniform kept in s13 (0x44) is 2, else sites 2, 5 and 6 (the branch at 0x674 on s12,
+    // made at 0x2dc and 0x304). Within a path the lanes where v21 is above the magnitude of the
+    // value at +0x7c8 of the buffer in s[44:47] (s71, 0x650; the test at 0x66c) run site 1 (or 2)
+    // over +0x20; the others run site 3 (or 5) over +0x80, and those that leave it without a hit
+    // run site 4 (or 6) over +0x20 from the position moved along the ray (0x5518 to 0x5520, 0x89d0
+    // to 0x89d8). The instance mask is the low byte of s70 against +48's top byte: s70 is read
+    // once, at 0x46c, from the first lane of 0xc5 where s13 is 2 and 0xd5 otherwise (0x390, 0x430),
+    // so sites 1, 3 and 4 trace with 0xc5 and sites 2, 5 and 6 with 0xd5. Back faces are culled
+    // (the cull multiplier is 1), a triangle is taken at 0 <= t < t max, and a commit shortens t
+    // max and goes on: no state is set on a commit, a lane leaves at the pass cap alone (cb +0x1ac
+    // in s69, read at 0x660). The query has no cap, so the pass count a walk leaves is 0. A body
+    // keeps what it finds among the candidates in registers only it writes, which the code after
+    // the exit reads as the body left them. The last walk (site 7) is over the view at table +0xe0.
+    //
+    // After the exits of sites 1 and 2 a block of each, and after sites 3 and 4 and sites 5 and 6 a
+    // block each pair shares (0x9e20 on, 0xa4c8 on; the lanes of site 3 or 5 that hit go there
+    // directly, past the other walk), read the committed hit, as the blocks of the program above:
+    // instance +52, +60 and triangle +48 as in the bodies; then, where the pointer's kind is a
+    // triangle's (`4 > pointer & 7`), instance +60, bottom level +60 (the scale and frame of
+    // quantised vertices: 0, none), triangle +60 (where the vertices lie among the node's slots,
+    // which only addresses the vertex loads) and the triangle's three vertices, for its geometric
+    // normal; a register set to all ones at that block's end marks the lanes that ran it, which
+    // then read the instance's three rows (+0, +16, +32) to turn the normal; last instance +112,
+    // +60 and the primitive index. The vertex load whose slot comes from the order byte's bits 1:0
+    // is vertex 1, the one from bits 3:2 vertex 2, the one from the constant 0x10218 vertex 0. The
+    // three loads between the vertices and the rows of each block read a table in the program's own
+    // code (s_getpc_b64), not the structure. The pair blocks' loads are listed with the first site
+    // of each pair.
+    Entry {
+        hash: 0x8e5d_070d_8d47_93ea,
+        stale: &[],
+        sites: &[
+            // Site 1 (s13 is 2, v21 above the bound: mask 0xc5): view +0x20 (taken at 0x808); the
+            // root pointer loaded at 0x83c from header +48 into s84 (a root not above 0 skips the
+            // walk, 0x860 and 0x870, to 0x3454, which falls into X). Entered at 0x900, the loop
+            // head, by falling in and by the back edges at 0x1dc4 and 0x1ddc; leaves to 0x3470
+            // (0x1dc8, 0x1de0). Top-level node test at 0x958, bottom-level at 0x1010. The mask at
+            // 0xb50 (`s_lshl_b32 s3, s70, 24`, ANDed with +48 in s48 at 0xb58); the cull multiplier
+            // 1 at 0xf80; t at 0x126c (0 <= t) and 0x1274 (t < v25). The opacity test at 0x12e8 is
+            // of the geometry's bit 0 with the instance's flags (0x12cc; the flags' opacity bits
+            // are the instance's, 0xf8c): no flag forces either way. The body runs from 0x12f0 to
+            // the select at 0x1bdc, which commits where v61 is all ones (the candidate's pointer
+            // v37 on the set side, 0x1bf0). Committed: triangle pointer v28, instance pointer v30,
+            // t max v25, hit kind v22, the barycentrics v27 and v29; v36 counts passes (read
+            // against the cap at 0x34bc). The candidate: t v56, kind v59 (the instance's counter-
+            // clockwise bit already in it, 0x12e0), triangle pointer v37, barycentrics v57 and v58.
+            // The scalars: the instance's pointer s84, its offset s30 and s31 (0x988) and s3 (the
+            // constant 0xff, 0x12bc, read at 0x12f8). The body also reads v26, the alpha flag set
+            // before the walk (0x5b4), which the walk does not write. The loads after the exit are
+            // the block from 0x352c to 0x3ab4.
+            Site {
+                entry: 0x900,
+                exit: 0x3470,
+                test: 0x958,
+                bottom: Some(0x1010),
+                ray: [25, 21, 23, 24, 0, 7, 9],
+                view: 0x5fc,
+                roots: &[0x83c],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(70),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (28, Meaning::Hit),
+                    (30, Meaning::Instance),
+                    (25, Meaning::CommittedTOrEntry),
+                    (22, Meaning::HitKind),
+                    (27, Meaning::BaryI),
+                    (29, Meaning::BaryJ),
+                    (36, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x352c, Field::Contribution),
+                    (0x3558, Field::Base),
+                    (0x358c, Field::Geometry),
+                    (0x35d4, Field::Base),
+                    (0x3608, Field::Geometry),
+                    (0x364c, Field::Base),
+                    (0x368c, Field::Frame),
+                    (0x3694, Field::Base),
+                    (0x3774, Field::Vertex(1)),
+                    (0x377c, Field::Vertex(0)),
+                    (0x3790, Field::Vertex(2)),
+                    (0x39a0, Field::Row(0)),
+                    (0x39b8, Field::Row(1)),
+                    (0x39c4, Field::Row(2)),
+                    (0x3a40, Field::InstanceIndex),
+                    (0x3a6c, Field::Base),
+                    (0x3ab4, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x12f0,
+                    j: 0x1bdc,
+                    decision: 61,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(56, Meaning::T), (59, Meaning::HitKind), (37, Meaning::Hit), (57, Meaning::BaryI), (58, Meaning::BaryJ)],
+                    scalars: &[(84, Meaning::Instance), (3, Meaning::Instance), (30, Meaning::Instance), (31, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x1320, Field::Contribution),
+                        (0x1354, Field::Base),
+                        (0x1384, Field::Geometry),
+                        (0x142c, Field::InstanceId),
+                        (0x14f0, Field::InstanceId),
+                        (0x1544, Field::Base),
+                        (0x1574, Field::Geometry),
+                        (0x15e0, Field::Base),
+                        (0x1628, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Site 2 (s13 is not 2, v21 above the bound: mask 0xd5): view +0x20 (taken at 0x1f74);
+            // the root pointer loaded at 0x1fa8 into s89 (0x1fdc skips the walk to 0x6a3c, which
+            // falls into X). Entered at 0x2070, the loop head, by falling in and by the back edges
+            // at 0x3434 and 0x344c; leaves to 0x6a58 (0x3438, 0x3450). Top-level node test at
+            // 0x20c8, bottom-level at 0x2778. Mask at 0x22c0, cull multiplier 1 at 0x26e4, t at
+            // 0x29d4 and 0x29dc, opacity test at 0x2a50. The body runs from 0x2a58 to the select at
+            // 0x324c, which commits where v62 is all ones (the candidate's pointer v37 on the set
+            // side, 0x3260). Committed: triangle pointer v28, instance pointer v29, t max v25, hit
+            // kind v22, the barycentrics v27 and v26; v35 counts passes (read at 0x6aa4). The
+            // candidate: t v56, kind v59, triangle pointer v37, barycentrics v57 and v58. The
+            // scalars: the instance's pointer s89, its offset s30 and s31 and s16 (the constant
+            // 0xff, 0x2a24, read at 0x2a60). The body also reads s12, a lane mask made before the
+            // walk from the alpha flag (0x2004, 0x2048), which the walk does not write. The loads
+            // after the exit are the block from 0x6b14 to 0x709c.
+            Site {
+                entry: 0x2070,
+                exit: 0x6a58,
+                test: 0x20c8,
+                bottom: Some(0x2778),
+                ray: [25, 21, 24, 30, 0, 7, 9],
+                view: 0x5fc,
+                roots: &[0x1fa8],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(70),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (28, Meaning::Hit),
+                    (29, Meaning::Instance),
+                    (25, Meaning::CommittedTOrEntry),
+                    (22, Meaning::HitKind),
+                    (27, Meaning::BaryI),
+                    (26, Meaning::BaryJ),
+                    (35, Meaning::Zero),
+                    (47, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x6b14, Field::Contribution),
+                    (0x6b40, Field::Base),
+                    (0x6b74, Field::Geometry),
+                    (0x6bbc, Field::Base),
+                    (0x6bf0, Field::Geometry),
+                    (0x6c34, Field::Base),
+                    (0x6c74, Field::Frame),
+                    (0x6c7c, Field::Base),
+                    (0x6d5c, Field::Vertex(1)),
+                    (0x6d64, Field::Vertex(0)),
+                    (0x6d78, Field::Vertex(2)),
+                    (0x6f88, Field::Row(0)),
+                    (0x6fa0, Field::Row(1)),
+                    (0x6fa8, Field::Row(2)),
+                    (0x7028, Field::InstanceIndex),
+                    (0x7054, Field::Base),
+                    (0x709c, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x2a58,
+                    j: 0x324c,
+                    decision: 62,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(56, Meaning::T), (59, Meaning::HitKind), (37, Meaning::Hit), (57, Meaning::BaryI), (58, Meaning::BaryJ)],
+                    scalars: &[(89, Meaning::Instance), (16, Meaning::Instance), (30, Meaning::Instance), (31, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x2a88, Field::Contribution),
+                        (0x2abc, Field::Base),
+                        (0x2aec, Field::Geometry),
+                        (0x2bc8, Field::Base),
+                        (0x2c10, Field::Primitive),
+                        (0x3228, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Site 3 (s13 is 2, the other lanes: mask 0xc5): view +0x80 (taken at 0x3cc8); the root
+            // pointer loaded at 0x3ce8 into s83 (0x3d3c skips the walk to 0x53e4, which falls into
+            // X). Entered at 0x3dc8, the loop head, by falling in and by the back edges at 0x43d4,
+            // 0x53c4 and 0x53dc; leaves to 0x5418 (0x43d8, 0x53c8, 0x53e0). Top-level node test at
+            // 0x3e20, bottom-level at 0x44e8. Mask at 0x4018, cull multiplier 1 at 0x4458, t at
+            // 0x4744 and 0x474c, opacity test at 0x47c0. The body runs from 0x47c8 to the select at
+            // 0x51dc, which commits where v65 is all ones (the candidate's pointer v43 on the set
+            // side, 0x51f0). Committed: triangle pointer v28, instance pointer v34, t max v38, hit
+            // kind v25, the barycentrics v26 and v30; v33 counts passes (read at 0x9e74). The
+            // candidate: t v59, kind v62, triangle pointer v43, barycentrics v60 and v61. The
+            // scalars: the instance's pointer s83, its offset s26 and s27 and s3 (the constant
+            // 0xff, 0x4794, read at 0x47d0). The body also reads s74, made before the walk from the
+            // alpha flag (0x3cd4, 0x3cf0). Its lanes with a hit (v28 not 0, 0x543c) go on to the
+            // block after site 4's exit, and the others run site 4: the two are a pair, whose loads
+            // (0x9ee4 on) are listed here.
+            Site {
+                entry: 0x3dc8,
+                exit: 0x5418,
+                test: 0x3e20,
+                bottom: Some(0x44e8),
+                ray: [38, 32, 31, 24, 0, 7, 9],
+                view: 0x604,
+                roots: &[0x3ce8],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(70),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (28, Meaning::Hit),
+                    (34, Meaning::Instance),
+                    (38, Meaning::CommittedTOrEntry),
+                    (25, Meaning::HitKind),
+                    (26, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (33, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x9ee4, Field::Contribution),
+                    (0x9f14, Field::Base),
+                    (0x9f48, Field::Geometry),
+                    (0x9f90, Field::Base),
+                    (0x9fc4, Field::Geometry),
+                    (0xa010, Field::Base),
+                    (0xa054, Field::Frame),
+                    (0xa05c, Field::Base),
+                    (0xa128, Field::Vertex(1)),
+                    (0xa144, Field::Vertex(0)),
+                    (0xa14c, Field::Vertex(2)),
+                    (0xa35c, Field::Row(0)),
+                    (0xa374, Field::Row(1)),
+                    (0xa380, Field::Row(2)),
+                    (0xa400, Field::InstanceIndex),
+                    (0xa42c, Field::Base),
+                    (0xa474, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x47c8,
+                    j: 0x51dc,
+                    decision: 65,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(59, Meaning::T), (62, Meaning::HitKind), (43, Meaning::Hit), (60, Meaning::BaryI), (61, Meaning::BaryJ)],
+                    scalars: &[(83, Meaning::Instance), (3, Meaning::Instance), (26, Meaning::Instance), (27, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x47f8, Field::Contribution),
+                        (0x482c, Field::Base),
+                        (0x485c, Field::Geometry),
+                        (0x4900, Field::InstanceId),
+                        (0x4990, Field::Base),
+                        (0x49d8, Field::Primitive),
+                        (0x4a54, Field::InstanceId),
+                        (0x4af8, Field::InstanceId),
+                        (0x4b44, Field::Base),
+                        (0x4b74, Field::Geometry),
+                        (0x4be0, Field::Base),
+                        (0x4c28, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(3),
+            },
+            // Site 4 (the lanes of site 3 without a hit: mask 0xc5): view +0x20 (taken at 0x54b4),
+            // from the position moved along the ray (0x5518 to 0x5520), t max 10000 less that
+            // distance (0x548c); the root pointer loaded at 0x54cc into s82 (0x5500 skips the walk
+            // to 0x9e04, which falls into X). Entered at 0x5560, the loop head, by falling in and
+            // by the back edges at 0x6a1c and 0x6a34; leaves to 0x9e10 (0x6a20, 0x6a38). Top-level
+            // node test at 0x55b8, bottom-level at 0x5c70. Mask at 0x57b0, cull multiplier 1 at
+            // 0x5be0, t at 0x5ecc and 0x5ed4, opacity test at 0x5f48. The body runs from 0x5f50 to
+            // the select at 0x6834, which commits where v64 is all ones (the candidate's pointer
+            // v45 on the set side, 0x6848). Committed: triangle pointer v28, instance pointer v34,
+            // t max v40 (copied to v38 at 0x9e18), hit kind v25, the barycentrics v26 and v30; v33
+            // counts passes. The candidate: t v59, kind v62, triangle pointer v45, barycentrics v60
+            // and v61. The scalars: the instance's pointer s82, its offset s26 and s27 and s16 (the
+            // constant 0xff, 0x5f1c, read at 0x5f50). The body also reads s74. Its loads after the
+            // exit are listed with site 3, its pair.
+            Site {
+                entry: 0x5560,
+                exit: 0x9e10,
+                test: 0x55b8,
+                bottom: Some(0x5c70),
+                ray: [40, 32, 31, 24, 0, 7, 9],
+                view: 0x5fc,
+                roots: &[0x54cc],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(70),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (28, Meaning::Hit),
+                    (34, Meaning::Instance),
+                    (40, Meaning::CommittedTOrEntry),
+                    (25, Meaning::HitKind),
+                    (26, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (33, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x5f50,
+                    j: 0x6834,
+                    decision: 64,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(59, Meaning::T), (62, Meaning::HitKind), (45, Meaning::Hit), (60, Meaning::BaryI), (61, Meaning::BaryJ)],
+                    scalars: &[(82, Meaning::Instance), (16, Meaning::Instance), (26, Meaning::Instance), (27, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x5f80, Field::Contribution),
+                        (0x5fb4, Field::Base),
+                        (0x5fe4, Field::Geometry),
+                        (0x60c4, Field::InstanceId),
+                        (0x6148, Field::InstanceId),
+                        (0x619c, Field::Base),
+                        (0x61cc, Field::Geometry),
+                        (0x6238, Field::Base),
+                        (0x6280, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(2),
+            },
+            // Site 5 (s13 is not 2, the other lanes: mask 0xd5): view +0x80 (taken at 0x72b0); the
+            // root pointer loaded at 0x72d0 into s88 (0x7324 skips the walk to 0x88a4, which falls
+            // into X). Entered at 0x73a8, the loop head, by falling in and by the back edges at
+            // 0x79b4, 0x8884 and 0x889c; leaves to 0x88d0 (0x79b8, 0x8888, 0x88a0). Top-level node
+            // test at 0x7400, bottom-level at 0x7ac8. Mask at 0x75f8, cull multiplier 1 at 0x7a38,
+            // t at 0x7d24 and 0x7d2c, opacity test at 0x7da0. The body runs from 0x7da8 to the
+            // select at 0x869c, which commits where v64 is all ones (the candidate's pointer v41 on
+            // the set side, 0x86b0). Committed: triangle pointer v29, instance pointer v34, t max
+            // v38, hit kind v25, the barycentrics v27 and v30; v33 counts passes (read at 0xa520).
+            // The candidate: t v58, kind v61, triangle pointer v41, barycentrics v59 and v60. The
+            // scalars: the instance's pointer s88, its offset s26 and s27 and s16 (the constant
+            // 0xff, 0x7d74, read at 0x7db0). The body also reads s104, made before the walk from
+            // the alpha flag (0x72d8). Its lanes with a hit (v29 not 0, 0x88f4) go on to the block
+            // after site 6's exit, and the others run site 6: the two are a pair, whose loads
+            // (0xa590 on) are listed here.
+            Site {
+                entry: 0x73a8,
+                exit: 0x88d0,
+                test: 0x7400,
+                bottom: Some(0x7ac8),
+                ray: [38, 32, 31, 24, 0, 7, 9],
+                view: 0x604,
+                roots: &[0x72d0],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(70),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (29, Meaning::Hit),
+                    (34, Meaning::Instance),
+                    (38, Meaning::CommittedTOrEntry),
+                    (25, Meaning::HitKind),
+                    (27, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (33, Meaning::Zero),
+                ],
+                loads: &[
+                    (0xa590, Field::Contribution),
+                    (0xa5c0, Field::Base),
+                    (0xa5f4, Field::Geometry),
+                    (0xa63c, Field::Base),
+                    (0xa670, Field::Geometry),
+                    (0xa6bc, Field::Base),
+                    (0xa700, Field::Frame),
+                    (0xa708, Field::Base),
+                    (0xa7d4, Field::Vertex(1)),
+                    (0xa7f0, Field::Vertex(0)),
+                    (0xa7f8, Field::Vertex(2)),
+                    (0xaa08, Field::Row(0)),
+                    (0xaa20, Field::Row(1)),
+                    (0xaa2c, Field::Row(2)),
+                    (0xaaac, Field::InstanceIndex),
+                    (0xaad8, Field::Base),
+                    (0xab20, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x7da8,
+                    j: 0x869c,
+                    decision: 64,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(58, Meaning::T), (61, Meaning::HitKind), (41, Meaning::Hit), (59, Meaning::BaryI), (60, Meaning::BaryJ)],
+                    scalars: &[(88, Meaning::Instance), (16, Meaning::Instance), (26, Meaning::Instance), (27, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x7dd8, Field::Contribution),
+                        (0x7e0c, Field::Base),
+                        (0x7e3c, Field::Geometry),
+                        (0x7f18, Field::Base),
+                        (0x7f60, Field::Primitive),
+                        (0x8548, Field::Base),
+                        (0x8590, Field::Primitive),
+                        (0x8610, Field::InstanceId),
+                        (0x8678, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(5),
+            },
+            // Site 6 (the lanes of site 5 without a hit: mask 0xd5): view +0x20 (taken at 0x896c),
+            // from the position moved along the ray (0x89d0 to 0x89d8), t max 10000 less that
+            // distance (0x8944); the root pointer loaded at 0x8984 into s86 (0x89b8 skips the walk
+            // to 0xa4ac, which falls into X). Entered at 0x8a18, the loop head, by falling in and
+            // by the back edges at 0x9de4 and 0x9dfc; leaves to 0xa4b8 (0x9de8, 0x9e00). Top-level
+            // node test at 0x8a70, bottom-level at 0x9128. Mask at 0x8c68, cull multiplier 1 at
+            // 0x9098, t at 0x9384 and 0x938c, opacity test at 0x9400. The body runs from 0x9408 to
+            // the select at 0x9bfc, which commits where v64 is all ones (the candidate's pointer
+            // v44 on the set side, 0x9c10). Committed: triangle pointer v29, instance pointer v34,
+            // t max v37 (copied to v38 at 0xa4c0), hit kind v25, the barycentrics v27 and v30; v33
+            // counts passes. The candidate: t v58, kind v61, triangle pointer v44, barycentrics v59
+            // and v60. The scalars: the instance's pointer s86, its offset s26 and s27 and s16 (the
+            // constant 0xff, 0x93d4, read at 0x9410). The body also reads s104. Its loads after the
+            // exit are listed with site 5, its pair.
+            Site {
+                entry: 0x8a18,
+                exit: 0xa4b8,
+                test: 0x8a70,
+                bottom: Some(0x9128),
+                ray: [37, 32, 31, 24, 0, 7, 9],
+                view: 0x5fc,
+                roots: &[0x8984],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(70),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (29, Meaning::Hit),
+                    (34, Meaning::Instance),
+                    (37, Meaning::CommittedTOrEntry),
+                    (25, Meaning::HitKind),
+                    (27, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (33, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x9408,
+                    j: 0x9bfc,
+                    decision: 64,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(58, Meaning::T), (61, Meaning::HitKind), (44, Meaning::Hit), (59, Meaning::BaryI), (60, Meaning::BaryJ)],
+                    scalars: &[(86, Meaning::Instance), (16, Meaning::Instance), (26, Meaning::Instance), (27, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x9438, Field::Contribution),
+                        (0x946c, Field::Base),
+                        (0x949c, Field::Geometry),
+                        (0x9578, Field::Base),
+                        (0x95c0, Field::Primitive),
+                        (0x9bb0, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(4),
+            },
+            // Site 7: the view at table +0xe0 (s[12:15], loaded at 0xbdb4); the root pointer loaded
+            // at 0xbe00 into s57 (0xbe1c skips the walk to 0xca24, which falls into X). Entered at
+            // 0xbe68, the loop head; leaves to 0xca30 (0xc468, 0xca08, 0xca20). Top-level node test
+            // at 0xbec0, bottom-level at 0xc568. Instance mask: +48 (in s12, 0xbf38) above
+            // 0x00ffffff (0xc0b4): 0xff. The cull multiplier at 0xc4d4 is 0: no culling. The
+            // opacity bits are the constant 8 (0xc4dc), so the opacity test at 0xc810 takes every
+            // triangle: force non-opaque. A triangle is taken at 0 <= t < t max (0xc7c4, 0xc7cc).
+            // The non-opaque path is code inside one block, as site 3's of the program above: it
+            // keeps the nearest front face's t in v13 (0xc844) and commits a back face, by the
+            // select at 0xc848, which takes the candidate's triangle pointer where the hit kind v54
+            // is not 0xfe. The body runs from 0xc818, where it takes the sign of the reciprocal of
+            // the denominator in v57 for the kind (0xfe where positive, 0xc830) and XORs in bit 1
+            // of the walk's flags word v51, the instance's counter-clockwise bit (0xc824, 0xc838),
+            // and takes the minimum of v13 and the candidate's t (0xc82c). Committed: triangle
+            // pointer v20, t max v12; v26 counts passes (read against the cap at 0xca34). The
+            // candidate: t v56, the sign v57, the flags word v51 (0: the query's front face holds
+            // the instance's winding), triangle pointer v34. Nothing reads structure memory outside
+            // the walk but the root.
+            Site {
+                entry: 0xbe68,
+                exit: 0xca30,
+                test: 0xbec0,
+                bottom: Some(0xc568),
+                ray: [12, 8, 10, 11, 0, 7, 9],
+                view: 0xbdb4,
+                roots: &[0xbe00],
+                flags: FORCE_NON_OPAQUE,
+                mask: 0xff,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (20, Meaning::Hit),
+                    (12, Meaning::CommittedTOrEntry),
+                    (26, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0xc818,
+                    j: 0xc848,
+                    decision: 54,
+                    commit: Commit::Ne(0xfe),
+                    candidates: &[(56, Meaning::T), (57, Meaning::FrontSign), (51, Meaning::Zero), (34, Meaning::Hit)],
+                    scalars: &[],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
+    // RaytraceVBuffer_ShaderBinning_WithFar (wave32, 32-bit node tests: the top level walked by the
+    // whole wave together, the bottom level per lane): the V-buffer of traced hits, as
+    // RaytraceVBuffer_ShaderBinning (0fa0) with a far trace. Seven walks. A wave takes one of two
+    // paths by the uniform kept in s13 (from s6, 0x58): where it is 2 (s12, 0x3e0; the branch at
+    // 0x74c) sites 1, 3 and 4, else sites 2, 5 and 6. The instance mask of those six is the low
+    // byte of s69 against +48's top byte: s69 is read once, at 0x540, from the first lane of 0xc5
+    // where s13 is 2 and 0xd5 otherwise (0x46c, 0x508), so sites 1, 3 and 4 trace with 0xc5 and
+    // sites 2, 5 and 6 with 0xd5. In each path the lanes whose position (v9, v11, v10) lies farther
+    // from the origin than the absolute value of cb +0x7c8 (s70, compared at 0x744) walk the view
+    // at table +0x40 (s[24:27], loaded at 0x6d4) once: sites 1 and 2. The other lanes walk the view
+    // at table +0x60 (s[28:31], loaded at 0x6dc): sites 3 and 5; where that leaves no triangle
+    // pointer (v29 is 0, 0x5534 and 0x89ec), they walk the view at +0x40 again from where the ray
+    // leaves the sphere of radius s70 (the origin moved along the direction by v39, t max 10000
+    // minus v39, lanes whose t max is not above 0 skipping it): sites 4 and 6. Each of the six has
+    // an alpha-test body. Back faces are culled (the cull multiplier is 1), a triangle is taken at
+    // 0 <= t < t max, and a commit shortens t max and goes on: no state is set on a commit, a lane
+    // leaves at the pass cap alone (cb +0x1ac in s68, read at 0x738). The query has no cap, so the
+    // pass count a walk leaves is 0. A body keeps what it finds among the candidates in registers
+    // only it writes, which the code after the exit reads as the body left them. The last walk
+    // (site 7) is over the view at table +0xc0.
+    //
+    // Four blocks read the committed hit, after site 1's exit, after site 2's, after site 4's (for
+    // the lanes of sites 3 and 4: exec is set back to site 3's lanes at 0x9f18) and after site 6's
+    // (for those of sites 5 and 6, 0xa5c0): instance +52, +60 and triangle +48 as in the bodies;
+    // then, where the pointer's kind is a triangle's (`4 > pointer & 7`), bottom level +60 (the
+    // scale and frame of quantised vertices: 0, none), triangle +60 (where the vertices lie among
+    // the node's slots, which only addresses the vertex loads) and the triangle's three vertices,
+    // for its geometric normal; a register set to all ones at that block's end marks the lanes that
+    // ran it, which then read the instance's three rows (+0, +16, +32) to turn the normal; last
+    // instance +112 and the primitive index. The vertex load whose slot comes from the order byte's
+    // bits 1:0 is vertex 1, the one from bits 3:2 vertex 2, the one from the constant 0x10218
+    // vertex 0. The three loads between the vertices and the rows (0x3a10, 0x6ff8, 0xa3cc and
+    // 0xaa78 on) read a table in the program's own code (s_getpc_b64), not the structure.
+    Entry {
+        hash: 0x381e_f164_94cc_782d,
+        stale: &[],
+        sites: &[
+            // Site 1: s13 is 2, the far lanes: view +0x40; the root pointer loaded at 0x914 from
+            // header +48 into s83 (a root not above 0 skips the walk, 0x938 and 0x948, to 0x354c,
+            // which falls into X). Entered at 0x9d8, the loop head, by falling in and by the back
+            // edges at 0xfe4, 0x1eac, 0x1ec4; leaves to 0x3568 (0xfe8, 0x1eb0, 0x1ec8). Top-level
+            // node test at 0xa30, bottom-level at 0x10f8. The mask at 0xc28 (`s_lshl_b32 s3, s69,
+            // 24`); the cull multiplier 1 at 0x1068; t at 0x1354 (0 <= t) and 0x135c (t < v22). The
+            // opacity test at 0x13d0 is of the geometry's bit 0 with the instance's flags: no flag
+            // forces either way. The body runs from 0x13d8 to the select at 0x1cc4, which commits
+            // where v61 is all ones (the candidate's pointer v38 on the set side, 0x1cd8); the walk
+            // after it only copies the candidate (0x1cec to 0x1d00). Committed: triangle pointer
+            // v29, instance pointer v30, t max v22, hit kind v25, the barycentrics v27 and v28; v36
+            // counts passes (read against the cap at 0x35b4). The candidate: t v56, kind v59 (the
+            // instance's counter-clockwise bit already in it, 0x13c8), triangle pointer v38,
+            // barycentrics v57 and v58. The scalars: the instance's pointer s83, s3 (the constant
+            // 0xff, set at 0x13a4 before the opacity test, which masks the base's high word) and
+            // the pieces of its address, s30 and s31 (its offset, 0xa60). Only the body writes v37,
+            // v40, v41 and v42 (and the scratch v66 to v69). The body also reads s14 and s15 (the
+            // view's base, 0x8e0) and v26, which the walk does not write. Its loads: instance +52
+            // (0x1408), +60 (0x143c) and triangle +48 (0x146c); instance +48 (0x1514, 0x15d8);
+            // instance +60 (0x162c) and triangle +48 (0x165c); instance +60 (0x16c8) and the
+            // primitive index (0x1710). The loads after the exit are the block from 0x3624 to
+            // 0x3bac.
+            Site {
+                entry: 0x9d8,
+                exit: 0x3568,
+                test: 0xa30,
+                bottom: Some(0x10f8),
+                ray: [22, 21, 23, 24, 8, 6, 7],
+                view: 0x6d4,
+                roots: &[0x914],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(69),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (29, Meaning::Hit),
+                    (30, Meaning::Instance),
+                    (22, Meaning::CommittedTOrEntry),
+                    (25, Meaning::HitKind),
+                    (27, Meaning::BaryI),
+                    (28, Meaning::BaryJ),
+                    (36, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x3624, Field::Contribution),
+                    (0x3650, Field::Base),
+                    (0x3684, Field::Geometry),
+                    (0x36cc, Field::Base),
+                    (0x3700, Field::Geometry),
+                    (0x3744, Field::Base),
+                    (0x3784, Field::Frame),
+                    (0x378c, Field::Base),
+                    (0x386c, Field::Vertex(1)),
+                    (0x3874, Field::Vertex(0)),
+                    (0x3888, Field::Vertex(2)),
+                    (0x3a98, Field::Row(0)),
+                    (0x3ab0, Field::Row(1)),
+                    (0x3abc, Field::Row(2)),
+                    (0x3b38, Field::InstanceIndex),
+                    (0x3b64, Field::Base),
+                    (0x3bac, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x13d8,
+                    j: 0x1cc4,
+                    decision: 61,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(56, Meaning::T), (59, Meaning::HitKind), (38, Meaning::Hit), (57, Meaning::BaryI), (58, Meaning::BaryJ)],
+                    scalars: &[(83, Meaning::Instance), (3, Meaning::Instance), (30, Meaning::Instance), (31, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x1408, Field::Contribution),
+                        (0x143c, Field::Base),
+                        (0x146c, Field::Geometry),
+                        (0x1514, Field::InstanceId),
+                        (0x15d8, Field::InstanceId),
+                        (0x162c, Field::Base),
+                        (0x165c, Field::Geometry),
+                        (0x16c8, Field::Base),
+                        (0x1710, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Site 2: s13 is not 2, the far lanes: view +0x40; the root pointer loaded at 0x2090
+            // from header +48 into s88 (a root not above 0 skips the walk, 0x20b4 and 0x20c4, to
+            // 0x6b34, which falls into X). Entered at 0x2158, the loop head, by falling in and by
+            // the back edges at 0x2764, 0x352c, 0x3544; leaves to 0x6b50 (0x2768, 0x3530, 0x3548).
+            // Top-level node test at 0x21b0, bottom-level at 0x2870. The mask at 0x23a8
+            // (`s_lshl_b32 s3, s69, 24`); the cull multiplier 1 at 0x27dc; t at 0x2acc (0 <= t) and
+            // 0x2ad4 (t < v22). The opacity test at 0x2b48 is of the geometry's bit 0 with the
+            // instance's flags: no flag forces either way. The body runs from 0x2b50 to the select
+            // at 0x3344, which commits where v62 is all ones (the candidate's pointer v37 on the
+            // set side, 0x3358); the walk after it only copies the candidate (0x336c to 0x3380).
+            // Committed: triangle pointer v28, instance pointer v29, t max v22, hit kind v25, the
+            // barycentrics v26 and v27; v35 counts passes (read against the cap at 0x6b9c). The
+            // candidate: t v56, kind v59 (the instance's counter-clockwise bit already in it,
+            // 0x2b40), triangle pointer v37, barycentrics v57 and v58. The scalars: the instance's
+            // pointer s88, s16 (the constant 0xff, set at 0x2b1c before the opacity test, which
+            // masks the base's high word) and the pieces of its address, s30 and s31 (its offset,
+            // 0x21e0). Only the body writes v36, v39, v40 and v41 (and the scratch v66 to v69). The
+            // walk keeps the instance's flags word in v52 (read at 0x2aa8), where site 1 has it in
+            // a scalar. The body also reads s14 and s15 (the view's base, 0x205c) and s12, a lane
+            // mask made before the walk (0x20dc, 0x2130), which the walk does not write. Its loads:
+            // instance +52 (0x2b80), +60 (0x2bb4) and triangle +48 (0x2be4); instance +60 (0x2cc0)
+            // and the primitive index (0x2d08); instance +48 (0x3320). The loads after the exit are
+            // the block from 0x6c0c to 0x7194.
+            Site {
+                entry: 0x2158,
+                exit: 0x6b50,
+                test: 0x21b0,
+                bottom: Some(0x2870),
+                ray: [22, 21, 24, 30, 8, 6, 7],
+                view: 0x6d4,
+                roots: &[0x2090],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(69),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (28, Meaning::Hit),
+                    (29, Meaning::Instance),
+                    (22, Meaning::CommittedTOrEntry),
+                    (25, Meaning::HitKind),
+                    (26, Meaning::BaryI),
+                    (27, Meaning::BaryJ),
+                    (35, Meaning::Zero),
+                    (47, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x6c0c, Field::Contribution),
+                    (0x6c38, Field::Base),
+                    (0x6c6c, Field::Geometry),
+                    (0x6cb4, Field::Base),
+                    (0x6ce8, Field::Geometry),
+                    (0x6d2c, Field::Base),
+                    (0x6d6c, Field::Frame),
+                    (0x6d74, Field::Base),
+                    (0x6e54, Field::Vertex(1)),
+                    (0x6e5c, Field::Vertex(0)),
+                    (0x6e70, Field::Vertex(2)),
+                    (0x7080, Field::Row(0)),
+                    (0x7098, Field::Row(1)),
+                    (0x70a0, Field::Row(2)),
+                    (0x7120, Field::InstanceIndex),
+                    (0x714c, Field::Base),
+                    (0x7194, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x2b50,
+                    j: 0x3344,
+                    decision: 62,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(56, Meaning::T), (59, Meaning::HitKind), (37, Meaning::Hit), (57, Meaning::BaryI), (58, Meaning::BaryJ)],
+                    scalars: &[(88, Meaning::Instance), (16, Meaning::Instance), (30, Meaning::Instance), (31, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x2b80, Field::Contribution),
+                        (0x2bb4, Field::Base),
+                        (0x2be4, Field::Geometry),
+                        (0x2cc0, Field::Base),
+                        (0x2d08, Field::Primitive),
+                        (0x3320, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+            // Site 3: s13 is 2, the near lanes: view +0x60; the root pointer loaded at 0x3de0 from
+            // header +48 into s82 (a root not above 0 skips the walk, 0x3e24 and 0x3e34, to 0x54dc,
+            // which falls into X). Entered at 0x3ec0, the loop head, by falling in and by the back
+            // edges at 0x44cc, 0x54bc, 0x54d4; leaves to 0x5510 (0x44d0, 0x54c0, 0x54d8). Top-level
+            // node test at 0x3f18, bottom-level at 0x45e0. The mask at 0x4110 (`s_lshl_b32 s3, s69,
+            // 24`); the cull multiplier 1 at 0x4550; t at 0x483c (0 <= t) and 0x4844 (t < v38). The
+            // opacity test at 0x48b8 is of the geometry's bit 0 with the instance's flags: no flag
+            // forces either way. The body runs from 0x48c0 to the select at 0x52d4, which commits
+            // where v65 is all ones (the candidate's pointer v43 on the set side, 0x52e8); the walk
+            // after it only copies the candidate (0x52fc to 0x5310). Committed: triangle pointer
+            // v29, instance pointer v35, t max v38, hit kind v25, the barycentrics v27 and v30; v34
+            // counts passes (read against the cap at 0x540c). The candidate: t v59, kind v62 (the
+            // instance's counter-clockwise bit already in it, 0x48b0), triangle pointer v43,
+            // barycentrics v60 and v61. The scalars: the instance's pointer s82, s3 (the constant
+            // 0xff, set at 0x488c before the opacity test, which masks the base's high word) and
+            // the pieces of its address, s26 and s27 (its offset, 0x3f48). Only the body writes
+            // v26, v28, v33, v36, v37, v40, v42 and v45 (and the scratch v69). The body also reads
+            // s73, a lane mask made before the walk (0x3dcc, 0x3de8), which the walk does not
+            // write. Its loads: instance +52 (0x48f0), +60 (0x4924) and triangle +48 (0x4954);
+            // instance +48 (0x49f8); instance +60 (0x4a88) and the primitive index (0x4ad0);
+            // instance +48 (0x4b50, 0x4bf0); instance +60 (0x4c3c) and triangle +48 (0x4c6c);
+            // instance +60 (0x4cd8) and the primitive index (0x4d20). Site 4 runs after it for its
+            // lanes with no triangle pointer, writing the same field registers; the code between
+            // the two exits reads registers only the bodies write (0x5510 to 0x5530) and loads
+            // nothing. The loads after the exits are the block after site 4's, from 0x9fdc to
+            // 0xa56c, listed here.
+            Site {
+                entry: 0x3ec0,
+                exit: 0x5510,
+                test: 0x3f18,
+                bottom: Some(0x45e0),
+                ray: [38, 32, 31, 24, 8, 6, 7],
+                view: 0x6dc,
+                roots: &[0x3de0],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(69),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (29, Meaning::Hit),
+                    (35, Meaning::Instance),
+                    (38, Meaning::CommittedTOrEntry),
+                    (25, Meaning::HitKind),
+                    (27, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (34, Meaning::Zero),
+                ],
+                loads: &[
+                    (0x9fdc, Field::Contribution),
+                    (0xa00c, Field::Base),
+                    (0xa040, Field::Geometry),
+                    (0xa088, Field::Base),
+                    (0xa0bc, Field::Geometry),
+                    (0xa108, Field::Base),
+                    (0xa14c, Field::Frame),
+                    (0xa154, Field::Base),
+                    (0xa220, Field::Vertex(1)),
+                    (0xa23c, Field::Vertex(0)),
+                    (0xa244, Field::Vertex(2)),
+                    (0xa454, Field::Row(0)),
+                    (0xa46c, Field::Row(1)),
+                    (0xa478, Field::Row(2)),
+                    (0xa4f8, Field::InstanceIndex),
+                    (0xa524, Field::Base),
+                    (0xa56c, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x48c0,
+                    j: 0x52d4,
+                    decision: 65,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(59, Meaning::T), (62, Meaning::HitKind), (43, Meaning::Hit), (60, Meaning::BaryI), (61, Meaning::BaryJ)],
+                    scalars: &[(82, Meaning::Instance), (3, Meaning::Instance), (26, Meaning::Instance), (27, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x48f0, Field::Contribution),
+                        (0x4924, Field::Base),
+                        (0x4954, Field::Geometry),
+                        (0x49f8, Field::InstanceId),
+                        (0x4a88, Field::Base),
+                        (0x4ad0, Field::Primitive),
+                        (0x4b50, Field::InstanceId),
+                        (0x4bf0, Field::InstanceId),
+                        (0x4c3c, Field::Base),
+                        (0x4c6c, Field::Geometry),
+                        (0x4cd8, Field::Base),
+                        (0x4d20, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(3),
+            },
+            // Site 4: s13 is 2, the near lanes site 3 left without a triangle pointer (0x5534):
+            // view +0x40 again, from the origin moved along the direction by v39 (0x5610 to
+            // 0x5618), the distance to where the ray leaves the sphere of radius s70 (0x5550 to
+            // 0x557c; 0 where s70 is not above 0, 0x553c), t max v40 = 10000 - v39 (0x5584), lanes
+            // whose t max is not above 0 skipping it (0x5598); the root pointer loaded at 0x55c4
+            // from header +48 into s81 (a root not above 0 skips the walk, 0x55e8 and 0x55f8, to
+            // 0x9efc, which falls into X). Entered at 0x5658, the loop head, by falling in and by
+            // the back edges at 0x6b14, 0x6b2c; leaves to 0x9f08 (0x6b18, 0x6b30). Top-level node
+            // test at 0x56b0, bottom-level at 0x5d68. The mask at 0x58a8 (`s_lshl_b32 s3, s69,
+            // 24`); the cull multiplier 1 at 0x5cd8; t at 0x5fc4 (0 <= t) and 0x5fcc (t < v40). The
+            // opacity test at 0x6040 is of the geometry's bit 0 with the instance's flags: no flag
+            // forces either way. The body runs from 0x6048 to the select at 0x692c, which commits
+            // where v64 is all ones (the candidate's pointer v45 on the set side, 0x6940); the walk
+            // after it only copies the candidate (0x6954 to 0x6968). Committed: triangle pointer
+            // v29, instance pointer v35, t max v40, hit kind v25, the barycentrics v27 and v30; v34
+            // counts passes (read against the cap at 0x6a64). The candidate: t v59, kind v62 (the
+            // instance's counter-clockwise bit already in it, 0x6038), triangle pointer v45,
+            // barycentrics v60 and v61. The scalars: the instance's pointer s81, s16 (the constant
+            // 0xff, set at 0x6014 before the opacity test, which masks the base's high word) and
+            // the pieces of its address, s26 and s27 (its offset, 0x56e0). Only the body writes
+            // v26, v28, v33, v36 and v37 (and the scratch v69). (Its top-level pop has no back edge
+            // of its own: the branch at 0x5c58 goes to the walk's last test, 0x6b28.) The body also
+            // reads s73, the lane mask made before site 3. Its loads: instance +52 (0x6078), +60
+            // (0x60ac) and triangle +48 (0x60dc); instance +48 (0x61c0, 0x6240); instance +60
+            // (0x6294) and triangle +48 (0x62c4); instance +60 (0x6330) and the primitive index
+            // (0x6378). The walk writes s[28:31] (0x5718), site 3's view, which nothing on this
+            // path reads after it. Its pass count is site 3's register, read after the exits at
+            // 0x9f6c; at X its t max is copied into site 3's (v38, 0x9f10). The block after the
+            // exit is listed with site 3.
+            Site {
+                entry: 0x5658,
+                exit: 0x9f08,
+                test: 0x56b0,
+                bottom: Some(0x5d68),
+                ray: [40, 32, 31, 24, 8, 6, 7],
+                view: 0x6d4,
+                roots: &[0x55c4],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(69),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (29, Meaning::Hit),
+                    (35, Meaning::Instance),
+                    (40, Meaning::CommittedTOrEntry),
+                    (25, Meaning::HitKind),
+                    (27, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (34, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x6048,
+                    j: 0x692c,
+                    decision: 64,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(59, Meaning::T), (62, Meaning::HitKind), (45, Meaning::Hit), (60, Meaning::BaryI), (61, Meaning::BaryJ)],
+                    scalars: &[(81, Meaning::Instance), (16, Meaning::Instance), (26, Meaning::Instance), (27, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x6078, Field::Contribution),
+                        (0x60ac, Field::Base),
+                        (0x60dc, Field::Geometry),
+                        (0x61c0, Field::InstanceId),
+                        (0x6240, Field::InstanceId),
+                        (0x6294, Field::Base),
+                        (0x62c4, Field::Geometry),
+                        (0x6330, Field::Base),
+                        (0x6378, Field::Primitive),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(2),
+            },
+            // Site 5: s13 is not 2, the near lanes: view +0x60; the root pointer loaded at 0x73c8
+            // from header +48 into s87 (a root not above 0 skips the walk, 0x740c and 0x741c, to
+            // 0x899c, which falls into X). Entered at 0x74a0, the loop head, by falling in and by
+            // the back edges at 0x7aac, 0x897c, 0x8994; leaves to 0x89c8 (0x7ab0, 0x8980, 0x8998).
+            // Top-level node test at 0x74f8, bottom-level at 0x7bc0. The mask at 0x76e8
+            // (`s_lshl_b32 s3, s69, 24`); the cull multiplier 1 at 0x7b30; t at 0x7e1c (0 <= t) and
+            // 0x7e24 (t < v38). The opacity test at 0x7e98 is of the geometry's bit 0 with the
+            // instance's flags: no flag forces either way. The body runs from 0x7ea0 to the select
+            // at 0x8794, which commits where v64 is all ones (the candidate's pointer v41 on the
+            // set side, 0x87a8); the walk after it only copies the candidate (0x87bc to 0x87d0).
+            // Committed: triangle pointer v29, instance pointer v35, t max v38, hit kind v25, the
+            // barycentrics v28 and v30; v33 counts passes (read against the cap at 0x88cc). The
+            // candidate: t v58, kind v61 (the instance's counter-clockwise bit already in it,
+            // 0x7e90), triangle pointer v41, barycentrics v59 and v60. The scalars: the instance's
+            // pointer s87, s16 (the constant 0xff, set at 0x7e6c before the opacity test, which
+            // masks the base's high word) and the pieces of its address, s26 and s27 (its offset,
+            // 0x7528). Only the body writes v26, v27, v34, v36, v39, v43 and v44 (and the scratch
+            // v68 and v69). The body also reads s73, a lane mask made before the walk (0x73b4,
+            // 0x73d0), which the walk does not write. Its loads: instance +52 (0x7ed0), +60
+            // (0x7f04) and triangle +48 (0x7f34); instance +60 (0x8010) and the primitive index
+            // (0x8058); again (0x8640, 0x8688); instance +48 (0x8704, 0x8770). Site 6 runs after it
+            // for its lanes with no triangle pointer, writing the same field registers; the code
+            // between the two exits reads registers only the bodies write (0x89c8 to 0x89e4) and
+            // loads nothing. The loads after the exits are the block after site 6's, from 0xa688 to
+            // 0xac18, listed here.
+            Site {
+                entry: 0x74a0,
+                exit: 0x89c8,
+                test: 0x74f8,
+                bottom: Some(0x7bc0),
+                ray: [38, 32, 31, 24, 8, 6, 7],
+                view: 0x6dc,
+                roots: &[0x73c8],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(69),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (29, Meaning::Hit),
+                    (35, Meaning::Instance),
+                    (38, Meaning::CommittedTOrEntry),
+                    (25, Meaning::HitKind),
+                    (28, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (33, Meaning::Zero),
+                ],
+                loads: &[
+                    (0xa688, Field::Contribution),
+                    (0xa6b8, Field::Base),
+                    (0xa6ec, Field::Geometry),
+                    (0xa734, Field::Base),
+                    (0xa768, Field::Geometry),
+                    (0xa7b4, Field::Base),
+                    (0xa7f8, Field::Frame),
+                    (0xa800, Field::Base),
+                    (0xa8cc, Field::Vertex(1)),
+                    (0xa8e8, Field::Vertex(0)),
+                    (0xa8f0, Field::Vertex(2)),
+                    (0xab00, Field::Row(0)),
+                    (0xab18, Field::Row(1)),
+                    (0xab24, Field::Row(2)),
+                    (0xaba4, Field::InstanceIndex),
+                    (0xabd0, Field::Base),
+                    (0xac18, Field::Primitive),
+                ],
+                body: Some(Body {
+                    c: 0x7ea0,
+                    j: 0x8794,
+                    decision: 64,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(58, Meaning::T), (61, Meaning::HitKind), (41, Meaning::Hit), (59, Meaning::BaryI), (60, Meaning::BaryJ)],
+                    scalars: &[(87, Meaning::Instance), (16, Meaning::Instance), (26, Meaning::Instance), (27, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x7ed0, Field::Contribution),
+                        (0x7f04, Field::Base),
+                        (0x7f34, Field::Geometry),
+                        (0x8010, Field::Base),
+                        (0x8058, Field::Primitive),
+                        (0x8640, Field::Base),
+                        (0x8688, Field::Primitive),
+                        (0x8704, Field::InstanceId),
+                        (0x8770, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(5),
+            },
+            // Site 6: s13 is not 2, the near lanes site 5 left without a triangle pointer (0x89ec):
+            // view +0x40 again, from the origin moved along the direction by v39 (0x8ac8 to
+            // 0x8ad0), as site 4, t max v37 = 10000 - v39 (0x8a3c), lanes whose t max is not above
+            // 0 skipping it (0x8a50); the root pointer loaded at 0x8a7c from header +48 into s85 (a
+            // root not above 0 skips the walk, 0x8aa0 and 0x8ab0, to 0xa5a4, which falls into X).
+            // Entered at 0x8b10, the loop head, by falling in and by the back edges at 0x9edc,
+            // 0x9ef4; leaves to 0xa5b0 (0x9ee0, 0x9ef8). Top-level node test at 0x8b68, bottom-
+            // level at 0x9220. The mask at 0x8d60 (`s_lshl_b32 s3, s69, 24`); the cull multiplier 1
+            // at 0x9190; t at 0x947c (0 <= t) and 0x9484 (t < v37). The opacity test at 0x94f8 is
+            // of the geometry's bit 0 with the instance's flags: no flag forces either way. The
+            // body runs from 0x9500 to the select at 0x9cf4, which commits where v64 is all ones
+            // (the candidate's pointer v44 on the set side, 0x9d08); the walk after it only copies
+            // the candidate (0x9d1c to 0x9d30). Committed: triangle pointer v29, instance pointer
+            // v35, t max v37, hit kind v25, the barycentrics v28 and v30; v33 counts passes (read
+            // against the cap at 0x9e2c). The candidate: t v58, kind v61 (the instance's counter-
+            // clockwise bit already in it, 0x94f0), triangle pointer v44, barycentrics v59 and v60.
+            // The scalars: the instance's pointer s85, s16 (the constant 0xff, set at 0x94cc before
+            // the opacity test, which masks the base's high word) and the pieces of its address,
+            // s26 and s27 (its offset, 0x8b98). Only the body writes v26, v27, v34 and v36 (and the
+            // scratch v68 and v69). (Its top-level pop has no back edge of its own: the branch at
+            // 0x9110 goes to the walk's last test, 0x9ef0.) The body also reads s73, the lane mask
+            // made before site 5. Its loads: instance +52 (0x9530), +60 (0x9564) and triangle +48
+            // (0x9594); instance +60 (0x9670) and the primitive index (0x96b8); instance +48
+            // (0x9ca4). The walk writes s[28:31] (0x8bd0), site 5's view, which nothing on this
+            // path reads after it. Its pass count is site 5's register, read after the exits at
+            // 0xa618; at X its t max is copied into site 5's (v38, 0xa5b8). The block after the
+            // exit is listed with site 5.
+            Site {
+                entry: 0x8b10,
+                exit: 0xa5b0,
+                test: 0x8b68,
+                bottom: Some(0x9220),
+                ray: [37, 32, 31, 24, 8, 6, 7],
+                view: 0x6d4,
+                roots: &[0x8a7c],
+                flags: CULL_BACK_FACING_TRIANGLES,
+                mask: 0x0,
+                mask_from: Some(69),
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (29, Meaning::Hit),
+                    (35, Meaning::Instance),
+                    (37, Meaning::CommittedTOrEntry),
+                    (25, Meaning::HitKind),
+                    (28, Meaning::BaryI),
+                    (30, Meaning::BaryJ),
+                    (33, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0x9500,
+                    j: 0x9cf4,
+                    decision: 64,
+                    commit: Commit::Eq(0xffff_ffff),
+                    candidates: &[(58, Meaning::T), (61, Meaning::HitKind), (44, Meaning::Hit), (59, Meaning::BaryI), (60, Meaning::BaryJ)],
+                    scalars: &[(85, Meaning::Instance), (16, Meaning::Instance), (26, Meaning::Instance), (27, Meaning::Instance)],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                        (0x9530, Field::Contribution),
+                        (0x9564, Field::Base),
+                        (0x9594, Field::Geometry),
+                        (0x9670, Field::Base),
+                        (0x96b8, Field::Primitive),
+                        (0x9ca4, Field::InstanceId),
+                    ],
+                }),
+                uniform: &[],
+                pair: Some(4),
+            },
+            // Site 7: the view at table +0xc0 (s[12:15], loaded at 0xbeac); the root pointer loaded
+            // at 0xbef8 into s57 (0xbf04 and 0xbf14 skip the walk to 0xcb1c, which falls into X).
+            // Entered at 0xbf60, the loop head; leaves to 0xcb28 (0xc560, 0xcb00, 0xcb18). Top-
+            // level node test at 0xbfb8, bottom-level at 0xc660. Instance mask: any bit of +48's
+            // top byte (0xc1ac): 0xff. The cull multiplier at 0xc5cc is 0: no culling. The opacity
+            // bits are the constant 8 before the shift (0xc5d4), so the opacity test at 0xc908
+            // takes every triangle: force non-opaque. A triangle is taken at 0 <= t < t max
+            // (0xc8bc, 0xc8c4). The non-opaque path is code inside one block, as the model's site
+            // 3: it keeps the nearest front face's t in v13 (0xc93c) and commits a back face, by
+            // the select at 0xc940, which takes the candidate's triangle pointer where the hit kind
+            // v54 is not 0xfe. The body runs from 0xc910, where it takes the sign of the reciprocal
+            // of the denominator in v57 for the kind (0xfe where positive, 0xc928) and XORs in bit
+            // 1 of the walk's flags word v51, the instance's counter-clockwise bit (0xc91c,
+            // 0xc930), and takes the minimum of v13 and the candidate's t (0xc924, before the kind
+            // select). Committed: triangle pointer v16, t max v12; v26 counts passes (read against
+            // the cap at 0xcb2c). The candidate: t v56, the sign v57, the flags word v51 (0: the
+            // query's front face holds the instance's winding), triangle pointer v35. Nothing reads
+            // structure memory outside the walk but the root.
+            Site {
+                entry: 0xbf60,
+                exit: 0xcb28,
+                test: 0xbfb8,
+                bottom: Some(0xc660),
+                ray: [12, 11, 9, 10, 8, 6, 7],
+                view: 0xbeac,
+                roots: &[0xbef8],
+                flags: FORCE_NON_OPAQUE,
+                mask: 0xff,
+                mask_from: None,
+                heap: false,
+                tmin: Tmin::Const(0.0),
+                outputs: &[
+                    (16, Meaning::Hit),
+                    (12, Meaning::CommittedTOrEntry),
+                    (26, Meaning::Zero),
+                ],
+                loads: &[],
+                body: Some(Body {
+                    c: 0xc910,
+                    j: 0xc940,
+                    decision: 54,
+                    commit: Commit::Ne(0xfe),
+                    candidates: &[(56, Meaning::T), (57, Meaning::FrontSign), (51, Meaning::Zero), (35, Meaning::Hit)],
+                    scalars: &[],
+                    own: false,
+                    committed: &[],
+                    loads: &[
+                    ],
+                }),
+                uniform: &[],
+                pair: None,
+            },
+        ],
+    },
 ]
