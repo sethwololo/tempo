@@ -196,6 +196,13 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         let view = ui.available_height() - 2.0 * 10.0 - 2.0;
         area = area.vertical_scroll_offset((content - view).max(0.0));
     }
+    // (read before the area shows: the area takes the wheel's delta for itself)
+    let wheel_up = ui.input(|i| {
+        i.smooth_scroll_delta.y > 0.0
+            || i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::MouseWheel { delta, .. } if delta.y > 0.0))
+    });
     egui::Frame::new()
         .fill(colour::BLACK)
         .stroke(egui::Stroke::new(1.0_f32, colour::LINE))
@@ -211,14 +218,15 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
             });
-            // Scrolling up lets go of the last line.
-            let up = ui.input(|i| i.smooth_scroll_delta.y > 0.0);
-            if page.follow
-                && up
-                && out
-                    .inner_rect
-                    .contains(ui.ctx().pointer_latest_pos().unwrap_or_default())
-            {
+            // Scrolling up lets go of the last line: the wheel over the view, or the view
+            // left above its bottom (the scroll bar dragged).
+            let over = out
+                .inner_rect
+                .contains(ui.ctx().pointer_latest_pos().unwrap_or_default());
+            let bottom = out.content_size.y - out.inner_rect.height();
+            let held = ui.input(|i| i.pointer.primary_down());
+            let moved = held && out.state.offset.y < bottom - 1.0;
+            if page.follow && (wheel_up && over || moved) {
                 page.follow = false;
             }
         });
