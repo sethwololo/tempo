@@ -60,7 +60,7 @@ start.
 | `TEMPO_RT_WHOLE` | Ray-tracing buffers made whole, not reserved, for a frame capture to replay. |
 | `TEMPO_MESH_EDGE_FLAGS=1` | A mesh primitive's corner index is read as 9 bits with an edge flag above, not as 10 bits. |
 | `TEMPO_SKIP_PIPELINES` | Pipelines with a shader of these hashes (16 hex digits, comma-separated) are not made; their draws are skipped. |
-| `TEMPO_DLSS_PRESET` | The DLSS preset: a letter or its number (default M). |
+| `TEMPO_DLSS_PRESET` | The DLSS preset: a letter or its number (default M, K for DLAA). The Upscaling page's "DLSS model" row sets it. |
 | `TEMPO_DLSS_JITTER=negate` | DLSS is given the title's jitter with its sign turned. |
 | `TEMPO_DSTORAGE_CACHE_GB` | The most decoded DirectStorage data kept across runs (default 256). |
 | `TEMPO_STALL_S` | Seconds without a frame before a stall is reported (default 20; 0: never). |
