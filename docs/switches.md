@@ -17,7 +17,7 @@ of the code) and gets a row when it is added.
 | `TEMPO_STREAMLINE_DIR` | NVIDIA Streamline's files, in place of `streamline\` beside `tempo.exe` (`tempo_core::vendor`). |
 | `TEMPO_DLSS_PATH` | The DLSS model's folder, in place of `dlss\` beside `tempo.exe`. |
 | `TEMPO_FSR_PATH` | AMD FidelityFX's folder, in place of `fsr\` beside `tempo.exe`. |
-| `TEMPO_XESS_PATH` | Intel XeSS's folder (`libxess.dll`), in place of `xess\` beside `tempo.exe`. |
+| `TEMPO_XESS_PATH` | Intel XeSS's folder (`libxess.dll`; for its frame generation `libxess_fg.dll` and `libxell.dll`), in place of `xess\` beside `tempo.exe`. |
 | `TEMPO_SDL_PATH` | The folder of `SDL3.dll` for host pads, in place of the executable's. |
 | `TEMPO_SHADER_REPLACE` | Our compiled replacement shaders, in place of `shader-replace` beside the executable or in the build tree (`shaders/replace/README.md`). |
 | `TEMPO_SHADERS_DIR` | At build time: the local folder holding `replace\` (replacement shader sources, kept out of the repository), compiled into `target\shader-replace`. |

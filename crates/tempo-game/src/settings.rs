@@ -589,7 +589,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Upscaling,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (RTX 40 and 50; 3x and 4x on RTX 50), AMD FSR's (any card), MVFG, the layer's own from the title's motion vectors (any card, up to 4x), Ditto (DittoSR's runtime, not included), or Skodar: DLSS frame generation through NVIDIA Streamline, whose swap chain shows and paces the frames (RTX 40 and 50; Streamline's files in a streamline folder beside the program; taken at the next start). Each works with either upscaler; DLSS on an AMD or Intel card gives FSR's.",
+        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (RTX 40 and 50; 3x and 4x on RTX 50), AMD FSR's (any card), MVFG, the layer's own from the title's motion vectors (any card, up to 4x), Ditto (DittoSR's runtime, not included), or Skodar: DLSS frame generation through NVIDIA Streamline, whose swap chain shows and paces the frames (RTX 40 and 50; Streamline's files in a streamline folder beside the program; taken at the next start), or xess: Intel XeSS frame generation, whose swap chain shows and paces the frames (any card; 2x, up to 4x on Intel Arc; libxess_fg.dll and libxell.dll in a folder xess beside the program, not included; taken at the next start). Each works with any upscaler but the title's own; DLSS on an AMD or Intel card gives FSR's.",
         target: Target::FrameGenerator,
         choices: &[
             c("dlss", 1.0),
@@ -597,6 +597,7 @@ pub const SETTINGS: &[Setting] = &[
             c("mvfg", 3.0),
             c("ditto", 4.0),
             c("skodar", 5.0),
+            c("xess", 6.0),
         ],
         when: When::Now,
         env: Some("TEMPO_FRAME_GENERATOR"),
