@@ -240,6 +240,37 @@ the SOP2 description of `S_ADD_I32`; observed: the branches backward in the mesh
 listings (GDK `dxc -dumpbin`), the loop above, and the branch into `211211b9d629981a`'s loop.
 Used by: `tempo_shader::translate` (`Loop`, `Translator::end_block`, `Translator::reach`).
 
+## A loop has one way out, where the iteration limit leaves too
+
+The translation stops a lane that runs a loop past an iteration limit (4,096 passes in a compute
+program, 256 in a vertex or mesh program, 128 in a pixel program). Where the loop's test is its
+branch back, the limit joins that branch's condition and a lane at it leaves by the loop's own
+way out. The console's compiler often branches back to a block of its own before the head that
+only sets EXEC and runs into the head: CS_SortRayTiles (`a1bf269d5b19f025`) branches back at
+0x11c to 0xd8 (`s_and_b64 exec, s[6:7], s[4:5]`), which runs into its head at 0xe0. The limit was
+tested in that block, and a lane at it went to the program's end: a second way out of the loop.
+
+Observed in play (2026-12-12, RTX 4090): with that second way out, the host's compiler did not
+join the lanes of a host wave that left the loop in different passes before the code after it.
+The program's first loop (0xe0 to 0x11c) takes one pass for each word of the thread's share of
+a list, and after it each console wave sums its threads' counts (the DPP prefix sum at 0x138 to
+0x1a8, translated as a host-wave prefix sum and total). In the host wave where the list ends, the
+lanes leave after different numbers of passes, and the sums came out of part of the wave: the
+sorted list then held some words twice and lacked others, and at night the volumetric light
+around street lamps showed rows of blocks. With its four loops' limits raised to 2^24 and the
+second way out kept, the blocks stayed; with no limit, each loop having one way out, the
+picture was clean.
+
+So where the branch into such a block (one that only jumps back to the head, and that only this
+branch enters) has its other way outside the loop, the limit is tested on that branch: a lane at
+the limit leaves by the loop's way out and goes on after the loop, as one in a loop whose test
+is its branch back does. The block then jumps back unconditionally. Any other loop keeps the
+test in its block before the head, and its way to the program's end (a pixel discards).
+
+Source: observed (the title's program in play with each of the three translations, given in its
+place; its listing, `tempo shader-info --disasm`).
+Used by: `tempo_shader::emit::lower` (`LOOP_LIMIT`, `Lower::jump_latch`, `Lower::exit`).
+
 ## Resources are declared where the programs' loads name them, and a pipeline's root signature is made from its programs
 
 On the console a root signature only says which user SGPRs carry which root argument; a program

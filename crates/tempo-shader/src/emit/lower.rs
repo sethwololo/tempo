@@ -541,6 +541,9 @@ struct Lower<'a> {
     /// Loop headers' iteration counters (see [`LOOP_LIMIT`]): the phi by
     /// IR block, and its incoming (value, DXIL block) pairs.
     counters: HashMap<usize, (V, Vec<(V, usize)>)>,
+    /// Latches whose count the branch into them tested ([`Lower::jump_latch`]): the
+    /// count each gives its header.
+    latch_counts: HashMap<usize, V>,
     /// The block a loop stopped by [`LOOP_LIMIT`] leaves the program from.
     abort: Option<usize>,
     /// What is overridden for this one program ([`super::by_hash`]).
@@ -694,7 +697,10 @@ struct Span {
 /// its data says; data the host has not mirrored yet (a null view reads
 /// zeros) can make that four billion iterations, which hangs the host GPU
 /// until the driver resets it. A lane that reaches the limit leaves the
-/// program as killed (a pixel discards).
+/// loop by its own way out where the test that keeps it in is the branch
+/// back, or the branch into a block that only jumps back
+/// ([`Lower::jump_latch`]); else it leaves the program as killed (a pixel
+/// discards).
 // shortcut: a genuine loop of more iterations than this is cut short too.
 pub(super) const LOOP_LIMIT: u32 = 1 << 20;
 
@@ -2410,6 +2416,13 @@ static HOST_MAX_WAVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU3
 
 #[cfg(test)]
 thread_local! {
+    /// For tests on this thread: the ways out to the program's end that lowerings made for
+    /// loops stopped by [`LOOP_LIMIT`] ([`Lower::abort_block`]).
+    pub(super) static TEST_ABORTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
     /// For tests on this thread: [`host_uses_wave32`] as if the host's widest wave were 32
     /// lanes (`Some(true)`) or 64 (`Some(false)`), whatever [`set_host_max_wave`] said.
     pub(super) static TEST_HOST_WAVE32: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
@@ -3346,6 +3359,7 @@ impl<'a> Lower<'a> {
             section_out: HashSet::new(),
             code_table: None,
             counters: HashMap::new(),
+            latch_counts: HashMap::new(),
             abort: None,
             rules: super::by_hash::current(),
             meets: Vec::new(),
@@ -15888,9 +15902,16 @@ impl<'a> Lower<'a> {
             .map_or(self.x.p.blocks[b].offset, |i| i.machine.offset);
         let term = match self.x.st.exits[b] {
             LaneExit::Jump(t) if self.counters.contains_key(&t) && self.rpo[t] <= self.rpo[b] => {
-                let ok = self.count_iteration(t, pred::IULT);
-                let abort = self.abort_block();
-                Term::CondBr(ok, self.block[t].expect("reachable"), abort)
+                if let Some(next) = self.latch_counts.remove(&b) {
+                    // (the branch into this block tested the count)
+                    let c = self.cur;
+                    self.counters.get_mut(&t).expect("header").1.push((next, c));
+                    Term::Br(self.block[t].expect("reachable"))
+                } else {
+                    let ok = self.count_iteration(t, pred::IULT);
+                    let abort = self.abort_block();
+                    Term::CondBr(ok, self.block[t].expect("reachable"), abort)
+                }
             }
             LaneExit::Jump(t) => {
                 self.enter_loop(b, t, self.cur);
@@ -15997,11 +16018,21 @@ impl<'a> Lower<'a> {
                     |l: &Self, to: usize| l.counters.contains_key(&to) && l.rpo[to] <= l.rpo[b];
                 // (No `xor` of a compare: a loop exit testing one hung the
                 // AMD driver.)
+                // So is the way into a latch that only jumps back (`jump_latch`), its count
+                // handed to the latch: a lane at the limit leaves by the loop's way out.
                 let cond = if back(self, taken) {
                     let ok = self.count_iteration(taken, pred::IULT);
                     self.s.m.bin(self.cur, Bin::And, cond, ok)
                 } else if back(self, not_taken) {
                     let stop = self.count_iteration(not_taken, pred::IUGE);
+                    self.s.m.bin(self.cur, Bin::Or, cond, stop)
+                } else if let Some(h) = self.jump_latch(b, taken, not_taken) {
+                    let (ok, next) = self.count_pass(h, pred::IULT);
+                    self.latch_counts.insert(taken, next);
+                    self.s.m.bin(self.cur, Bin::And, cond, ok)
+                } else if let Some(h) = self.jump_latch(b, not_taken, taken) {
+                    let (stop, next) = self.count_pass(h, pred::IUGE);
+                    self.latch_counts.insert(not_taken, next);
                     self.s.m.bin(self.cur, Bin::Or, cond, stop)
                 } else {
                     cond
@@ -16055,6 +16086,19 @@ impl<'a> Lower<'a> {
     /// critical-edge block): the count goes up; the result compares it with
     /// [`LOOP_LIMIT`] by `p` (below: go on; at or above: stop).
     fn count_iteration(&mut self, to: usize, p: u8) -> V {
+        let (over, next) = self.count_pass(to, p);
+        let c = self.cur;
+        self.counters
+            .get_mut(&to)
+            .expect("header")
+            .1
+            .push((next, c));
+        over
+    }
+
+    /// [`Self::count_iteration`] but the back edge's count: the compare, and the count
+    /// the back edge gives header `to` (which it is left to hand over).
+    fn count_pass(&mut self, to: usize, p: u8) -> (V, V) {
         let c = self.cur;
         let (phi, _) = self.counters[&to];
         let one = self.s.m.i32(1);
@@ -16093,12 +16137,40 @@ impl<'a> Lower<'a> {
                 .report_loop(self.cur, super::by_hash::current_hash(), offset);
             self.end_guarded(at, &[]);
         }
-        self.counters
-            .get_mut(&to)
-            .expect("header")
-            .1
-            .push((next, self.cur));
-        over
+        (over, next)
+    }
+
+    /// The header of the loop that `latch` closes, when branch block `b`, going to `latch`
+    /// or to `out`, can test the loop's count in the latch's stead: `latch` only jumps back
+    /// to a counted header, `b` is its one way in and `out` lies outside the loop. A lane
+    /// at [`LOOP_LIMIT`] then leaves by `out`, the loop's one way out, where the host's
+    /// compiler joins the lanes that left in different passes before what follows reads
+    /// across them. With a test of the latch's own the loop had a second way out, to the
+    /// program's end, and those lanes could run on apart: wave operations after the loop
+    /// then saw part of the wave (docs/notes/translation.md, "A loop has one way out").
+    fn jump_latch(&self, b: usize, latch: usize, out: usize) -> Option<usize> {
+        let LaneExit::Jump(h) = self.x.st.exits[latch] else {
+            return None;
+        };
+        if !self.counters.contains_key(&h) || self.rpo[h] > self.rpo[latch] {
+            return None;
+        }
+        let reached = |q: &&usize| self.block[**q].is_some();
+        let mut ins = self.x.p.blocks[latch].preds.iter().filter(reached);
+        if ins.next() != Some(&b) || ins.next().is_some() {
+            return None;
+        }
+        // The loop: the blocks that reach the latch without passing its header.
+        let mut body = HashSet::from([h, latch]);
+        let mut work = vec![latch];
+        while let Some(q) = work.pop() {
+            for &r in self.x.p.blocks[q].preds.iter().filter(reached) {
+                if body.insert(r) {
+                    work.push(r);
+                }
+            }
+        }
+        (!body.contains(&out)).then_some(h)
     }
 
     /// The block a lane stopped by [`LOOP_LIMIT`] leaves through.
@@ -16114,6 +16186,8 @@ impl<'a> Lower<'a> {
         }
         self.s.m.terminate(a, Term::Ret);
         self.abort = Some(a);
+        #[cfg(test)]
+        TEST_ABORTS.set(TEST_ABORTS.get() + 1);
         a
     }
 

@@ -2072,22 +2072,45 @@ mod widen_tests {
     fn a_loop_that_counts_to_a_literal_through_a_block_of_its_own_keeps_no_limit() {
         for literal in [true, false] {
             let limited: &[usize] = if literal { &[] } else { &[0x18] };
-            let to = if literal { 132 } else { 21 };
-            let body = [
-                s_mov_b32(20, 128),
-                // s_branch to the header
-                0xBF82_0001,
-                // the back edge's block: v_add_nc_u32 v0, 1, v0
-                0x4A00_0000 | 129,
-                // the header (0x18): s_add_i32 s20, s20, 1; s_cmp_eq_u32 s20, 4 (or s21)
-                0x8000_0000 | 0x02 << 23 | 20 << 16 | 129 << 8 | 20,
-                0xBF06_0000 | to << 8 | 20,
-                // s_cbranch_scc0 to the back edge's block
-                0xBF84_0000 | u32::from(-4i16 as u16),
-            ];
+            let body = loop_through_a_block_of_its_own(literal);
             let shader = with_host_wave32(true, || emitted(&body, 64, true))
                 .expect("the program translates");
             assert_eq!(shader.form.limited, limited, "literal {literal}");
+        }
+    }
+
+    /// A loop that counts `s20` from 0 to 4 (`s_cmp_eq_u32 s20, 4`, or with `s21`,
+    /// `s_cbranch_scc0` back) whose back edge goes through a block of its own before the
+    /// header (a `v_add_nc_u32`, then on into the header at 0x18).
+    fn loop_through_a_block_of_its_own(literal: bool) -> [u32; 6] {
+        let to = if literal { 132 } else { 21 };
+        [
+            s_mov_b32(20, 128),
+            // s_branch to the header
+            0xBF82_0001,
+            // the back edge's block: v_add_nc_u32 v0, 1, v0
+            0x4A00_0000 | 129,
+            // the header (0x18): s_add_i32 s20, s20, 1; s_cmp_eq_u32 s20, 4 (or s21)
+            0x8000_0000 | 0x02 << 23 | 20 << 16 | 129 << 8 | 20,
+            0xBF06_0000 | to << 8 | 20,
+            // s_cbranch_scc0 to the back edge's block
+            0xBF84_0000 | u32::from(-4i16 as u16),
+        ]
+    }
+
+    /// The loop of [`loop_through_a_block_of_its_own`] compared with `s21` keeps its limit,
+    /// tested on the header's branch into the block before it (`Lower::jump_latch`): a lane at
+    /// the limit leaves by the loop's way out, so the loop has that one way out and no way to
+    /// the program's end is made, in a console wave of 64 on 32-lane host waves or not.
+    #[test]
+    fn a_loop_closed_by_a_block_of_its_own_is_left_at_the_limit_by_its_way_out() {
+        for wave32 in [true, false] {
+            let body = loop_through_a_block_of_its_own(false);
+            super::lower::TEST_ABORTS.set(0);
+            let shader = with_host_wave32(wave32, || emitted(&body, 64, true))
+                .expect("the program translates");
+            assert_eq!(shader.form.limited, [0x18], "wave32 {wave32}");
+            assert_eq!(super::lower::TEST_ABORTS.get(), 0, "wave32 {wave32}");
         }
     }
 
