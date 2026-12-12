@@ -1690,46 +1690,6 @@ fn unpack(
 fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     let _zone = tempo_tracy::zone!("dstorage: inflate");
     stats::timed(Phase::Inflate, || inflate_into(source, out))
-        .or_else(|hr| inflate_unchecked(source, out).ok_or(hr))
-}
-
-/// A zlib stream whose DEFLATE data ends where it should, inside `out`, but whose Adler-32 does
-/// not match the bytes it inflates to: those bytes. A package of the title's holds such a stream
-/// (at 3,247,648,784: 71,271 bytes that inflate to 131,071 whose Adler-32 is 0x92a30bac, where
-/// the trailer says 0x0df6ff23; observed 2026-12-11, read twice in play at the same moment), and
-/// the title ends the process when the request fails, so the console's decompression gives its
-/// bytes. Only the check is waived: a header that is not zlib's, or DEFLATE data that is cut
-/// short, runs past `out` or is not DEFLATE, still fails. Said once, then at debug.
-fn inflate_unchecked(source: &[u8], out: &mut [u8]) -> Option<usize> {
-    static SAID: AtomicBool = AtomicBool::new(false);
-    // RFC 1950: compression method 8, a window of at most 32 KiB, no preset dictionary, and the
-    // two bytes a multiple of 31.
-    let [cmf, flg, ..] = *source else {
-        return None;
-    };
-    if cmf & 0x0f != 8
-        || cmf >> 4 > 7
-        || flg & 0x20 != 0
-        || (u16::from(cmf) << 8 | u16::from(flg)) % 31 != 0
-    {
-        return None;
-    }
-    let mut state = zlib_rs::Inflate::new(false, 15);
-    let n = inflate_with(&mut state, &source[2..], out)?;
-    if SAID.swap(true, Ordering::Relaxed) {
-        tracing::debug!(
-            source = source.len(),
-            bytes = n,
-            "dstorage: a zlib stream whose Adler-32 does not match its bytes, taken"
-        );
-    } else {
-        tracing::warn!(
-            source = source.len(),
-            bytes = n,
-            "dstorage: a zlib stream whose Adler-32 does not match its bytes, taken as the console takes it (said once)"
-        );
-    }
-    Some(n)
 }
 
 // ---------------------------------------------------------------- bandaid: TEMPO_INFLATE
@@ -2012,47 +1972,41 @@ fn inflate_zlib(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     }
     INFLATE.with_borrow_mut(|state| {
         state.reset(true);
-        inflate_with(state, source, out).ok_or(INVALID_DATA)
-    })
-}
-
-/// Inflates `source` into `out` with `state` (a zlib stream or raw DEFLATE, as `state` was made):
-/// the bytes written, where the stream ends inside `out`.
-fn inflate_with(state: &mut zlib_rs::Inflate, source: &[u8], out: &mut [u8]) -> Option<usize> {
-    // `Inflate::decompress` cannot distinguish a valid empty stream from
-    // an insufficient buffer when `avail_out == 0`, so use a 1-byte scratch
-    // destination and verify `written <= out_len` afterward.
-    let out_len = out.len();
-    let mut scratch = [0u8; 1];
-    let dest = if out_len == 0 { &mut scratch[..] } else { out };
-    let (mut in_pos, mut out_pos) = (0usize, 0usize);
-    let status = loop {
-        match state.decompress(
-            &source[in_pos..],
-            &mut dest[out_pos..],
-            zlib_rs::InflateFlush::NoFlush,
-        ) {
-            Ok(zlib_rs::Status::StreamEnd) => break Ok(zlib_rs::Status::StreamEnd),
-            Ok(zlib_rs::Status::Ok) => {
-                let next_in = state.total_in() as usize;
-                let next_out = state.total_out() as usize;
-                if next_in == in_pos && next_out == out_pos {
-                    break Ok(zlib_rs::Status::BufError);
+        // `Inflate::decompress` cannot distinguish a valid empty stream from
+        // an insufficient buffer when `avail_out == 0`, so use a 1-byte scratch
+        // destination and verify `written <= out_len` afterward.
+        let out_len = out.len();
+        let mut scratch = [0u8; 1];
+        let dest = if out_len == 0 { &mut scratch[..] } else { out };
+        let (mut in_pos, mut out_pos) = (0usize, 0usize);
+        let status = loop {
+            match state.decompress(
+                &source[in_pos..],
+                &mut dest[out_pos..],
+                zlib_rs::InflateFlush::NoFlush,
+            ) {
+                Ok(zlib_rs::Status::StreamEnd) => break Ok(zlib_rs::Status::StreamEnd),
+                Ok(zlib_rs::Status::Ok) => {
+                    let next_in = state.total_in() as usize;
+                    let next_out = state.total_out() as usize;
+                    if next_in == in_pos && next_out == out_pos {
+                        break Ok(zlib_rs::Status::BufError);
+                    }
+                    in_pos = next_in;
+                    out_pos = next_out;
                 }
-                in_pos = next_in;
-                out_pos = next_out;
+                other => break other,
             }
-            other => break other,
+        };
+        let written = state.total_out() as usize;
+        match status {
+            Ok(zlib_rs::Status::StreamEnd) if written <= out_len => Ok(written),
+            other => {
+                tracing::debug!(?other, "dstorage: zlib stream");
+                Err(INVALID_DATA)
+            }
         }
-    };
-    let written = state.total_out() as usize;
-    match status {
-        Ok(zlib_rs::Status::StreamEnd) if written <= out_len => Some(written),
-        other => {
-            tracing::debug!(?other, "dstorage: zlib stream");
-            None
-        }
-    }
+    })
 }
 
 /// The BCPack format's constant tables, parsed once for the process. If
@@ -2299,34 +2253,6 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod reader_tests {
     use super::*;
-
-    /// A zlib stream of one stored block holding "hello", with `adler` as its trailer.
-    fn hello(adler: u32) -> Vec<u8> {
-        let mut s = vec![0x78, 0x9c, 0x01, 0x05, 0x00, 0xfa, 0xff];
-        s.extend_from_slice(b"hello");
-        s.extend_from_slice(&adler.to_be_bytes());
-        s
-    }
-
-    /// A stream whose Adler-32 matches inflates as before; one whose Adler-32 does not still gives
-    /// its bytes; a header that is not zlib's, or DEFLATE data cut short, fails.
-    #[test]
-    fn a_zlib_stream_with_a_wrong_adler_32_gives_its_bytes() {
-        let mut out = [0u8; 8];
-        assert_eq!(inflate_zlib(&hello(0x062c_0215), &mut out), Ok(5));
-        assert_eq!(
-            inflate_zlib(&hello(0x1234_5678), &mut out),
-            Err(INVALID_DATA)
-        );
-        out.fill(0);
-        assert_eq!(inflate(&hello(0x1234_5678), &mut out), Ok(5));
-        assert_eq!(&out[..5], b"hello");
-        let mut other = hello(0x1234_5678);
-        other[0] = 0x79;
-        assert_eq!(inflate(&other, &mut out), Err(INVALID_DATA));
-        let cut = &hello(0x062c_0215)[..9];
-        assert_eq!(inflate(cut, &mut out), Err(INVALID_DATA));
-    }
 
     /// Workers reading one file at once each read through a handle of
     /// their own, which is kept for the next read.
