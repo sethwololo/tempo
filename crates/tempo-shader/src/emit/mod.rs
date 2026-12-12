@@ -106,6 +106,7 @@ pub use by_hash::{code_key, rules_for};
 mod container;
 mod counted;
 mod f16native;
+mod held;
 #[cfg(any(feature = "host", all(test, windows)))]
 pub mod host;
 mod interphigh;
@@ -1717,6 +1718,12 @@ mod widen_tests {
     }
 
     fn build_fixture(body: &[u32], threads: u32, wave64: bool) -> Built {
+        build_fixture_rsrc2(body, threads, wave64, 5 << 1)
+    }
+
+    /// [`build_fixture`] with the program's `COMPUTE_PGM_RSRC2` given (its user SGPRs, group ids
+    /// and LDS).
+    fn build_fixture_rsrc2(body: &[u32], threads: u32, wave64: bool, rsrc2: u32) -> Built {
         let mut words = vec![s_mov_b32(5, 0x80)];
         words.extend_from_slice(&s_load_dwordx4(8, 4));
         words.extend_from_slice(body);
@@ -1756,7 +1763,7 @@ mod widen_tests {
                 slot: 1,
             }],
             io: StageIo::Cs(ComputeIo {
-                rsrc2: 5 << 1,
+                rsrc2,
                 threads: [threads, 1, 1],
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
@@ -1817,6 +1824,49 @@ mod widen_tests {
         let shader = super::emit(&c, &b.native, &b.p, &b.st, &b.io, &b.res)?;
         validate_dxil(&shader.dxil);
         Ok(shader)
+    }
+
+    /// [`super::held::group_made_lds`]: in a group of 32 with 512 bytes of LDS and the group's
+    /// id in s6 (six user SGPRs, `COMPUTE_PGM_RSRC2` bit 7), an LDS write and read at `v1 = s6`
+    /// are held to the program's LDS as the console holds them (a read past it gives 0, a write
+    /// is dropped); a write at the thread's index (v0) is not, nor one at `v2 = 64 & v1`, made
+    /// from the group's id but never past 68 bytes. The program translates and validates with
+    /// the held accesses.
+    #[test]
+    fn lds_addresses_made_from_the_group_id_are_held_to_the_program_lds() {
+        const DS: u32 = 0x36 << 26;
+        let body = [
+            // v_mov_b32 v1, s6
+            0x7E00_0000 | 1 << 17 | 0x01 << 9 | 6,
+            // ds_write_b32 v1, v0
+            DS | 0x0D << 18,
+            1,
+            // ds_write_b32 v0, v0
+            DS | 0x0D << 18,
+            0,
+            // v_and_b32 v2, 64, v1
+            0x1B << 25 | 2 << 17 | 1 << 9 | 192,
+            // ds_write_b32 v2, v0
+            DS | 0x0D << 18,
+            2,
+            // ds_read_b32 v0, v1
+            DS | 0x36 << 18,
+            1,
+        ];
+        let rsrc2 = 6 << 1 | 1 << 7 | 1 << 15;
+        let b = build_fixture_rsrc2(&body, 32, false, rsrc2);
+        let held = super::held::group_made_lds(&b.p, &b.st, &b.io.inputs, [32, 1, 1], 512);
+        let read = b.p.blocks.iter().flat_map(|blk| &blk.insts);
+        let at_v1 = read
+            .filter(|i| i.name() == "ds_read_b32")
+            .find_map(|i| i.read(ir::Reg::V(1)))
+            .expect("the read's address");
+        assert_eq!(held, std::collections::HashSet::from([at_v1]));
+        let c = empty_container();
+        super::WIDENED.set(0);
+        let shader =
+            super::emit(&c, &b.native, &b.p, &b.st, &b.io, &b.res).expect("the program translates");
+        validate_dxil(&shader.dxil);
     }
 
     /// Calls [`super::widen`] directly.

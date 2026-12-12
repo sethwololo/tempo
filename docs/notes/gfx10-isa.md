@@ -436,3 +436,24 @@ floating point values. This instruction is suitable for negating or taking the a
 a floating-point value."); observed: the words above, from the program the run saved
 (2026-12-08).
 Used by: `tempo_shader::isa::Op::VCmpNgeF32`, `tempo_shader::translate`.
+
+## An LDS address past the program's allocation reads 0 and drops the write
+
+A DS instruction's address is checked against the LDS the program was given (`LDS_SIZE` of
+`COMPUTE_PGM_RSRC2`, in granules of 512 bytes, `native::ComputeIo::lds_bytes`): past it a read
+returns 0 and a write is discarded. The title's CS_SortRayTiles (a1bf269d5b19f025, 2560 bytes of
+LDS, dispatched as 32 groups, one list each) builds the address of its bins from the thread's index
+across the dispatch, `256 g + t` (0x24, `v_lshl_add_u32 v7, s6, 8, v0`; s6 the group's id), times
+4 (0x40): it clears and reads its bins at bytes `1024 g + 4 t` (0x54, 0x12c) and writes their
+starts at `2304 + 1024 (g - 1) + 4 t` (0x268). From group 1 on some of those lie past the 2560
+bytes, from group 3 on all of them. Groups past the first store nothing (each thread's share of
+the list is empty there), but on the host their accesses past the allocation reached the dwords
+the translation keeps after the program's (the two halves' exchange) and past the array: with it
+translated, a run showed rows of light blocks in the night sky that its replacement does not
+(2026-12-12).
+
+Source: public: "RDNA 2", section 3.6.1 "Out-of-Range behavior", LDS ("If the LDS-ADDRESS is
+out-of-range (addr < 0 or > (MIN(lds_size, m0)): Writes out-of-range are discarded [...] Reads
+return the value zero."); observed: the program's listing (`tempo shader-info --disasm`) and the
+run above.
+Used by: `tempo_shader::emit::held` (`group_made_lds`), `tempo_shader::emit::lower` (`Lower::ds`).
