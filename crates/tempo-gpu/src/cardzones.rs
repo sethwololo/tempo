@@ -1233,6 +1233,35 @@ pub(crate) fn report() {
         .take(30)
         .map(|(name, ms)| format!("{name} {ms:.3}"))
         .collect();
+    // `TEMPO_CARD_FIND`: parts of kinds' names (a program's hash), by
+    // commas, whose kinds are reported whatever their rank: a program too
+    // light for the forty.
+    static FIND: OnceLock<Vec<String>> = OnceLock::new();
+    let find = FIND.get_or_init(|| {
+        std::env::var("TEMPO_CARD_FIND")
+            .map(|v| {
+                v.split(',')
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    if !find.is_empty() {
+        let found: Vec<String> = all
+            .iter()
+            .filter(|(.., name)| find.iter().any(|f| name.contains(f.as_str())))
+            .map(|(ms, n, longest, name)| format!("{name} {ms:.3} ({n:.1}, {longest:.3})"))
+            .collect();
+        tracing::info!(
+            "the card's time of the kinds asked for (TEMPO_CARD_FIND), per frame over {frames:.0} frames: {}",
+            if found.is_empty() {
+                "none ran".to_owned()
+            } else {
+                found.join("; ")
+            }
+        );
+    }
     tracing::info!(
         "the card's time by what ran (TEMPO_CARD_TIMES), per frame over {frames:.0} frames: graphics queue {:.2} ms in {} kinds, compute \
          queue {:.2} ms in {} kinds, {:.1} marks not taken (list full); the heaviest as ms a frame (stretches a \
