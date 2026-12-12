@@ -438,6 +438,10 @@ struct Lower<'a> {
     lds_left: LdsLeft,
     /// With `split_lds`: the LDS meetings made and those left out, for the log.
     lds_counts: [u32; 2],
+    /// LDS accesses held to the program's allocation as the console holds them
+    /// ([`super::held`]): the addresses (IR values) so held, the program's dwords, and the
+    /// dword past the translation's own that takes a write made outside them.
+    lds_held: Option<(HashSet<Value>, u32, u32)>,
     /// The cross-lane instructions whose value was taken over this host wave where the
     /// console's is over its whole wave ([`super::Form::per_host_wave`]).
     per_host_wave: Vec<(usize, Why)>,
@@ -2111,7 +2115,7 @@ struct LdsLeft {
 
 /// What an instruction is to the order of LDS accesses ([`lds_left_out`]).
 #[derive(PartialEq)]
-enum LdsUse {
+pub(super) enum LdsUse {
     Read,
     Write,
     /// The program's own `s_barrier`.
@@ -2119,7 +2123,7 @@ enum LdsUse {
     None,
 }
 
-fn lds_use(inst: &Inst) -> LdsUse {
+pub(super) fn lds_use(inst: &Inst) -> LdsUse {
     let name = inst.name();
     match &inst.fields {
         Fields::Ds { .. } if name.starts_with("ds_swizzle") || name.contains("permute") => {
@@ -2953,6 +2957,7 @@ impl<'a> Lower<'a> {
         let mut alike: Option<super::alike::Alike> = None;
         let mut batch_slots: Option<(u32, u32)> = None;
         let mut gone_slot: Option<u32> = None;
+        let mut lds_held = None;
         if let StageIo::Cs(cs) = x.native.io {
             s.threads = Some(cs.threads);
             s.lds_dwords = cs.lds_bytes() / 4;
@@ -2961,6 +2966,7 @@ impl<'a> Lower<'a> {
             if let Some(own) = own_barriers {
                 s.lds_dwords = s.lds_dwords.min(own);
             }
+            let program_dwords = s.lds_dwords;
             // each host wave on its own, with no barrier but the console's ([`super::by_hash::OWN_BARRIERS`])
             let own_barriers = own_barriers.is_some() && LOCAL_WAVES.get();
             // Code reading other lanes needs the console's wave size and
@@ -3128,6 +3134,17 @@ impl<'a> Lower<'a> {
                 gone_slot = Some(s.lds_dwords);
                 s.lds_dwords += group.div_ceil(32);
             }
+            // the dword a write outside the program's LDS goes to, past the translation's own
+            // (not where a by-hash form gives the program's arrays less than the console
+            // allocates: the dwords between are the translation's)
+            if program_dwords > 0 && program_dwords == cs.lds_bytes() / 4 {
+                let bytes = program_dwords * 4;
+                let held = super::held::group_made_lds(p, x.st, &x.io.inputs, cs.threads, bytes);
+                if !held.is_empty() {
+                    lds_held = Some((held, program_dwords, s.lds_dwords));
+                    s.lds_dwords += 1;
+                }
+            }
             if console_lanes || one_wave && s.lds_dwords > 0 {
                 s.wave_size = Some(wave);
             }
@@ -3267,6 +3284,7 @@ impl<'a> Lower<'a> {
             lds_meet,
             lds_left,
             lds_counts: [0; 2],
+            lds_held,
             per_host_wave: Vec::new(),
             limited: Vec::new(),
             local: exchange.is_some() && LOCAL_WAVES.get(),
@@ -7803,9 +7821,19 @@ impl<'a> Lower<'a> {
             Some(g) if IDLE_LDS_READS.get() && name.starts_with("ds_read") => Some(g),
             _ => None,
         };
-        // shortcut: LDS addresses are taken as dword-aligned and in bounds
-        // (out-of-bounds console accesses read 0 and drop writes).
-        let dword = |l: &mut Self, bytes: u32| -> V {
+        // An address made from the group's id that may run past the program's LDS is held to
+        // it, as the console holds every address: past it a read gives 0 and a write is
+        // dropped (here: goes to a dword of its own past the translation's, [`super::held`]).
+        let held = self.lds_held.as_ref().and_then(|(addrs, dwords, sink)| {
+            let at = match addr {
+                Some(Operand::Vector { reg, .. }) => inst.read(Reg::V(*reg))?,
+                _ => return None,
+            };
+            addrs.contains(&at).then_some((*dwords, *sink))
+        });
+        // shortcut: other LDS addresses are taken as dword-aligned and in bounds.
+        // The dword's pointer, and with `held` whether the access is inside the program's LDS.
+        let dword = |l: &mut Self, bytes: u32| -> (V, Option<V>) {
             let c = l.cur;
             let o = l.s.m.i32(bytes);
             let at = l.s.m.bin(c, Bin::Add, a, o);
@@ -7815,8 +7843,15 @@ impl<'a> Lower<'a> {
                 let z = l.s.m.i32(0);
                 index = l.s.m.select(c, g, index, z);
             }
+            let inside = held.map(|(dwords, sink)| {
+                let n = l.s.m.i32(dwords);
+                let inside = l.s.m.cmp(c, pred::IULT, index, n);
+                let sink = l.s.m.i32(sink);
+                index = l.s.m.select(c, inside, index, sink);
+                inside
+            });
             let lds = l.s.lds();
-            l.s.m.element(c, lds, index)
+            (l.s.m.element(c, lds, index), inside)
         };
         let width = |n: &str| match n.rsplit('_').next() {
             Some("b64") => 2,
@@ -7850,7 +7885,7 @@ impl<'a> Lower<'a> {
                 || name.ends_with("_d16_hi")
         });
         if let Some(bits) = sub {
-            let p = dword(self, offset);
+            let (p, inside) = dword(self, offset);
             let o = self.s.m.i32(offset);
             let at = self.s.m.bin(c, Bin::Add, a, o);
             let three = self.s.m.i32(3);
@@ -7860,6 +7895,7 @@ impl<'a> Lower<'a> {
             if name.starts_with("ds_read") {
                 let reg = dst_reg.ok_or("an LDS read result")?;
                 let w = self.s.m.load(c, p);
+                let w = self.lds_inside(w, inside);
                 let x = self.s.m.bin(c, Bin::LShr, w, sh);
                 let x = if base.contains("_i") {
                     let k = self.s.m.i32(32 - bits);
@@ -7921,8 +7957,9 @@ impl<'a> Lower<'a> {
             let mut n = 0;
             for (off, w) in elements {
                 for k in 0..w {
-                    let p = dword(self, off + 4 * k);
+                    let (p, inside) = dword(self, off + 4 * k);
                     let x = self.s.m.load(self.cur, p);
+                    let x = self.lds_inside(x, inside);
                     self.write(inst, Reg::V(reg + n), x, guard);
                     n += 1;
                 }
@@ -7959,7 +7996,7 @@ impl<'a> Lower<'a> {
             }
             let at = self.begin_guarded(guard);
             for (off, x) in stores {
-                let p = dword(self, off);
+                let (p, _) = dword(self, off);
                 self.s.m.store(self.cur, p, x);
             }
             self.end_guarded(at, &[]);
@@ -7995,7 +8032,7 @@ impl<'a> Lower<'a> {
             Some((_, v)) => self.i32_of(v).unwrap_or(self.s.m.i32(0)),
             None => self.s.m.i32(0),
         };
-        let p = dword(self, offset);
+        let (p, inside) = dword(self, offset);
         if let Some(max) = match op.as_str() {
             "max_f32" => Some(true),
             "min_f32" => Some(false),
@@ -8003,6 +8040,7 @@ impl<'a> Lower<'a> {
         } {
             let at = self.begin_guarded(guard);
             let r = self.lds_float_min_max(p, v0, max);
+            let r = self.lds_inside(r, inside);
             let r = self.end_guarded(at, &[(r, outside)])[0];
             if let Some(reg) = dst_reg {
                 self.write(inst, Reg::V(reg), r, None);
@@ -8021,11 +8059,24 @@ impl<'a> Lower<'a> {
                 .m
                 .cmpxchg(self.cur, p, v0, v1.ok_or("an LDS compare")?),
         };
+        let r = self.lds_inside(r, inside);
         let r = self.end_guarded(at, &[(r, outside)])[0];
         if let Some(reg) = dst_reg {
             self.write(inst, Reg::V(reg), r, None);
         }
         Ok(())
+    }
+
+    /// `x`, read from an LDS dword, or 0 where `inside` (a held access, [`super::held`]) says
+    /// the address was past the program's LDS.
+    fn lds_inside(&mut self, x: V, inside: Option<V>) -> V {
+        match inside {
+            Some(inside) => {
+                let z = self.s.m.i32(0);
+                self.s.m.select(self.cur, inside, x, z)
+            }
+            None => x,
+        }
     }
 
     /// `ds_add_u32` on the LDS dword at `p` with `data`, as a compare-exchange
