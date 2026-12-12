@@ -172,6 +172,17 @@
     // bits; the walk at 0xd70 adds each light of the OR to the sums (v14, v18) of every lane
     // in EXEC.
     (0xce2378e5e8711aad, Rule::ConsoleBranches),
+    // Two programs of 8 x 8 x 1 (one 8 x 8 pixel tile, lane 8 y + x: v0 is x, v1 is y). After
+    // each lane has its value v5 (b1eb5db361c10621 at 0x2208, c07823591d4c66c0 at 0x21d4), the
+    // lanes chosen at 0x221c (0x21e8) add the v5 of eight lanes around them, at (x +- 2, y),
+    // (x, y +- 2) and the four corners (x +- 2, y +- 2), each coordinate held to 0..7
+    // (`v_med3_i32` .., 0, 7). Each tap is a loop (0x2270-0x2410; 0x2238-0x23d8): the first
+    // lane's wanted lane (`v_readfirstlane_b32`), the lanes that want the same one
+    // (`v_cmpx_eq_u32 exec`), its v5 (`v_readlane_b32`), and those lanes taken out of EXEC
+    // (`s_andn2_wrexec_b64`) until none is left. Rows 2 to 5 want lanes of the other
+    // half-wave, and a loop ends when the console wave has no lane left in it.
+    (0xb1eb5db361c10621, Rule::ConsoleBranches),
+    (0xc07823591d4c66c0, Rule::ConsoleBranches),
     // ptfx_CS_lightAtlas_Sprite (64 x 1 x 1). Wave-wide values: the minimum and maximum of the
     // lanes' z-bin bounds (0x36a0, 0x36f8: `WaveActiveMin` / `Max` expanded, into s62 and s10)
     // give the words of the light mask to walk (0x3754-0x3764) and, per word, the bits inside
