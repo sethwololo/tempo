@@ -16098,23 +16098,54 @@ impl<'a> Lower<'a> {
     /// of a loop holding the first join, whose value dominates that edge, so a condition
     /// names the same values on both edges; the control flow is reducible.) An edge the
     /// program's own rules name for the join's register (`by_hash::Unread`) is dead.
+    ///
+    /// The read joins are taken in the order of their values, the first one first, so that
+    /// the edges found, and the time it takes, are the same each time: a pixel program with
+    /// 1316 read joins (cbe258e224519eac) went through 57 thousand states or 914 thousand,
+    /// 0.1 s or 42 s here, as a hash set happened to list them. The earliest go back the
+    /// shortest ways, and the joins on them are then gone through with fewer conditions,
+    /// which spares the later ones (the whole program then translates in 0.3 s; in 2.2 s
+    /// with the last one first).
     fn live_edges(&self) -> HashSet<(Value, usize)> {
         const MAX_KNOWN: usize = 4;
+        // A set of conditions, sorted and each once, in a key of fixed size.
+        type Known = [Option<(Bool, bool)>; MAX_KNOWN];
         let (p, st) = (self.x.p, self.x.st);
+        // (in reverse: the work is taken from the end)
+        let mut reads: Vec<Value> = self.read_phis.iter().copied().collect();
+        reads.sort_unstable_by(|a, b| b.cmp(a));
         let mut work: Vec<(Value, Vec<(Bool, bool)>)> =
-            self.read_phis.iter().map(|&v| (v, Vec::new())).collect();
+            reads.into_iter().map(|v| (v, Vec::new())).collect();
         let mut live = HashSet::new();
-        let mut seen = HashMap::<Value, Vec<Vec<(Bool, bool)>>>::new();
+        // (join, conditions) gone through
+        let mut seen = HashSet::<(Value, Known)>::new();
         while let Some((v, known)) = work.pop() {
             let Some(&(b, i)) = self.phi_at.get(&v) else {
                 continue;
             };
-            let done = seen.entry(v).or_default();
-            // Known of fewer lanes than before: nothing new is live.
-            if done.iter().any(|d| d.iter().all(|c| known.contains(c))) {
+            let mut set = known.clone();
+            set.sort_unstable();
+            set.dedup();
+            debug_assert!(set.len() <= MAX_KNOWN);
+            // Known of fewer lanes than before (gone through with a part of these
+            // conditions, any of the subsets of at most `MAX_KNOWN`): nothing new is live.
+            let part = |bits: u32| {
+                let mut key: Known = [None; MAX_KNOWN];
+                for (slot, &c) in key.iter_mut().zip(
+                    set.iter()
+                        .enumerate()
+                        .filter(|&(j, _)| bits >> j & 1 != 0)
+                        .map(|(_, c)| c),
+                ) {
+                    *slot = Some(c);
+                }
+                key
+            };
+            let all = (1u32 << set.len()) - 1;
+            if (0..=all).any(|bits| seen.contains(&(v, part(bits)))) {
                 continue;
             }
-            done.push(known.clone());
+            seen.insert((v, part(all)));
             for (n, &q) in p.blocks[b].preds.iter().enumerate() {
                 if self.tail[q].is_none() {
                     continue;
