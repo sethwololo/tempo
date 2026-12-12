@@ -83,6 +83,7 @@ start.
 | `TEMPO_PIX=1` | PIX's capture libraries loaded before the device is made. |
 | `TEMPO_GPU_TIMING` | Each list timed on its own, slow ones logged with their commands (diagnostics). |
 | `TEMPO_CARD_TIMES` | The card's time summed by what ran, printed with the frame line. |
+| `TEMPO_CARD_FIND` | With `TEMPO_CARD_TIMES`: parts of names (a program's hash), by commas, whose kinds are printed whatever their rank. A program's own time needs a mark at each dispatch or draw: `TEMPO_CARD_MARKS=off` (on by default, `lists`, takes the lists' own stamps alone). |
 | `TEMPO_SHADER_NAMES` | A file of `hash<TAB>name` lines naming programs in those sums and in the profiler. |
 | `TEMPO_TRACY_WAIT=<seconds>` | Waits that long for the Tracy profiler to connect. |
 | `TEMPO_TRACY_FINE=1` | Tracy zones in the hottest paths too. |
