@@ -248,6 +248,14 @@ pub(super) enum Rule {
     /// rules for console branches (`lower::with_console_branches`: lane loops kept whole in
     /// their regions, values made of scalars read without an exchange).
     ConsoleBranches,
+    /// [`Rule::ConsoleBranches`], with the first-lane reads of values made of scalars given as
+    /// what each thread's scalars make (`lower::with_made`, `made`), a select on a lane mask
+    /// that is EXEC or nothing by a scalar test among them, and with the per-lane branches
+    /// whose regions write a scalar read outside them taken by the whole console wave. For a
+    /// program whose first-lane reads of such values stand where not every lane runs (inside
+    /// a loop each lane leaves on its own), where the two host waves cannot meet: each one's
+    /// own first lane could be one outside EXEC.
+    ConsoleBranchesMade,
     /// A console wave64 compute program whose thread group is one console wave, on a host of
     /// 32-lane waves: the program as it is, with the per-lane branches around its cross-lane
     /// code taken by the whole console wave (`widen` in the parent module) and the two host
@@ -576,6 +584,7 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
             Rule::ConsoleBranches => 2,
             Rule::WaveWideMade => 3,
             Rule::LocalWaves => 4,
+            Rule::ConsoleBranchesMade => 5,
         });
         any = true;
     }

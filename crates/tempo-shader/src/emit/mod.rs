@@ -892,6 +892,15 @@ fn emit_forms(
                 return named("console branches (by hash)", again);
             }
         }
+        // A program named in [`by_hash`]: as above, with its first-lane reads of values made of
+        // scalars given as each thread's scalars make them ([`lower::with_made`]).
+        if by_hash::rule(c) == Some(by_hash::Rule::ConsoleBranchesMade) {
+            let again =
+                lower::with_made(|| lower::with_console_branches(|| widen(c, native, p, true)));
+            if done(&again) {
+                return named("console branches made (by hash)", again);
+            }
+        }
         let forms = [
             form(ir::without_early_outs(p)),
             form(ir::without_skips(p, false)),
@@ -1224,15 +1233,35 @@ fn widen(
         if !stuck {
             // The console-wave form ([`lower::with_made`]) gives every thread the console
             // wave's scalars only if none written where some lanes run is read where the
-            // others run too (a thread that skipped the writer would hold another value):
-            // refused otherwise.
+            // others run too (a thread that skipped the writer would hold another value).
+            // The branches whose regions hold such a writer and not its reader are taken by
+            // the whole wave, as the console takes them, and the program is tried again;
+            // refused where that cannot be done.
             if lower::made_on() && r.is_ok() {
-                let escapes = lower::scalar_escapes(p, &st);
-                if escapes.is_none_or(|e| !e.is_empty()) {
-                    return Err(ShaderError::Unsupported {
-                        offset: 0,
-                        what: "a scalar written where some lanes run, read where the others run",
-                    });
+                const ESCAPES: ShaderError = ShaderError::Unsupported {
+                    offset: 0,
+                    what: "a scalar written where some lanes run, read where the others run",
+                };
+                let escapes = lower::scalar_escapes(p, &st).ok_or(ESCAPES)?;
+                if !escapes.is_empty() {
+                    let block = |offset: usize| p.blocks.iter().position(|b| b.offset == offset);
+                    let regions = lower::lane_regions(&st).ok_or(ESCAPES)?;
+                    let more: Vec<usize> = regions
+                        .iter()
+                        .filter(|(d, region)| {
+                            !wide.contains(d)
+                                && escapes.iter().any(|&(w, u)| {
+                                    block(w).is_some_and(|w| region[w])
+                                        && block(u).is_some_and(|u| !region[u])
+                                })
+                        })
+                        .map(|(d, _)| *d)
+                        .collect();
+                    if more.is_empty() {
+                        return Err(ESCAPES);
+                    }
+                    wide.extend(more);
+                    continue;
                 }
             }
             #[cfg(test)]
@@ -1907,6 +1936,81 @@ mod widen_tests {
             .expect("the program translates")
             .0;
             assert_eq!(shader.form.limited, limited, "literal {literal}, wave-wide");
+        }
+    }
+
+    /// A select on a lane mask chosen by a compare of scalars, read from its first lane inside
+    /// a per-lane branch: `v_readlane_b32 s25, v0, 33` (a read across the console wave's
+    /// halves, which the host waves exchange), `v_cmp_gt_u32 vcc, s25, v0`,
+    /// `s_and_saveexec_b64 s[0:1], vcc`, `s_cbranch_execz` over the region; in it
+    /// `s_cmp_gt_i32 s20, s21`, `s_cselect_b64 s[2:3], exec, 0` (or, `exec` false, `vcc, 0`),
+    /// `v1 = s22`, `v2 = s23`, `v_cndmask_b32 v3, v1, v2, s[2:3]`, `v_readfirstlane_b32 s24,
+    /// v3` (at 0x38) and `v0 = s24`; EXEC restored after.
+    fn select_on_a_chosen_mask(exec: bool) -> Vec<u32> {
+        let mask = if exec { EXEC_LO } else { VCC_LO };
+        vec![
+            // v_readlane_b32 s25, v0, 33 (VOP3)
+            0xD760_0000 | 25,
+            256 | 161 << 9,
+            // v_cmp_gt_u32 vcc, s25, v0
+            0x7C00_0000 | 0xC4 << 17 | 25,
+            // s_and_saveexec_b64 s[0:1], vcc
+            0xBE80_0000 | 0x24 << 8 | VCC_LO,
+            // s_cbranch_execz over the region
+            0xBF88_0000 | 8,
+            // s_cmp_gt_i32 s20, s21
+            0xBF00_0000 | 0x02 << 16 | 21 << 8 | 20,
+            // s_cselect_b64 s[2:3], exec (or vcc), 0
+            0x8000_0000 | 0x0B << 23 | 2 << 16 | 128 << 8 | mask,
+            // v_mov_b32 v1, s22; v_mov_b32 v2, s23
+            0x7E00_0000 | 1 << 17 | 0x001 << 9 | 22,
+            0x7E00_0000 | 2 << 17 | 0x001 << 9 | 23,
+            // v_cndmask_b32 v3, v1, v2, s[2:3] (VOP3)
+            0xD501_0003,
+            257 | 258 << 9 | 2 << 18,
+            // v_readfirstlane_b32 s24, v3
+            0x7E00_0000 | 24 << 17 | 0x02 << 9 | 259,
+            // v_mov_b32 v0, s24
+            0x7E00_0000 | 0x001 << 9 | 24,
+            // s_or_b64 exec, exec, s[0:1]
+            0x8000_0000 | 0x11 << 23 | EXEC_LO << 16 | EXEC_LO,
+        ]
+    }
+
+    /// [`super::made`]: in a console wave of 64 on a host of 32-lane waves whose branches are
+    /// the console's ([`super::lower::with_console_branches`]), the first-lane read of a select
+    /// on `s_cselect_b64 d, exec, 0` inside a per-lane branch ([`select_on_a_chosen_mask`]) is
+    /// the host wave's own first lane, listed, unless the lowering gives what each thread's
+    /// scalars make ([`super::lower::with_made`]): in every lane of EXEC the mask's bit is the
+    /// SCC, so the read is the console's, with nothing listed. A mask chosen between VCC and
+    /// nothing is not proved so: the read stays listed.
+    #[test]
+    fn a_select_on_exec_chosen_by_a_scalar_compare_is_made_of_scalars() {
+        let point: &[(usize, &str)] = &[(0x38, "first lane of the host wave, not every lane here")];
+        let cases: [(bool, bool, &[(usize, &str)]); 3] = [
+            (true, false, point),
+            (true, true, &[]),
+            (false, true, point),
+        ];
+        for (exec, made, listed) in cases {
+            let b = build_fixture(&select_on_a_chosen_mask(exec), 64, true);
+            let c = empty_container();
+            super::WIDENED.set(0);
+            let wide =
+                || super::lower::with_console_branches(|| super::widen(&c, &b.native, &b.p, true));
+            let (shader, _) = with_host_wave32(true, || {
+                if made {
+                    super::lower::with_made(wide)
+                } else {
+                    wide()
+                }
+            })
+            .unwrap_or_else(|e| panic!("exec {exec}, made {made}: {e:?}"));
+            validate_dxil(&shader.dxil);
+            assert_eq!(
+                shader.form.per_host_wave, listed,
+                "exec {exec}, made {made}"
+            );
         }
     }
 

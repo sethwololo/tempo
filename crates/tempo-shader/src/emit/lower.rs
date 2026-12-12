@@ -11849,6 +11849,14 @@ impl<'a> Lower<'a> {
                     Some(m) if self.free_on && self.free_bits.contains(&m) => {
                         self.lane_bits.get(&m).copied()
                     }
+                    // (a mask that is EXEC or nothing by the wave's SCC: the SCC)
+                    Some(m) if self.free_on => match self.scalars.chosen.get(&m) {
+                        Some(&scc) => match self.get(scc) {
+                            Ok(Val::Bit(x)) => Some(x),
+                            _ => None,
+                        },
+                        None => None,
+                    },
                     _ => None,
                 };
                 if answer.is_none() {

@@ -19,4 +19,9 @@
     // wave takes together and around which the halves meet.
     0xa53a_7977_fe76_2268,
     0xbe14_e72d_8636_2031,
+    // Two of the water transmission programs ([`WHOLE`]): 0xa454 (a10179ab7eda0dc3: 0x4cd4)
+    // reads the first lane of a count, `v_cvt_i32_f32` of a log of v146 (v157), which is the
+    // same in every lane.
+    0x6871_d6e4_b3ac_9a10,
+    0xa101_79ab_7eda_0dc3,
 ]

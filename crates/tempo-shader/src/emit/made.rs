@@ -23,7 +23,9 @@
 //! - it is written by a plain vector instruction (no DPP, no SDWA, no lane operation, no
 //!   carry) whose operands are scalars that are not lane masks, constants, and such values
 //!   again; or by a select (`v_cndmask_b32`) between such operands on the result of a
-//!   compare of such operands, which is one answer for the wave; or it joins such values;
+//!   compare of such operands, which is one answer for the wave, or on a lane mask that is
+//!   EXEC or nothing by a scalar test (`s_cselect_b64 d, exec, 0`, carried by copies), whose
+//!   bit in a lane of that EXEC is the test's answer; or it joins such values;
 //! - a lane that runs the instruction ran the instructions that made its operands (their
 //!   guards follow from this one's and from what holds in the block), so in a lane of EXEC
 //!   the operands are what the scalars made, not what the register held before;
@@ -54,6 +56,67 @@ pub(super) struct Made {
     pub compares: HashSet<(usize, usize)>,
     /// The first-lane reads (block, instruction) that are given it.
     pub reads: HashSet<(usize, usize)>,
+    /// Lane masks (low dwords) a select among such values reads that are the wave's SCC in
+    /// every lane of the EXEC they were made with (`s_cselect_b64 d, exec, 0`, [`chosen`]),
+    /// with that SCC: lowered as the answer, so that every thread has it.
+    pub chosen: HashMap<Value, Value>,
+}
+
+/// A lane mask `x` (low dword) that is `s_cselect_b64 d, exec, 0`, directly or through
+/// copies (`s_mov_b64`, among them the moves `ir::unspill` makes of a scalar pair parked in
+/// two VGPR lanes, and joins of one such value with itself): the SCC it chose by, and the
+/// EXEC it read. In a lane of that EXEC the mask's bit is the SCC; elsewhere it is clear.
+///
+/// Only for an SCC written by a scalar instruction that reads no lane mask and not EXEC (a
+/// compare of scalars): a scalar fact, which every thread computes for itself. An SCC from a
+/// mask operation says "some lane of the wave": not one answer per host wave.
+fn chosen(
+    p: &Program,
+    st: &Structured,
+    def: &HashMap<Value, (usize, Option<usize>)>,
+    x: Value,
+) -> Option<(Value, Value)> {
+    let is_mask = |v: Value| st.masks.contains_key(&v) || st.highs.contains_key(&v);
+    let mut x = x;
+    // (a pair carried by copies and joins: a few steps)
+    for _ in 0..16 {
+        let &(b, i) = def.get(&x)?;
+        let Some(i) = i else {
+            // a join of one value with itself (a loop that does not write the pair)
+            let phi = p.blocks[b].phis.iter().find(|phi| phi.value == x)?;
+            let mut outside = phi.args.iter().copied().filter(|&a| a != x);
+            let first = outside.next()?;
+            if outside.any(|a| a != first) {
+                return None;
+            }
+            x = first;
+            continue;
+        };
+        let inst = &p.blocks[b].insts[i];
+        let Fields::Sop { src, .. } = &inst.fields else {
+            return None;
+        };
+        match (inst.name(), src.as_slice()) {
+            ("s_mov_b64", [Operand::Scalar { code, .. }]) => x = inst.read(Reg::S(*code))?,
+            ("s_cselect_b64", [Operand::Scalar { code, .. }, Operand::Const(128)])
+                if *code == EXEC =>
+            {
+                let scc = inst.read(Reg::Scc)?;
+                let exec = inst.read(Reg::S(EXEC))?;
+                let &(sb, Some(si)) = def.get(&scc)? else {
+                    return None;
+                };
+                let writer = &p.blocks[sb].insts[si];
+                let scalar = matches!(writer.fields, Fields::Sop { .. })
+                    && writer.reads.iter().all(|&(r, v)| {
+                        !matches!(r, Reg::S(c) if c == EXEC || c == EXEC + 1) && !is_mask(v)
+                    });
+                return scalar.then_some((scc, exec));
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// Under what a lane holds what the scalars make.
@@ -399,6 +462,29 @@ pub(super) fn find(p: &Program, st: &Structured, all: &[bool]) -> Made {
             }
         }
     }
+    // The masks selects read that are an SCC chosen EXEC ([`chosen`]): in the lanes of that
+    // EXEC, one answer for the wave, as a compare's in the lanes that ran it.
+    let mut picked: HashMap<Value, (Value, usize)> = HashMap::new();
+    for &b in &order {
+        for inst in &p.blocks[b].insts {
+            let Some(m) = select_mask(inst).and_then(|code| inst.read(Reg::S(code))) else {
+                continue;
+            };
+            if answers.contains_key(&m) || picked.contains_key(&m) {
+                continue;
+            }
+            if let Some((scc, exec)) = chosen(p, st, &def, m) {
+                let tag = match st.masks.get(&exec) {
+                    Some(&e) if e == Bool::TRUE => Tag::Every,
+                    Some(&e) => Tag::When(e),
+                    None => continue,
+                };
+                answers.insert(m, tag);
+                let at = def.get(&scc).map_or(0, |&(d, _)| d);
+                picked.insert(m, (scc, at));
+            }
+        }
+    }
     let seen = std::cell::RefCell::new(Meets::default());
     // whether the lane bits `t` is built from are all written before block `b` is entered,
     // every time it is (their writers dominate it)
@@ -590,19 +676,21 @@ pub(super) fn find(p: &Program, st: &Structured, all: &[bool]) -> Made {
             }
             // What the read is made of, and whether every lane of the console wave that
             // holds it holds the same: see [`alike`].
-            if let Ok((needed, compares)) = alike(p, &def, &regions, w, b) {
+            if let Ok((needed, compares, chosen)) = alike(p, &def, &regions, &picked, w, b) {
                 made.reads.insert((b, i));
                 made.needed.extend(needed);
                 made.compares.extend(compares);
+                made.chosen.extend(chosen);
             }
         }
     }
     made
 }
 
-/// The values a first-lane read of `w` (in block `at`) is made of, and the compares among
-/// them a select reads, if every lane of the console wave that gets to the read with `w`
-/// holds the same value; else the block where that fails.
+/// The values a first-lane read of `w` (in block `at`) is made of, the compares among them a
+/// select reads, and the masks a select reads that are an SCC chosen EXEC (`picked`, with
+/// their SCC), if every lane of the console wave that gets to the read with `w` holds the
+/// same value; else the block where that fails.
 ///
 /// What a lane holds is what the scalars made along the lane's own path. That is one value
 /// for the wave where every choice of path the values depend on is the whole wave's: no
@@ -611,13 +699,22 @@ pub(super) fn find(p: &Program, st: &Structured, all: &[bool]) -> Made {
 /// per-lane loop left at different rounds), stand too; and no join of them takes its value
 /// by an edge that a per-lane branch chose. Each thread of the two host waves then computes
 /// the value the console's first lane of EXEC holds, whichever lane that is.
+#[allow(clippy::type_complexity)]
 fn alike(
     p: &Program,
     def: &HashMap<Value, (usize, Option<usize>)>,
     regions: &[(usize, Vec<bool>)],
+    picked: &HashMap<Value, (Value, usize)>,
     w: Value,
     at: usize,
-) -> Result<(HashSet<Value>, HashSet<(usize, usize)>), usize> {
+) -> Result<
+    (
+        HashSet<Value>,
+        HashSet<(usize, usize)>,
+        HashMap<Value, Value>,
+    ),
+    usize,
+> {
     // made in `d`, used in `u`: `d` in a per-lane region that `u` is not in
     let apart = |d: usize, u: usize| regions.iter().any(|(_, r)| r[d] && !r[u]);
     // a join some of whose ways in a per-lane branch chose
@@ -634,7 +731,7 @@ fn alike(
             .filter_map(|r| inst.read(r))
             .collect::<Vec<Value>>()
     };
-    let (mut needed, mut compares) = (HashSet::new(), HashSet::new());
+    let (mut needed, mut compares, mut picks) = (HashSet::new(), HashSet::new(), HashMap::new());
     let mut seen: HashSet<(Value, usize)> = HashSet::new();
     let mut work = vec![(w, at)];
     while let Some((v, u)) = work.pop() {
@@ -658,6 +755,14 @@ fn alike(
             Some(i) => {
                 work.extend(vectors(b, i).into_iter().map(|a| (a, b)));
                 if let Some(Kind::Select(_, m)) = kind(&p.blocks[b].insts[i])
+                    && let Some(&(scc, sb)) = picked.get(&m)
+                {
+                    // (the SCC, a scalar: made where the select's lanes all were)
+                    if apart(sb, b) {
+                        return Err(p.blocks[b].offset);
+                    }
+                    picks.insert(m, scc);
+                } else if let Some(Kind::Select(_, m)) = kind(&p.blocks[b].insts[i])
                     && let Some(&(cb, Some(ci))) = def.get(&m)
                 {
                     if apart(cb, b) {
@@ -669,5 +774,5 @@ fn alike(
             }
         }
     }
-    Ok((needed, compares))
+    Ok((needed, compares, picks))
 }
