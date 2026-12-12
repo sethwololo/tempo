@@ -183,6 +183,23 @@
     // half-wave, and a loop ends when the console wave has no lane left in it.
     (0xb1eb5db361c10621, Rule::ConsoleBranches),
     (0xc07823591d4c66c0, Rule::ConsoleBranches),
+    // Three water transmission programs (TransmissionVolumetrics*, 8 x 8 x 1: one 8 x 8 tile).
+    // Each lane marches in loops it leaves on its own (6871d6e4b3ac9a10: 0x75a8-0xa518, six
+    // rounds counted in s67, a lane leaving by `v_cmpx` at 0x7640 and 0x7678 and taken out of
+    // s[88:89]). The compiler keeps choices made of scalars as lane masks: a scalar test
+    // becomes EXEC or nothing (`s_cselect_b64 s[0:1], exec, 0`, 0x7488), parked in two lanes
+    // of a VGPR (v164 lanes 30 and 31, 0x74e0 and 0x7500) and taken back inside the loop
+    // (0x79d8), and `v_cndmask_b32 v97, 1, s66, s[0:1]` (0x79ec) is read back by its first lane
+    // (0x7a00; 0x7a60 the same way). 926c46bab3b86bd6 does so at 0xf658-0xf6a4 and
+    // a10179ab7eda0dc3 at 0x22d8-0x232c and 0x76a0-0x7720. In a lane of EXEC that is the
+    // scalars' choice, but where only the lanes still marching run, a host wave's own first
+    // lane may be one outside EXEC with an older value, and these scalars steer branches
+    // (6871d6e4b3ac9a10 0x7a9c, 0x7c78). A branch on EXEC and such a mask is the whole wave's
+    // too (926c46bab3b86bd6 0xf430 `s_cbranch_vccz` past 0xfa48, around scalar loads at 0xf9b8
+    // and 0xfa08 read behind it).
+    (0x6871d6e4b3ac9a10, Rule::ConsoleBranchesMade),
+    (0x926c46bab3b86bd6, Rule::ConsoleBranchesMade),
+    (0xa10179ab7eda0dc3, Rule::ConsoleBranchesMade),
     // ptfx_CS_lightAtlas_Sprite (64 x 1 x 1). Wave-wide values: the minimum and maximum of the
     // lanes' z-bin bounds (0x36a0, 0x36f8: `WaveActiveMin` / `Max` expanded, into s62 and s10)
     // give the words of the light mask to walk (0x3754-0x3764) and, per word, the bits inside
