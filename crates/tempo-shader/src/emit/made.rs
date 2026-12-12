@@ -676,21 +676,21 @@ pub(super) fn find(p: &Program, st: &Structured, all: &[bool]) -> Made {
             }
             // What the read is made of, and whether every lane of the console wave that
             // holds it holds the same: see [`alike`].
-            if let Ok((needed, compares, chosen)) = alike(p, &def, &regions, &picked, w, b) {
+            if let Ok(found) = alike(p, &def, &regions, &picked, w, b) {
                 made.reads.insert((b, i));
-                made.needed.extend(needed);
-                made.compares.extend(compares);
-                made.chosen.extend(chosen);
+                made.needed.extend(found.needed);
+                made.compares.extend(found.compares);
+                made.chosen.extend(found.chosen);
             }
         }
     }
     made
 }
 
-/// The values a first-lane read of `w` (in block `at`) is made of, the compares among them a
-/// select reads, and the masks a select reads that are an SCC chosen EXEC (`picked`, with
-/// their SCC), if every lane of the console wave that gets to the read with `w` holds the
-/// same value; else the block where that fails.
+/// What a first-lane read of `w` (in block `at`) needs, as a [`Made`] without its reads: the
+/// values it is made of, the compares among them a select reads, and the masks a select reads
+/// that are an SCC chosen EXEC (`picked`, with their SCC), if every lane of the console wave
+/// that gets to the read with `w` holds the same value; else the block where that fails.
 ///
 /// What a lane holds is what the scalars made along the lane's own path. That is one value
 /// for the wave where every choice of path the values depend on is the whole wave's: no
@@ -699,7 +699,6 @@ pub(super) fn find(p: &Program, st: &Structured, all: &[bool]) -> Made {
 /// per-lane loop left at different rounds), stand too; and no join of them takes its value
 /// by an edge that a per-lane branch chose. Each thread of the two host waves then computes
 /// the value the console's first lane of EXEC holds, whichever lane that is.
-#[allow(clippy::type_complexity)]
 fn alike(
     p: &Program,
     def: &HashMap<Value, (usize, Option<usize>)>,
@@ -707,14 +706,7 @@ fn alike(
     picked: &HashMap<Value, (Value, usize)>,
     w: Value,
     at: usize,
-) -> Result<
-    (
-        HashSet<Value>,
-        HashSet<(usize, usize)>,
-        HashMap<Value, Value>,
-    ),
-    usize,
-> {
+) -> Result<Made, usize> {
     // made in `d`, used in `u`: `d` in a per-lane region that `u` is not in
     let apart = |d: usize, u: usize| regions.iter().any(|(_, r)| r[d] && !r[u]);
     // a join some of whose ways in a per-lane branch chose
@@ -731,14 +723,14 @@ fn alike(
             .filter_map(|r| inst.read(r))
             .collect::<Vec<Value>>()
     };
-    let (mut needed, mut compares, mut picks) = (HashSet::new(), HashSet::new(), HashMap::new());
+    let mut found = Made::default();
     let mut seen: HashSet<(Value, usize)> = HashSet::new();
     let mut work = vec![(w, at)];
     while let Some((v, u)) = work.pop() {
         if !seen.insert((v, u)) {
             continue;
         }
-        needed.insert(v);
+        found.needed.insert(v);
         let Some(&(b, i)) = def.get(&v) else { continue };
         if apart(b, u) {
             return Err(p.blocks[u].offset);
@@ -761,18 +753,18 @@ fn alike(
                     if apart(sb, b) {
                         return Err(p.blocks[b].offset);
                     }
-                    picks.insert(m, scc);
+                    found.chosen.insert(m, scc);
                 } else if let Some(Kind::Select(_, m)) = kind(&p.blocks[b].insts[i])
                     && let Some(&(cb, Some(ci))) = def.get(&m)
                 {
                     if apart(cb, b) {
                         return Err(p.blocks[b].offset);
                     }
-                    compares.insert((cb, ci));
+                    found.compares.insert((cb, ci));
                     work.extend(vectors(cb, ci).into_iter().map(|a| (a, cb)));
                 }
             }
         }
     }
-    Ok((needed, compares, picks))
+    Ok(found)
 }
