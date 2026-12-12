@@ -1,9 +1,9 @@
 //! The offline batch: every shader found goes through the translator, and
 //! what it cannot handle yet is tallied (decision 0003).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
@@ -200,51 +200,93 @@ pub fn run(
     }
     let threads =
         jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
-    let seen = Mutex::new(HashSet::new());
-    let total = Mutex::new(Tally::default());
+    // The files are read in batches of about `BATCH` bytes (a larger file alone), and all
+    // the threads translate the sources of a batch together: a folder of one container per
+    // file (a census) keeps them all busy, as one archive of many records does.
+    const BATCH: u64 = 256 << 20;
+    let mut seen = HashSet::new();
+    let mut total = Tally::default();
+    let named = AtomicUsize::new(0);
+    // (each thread's checks, kept from one batch to the next: a validator and a device each)
+    let kept: std::sync::Mutex<Vec<Checks>> = std::sync::Mutex::new(Vec::new());
+    let mut translate_batch = |batch: &[(PathBuf, Vec<u8>)]| {
+        let jobs: Vec<(&Path, Source)> = batch
+            .iter()
+            .flat_map(|(path, data)| sources(data).into_iter().map(move |s| (path.as_path(), s)))
+            .collect();
+        // Each source opened, then the first one with each code in the walk's order (the
+        // one translated, the others listed as its duplicates), whichever thread ends first.
+        let mut opened: Vec<Option<Opened>> = jobs.iter().map(|_| None).collect();
+        for found in spread(threads, jobs.len(), Vec::new, |found, i| {
+            found.push((i, open_source(&jobs[i].1)));
+        }) {
+            for (i, o) in found {
+                opened[i] = Some(o);
+            }
+        }
+        let opened: Vec<Opened> = opened.into_iter().map(|o| o.expect("opened")).collect();
+        let first: Vec<bool> = opened
+            .iter()
+            .map(|o| o.code.is_none_or(|code| seen.insert(code)))
+            .collect();
+        let tallies = spread(
+            threads,
+            jobs.len(),
+            || {
+                if tempo_tracy::ON {
+                    let n = named.fetch_add(1, Ordering::Relaxed);
+                    tempo_tracy::thread_name(&format!("tempo-translate-{n}"));
+                }
+                let t = Tally {
+                    list,
+                    ..Tally::default()
+                };
+                let kept = kept.lock().unwrap_or_else(|e| e.into_inner()).pop();
+                let checks = kept.unwrap_or_else(|| Checks {
+                    validator: validate
+                        .then(|| Validator::load(dll.as_deref()).ok())
+                        .flatten(),
+                    host: pipelines
+                        .then(|| Host::new().ok().map(|h| (h, host::stub_ps())))
+                        .flatten(),
+                });
+                (t, checks)
+            },
+            |(t, checks), i| {
+                let (path, source) = &jobs[i];
+                translate(source, &opened[i], first[i], path, t, checks);
+            },
+        );
+        for (t, checks) in tallies {
+            total.merge(t);
+            kept.lock().unwrap_or_else(|e| e.into_inner()).push(checks);
+        }
+    };
+    let mut batch: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut size = 0;
     for root in &paths {
         for entry in walkdir::WalkDir::new(root)
             .into_iter()
             .filter_map(Result::ok)
         {
-            if !entry.file_type().is_file() || entry.metadata().map_or(0, |m| m.len()) > MAX_FILE {
+            let len = entry.metadata().map_or(0, |m| m.len());
+            if !entry.file_type().is_file() || len > MAX_FILE {
                 continue;
             }
             let Ok(data) = std::fs::read(entry.path()) else {
                 continue;
             };
-            let jobs = sources(&data);
-            let next = AtomicUsize::new(0);
-            let named = AtomicUsize::new(0);
-            std::thread::scope(|s| {
-                for _ in 0..threads.min(jobs.len()) {
-                    s.spawn(|| {
-                        if tempo_tracy::ON {
-                            let n = named.fetch_add(1, Ordering::Relaxed);
-                            tempo_tracy::thread_name(&format!("tempo-translate-{n}"));
-                        }
-                        let mut t = Tally {
-                            list,
-                            ..Tally::default()
-                        };
-                        let mut checks = Checks {
-                            validator: validate
-                                .then(|| Validator::load(dll.as_deref()).ok())
-                                .flatten(),
-                            host: pipelines
-                                .then(|| Host::new().ok().map(|h| (h, host::stub_ps())))
-                                .flatten(),
-                        };
-                        while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                            translate(job, entry.path(), &seen, &mut t, &mut checks);
-                        }
-                        lock(&total).merge(t);
-                    });
-                }
-            });
+            batch.push((entry.into_path(), data));
+            size += len;
+            if size >= BATCH {
+                translate_batch(&batch);
+                batch.clear();
+                size = 0;
+            }
         }
     }
-    let t = total.into_inner().unwrap_or_else(|e| e.into_inner());
+    translate_batch(&batch);
+    let t = total;
     println!(
         "containers   {} ({} duplicates skipped)",
         t.containers, t.duplicates
@@ -322,35 +364,85 @@ pub fn run(
     Ok(())
 }
 
+/// A source of a batch, opened: its container's bytes (`None`: a corrupt record) and the hash
+/// of its code, the container's DXIL part (`None`: no container or no such part).
+struct Opened<'a> {
+    bytes: Option<Cow<'a, [u8]>>,
+    code: Option<blake3::Hash>,
+}
+
+fn open_source<'a>(source: &'a Source<'a>) -> Opened<'a> {
+    let bytes = source.bytes();
+    let code = bytes
+        .as_deref()
+        .and_then(|b| Container::parse(b).ok())
+        .and_then(|c| c.part(FourCC::DXIL).map(|p| blake3::hash(p.data)));
+    Opened { bytes, code }
+}
+
+/// `work` on `threads` threads (no more than `items`), each with a state of its own made by
+/// `state` and taking the next of the indices `0..items` until none is left; the states.
+fn spread<S: Send>(
+    threads: usize,
+    items: usize,
+    state: impl Fn() -> S + Sync,
+    work: impl Fn(&mut S, usize) + Sync,
+) -> Vec<S> {
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        let running: Vec<_> = (0..threads.min(items))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut own = state();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= items {
+                            return own;
+                        }
+                        work(&mut own, i);
+                    }
+                })
+            })
+            .collect();
+        running
+            .into_iter()
+            .map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    })
+}
+
+/// Translates `source` ([`open_source`]: `opened`), unless an earlier source of the walk has
+/// its code (`first` false): then it is listed as a duplicate.
 fn translate(
     source: &Source,
+    opened: &Opened,
+    first: bool,
     path: &Path,
-    seen: &Mutex<HashSet<blake3::Hash>>,
     t: &mut Tally,
     checks: &mut Checks,
 ) {
     let example = || format!("{}{}", path.display(), source.label());
-    let Some(bytes) = source.bytes() else {
+    let Some(bytes) = opened.bytes.as_deref() else {
         return t.fail("corrupt record".into(), example);
     };
     // The hash a run's log names the shader by (`hash=` in "first bind",
     // "shader does not translate", "host pipeline refused").
-    let hash = blake3::hash(&bytes).to_hex()[..16].to_owned();
+    let hash = blake3::hash(bytes).to_hex()[..16].to_owned();
     let _zone = tempo_tracy::zone!("translate (offline)", "{hash}");
     let example = || format!("{}{} #{hash}", path.display(), source.label());
     t.containers += 1;
-    let Ok(container) = Container::parse(&bytes) else {
+    let Ok(container) = Container::parse(bytes) else {
         return t.fail("no DXIL part (SM5 or older)".into(), example);
     };
-    let Some(dxil) = container.part(FourCC::DXIL).map(|p| p.data) else {
+    let (Some(dxil), Some(code)) = (container.part(FourCC::DXIL).map(|p| p.data), opened.code)
+    else {
         return t.fail("no DXIL part (SM5 or older)".into(), example);
     };
     // `~`: the hash of the code alone; containers that differ only around
     // it are translated once, the others listed as duplicates of it.
-    let code = blake3::hash(dxil);
     let code8 = code.to_hex()[..8].to_owned();
     let example = || format!("{} ~{code8}", example());
-    if !lock(seen).insert(code) {
+    if !first {
         t.duplicates += 1;
         if t.list {
             t.lines.push(format!("{}  duplicate", example()));
@@ -885,8 +977,4 @@ fn tally_structured(program: &ir::Program, s: &structure::Structured, t: &mut Ta
             }
         }
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
