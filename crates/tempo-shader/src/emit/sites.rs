@@ -3745,7 +3745,21 @@ fn memory_check(
     // the walks), a field from its site's (or pair's) pointers and the bases loaded through
     // them.
     let group = |k: usize| -> Vec<usize> { group(sites, k) };
-    for (&o, &(k, what, b, i)) in &at {
+    // The loads of one site, or of one group of sites, start from the same values: each set
+    // is followed or derived once (an RT program with 276 listed loads, ffd9788ba9fec033,
+    // spent 5.3 s of its 18 here, 1.1 s so). In the order of their offsets, so that a refusal
+    // names the same load each time.
+    let key = |from: &HashSet<Value>| {
+        let mut key: Vec<Value> = from.iter().copied().collect();
+        key.sort_unstable();
+        key
+    };
+    let mut followed: HashMap<Vec<Value>, HashSet<Value>> = HashMap::new();
+    let mut derived: HashMap<Vec<Value>, HashMap<Value, Bool>> = HashMap::new();
+    let mut listed: Vec<(usize, (usize, Listed, usize, usize))> =
+        at.iter().map(|(&o, &l)| (o, l)).collect();
+    listed.sort_unstable_by_key(|&(o, _)| o);
+    for (o, (k, what, b, i)) in listed {
         let (from, whose) = match what {
             Listed::Root => (views[k].clone(), "view"),
             Listed::Committed(_) => {
@@ -3767,19 +3781,24 @@ fn memory_check(
                 (from, "candidate's pointers")
             }
         };
-        let derived = if what == Listed::Root {
-            let mut from = from;
-            while order
-                .iter()
-                .filter(|&&b| !inside(b))
-                .fold(false, |c, &b| follow(&p.blocks[b], &mut from) | c)
-            {}
-            reads_any(p, &p.blocks[b].insts[i], &from)
+        let reached = if what == Listed::Root {
+            let from = followed.entry(key(&from)).or_insert_with(|| {
+                let mut from = from;
+                while order
+                    .iter()
+                    .filter(|&&b| !inside(b))
+                    .fold(false, |c, &b| follow(&p.blocks[b], &mut from) | c)
+                {}
+                from
+            });
+            reads_any(p, &p.blocks[b].insts[i], from)
         } else {
-            let from = kept.derive(lanes, &from);
-            kept.reads(lanes, &from, b, i)
+            let of = derived
+                .entry(key(&from))
+                .or_insert_with(|| kept.derive(lanes, &from));
+            kept.reads(lanes, of, b, i)
         };
-        if !derived {
+        if !reached {
             return Err(match what {
                 Listed::Root => format!(
                     "the root load at {o:#x} does not take its address from its site's view"
