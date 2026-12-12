@@ -139,6 +139,17 @@
     // still there (0x1ca8-0x1ccc) for the same two masks as the vectorized program. The
     // upper half-wave's first lane is lane 32, another pixel with other data.
     (0xe4a9f58e3acfcf7b, Rule::ConsoleBranches),
+    // CS_ProjDecalReduceClassification_Scalarized (8 x 8 x 1: an 8 x 8 pixel tile, lane 8 y + x).
+    // The tile's pixels are bounded by one sphere: 0xec4-0xfa8 sum the three coordinates of
+    // the lanes' positions over all 64 lanes (`s_or_saveexec_b64 -1`, lanes out of EXEC adding
+    // 0: DPP8 pairs, `row_mirror`, `v_permlanex16`, then `v_readlane_b32` 32 and 0), 0xfb4
+    // counts the lanes (`s_bcnt1_i32_b64` of EXEC) and 0xfe4-0x1030 takes the largest squared
+    // distance from the mean the same way; the first lane in EXEC (0x1044 `s_ff1_i32_b64`,
+    // 0x1054 `v_cmpx_eq_i32` with `v_mbcnt`) writes the mean, the radius and its own records
+    // to group memory (0x1060-0x1078), and every lane tests the decals against that sphere.
+    // A half-wave's sphere bounds only its own rows. Translated as the last form of all
+    // (widened, without its deep skips), half tiles lost their decals in play.
+    (0x1f1fbd86759b3da2, Rule::ConsoleBranches),
     // CS_GatherDensityAreaForReadBack (4 x 4 x 4). Each step of the march (0x5e8-0x13e4, left
     // when no lane is still marching: SCC of `s_andn2_b64 s[78:79]`) ORs the two words of
     // light bits the lanes loaded for their own cells over the wave (0xe20, 0x10d4: DPP ORs,

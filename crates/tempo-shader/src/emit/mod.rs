@@ -879,6 +879,19 @@ fn emit_forms(
                 return named("wave-wide made (by hash)", again);
             }
         }
+        // A program named in [`by_hash`]: as the console runs it. The branches around its
+        // wave-wide values are taken by the whole console wave ([`widen`], on the program as
+        // it is: no skip is left out, so a wave with no lane left for a region stays out of it
+        // as on the console), and the two host waves exchange those values there. Before the
+        // stripped forms below: one of them can translate such a program and still not run it
+        // as the console does (CS_ProjDecalResolve_Scalarized, e4a9f58e3acfcf7b, translated
+        // without its early-outs: half tiles, one host wave each, lost their decals in play).
+        if by_hash::rule(c) == Some(by_hash::Rule::ConsoleBranches) {
+            let again = lower::with_console_branches(|| widen(c, native, p, true));
+            if done(&again) {
+                return named("console branches (by hash)", again);
+            }
+        }
         let forms = [
             form(ir::without_early_outs(p)),
             form(ir::without_skips(p, false)),
@@ -916,17 +929,6 @@ fn emit_forms(
                     let again = emit_program(c, native, p, st, io, res);
                     if done(&again) {
                         return named("without deep skips", again);
-                    }
-                }
-                // A program named in [`by_hash`]: as the console runs it. The branches around
-                // its wave-wide values are taken by the whole console wave ([`widen`], on the
-                // program as it is: no skip is left out, so a wave with no lane left for a
-                // region stays out of it as on the console), and the two host waves exchange
-                // those values there.
-                if by_hash::rule(c) == Some(by_hash::Rule::ConsoleBranches) {
-                    let again = lower::with_console_branches(|| widen(c, native, p, true));
-                    if done(&again) {
-                        return named("console branches (by hash)", again);
                     }
                 }
             }
