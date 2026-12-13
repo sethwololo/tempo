@@ -88,6 +88,11 @@ struct Tally {
     /// With `--list`: one line per program and outcome.
     list: bool,
     lines: Vec<String>,
+    /// With `--record` or `--against`: each program's outcome ([`Outcome`]), and the hash of the
+    /// DXIL the program being translated came to (before validation, which signs it).
+    recording: bool,
+    record: Vec<(String, Outcome)>,
+    dxil: Option<blake3::Hash>,
 }
 
 impl Tally {
@@ -156,6 +161,7 @@ impl Tally {
             *self.exports.entry(k).or_default() += n;
         }
         self.lines.extend(other.lines);
+        self.record.extend(other.record);
         for (reason, (n, example)) in other.failed {
             self.failed.entry(reason).or_insert((0, example)).0 += n;
         }
@@ -168,13 +174,33 @@ struct Checks {
     host: Option<(Host, emit::HostShader)>,
 }
 
-pub fn run(
-    paths: Vec<PathBuf>,
-    validate: bool,
-    pipelines: bool,
-    list: bool,
-    jobs: Option<usize>,
-) -> Result<()> {
+/// What `tempo translate` is asked to do besides translating.
+pub struct Asked {
+    pub validate: bool,
+    pub pipelines: bool,
+    pub list: bool,
+    pub jobs: Option<usize>,
+    /// The file each program's outcome is written to.
+    pub record: Option<PathBuf>,
+    /// A file written so before, the outcomes are compared with.
+    pub against: Option<PathBuf>,
+}
+
+pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
+    let Asked {
+        validate,
+        pipelines,
+        list,
+        jobs,
+        record,
+        against,
+    } = asked;
+    let recording = record.is_some() || against.is_some();
+    // Read first: a file that cannot be read stops the run before its minutes are spent.
+    let earlier = against
+        .as_deref()
+        .map(|path| read_record(path).map(|r| (path, r)))
+        .transpose()?;
     let paths = crate::default_paths(paths)?;
     // As the layer does, with our replacements (`shader_replace`).
     shader_replace::open().map_err(anyhow::Error::msg)?;
@@ -239,6 +265,7 @@ pub fn run(
                 }
                 let t = Tally {
                     list,
+                    recording,
                     ..Tally::default()
                 };
                 let kept = kept.lock().unwrap_or_else(|e| e.into_inner()).pop();
@@ -361,7 +388,160 @@ pub fn run(
     for (reason, (n, example)) in failed {
         println!("  {n:>7}  {reason}  (e.g. {example})");
     }
+    let outcomes: BTreeMap<String, Outcome> = t.record.into_iter().collect();
+    if let Some(path) = &record {
+        write_record(path, &outcomes)?;
+        println!(
+            "record       {} programs written to {}",
+            outcomes.len(),
+            path.display()
+        );
+    }
+    if let Some((path, earlier)) = earlier {
+        compare_records(path, &earlier, &outcomes, list);
+    }
     Ok(())
+}
+
+/// What one program came to, in a record (`--record`): the hash of its DXIL, or the reasons
+/// it was not emitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Outcome {
+    Dxil(String),
+    Fails(String),
+}
+
+impl Outcome {
+    /// A program's outcome from its tally: its DXIL if one was made, else its failures.
+    fn of(t: &Tally) -> Self {
+        match t.dxil {
+            Some(hash) => Self::Dxil(hash.to_hex()[..16].to_owned()),
+            None => {
+                let reasons: Vec<&str> = t.failed.keys().map(String::as_str).collect();
+                Self::Fails(reasons.join("; "))
+            }
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        if let Some(hash) = text.strip_prefix("dxil ") {
+            Some(Self::Dxil(hash.to_owned()))
+        } else {
+            text.strip_prefix("fails ")
+                .map(|why| Self::Fails(why.to_owned()))
+        }
+    }
+}
+
+impl std::fmt::Display for Outcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Dxil(hash) => write!(f, "dxil {hash}"),
+            Self::Fails(why) => write!(f, "fails {why}"),
+        }
+    }
+}
+
+/// The record's file: a comment naming the translator's sources, then one line per program,
+/// `<container hash> <program> <stage>`, a tab and its [`Outcome`], in the keys' order.
+fn write_record(path: &Path, outcomes: &BTreeMap<String, Outcome>) -> Result<()> {
+    let mut text = format!(
+        "# tempo translate record; translator sources {}\n",
+        blake3::Hash::from(tempo_shader::SOURCES_HASH).to_hex()
+    );
+    for (key, outcome) in outcomes {
+        text.push_str(&format!("{key}\t{outcome}\n"));
+    }
+    std::fs::write(path, text).map_err(|e| anyhow::anyhow!("record {}: {e}", path.display()))
+}
+
+fn read_record(path: &Path) -> Result<BTreeMap<String, Outcome>> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("record {}: {e}", path.display()))?;
+    let mut outcomes = BTreeMap::new();
+    for (n, line) in text.lines().enumerate() {
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        let parsed = line
+            .split_once('\t')
+            .and_then(|(key, outcome)| Some((key.to_owned(), Outcome::parse(outcome)?)));
+        let Some((key, outcome)) = parsed else {
+            anyhow::bail!(
+                "record {} line {}: not a program's outcome: {line}",
+                path.display(),
+                n + 1
+            );
+        };
+        outcomes.insert(key, outcome);
+    }
+    Ok(outcomes)
+}
+
+/// This run's outcomes against an earlier record: how many are the same and, by kind, those
+/// that are not (each, with `--list`; the first ones otherwise).
+fn compare_records(
+    path: &Path,
+    earlier: &BTreeMap<String, Outcome>,
+    now: &BTreeMap<String, Outcome>,
+    list: bool,
+) {
+    const KINDS: [&str; 6] = [
+        "changed",
+        "translated now",
+        "no longer translated",
+        "failing otherwise",
+        "new",
+        "gone",
+    ];
+    let mut kinds: [Vec<String>; 6] = Default::default();
+    let mut same = 0;
+    for (key, outcome) in now {
+        let kind = match (earlier.get(key), outcome) {
+            (Some(before), _) if before == outcome => {
+                same += 1;
+                continue;
+            }
+            (Some(Outcome::Dxil(_)), Outcome::Dxil(_)) => 0,
+            (Some(Outcome::Fails(_)), Outcome::Dxil(_)) => 1,
+            (Some(Outcome::Dxil(_)), Outcome::Fails(_)) => 2,
+            (Some(Outcome::Fails(_)), Outcome::Fails(_)) => 3,
+            (None, _) => 4,
+        };
+        kinds[kind].push(format!("{key}\t{outcome}"));
+    }
+    kinds[5] = earlier
+        .iter()
+        .filter(|(key, _)| !now.contains_key(*key))
+        .map(|(key, outcome)| format!("{key}\t{outcome}"))
+        .collect();
+    let counts: Vec<String> = KINDS
+        .iter()
+        .zip(&kinds)
+        .map(|(kind, keys)| format!("{} {kind}", keys.len()))
+        .collect();
+    println!(
+        "against      {}: {same} programs the same, {}",
+        path.display(),
+        counts.join(", ")
+    );
+    const SHOWN: usize = 20;
+    for (kind, keys) in KINDS.iter().zip(&kinds) {
+        let shown = if list {
+            keys.len()
+        } else {
+            keys.len().min(SHOWN)
+        };
+        for key in &keys[..shown] {
+            println!("  {kind:<20}  {key}");
+        }
+        if shown < keys.len() {
+            println!(
+                "  {kind:<20}  ... {} more (all with --list)",
+                keys.len() - shown
+            );
+        }
+    }
 }
 
 /// A source of a batch, opened: its container's bytes (`None`: a corrupt record) and the hash
@@ -464,12 +644,14 @@ fn translate_programs(
     t: &mut Tally,
     checks: &mut Checks,
 ) {
-    for p in programs {
+    for (i, p) in programs.into_iter().enumerate() {
+        let key = format!("{hash} {i} {:?}", p.stage);
         // A pixel program whose killed lanes go on with their quad and does not translate so:
         // once more with them leaving at the kill, as `emit::translate` does
         // (`structure::without_live_quads`).
         let mut first = Tally {
             list: t.list,
+            recording: t.recording,
             ..Tally::default()
         };
         let emitted = translate_program(container, hash, &p, example, &mut first, checks);
@@ -478,11 +660,15 @@ fn translate_programs(
                 .is_ok_and(|q| !structure::live_quad_sources(&q).is_empty())
         };
         if emitted || !quads() {
+            if t.recording {
+                t.record.push((key, Outcome::of(&first)));
+            }
             t.merge(first);
             continue;
         }
         let mut again = Tally {
             list: t.list,
+            recording: t.recording,
             ..Tally::default()
         };
         if structure::without_live_quads(|| {
@@ -504,6 +690,9 @@ fn translate_programs(
                     p.stage
                 ));
             }
+        }
+        if t.recording {
+            t.record.push((key, Outcome::of(&again)));
         }
         t.merge(again);
     }
@@ -717,6 +906,9 @@ fn check(
     checks: &mut Checks,
     label: impl Fn() -> String,
 ) {
+    if t.recording {
+        t.dxil = Some(blake3::hash(&shader.dxil));
+    }
     if t.list && !shader.half_views.is_empty() {
         t.lines.push(format!(
             "{}  moves halves as unsigned integers through table places {:?} ({} accesses)",
@@ -976,5 +1168,40 @@ fn tally_structured(program: &ir::Program, s: &structure::Structured, t: &mut Ta
                 t.lane_branches += 1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Outcome, read_record, write_record};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn a_record_reads_back_as_written() {
+        let outcomes: BTreeMap<String, Outcome> = [
+            (
+                "0123456789abcdef 0 Cs",
+                Outcome::Dxil("fedcba9876543210".into()),
+            ),
+            (
+                "0123456789abcdef 1 Ps",
+                Outcome::Fails("emit: a; I/O: b".into()),
+            ),
+            ("1123456789abcdef 0 Vs", Outcome::Fails(String::new())),
+        ]
+        .into_iter()
+        .map(|(k, o)| (k.to_owned(), o))
+        .collect();
+        let dir = std::env::temp_dir().join(format!("tempo-record-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("record.txt");
+        write_record(&path, &outcomes).unwrap();
+        assert_eq!(read_record(&path).unwrap(), outcomes);
+        std::fs::write(&path, "# a comment\n0123456789abcdef 0 Cs\tmaybe\n").unwrap();
+        assert!(
+            read_record(&path).is_err(),
+            "an outcome that is neither dxil nor fails"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

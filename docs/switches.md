@@ -116,6 +116,10 @@ start.
 
 ## The offline translator (`tempo translate`)
 
+Its flags `--record <file>` and `--against <file>` write each program's outcome (the hash of its
+DXIL, or why it was not emitted) and compare a run with an earlier record: a change that should
+not change the translation, run over a census, lists no program.
+
 | Switch | What it changes |
 |---|---|
 | `TEMPO_EMIT_DUMP=<folder>` | With `--list`: every emitted shader as a file. |

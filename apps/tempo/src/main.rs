@@ -124,6 +124,14 @@ enum Command {
         /// Worker threads (default: every logical core).
         #[arg(long)]
         jobs: Option<usize>,
+        /// Write each program's outcome (the hash of its DXIL, or why it was not emitted)
+        /// to this file.
+        #[arg(long)]
+        record: Option<PathBuf>,
+        /// Compare each program's outcome with a file written by --record, and list those
+        /// that differ (a change that should not change the translation lists none).
+        #[arg(long)]
+        against: Option<PathBuf>,
     },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
@@ -363,6 +371,8 @@ fn main() -> Result<()> {
             pipelines,
             list,
             jobs,
+            record,
+            against,
         } => {
             // `TEMPO_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
             // there, with the end of the title's slots that follows from it.
@@ -372,7 +382,15 @@ fn main() -> Result<()> {
             {
                 tempo_hle::translate_as_host(n);
             }
-            translate::run(paths, validate, pipelines, list, jobs)
+            let asked = translate::Asked {
+                validate,
+                pipelines,
+                list,
+                jobs,
+                record,
+                against,
+            };
+            translate::run(paths, asked)
         }
         Command::Run {
             exe,
