@@ -83,6 +83,13 @@
 //! behind its last timestamp. That last is measured: one
 //! close in [`PROBE_EVERY`] reads its timestamps back twice with a
 //! timestamp between, and the report scales what the first took.
+//!
+//! The sums are of five seconds; one long frame among them is lost there.
+//! So the stretches are summed by the card's frame too ([`frame_sum`]): from
+//! the end of one present's copy on the graphics queue to the end of the
+//! next. A card frame as long as a long frame's line in the host's
+//! (`crate::host::HITCH_MS`) has a line of its own with its heaviest kinds
+//! and the time no timestamp of it covers.
 
 use crate::host::HostList;
 use std::borrow::Cow;
@@ -101,6 +108,10 @@ use windows::core::Interface;
 /// The mark at the start of a list ([`own`]): what the title records before
 /// its first draw or dispatch there (clears, copies, barriers).
 pub(crate) const START: &str = "list start, before a draw or dispatch";
+
+/// The mark of the present's copy, a list of the layer's own on the graphics
+/// queue ([`layer`]): where the card's frame ends ([`frame_sum`]).
+pub(crate) const PRESENT_COPY: &str = "layer: the present's copy";
 
 /// Whether the card's time is summed by what ran: `TEMPO_CARD_TIMES` set
 /// and not 0, or the GPU panel shown (`crate::overlay::feed`, which turns
@@ -125,6 +136,11 @@ pub(crate) fn started() {
     }
     FULL.store(0, Ordering::Relaxed);
     FRAMES.store(0, Ordering::Relaxed);
+    {
+        let mut f = CARD_FRAME.lock().unwrap_or_else(|e| e.into_inner());
+        (f.from, f.covered) = (0, 0);
+        f.now += 1;
+    }
     pool::prime(limit() as u32 + 2);
     crate::framewaits::drain();
 }
@@ -860,6 +876,7 @@ fn landed_on(queue: usize, zones: &OnList, sent: Sending) {
     let t = unsafe { std::slice::from_raw_parts(stamps.at, m.closed + usize::from(m.probed)) };
     if times() {
         sum(queue, &m.marks, t);
+        frame_sum(queue, &m.marks, t);
         tap::sum(queue, &m.marks, t);
         // The list's end: its close, or behind the read-back a close that
         // measured it took first, so that the time to the next list holds
@@ -941,6 +958,141 @@ fn sum(queue: usize, marks: &[Mark], t: &[u64]) {
         s.ticks += ticks;
         s.longest = s.longest.max(ticks);
     }
+}
+
+/// The card's frame, for the line of a long one ([`frame_sum`]).
+struct CardFrame {
+    /// The end of the last present's copy landed (0: none since the start).
+    from: u64,
+    /// The frame's number: an entry of `kinds` is of this frame when its
+    /// own number is this, else of an earlier one, and zero for this.
+    now: u64,
+    /// By mark name, per host queue: the stretches landed and the number
+    /// of the frame they are of. Kept from frame to frame, so a name is
+    /// not made again at each.
+    kinds: std::collections::HashMap<String, [(u64, Sum); 2]>,
+    /// The graphics queue's stretches of this frame, summed.
+    covered: u64,
+    /// Lines said since the last report.
+    lines: u32,
+}
+
+static CARD_FRAME: std::sync::LazyLock<Mutex<CardFrame>> = std::sync::LazyLock::new(|| {
+    Mutex::new(CardFrame {
+        from: 0,
+        now: 1,
+        kinds: Default::default(),
+        covered: 0,
+        lines: 0,
+    })
+});
+
+/// Lines of long card frames said between two reports (five seconds).
+const CARD_FRAME_LINES: u32 = 20;
+
+/// Kinds a long card frame's line names, the heaviest.
+const CARD_FRAME_KINDS: usize = 16;
+
+/// With the sums on, a landed list's stretches by the card's frame too:
+/// the time on the graphics queue from the end of one present's copy
+/// ([`PRESENT_COPY`]) to the end of the next, with what both host queues
+/// ran meanwhile in the order the lists landed (a flight lands after those
+/// sent before it). A card frame of [`crate::host::HITCH_MS`] or longer has
+/// a line ([`card_frame_line`]), what the window's sums cannot tell: where
+/// one frame's time went.
+fn frame_sum(queue: usize, marks: &[Mark], t: &[u64]) {
+    let mut guard = CARD_FRAME.lock().unwrap_or_else(|e| e.into_inner());
+    let f = &mut *guard;
+    for (k, mark) in marks.iter().enumerate() {
+        let ticks = t[k + 1].saturating_sub(t[k]);
+        let now = f.now;
+        let seen = match f.kinds.get_mut(mark.name.as_ref()) {
+            Some(seen) => seen,
+            None => f.kinds.entry(mark.name.as_ref().to_owned()).or_default(),
+        };
+        let (frame, s) = &mut seen[queue];
+        if *frame != now {
+            (*frame, *s) = (now, Sum::default());
+        }
+        s.stretches += 1;
+        s.ticks += ticks;
+        s.longest = s.longest.max(ticks);
+        if queue == crate::queues::GRAPHICS {
+            f.covered += ticks;
+            if mark.name == PRESENT_COPY {
+                card_frame_line(f, t[k + 1]);
+            }
+        }
+    }
+}
+
+/// The card's frame ends at `end`, a present's copy's: its line when it
+/// took [`crate::host::HITCH_MS`] or longer; the next begins.
+fn card_frame_line(f: &mut CardFrame, end: u64) {
+    let from = std::mem::replace(&mut f.from, end);
+    let (now, covered) = (f.now, std::mem::take(&mut f.covered));
+    f.now += 1;
+    if from == 0 || end <= from || f.lines >= CARD_FRAME_LINES {
+        return;
+    }
+    let Some(hz) = card_hz() else {
+        return;
+    };
+    let ms = |ticks: u64| ticks as f64 * 1e3 / hz as f64;
+    let span = end - from;
+    if ms(span) < crate::host::HITCH_MS {
+        return;
+    }
+    f.lines += 1;
+    let mut heavy: Vec<(&str, usize, Sum)> = f
+        .kinds
+        .iter()
+        .flat_map(|(name, seen)| {
+            (0..2)
+                .filter(move |&q| seen[q].0 == now)
+                .map(move |q| (name.as_str(), q, seen[q].1))
+        })
+        .collect();
+    heavy.sort_unstable_by_key(|k| std::cmp::Reverse(k.2.ticks));
+    let kinds = heavy.len();
+    let list = heavy
+        .iter()
+        .take(CARD_FRAME_KINDS)
+        .map(|(name, q, s)| {
+            format!(
+                "{name}{} {:.3} ({:.1}, {:.3})",
+                ["", " (compute queue)"][*q],
+                ms(s.ticks),
+                s.stretches as f64,
+                ms(s.longest)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    tracing::info!(
+        "the card's frame took {:.1} ms on the graphics queue from one present's copy to the next \
+         (TEMPO_CARD_TIMES): its lists' stamps cover {:.1} ms of it, the rest ({:.1} ms) is the queue \
+         idle or running lists that take no timestamps; {kinds} kinds of work, the heaviest as ms \
+         (stretches, the longest stretch in ms): {list}",
+        ms(span),
+        ms(covered),
+        ms(span.saturating_sub(covered)),
+    );
+}
+
+/// The graphics queue's ticks a second, read once.
+fn card_hz() -> Option<u64> {
+    static HZ: AtomicU64 = AtomicU64::new(0);
+    let hz = HZ.load(Ordering::Relaxed);
+    if hz != 0 {
+        return Some(hz);
+    }
+    let hz = crate::host::host()?
+        .queue_clock(crate::queues::GRAPHICS)
+        .map(|(_, hz)| hz)
+        .filter(|&hz| hz != 0)?;
+    HZ.store(hz, Ordering::Relaxed);
+    Some(hz)
 }
 
 /// The name of the time on a queue between its lists ([`between`]).
@@ -1110,6 +1262,7 @@ pub(crate) fn report() {
         return;
     }
     let frames = FRAMES.swap(0, Ordering::Relaxed).max(1) as f64;
+    CARD_FRAME.lock().unwrap_or_else(|e| e.into_inner()).lines = 0;
     let mut all: Vec<(f64, f64, f64, String)> = Vec::new();
     let mut queues = [(0.0, 0); 2];
     // The draws again by the program of their last stage: one pixel
