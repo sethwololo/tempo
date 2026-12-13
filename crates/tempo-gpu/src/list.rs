@@ -1402,8 +1402,7 @@ fn taking(list: &List, host: &crate::host::HostList) {
 /// bandaid, `TEMPO_PREALLOC=1` (off by default): the submitting thread's vectors of detached lists made
 /// with room for the submission at once, and a batch's kept for the next (`crate::queue`), not grown list by list.
 pub(crate) fn prealloc() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_PREALLOC").is_ok_and(|v| v.trim() == "1"))
+    tempo_switch::flag!("TEMPO_PREALLOC")
 }
 
 pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {

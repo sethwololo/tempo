@@ -48,7 +48,7 @@ fn null_kind_for(view: &View) -> u8 {
 pub(crate) fn view_mirror() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_OPT_VIEW_MIRROR").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_OPT_VIEW_MIRROR");
         if on {
             tracing::info!("host view heaps: null kinds, stride table copy, buffer bits (TEMPO_OPT_VIEW_MIRROR=1; larp-homie b65a2f4, Kirk Sweeney)");
         }

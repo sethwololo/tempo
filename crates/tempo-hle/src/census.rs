@@ -29,7 +29,7 @@ static STUBS: std::sync::OnceLock<Option<Stubs>> = std::sync::OnceLock::new();
 pub(crate) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_HLE_CENSUS").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_HLE_CENSUS");
         if on {
             tracing::info!("bandaid hle calls (TEMPO_HLE_CENSUS=1): the title's imports are counted, a stub each");
         }

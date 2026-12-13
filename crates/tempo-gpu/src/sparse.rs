@@ -226,7 +226,7 @@ fn tier(device: &ID3D12Device) -> i32 {
     // capture: a replay builds the structures again in buffers it maps itself, and one of a
     // capture with reserved buffers stopped the card in a structure build (NVIDIA Nsight
     // Graphics 2026.4 under Proton; whether the mappings are why is not shown).
-    if tier >= D3D12_TILED_RESOURCES_TIER_1.0 && std::env::var_os("TEMPO_RT_WHOLE").is_some() {
+    if tier >= D3D12_TILED_RESOURCES_TIER_1.0 && tempo_switch::flag!("TEMPO_RT_WHOLE") {
         tracing::info!(
             tier,
             "TEMPO_RT_WHOLE: ray tracing's structure memory and positions' pool are made whole although the host \

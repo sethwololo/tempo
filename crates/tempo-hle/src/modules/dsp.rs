@@ -468,7 +468,7 @@ mod ahead {
     pub(super) fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| {
-            let on = std::env::var("TEMPO_DSP_AHEAD").is_ok_and(|v| v.trim() == "1");
+            let on = tempo_switch::flag!("TEMPO_DSP_AHEAD");
             if on {
                 tracing::info!(
                     "audio DSP: convolutions computed after the submit on a thread of the layer's, below normal priority, \
@@ -617,8 +617,7 @@ mod ahead {
 
 /// bandaid: `TEMPO_PAR_WAITS=1`, read once.
 fn par_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_PAR_WAITS").is_ok_and(|v| v.trim() == "1"))
+    tempo_switch::flag!("TEMPO_PAR_WAITS")
 }
 
 /// bandaid: the convolutions computed (the title's reverb, on the title's mixer thread that submits them) and

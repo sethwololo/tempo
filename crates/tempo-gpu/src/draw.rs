@@ -324,8 +324,7 @@ impl crate::host::Reuse for Views {
 /// bandaid, `TEMPO_FAST_HEAP_TABLES=1` (off by default; Kirk Sweeney, larp-homie 28df1ee + 8a34675, as larp-dilih 1.1
 /// carries it): `heap_buffers` and `view_shifts` answer the same list and heaps as last time with no look at the heap.
 fn fast_heap_tables() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_FAST_HEAP_TABLES").is_ok_and(|v| v.trim() == "1"))
+    tempo_switch::flag!("TEMPO_FAST_HEAP_TABLES")
 }
 
 /// What one title list has set, and what its host list was last given.
@@ -1748,7 +1747,7 @@ const SWEEP_PASSES: usize = 16;
 fn bytes_check() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_BYTES_CHECK").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_BYTES_CHECK");
         if on {
             tracing::info!("table lists: an entry is tried as bytes by their place only where its record says so (TEMPO_BYTES_CHECK=1)");
         }
@@ -1760,7 +1759,7 @@ fn bytes_check() -> bool {
 fn bind_lean() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_BIND_LEAN").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_BIND_LEAN");
         if on {
             tracing::info!(
                 "draws: a host list is told of a pipeline and holds it once (TEMPO_BIND_LEAN=1)"

@@ -295,7 +295,7 @@ impl Spans {
 pub(crate) fn copy_fast() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_COPY_FAST").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_COPY_FAST");
         if on {
             tracing::info!(
                 "copy queue: runs worked out by sorting and clustering (talfour, larp-homie 7d96eac), contiguous copies of \
@@ -678,7 +678,7 @@ fn copy_runs_one_plain(copies: &[(u64, u64)]) -> Vec<Vec<usize>> {
 pub(crate) fn heap_copy_compact() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_HEAP_COPY_COMPACT").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_HEAP_COPY_COMPACT");
         if on {
             tracing::info!("fed heap: a send's copies cut to the last writer of each byte, one list (TEMPO_HEAP_COPY_COMPACT=1)");
         }
@@ -1016,8 +1016,7 @@ pub(crate) fn started() -> u64 {
 /// `TEMPO_NOTE_BUFFERS=1`: whether host objects of 1 MiB or more are
 /// logged as they are made and as they go ([`note_buffer`], [`note_texture`]).
 fn notes_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("TEMPO_NOTE_BUFFERS").is_some_and(|v| v == "1"))
+    tempo_switch::flag!("TEMPO_NOTE_BUFFERS")
 }
 
 /// `TEMPO_NOTE_BUFFERS=1`: a log line for each host buffer of 1 MiB or
@@ -2007,7 +2006,7 @@ pub fn on_frame_thread(start: fn()) {
 fn object_once() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_OBJECT_ONCE").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_OBJECT_ONCE");
         if on {
             tracing::info!("submission: each buffer object goes up once a submission (TEMPO_OBJECT_ONCE=1; larp-homie a7b8618)");
         }
@@ -2026,7 +2025,7 @@ pub(crate) mod mirror_ahead {
     pub(crate) fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
-            let on = std::env::var("TEMPO_MIRROR_AHEAD").is_ok_and(|v| v.trim() == "1");
+            let on = tempo_switch::flag!("TEMPO_MIRROR_AHEAD");
             if on {
                 tracing::info!("submission: the texture drain's slots made on a helper while the submission's other sends go on (TEMPO_MIRROR_AHEAD=1)");
             }
@@ -2132,7 +2131,7 @@ pub(crate) mod mirror_ahead {
 pub(crate) fn list_reuse() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_OPT_LIST_REUSE").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_OPT_LIST_REUSE");
         if on {
             tracing::info!("host lists: reset and recycle fast paths (TEMPO_OPT_LIST_REUSE=1; larp-homie cc0d9dd, Kirk Sweeney)");
         }
@@ -2247,7 +2246,7 @@ fn create() -> windows::core::Result<Host> {
     unsafe {
         // The debug layer under its switch, in every build: a fault that
         // shows only at a release build's frame times is looked for there.
-        let debug = std::env::var_os("TEMPO_D3D12_DEBUG").is_some();
+        let debug = tempo_switch::flag!("TEMPO_D3D12_DEBUG");
         if debug {
             let mut layer: Option<ID3D12Debug> = None;
             match D3D12GetDebugInterface(&mut layer) {
@@ -2260,7 +2259,7 @@ fn create() -> windows::core::Result<Host> {
             // descriptor heap indices and the like become messages naming
             // the command instead of page faults. Without state tracking
             // (directly indexed textures are not transitioned).
-            if std::env::var_os("TEMPO_D3D12_GBV").is_some()
+            if tempo_switch::flag!("TEMPO_D3D12_GBV")
                 && let Some(l) = &layer
             {
                 if let Ok(d1) = l.cast::<ID3D12Debug1>() {
@@ -2304,7 +2303,7 @@ fn create() -> windows::core::Result<Host> {
         // `darner-gpu` `host.rs`): the runtime's background work is switched off for this run, to tell whether
         // the "D3D Background Thread"s' bursts under deferral (30 to 150 ms of processor a frame) are the driver
         // compiling shaders again or the freeing of objects.
-        if std::env::var_os("TEMPO_D3D12_BACKGROUND").is_some_and(|v| v == "0")
+        if !tempo_switch::flag!("TEMPO_D3D12_BACKGROUND", on)
             && let Ok(device6) = device.cast::<ID3D12Device6>()
         {
             let set = device6.SetBackgroundProcessingMode(
@@ -3442,8 +3441,7 @@ static CLAMP_NOTES: [std::sync::atomic::AtomicU64; 2] =
 /// builds; the commands are noted with `TEMPO_D3D12_DRED` on).
 #[cfg(feature = "diagnostics")]
 fn timing() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("TEMPO_GPU_TIMING").is_some())
+    tempo_switch::flag!("TEMPO_GPU_TIMING")
 }
 
 /// [`timing`] for the other modules.
@@ -3502,9 +3500,7 @@ fn aftermath_wanted() -> bool {
 
 pub(crate) fn names_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        dred_on() || aftermath_wanted() || std::env::var_os("TEMPO_NAME_OBJECTS").is_some()
-    })
+    *ON.get_or_init(|| dred_on() || aftermath_wanted() || tempo_switch::flag!("TEMPO_NAME_OBJECTS"))
 }
 
 /// Names a host object for such a report ([`names_on`]).

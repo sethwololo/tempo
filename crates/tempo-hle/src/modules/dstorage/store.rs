@@ -39,19 +39,14 @@ use super::{BCPACK, MEMORY_SOURCE, Request, ZLIB};
 /// `TEMPO_DSTORAGE_CACHE_CHECK=1`, diagnostics builds: a hit is decoded
 /// as well and the two compared.
 pub(crate) fn check() -> bool {
-    static CHECK: OnceLock<bool> = OnceLock::new();
-    cfg!(feature = "diagnostics")
-        && *CHECK.get_or_init(|| {
-            std::env::var_os("TEMPO_DSTORAGE_CACHE_CHECK").is_some_and(|v| v == "1")
-        })
+    cfg!(feature = "diagnostics") && tempo_switch::flag!("TEMPO_DSTORAGE_CACHE_CHECK")
 }
 
 /// `TEMPO_DSTORAGE_HIT_DIRECT=1` (bandaid: off by default; from DropItLikeItsHot's `DILIH_DSTORAGE_HIT_DIRECT`,
 /// 0d6870a78, as larp-dilih 1.1 carries it): a hit whose destination is a transient buffer of ours is read straight
 /// into it, its CRC checked on the bytes there, instead of into a buffer and copied.
 pub(crate) fn direct() -> bool {
-    static DIRECT: OnceLock<bool> = OnceLock::new();
-    *DIRECT.get_or_init(|| std::env::var_os("TEMPO_DSTORAGE_HIT_DIRECT").is_some_and(|v| v == "1"))
+    tempo_switch::flag!("TEMPO_DSTORAGE_HIT_DIRECT")
 }
 
 const MAGIC: &[u8; 16] = b"tempo dstorage\0\0";

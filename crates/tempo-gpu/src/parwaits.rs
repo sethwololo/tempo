@@ -31,7 +31,7 @@ pub(crate) fn on() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let on = std::env::var("TEMPO_PAR_WAITS").is_ok_and(|v| v.trim() == "1");
+            let on = tempo_switch::flag!("TEMPO_PAR_WAITS");
             ON.store(if on { 2 } else { 1 }, Relaxed);
             on
         }
@@ -449,7 +449,7 @@ static WAITS_BY_THREAD: Mutex<Option<HashMap<(usize, u32), (u64, u64, u8)>>> = M
 #[inline]
 pub fn extra() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| on() && std::env::var("TEMPO_PAR_EXTRA").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| on() && tempo_switch::flag!("TEMPO_PAR_EXTRA"))
 }
 
 /// A title thread's wait of kind `kind` (see [`WAIT_STORAGE`]) ended after `ns`.
@@ -552,7 +552,7 @@ fn role(what: u8) {
             let _ = std::thread::Builder::new()
                 .name("tempo-census".into())
                 .spawn(census);
-            if std::env::var("TEMPO_PAR_SPAN").is_ok_and(|v| v.trim() == "1") {
+            if tempo_switch::flag!("TEMPO_PAR_SPAN") {
                 let _ = std::thread::Builder::new()
                     .name("tempo-span".into())
                     .spawn(span);

@@ -239,7 +239,7 @@ pub(crate) fn on_line() -> bool {
 pub(crate) fn on() -> bool {
     // (Once: the first asker starts the line's thread.)
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_BEHIND").is_ok_and(|v| v.trim() == "1") && started())
+    *ON.get_or_init(|| tempo_switch::flag!("TEMPO_BEHIND") && started())
 }
 
 /// Starts the line's thread and its watchdog: whether there is a line.
@@ -255,7 +255,7 @@ fn started() -> bool {
         // `TEMPO_BEHIND_PRIORITY=1` (off by default): the line's thread above normal priority, as the
         // siblings have theirs. Everything sent waits for this one thread; the siblings' note is that
         // raising more than the thread waited for cost them frame time.
-        if std::env::var("TEMPO_BEHIND_PRIORITY").is_ok_and(|v| v.trim() == "1") {
+        if tempo_switch::flag!("TEMPO_BEHIND_PRIORITY") {
             #[link(name = "kernel32")]
             unsafe extern "system" {
                 fn GetCurrentThread() -> isize;

@@ -419,8 +419,7 @@ fn aspect_viewport_for(buf: [u32; 2], win: [u32; 2]) -> Option<D3D12_VIEWPORT> {
 }
 
 pub(crate) fn aspect_viewport(buf: [u32; 2]) -> Option<D3D12_VIEWPORT> {
-    static STRETCH: OnceLock<bool> = OnceLock::new();
-    if *STRETCH.get_or_init(|| std::env::var("TEMPO_STRETCH").is_ok_and(|v| v.trim() == "1")) {
+    if tempo_switch::flag!("TEMPO_STRETCH") {
         return None;
     }
     let win = crate::host::shown_client_size()?;
@@ -484,7 +483,7 @@ pub(crate) fn record_composite(
 fn plane_composite() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_PLANE_COMPOSITE").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_PLANE_COMPOSITE");
         if on {
             tracing::info!("present planes: the scene and interface planes drawn in one draw (TEMPO_PLANE_COMPOSITE=1)");
         }

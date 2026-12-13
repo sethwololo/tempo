@@ -305,8 +305,7 @@ pub fn transient_pool(range: (usize, usize)) {
 /// against title memory, at each flip and at each list's submission.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn check_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("TEMPO_HEAP_CHECK").is_some_and(|v| v == "1"))
+    tempo_switch::flag!("TEMPO_HEAP_CHECK")
 }
 
 fn feed() -> std::sync::MutexGuard<'static, Feed> {
@@ -589,8 +588,7 @@ fn taker() -> Option<usize> {
 /// title needs. So far: the two clock reads of every announcement's section of the feed's lock
 /// (8,500 a frame on the title's threads, for a debug line's "ms the lock was held").
 fn trim() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_TRIM").is_ok_and(|v| v.trim() == "1"))
+    tempo_switch::flag!("TEMPO_TRIM")
 }
 
 /// bandaid, `TEMPO_FEED_COPY=apart` (off by default; implies `unlocked`): the bytes of a released
@@ -732,7 +730,7 @@ fn apart_thread() {
 fn probe_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_FEED_PROBE").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_FEED_PROBE");
         if on {
             tracing::info!("the fed graphics heap: every copy's title bytes are hashed at the announcement and again at the send (TEMPO_FEED_PROBE=1)");
         }

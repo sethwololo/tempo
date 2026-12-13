@@ -55,7 +55,7 @@ pub fn constant_uploads(blake3_hex: &str, base: usize) {
 /// failing call is said and the setup is tried again in stereo, then on the other real outputs, so the title
 /// is not silent. Call before the title runs.
 pub fn spatial_audio_init(blake3_hex: &str, base: usize) {
-    if std::env::var("TEMPO_SPATIAL_FALLBACK").is_ok_and(|v| v.trim() == "0") {
+    if !tempo_switch::flag!("TEMPO_SPATIAL_FALLBACK", on) {
         return;
     }
     let Some(spec) =

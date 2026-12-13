@@ -108,8 +108,7 @@ const AUTO_EXPOSURE: u32 = 1 << 5;
 /// exposure (FSR 4's dark, half-bright shadows on RDNA 3 and 4; lobomfz's xmem fork
 /// PR #442, homie amd-test e576f3f25). Off unless asked.
 fn without_auto_exposure() -> bool {
-    static OFF: OnceLock<bool> = OnceLock::new();
-    *OFF.get_or_init(|| std::env::var("TEMPO_FSR_AUTO_EXPOSURE").is_ok_and(|v| v.trim() == "0"))
+    !tempo_switch::flag!("TEMPO_FSR_AUTO_EXPOSURE", on)
 }
 
 /// `TEMPO_FSR_PRE_EXPOSURE=<number above 0>`: the pre-exposure each dispatch

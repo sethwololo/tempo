@@ -66,7 +66,7 @@ static LOW4G_CUSHION: Mutex<Option<usize>> = Mutex::new(None);
 
 /// Reserves the cushion (512 MiB, else 384 or 256), when `TEMPO_LOW4G_CUSHION=1`; before the host device.
 pub fn reserve_low4g_cushion() {
-    if !std::env::var("TEMPO_LOW4G_CUSHION").is_ok_and(|v| v.trim() == "1") {
+    if !tempo_switch::flag!("TEMPO_LOW4G_CUSHION") {
         return;
     }
     let mut slot = LOW4G_CUSHION.lock().unwrap_or_else(|e| e.into_inner());

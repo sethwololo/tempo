@@ -1223,7 +1223,7 @@ fn budget_starved(refused: f64) {
     if !starved_by_asked(asked, refused) || STARVED_SAID.load(Relaxed) {
         return;
     }
-    if std::env::var("TEMPO_BUDGET_WARN").is_ok_and(|v| v.trim() == "0") {
+    if !tempo_switch::flag!("TEMPO_BUDGET_WARN", on) {
         return;
     }
     STARVED_SAID.store(true, Relaxed);

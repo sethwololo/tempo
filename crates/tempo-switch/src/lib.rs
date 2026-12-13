@@ -1,0 +1,476 @@
+//! The layer's `TEMPO_*` switches, read from the environment.
+//!
+//! The switch words: `1`, `on`, `true` and `yes` turn a switch on; `0`,
+//! `off`, `false`, `no` and an empty value turn it off. Any other value turns
+//! the switch on, with a warning. A word variable ([`word`]) takes one of the
+//! words its reader lists. Both ignore case, and surrounding whitespace,
+//! which cmd keeps: `set TEMPO_X=0 && ...` stores `"0 "`.
+//!
+//! A switch is declared where it is read, once, as a `static` of one of the
+//! kinds here ([`Flag`], [`Word`], [`Number`], [`Text`]), or with the macro of
+//! its kind where it is read at one place ([`flag!`], [`word!`], [`number!`],
+//! [`text!`]). Each reads the environment at its first call and keeps the
+//! value: after that a read is one atomic load, with no lock and no
+//! allocation. A switch the layer itself changes while it runs is read with
+//! `now`, which reads it again. `docs/switches.md` lists every switch (a test
+//! of the workspace checks it against the sources).
+//!
+//! The words and [`on`], [`word`]: from larpcity (174ff25; GPL-3.0-or-later).
+
+use std::ffi::OsStr;
+use std::str::FromStr;
+use std::sync::OnceLock;
+
+/// Read the switch `name` from the environment: off when unset or an off
+/// word, on for an on word, and on with a warning for any other value. Each
+/// call reads the variable again and warns again, so a caller that needs a
+/// fixed answer caches it.
+pub fn on(name: &str) -> bool {
+    value_on(name, std::env::var_os(name).as_deref())
+}
+
+/// Read a switch from a value already read, as [`on`] does; `name` is only
+/// for the warning.
+fn value_on(name: &str, value: Option<&OsStr>) -> bool {
+    match said(value) {
+        Said::Unset | Said::Off => false,
+        Said::On => true,
+        Said::Unknown(value) => {
+            tracing::warn!("{name}: {value:?} is not a switch word, read as on; use 1 or 0");
+            true
+        }
+    }
+}
+
+/// Read the word variable `name` from the environment: the one of `words`
+/// it is set to, `None` when unset or empty, and `None` with a warning for
+/// any other value (the caller decides what `None` means). Each call reads the variable again and warns again, so
+/// a caller that needs a fixed answer caches it.
+pub fn word<'a>(name: &str, words: &[&'a str]) -> Option<&'a str> {
+    word_in(name, std::env::var_os(name).as_deref(), words)
+}
+
+/// Read a word variable from a value already read, as [`word`] does; `name`
+/// is only for the warning. For a reader that keeps its own value parser.
+pub fn word_in<'a>(name: &str, value: Option<&OsStr>, words: &[&'a str]) -> Option<&'a str> {
+    let raw = value?;
+    let lossy = raw.to_string_lossy();
+    let said = lossy.trim();
+    if said.is_empty() {
+        return None;
+    }
+    let found = words.iter().copied().find(|w| w.eq_ignore_ascii_case(said));
+    if found.is_none() {
+        let list = words.join(", ");
+        tracing::warn!("{name}: {raw:?} is none of {list}; ignored");
+    }
+    found
+}
+
+/// An on/off switch: off when unset if declared [`Flag::off`], on if declared
+/// [`Flag::on`]; set, an on or off word ([`on`]).
+pub struct Flag {
+    name: &'static str,
+    default: bool,
+    value: OnceLock<bool>,
+}
+
+impl Flag {
+    /// A switch that is off unless turned on.
+    pub const fn off(name: &'static str) -> Self {
+        Self {
+            name,
+            default: false,
+            value: OnceLock::new(),
+        }
+    }
+
+    /// A switch that is on unless turned off (an off word, or an empty value).
+    pub const fn on(name: &'static str) -> Self {
+        Self {
+            name,
+            default: true,
+            value: OnceLock::new(),
+        }
+    }
+
+    /// Whether it is on, as read at the first call.
+    pub fn get(&self) -> bool {
+        *self.value.get_or_init(|| self.now())
+    }
+
+    /// Whether it is on, read from the environment now.
+    pub fn now(&self) -> bool {
+        let value = std::env::var_os(self.name);
+        match said(value.as_deref()) {
+            Said::Unset => self.default,
+            _ => value_on(self.name, value.as_deref()),
+        }
+    }
+
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+}
+
+/// A variable that takes one of a few words ([`word`]): the word it was set
+/// to, or `None` (unset, empty, or none of the words, with a warning).
+pub struct Word {
+    name: &'static str,
+    words: &'static [&'static str],
+    value: OnceLock<Option<&'static str>>,
+}
+
+impl Word {
+    pub const fn new(name: &'static str, words: &'static [&'static str]) -> Self {
+        Self {
+            name,
+            words,
+            value: OnceLock::new(),
+        }
+    }
+
+    /// The word it was set to, as read at the first call.
+    pub fn get(&self) -> Option<&'static str> {
+        *self.value.get_or_init(|| self.now())
+    }
+
+    /// The word it is set to, read from the environment now.
+    pub fn now(&self) -> Option<&'static str> {
+        word(self.name, self.words)
+    }
+
+    /// Whether it was set to `word` (one of its words).
+    pub fn is(&self, word: &str) -> bool {
+        debug_assert!(
+            self.words.contains(&word),
+            "{}: {word} is none of its words",
+            self.name
+        );
+        self.get() == Some(word)
+    }
+
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+}
+
+/// A variable that holds a number: `None` when unset or empty, and when it
+/// does not parse (with a warning). Surrounding whitespace is ignored.
+pub struct Number<T: 'static> {
+    name: &'static str,
+    value: OnceLock<Option<T>>,
+}
+
+impl<T: FromStr + Copy + Send + Sync + 'static> Number<T> {
+    pub const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            value: OnceLock::new(),
+        }
+    }
+
+    /// The number, as read at the first call.
+    pub fn get(&self) -> Option<T> {
+        *self.value.get_or_init(|| self.now())
+    }
+
+    /// The number, read from the environment now.
+    pub fn now(&self) -> Option<T> {
+        number_in(self.name, std::env::var_os(self.name).as_deref())
+    }
+
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+}
+
+/// Read a number from a value already read, as [`Number`] does; `name` is
+/// only for the warning.
+fn number_in<T: FromStr>(name: &str, value: Option<&OsStr>) -> Option<T> {
+    let raw = value?;
+    let lossy = raw.to_string_lossy();
+    let said = lossy.trim();
+    if said.is_empty() {
+        return None;
+    }
+    let parsed = said.parse().ok();
+    if parsed.is_none() {
+        tracing::warn!("{name}: {raw:?} is not a number; ignored");
+    }
+    parsed
+}
+
+/// A variable that holds text (a path, a list, a value its reader parses):
+/// `None` when unset or empty; the text without surrounding whitespace.
+pub struct Text {
+    name: &'static str,
+    value: OnceLock<Option<String>>,
+}
+
+impl Text {
+    pub const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            value: OnceLock::new(),
+        }
+    }
+
+    /// The text, as read at the first call.
+    pub fn get(&self) -> Option<&str> {
+        self.value.get_or_init(|| self.now()).as_deref()
+    }
+
+    /// The text, read from the environment now.
+    pub fn now(&self) -> Option<String> {
+        let raw = std::env::var_os(self.name)?;
+        let text = raw.to_string_lossy();
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    }
+
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+}
+
+/// Whether the switch `$name` is on, read once at this place ([`Flag`]): off
+/// unless turned on, or with `, on`, on unless turned off.
+#[macro_export]
+macro_rules! flag {
+    ($name:literal) => {{
+        static SWITCH: $crate::Flag = $crate::Flag::off($name);
+        SWITCH.get()
+    }};
+    ($name:literal, on) => {{
+        static SWITCH: $crate::Flag = $crate::Flag::on($name);
+        SWITCH.get()
+    }};
+}
+
+/// The word the variable `$name` was set to, one of `$words`, read once at
+/// this place ([`Word`]).
+#[macro_export]
+macro_rules! word {
+    ($name:literal, [$($word:literal),+ $(,)?]) => {{
+        static SWITCH: $crate::Word = $crate::Word::new($name, &[$($word),+]);
+        SWITCH.get()
+    }};
+}
+
+/// The number the variable `$name` holds, as a `$ty`, read once at this
+/// place ([`Number`]).
+#[macro_export]
+macro_rules! number {
+    ($name:literal, $ty:ty) => {{
+        static SWITCH: $crate::Number<$ty> = $crate::Number::new($name);
+        SWITCH.get()
+    }};
+}
+
+/// The text the variable `$name` holds, read once at this place ([`Text`]).
+#[macro_export]
+macro_rules! text {
+    ($name:literal) => {{
+        static SWITCH: $crate::Text = $crate::Text::new($name);
+        SWITCH.get()
+    }};
+}
+
+/// What a switch's raw value says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Said<'a> {
+    Unset,
+    Off,
+    On,
+    Unknown(&'a OsStr),
+}
+
+/// Classify a switch's raw value (see the module docs).
+fn said(value: Option<&OsStr>) -> Said<'_> {
+    let Some(value) = value else {
+        return Said::Unset;
+    };
+    match value.to_string_lossy().trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" | "yes" => Said::On,
+        "" | "0" | "off" | "false" | "no" => Said::Off,
+        _ => Said::Unknown(value),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Said, said, value_on, word_in};
+    use std::ffi::OsStr;
+
+    fn said_str(value: &str) -> Said<'_> {
+        said(Some(OsStr::new(value)))
+    }
+
+    #[test]
+    fn unset_is_unset() {
+        assert_eq!(said(None), Said::Unset);
+    }
+
+    #[test]
+    fn off_words() {
+        for value in [
+            "0", "", "off", "OFF", "false", "No", " 0", "0 ", "0\r", " off ",
+        ] {
+            assert_eq!(
+                said_str(value),
+                Said::Off,
+                "{value:?} should be an off word"
+            );
+        }
+    }
+
+    #[test]
+    fn on_words() {
+        for value in ["1", "on", "yes", "TRUE", " 1 "] {
+            assert_eq!(said_str(value), Said::On, "{value:?} should be an on word");
+        }
+    }
+
+    #[test]
+    fn other_values_are_unknown() {
+        for value in ["2", "00", "offline", "disabled", "\"0\""] {
+            assert_eq!(
+                said_str(value),
+                Said::Unknown(OsStr::new(value)),
+                "{value:?} should not be a switch word"
+            );
+        }
+    }
+
+    #[test]
+    fn on_reads_unset_and_off_words_as_off_and_anything_else_as_on() {
+        let on = |value: Option<&str>| value_on("TEMPO_TEST", value.map(OsStr::new));
+        assert!(!on(None), "unset");
+        assert!(!on(Some("0")), "\"0\", the documented off");
+        assert!(!on(Some("")), "empty");
+        assert!(on(Some("1")), "\"1\"");
+        assert!(on(Some("garbage")), "an unknown word reads as on");
+    }
+
+    const WORDS: &[&str] = &["fast", "title", "free"];
+
+    fn word_str(value: &str) -> Option<&'static str> {
+        word_in("TEMPO_TEST", Some(OsStr::new(value)), WORDS)
+    }
+
+    #[test]
+    fn word_unset_and_empty_are_none() {
+        assert_eq!(word_in("TEMPO_TEST", None, WORDS), None, "unset");
+        for value in ["", " ", "\r\n"] {
+            assert_eq!(word_str(value), None, "{value:?} reads as unset");
+        }
+    }
+
+    #[test]
+    fn word_finds_each_listed_word_whatever_its_case_and_padding() {
+        for (value, word) in [
+            ("fast", "fast"),
+            ("title", "title"),
+            ("free", "free"),
+            ("FREE", "free"),
+            ("FAST", "fast"),
+            ("Title", "title"),
+            (" free ", "free"),
+            ("free\r", "free"),
+        ] {
+            assert_eq!(word_str(value), Some(word), "{value:?} should be {word:?}");
+        }
+    }
+
+    #[test]
+    fn word_reads_other_values_as_unset() {
+        // `fre` and `freely` are near the word `free`; `1` is a switch word,
+        // not one of these.
+        for value in ["fre", "freely", "fast title", "\"free\"", "1", "0"] {
+            assert_eq!(word_str(value), None, "{value:?} should not be a word");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn word_reads_a_value_that_is_not_utf8_as_unset() {
+        use std::os::unix::ffi::OsStrExt;
+        let value = OsStr::from_bytes(b"fre\xffe");
+        assert_eq!(word_in("TEMPO_TEST", Some(value), WORDS), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn word_reads_a_value_that_is_not_utf16_text_as_unset() {
+        use std::os::windows::ffi::OsStringExt;
+        // `free` with a lone surrogate in it.
+        let value = std::ffi::OsString::from_wide(&[0x66, 0x72, 0xD800, 0x65, 0x65]);
+        assert_eq!(word_in("TEMPO_TEST", Some(&value), WORDS), None);
+    }
+
+    #[test]
+    fn word_with_no_words_reads_everything_as_unset() {
+        assert_eq!(word_in("TEMPO_TEST", Some(OsStr::new("fast")), &[]), None);
+    }
+
+    // Each test below has variables of its own: the tests of a crate run together.
+    fn set(name: &str, value: &str) {
+        // SAFETY: only these tests read or write these variables.
+        unsafe { std::env::set_var(name, value) };
+    }
+
+    #[test]
+    fn a_flag_unset_is_its_default_and_keeps_its_first_value() {
+        static OFF: super::Flag = super::Flag::off("TEMPO_TEST_FLAG_OFF");
+        static ON: super::Flag = super::Flag::on("TEMPO_TEST_FLAG_ON");
+        assert!(!OFF.get());
+        assert!(ON.get());
+        static KEPT: super::Flag = super::Flag::off("TEMPO_TEST_FLAG_KEPT");
+        set("TEMPO_TEST_FLAG_KEPT", " 1 ");
+        assert!(KEPT.get());
+        set("TEMPO_TEST_FLAG_KEPT", "0");
+        assert!(KEPT.get(), "kept from the first read");
+        assert!(!KEPT.now(), "read again");
+    }
+
+    #[test]
+    fn a_flag_on_by_default_is_turned_off_by_an_off_word_or_an_empty_value() {
+        for (i, value) in ["0", "off", "", "No"].into_iter().enumerate() {
+            let name = format!("TEMPO_TEST_FLAG_DEFAULT_ON_{i}");
+            set(&name, value);
+            let flag = super::Flag::on(Box::leak(name.into_boxed_str()));
+            assert!(!flag.get(), "{value:?} turns it off");
+        }
+    }
+
+    #[test]
+    fn the_macros_read_once_at_their_place() {
+        set("TEMPO_TEST_MACRO_FLAG", "yes");
+        set("TEMPO_TEST_MACRO_WORD", "Fast");
+        set("TEMPO_TEST_MACRO_NUMBER", " 12 ");
+        set("TEMPO_TEST_MACRO_TEXT", " a b ");
+        let read = || {
+            (
+                crate::flag!("TEMPO_TEST_MACRO_FLAG"),
+                crate::flag!("TEMPO_TEST_MACRO_UNSET", on),
+                crate::word!("TEMPO_TEST_MACRO_WORD", ["fast", "slow"]),
+                crate::number!("TEMPO_TEST_MACRO_NUMBER", u32),
+                crate::text!("TEMPO_TEST_MACRO_TEXT"),
+            )
+        };
+        assert_eq!(read(), (true, true, Some("fast"), Some(12), Some("a b")));
+        set("TEMPO_TEST_MACRO_NUMBER", "13");
+        assert_eq!(read().3, Some(12), "kept from the first read");
+    }
+
+    #[test]
+    fn a_number_that_does_not_parse_is_none() {
+        let n = |value: &str| super::number_in::<u32>("TEMPO_TEST", Some(OsStr::new(value)));
+        assert_eq!(n("7"), Some(7));
+        assert_eq!(n(" 7\r"), Some(7));
+        assert_eq!(n(""), None);
+        assert_eq!(n("seven"), None);
+        assert_eq!(n("-1"), None);
+    }
+}

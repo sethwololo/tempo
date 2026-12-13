@@ -176,7 +176,7 @@ unsafe extern "system" {
 pub fn yield_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_YIELD").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_YIELD");
         if on {
             let ids = lowest_sets();
             tracing::info!(
@@ -617,7 +617,7 @@ pub fn waited_thread(thread: isize, up: bool, slow_side: bool) {
 fn eco_qos() {
     static ON: OnceLock<bool> = OnceLock::new();
     if !*ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_ECOQOS").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_ECOQOS");
         if on {
             tracing::info!("bandaid: throughput threads ask for the efficiency quality of service (TEMPO_ECOQOS=1)");
         }
@@ -1038,7 +1038,7 @@ pub(crate) fn critical_once() {
 fn no_boost_once() {
     static DONE: OnceLock<()> = OnceLock::new();
     DONE.get_or_init(|| {
-        if !std::env::var("TEMPO_NO_BOOST").is_ok_and(|v| v.trim() == "1") {
+        if !tempo_switch::flag!("TEMPO_NO_BOOST") {
             return;
         }
         #[link(name = "kernel32")]

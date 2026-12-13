@@ -474,7 +474,7 @@ mod help {
     pub(super) fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
-            let on = std::env::var("TEMPO_STORAGE_HELP").is_ok_and(|v| v.trim() == "1") || tempo_gpu::demand_on();
+            let on = tempo_switch::flag!("TEMPO_STORAGE_HELP") || tempo_gpu::demand_on();
             if on {
                 tracing::info!(
                     "dstorage: a title thread that waits at a status entry runs its earliest unbegun read itself, or has \
@@ -599,7 +599,7 @@ mod help {
     pub(crate) fn wake_on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
-            let on = on() && std::env::var("TEMPO_STORAGE_WAKE").is_ok_and(|v| v.trim() == "1");
+            let on = on() && tempo_switch::flag!("TEMPO_STORAGE_WAKE");
             if on {
                 tracing::info!("dstorage: a title thread's Sleep(<=2) between polls of a pending status entry ends at its write (TEMPO_STORAGE_WAKE=1)");
             }
@@ -800,7 +800,7 @@ unsafe impl Send for Job {}
 fn split() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_STORAGE_SPLIT").is_ok_and(|v| v.trim() == "1") && help::on();
+        let on = tempo_switch::flag!("TEMPO_STORAGE_SPLIT") && help::on();
         if on {
             tracing::info!("dstorage: reads nobody waits on run on the slow side, reads the title waits on raised (TEMPO_STORAGE_SPLIT=1)");
         }
@@ -1494,8 +1494,7 @@ fn fail(request: &Request, hr: HRESULT, why: &str) -> HRESULT {
 /// bandaid, `TEMPO_DSTORAGE_READ_FIRST=1` (off by default; yyc160, larp-homie af51f8f, via larp-dilih 1.1): a plain
 /// file read finishes before the title's guarded pages are opened.
 fn read_first() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_DSTORAGE_READ_FIRST").is_ok_and(|v| v.trim() == "1"))
+    tempo_switch::flag!("TEMPO_DSTORAGE_READ_FIRST")
 }
 
 fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRESULT> {
@@ -2082,7 +2081,7 @@ const SCRATCH_SPARES: usize = 2;
 fn scratch_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_DSTORAGE_SCRATCH").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_DSTORAGE_SCRATCH");
         if on {
             tracing::info!(
                 "dstorage: requests read beside their destination into buffers each storage thread keeps (up to                  {SCRATCH_SPARES} of up to {} MiB) (TEMPO_DSTORAGE_SCRATCH=1)",

@@ -852,7 +852,7 @@ pub fn prepare() -> Result<String, String> {
             .into_iter()
             .collect(),
     );
-    let log = std::env::var_os("TEMPO_DLSS_LOG").is_some_and(|v| v == "1");
+    let log = tempo_switch::flag!("TEMPO_DLSS_LOG");
     let info: &'static CommonInfo = Box::leak(Box::new(CommonInfo {
         paths: if paths.is_empty() {
             std::ptr::null()

@@ -42,7 +42,7 @@ fn load_library(_path: &Path) -> Result<(), u32> {
 }
 
 fn asked() -> bool {
-    std::env::var("TEMPO_MFG_UNLOCKER").is_ok_and(|v| v.trim() == "1")
+    tempo_switch::flag!("TEMPO_MFG_UNLOCKER")
 }
 
 fn find() -> Option<PathBuf> {

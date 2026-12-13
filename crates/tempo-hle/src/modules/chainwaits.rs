@@ -77,7 +77,7 @@ const F_NAMES: [&str; F::COUNT] = [
 fn counting() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_SYNC_COUNT").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_SYNC_COUNT");
         if on {
             start_report();
             tracing::info!("bandaid synchronisation counts (TEMPO_SYNC_COUNT=1): the title's waits and signals are counted");

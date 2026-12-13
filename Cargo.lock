@@ -3228,6 +3228,7 @@ dependencies = [
  "tempo-loader",
  "tempo-pe",
  "tempo-shader",
+ "tempo-switch",
  "tempo-tracy",
  "tracing",
  "walkdir",
@@ -3239,6 +3240,7 @@ name = "tempo-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "tempo-switch",
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
@@ -3257,6 +3259,7 @@ name = "tempo-formats"
 version = "0.1.0"
 dependencies = [
  "bcpack-rs",
+ "tempo-switch",
 ]
 
 [[package]]
@@ -3287,6 +3290,7 @@ dependencies = [
  "tempo-formats",
  "tempo-pipeline",
  "tempo-shader",
+ "tempo-switch",
  "tempo-theme",
  "tempo-tracy",
  "tracing",
@@ -3311,6 +3315,7 @@ dependencies = [
  "tempo-loader",
  "tempo-opus",
  "tempo-pe",
+ "tempo-switch",
  "tempo-theme",
  "tempo-tracy",
  "tracing",
@@ -3347,6 +3352,7 @@ dependencies = [
  "iced-x86",
  "tempo-core",
  "tempo-pe",
+ "tempo-switch",
  "tempo-tracy",
  "thiserror 2.0.21",
  "tracing",
@@ -3384,11 +3390,19 @@ name = "tempo-shader"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "tempo-switch",
  "tempo-tracy",
  "thiserror 2.0.21",
  "windows",
  "windows-sys 0.61.2",
  "zlib-rs",
+]
+
+[[package]]
+name = "tempo-switch"
+version = "0.1.0"
+dependencies = [
+ "tracing",
 ]
 
 [[package]]
@@ -3403,6 +3417,7 @@ dependencies = [
 name = "tempo-tracy"
 version = "0.1.0"
 dependencies = [
+ "tempo-switch",
  "tracy-client",
  "tracy-client-sys",
  "windows-sys 0.61.2",

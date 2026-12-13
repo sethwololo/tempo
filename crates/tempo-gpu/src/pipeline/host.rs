@@ -1492,8 +1492,7 @@ static ROOT_DISTINCT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 
 /// bandaid: `TEMPO_ROOT_SHARE=1`, read once.
 fn root_share() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_ROOT_SHARE").is_ok_and(|v| v.trim() == "1"))
+    tempo_switch::flag!("TEMPO_ROOT_SHARE")
 }
 
 fn root_signature(

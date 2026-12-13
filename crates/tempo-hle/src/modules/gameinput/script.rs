@@ -359,8 +359,7 @@ impl Source for Scripted {
 
 /// bandaid (test runs only): `TEMPO_PAR_SCRIPT_ONLY=1`, off by default.
 fn script_only() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_PAR_SCRIPT_ONLY").is_ok_and(|v| v == "1"))
+    tempo_switch::flag!("TEMPO_PAR_SCRIPT_ONLY")
 }
 
 /// When the process was created; the script's seconds count from it.

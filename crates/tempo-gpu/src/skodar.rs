@@ -192,7 +192,7 @@ fn rtx_40_or_50() -> bool {
 /// it), Skodar is chosen at the start; anything else stays as before. `TEMPO_SKODAR_AUTO=0` keeps the
 /// layer's own DLSS frame generation for Automatic.
 fn choose_automatically() {
-    if std::env::var_os("TEMPO_SKODAR_AUTO").is_some_and(|v| v == "0")
+    if !tempo_switch::flag!("TEMPO_SKODAR_AUTO", on)
         || !crate::dlssfg::automatic_with_frames()
         || crate::streamline::asked()
         || !folder().join(INTERPOSER).is_file()

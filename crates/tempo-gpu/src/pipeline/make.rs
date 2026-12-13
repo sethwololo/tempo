@@ -666,8 +666,7 @@ pub(crate) fn feed_watchdog_at(at: usize) {
 fn feeds_always() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var_os("TEMPO_D3D12_DEBUG").is_some()
-            && std::env::var_os("TEMPO_D3D12_GBV").is_some()
+        tempo_switch::flag!("TEMPO_D3D12_DEBUG") && tempo_switch::flag!("TEMPO_D3D12_GBV")
     }) || crate::pix::capturing()
 }
 
@@ -1588,7 +1587,7 @@ fn next() -> Arc<Pending> {
 fn mesh_warm() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_MESH_WARM").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_MESH_WARM");
         if on {
             tracing::info!("pipelines: mesh pipelines made in play are drawn with once on the worker that made them (TEMPO_MESH_WARM=1)");
         }
@@ -1805,8 +1804,7 @@ fn workers() -> bool {
                     // prefers the host's lowest efficiency class (`crate::front::background_thread`): in play its
                     // makings (warming, late pipelines) leave the title's processors alone; at the hold, where the
                     // title waits for it, it is as before.
-                    let yield_pipes =
-                        std::env::var("TEMPO_YIELD_PIPES").is_ok_and(|v| v.trim() == "1");
+                    let yield_pipes = tempo_switch::flag!("TEMPO_YIELD_PIPES");
                     // bandaid (`TEMPO_PIPE_PRIO=normal`, off by default): once the menu's hold is over a
                     // worker runs at normal priority: in play a pipeline it makes is one a draw waits for (one
                     // new pipeline held a frame 2.9 s).

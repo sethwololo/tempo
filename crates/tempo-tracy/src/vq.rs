@@ -61,7 +61,7 @@ pub fn on() -> bool {
 fn first(on: &AtomicU8) -> bool {
     // (Not from inside the exception handler for the first time, where the environment's lock
     // may be held by the thread: `tempo_gpu` asks at its start.)
-    let is = std::env::var("TEMPO_PAR_VQ").is_ok_and(|v| v.trim() == "1");
+    let is = tempo_switch::flag!("TEMPO_PAR_VQ");
     on.store(if is { 2 } else { 1 }, Relaxed);
     is
 }

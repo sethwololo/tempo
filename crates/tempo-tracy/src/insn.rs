@@ -28,7 +28,7 @@ pub fn on() -> bool {
 #[cold]
 fn first(on: &AtomicU8) -> bool {
     // (Asked first where the handlers are installed, outside any of them.)
-    let is = std::env::var("TEMPO_PAR_INSN").is_ok_and(|v| v.trim() == "1");
+    let is = tempo_switch::flag!("TEMPO_PAR_INSN");
     on.store(if is { 2 } else { 1 }, Relaxed);
     is
 }

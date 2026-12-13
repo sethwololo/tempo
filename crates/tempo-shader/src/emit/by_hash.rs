@@ -76,8 +76,7 @@ const NO_SCREEN_GRADIENT_DM: &[Code] = include!("by_hash/no_screen_gradient_dm.r
 const NO_LENS_FLARE: &[Code] = include!("by_hash/no_lens_flare.rs");
 
 fn no_lens_flare() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("TEMPO_NO_LENS_FLARE").is_some_and(|v| v == "1"))
+    tempo_switch::flag!("TEMPO_NO_LENS_FLARE")
 }
 
 /// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`] and

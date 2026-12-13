@@ -1124,7 +1124,7 @@ fn patches() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let is = std::env::var("TEMPO_PATCH_CLZERO").is_ok_and(|v| v.trim() == "1");
+            let is = tempo_switch::flag!("TEMPO_PATCH_CLZERO");
             ON.store(if is { 2 } else { 1 }, Relaxed);
             is
         }
@@ -1388,7 +1388,7 @@ fn patches_waits() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let is = std::env::var("TEMPO_PATCH_WAITS").is_ok_and(|v| v.trim() == "1");
+            let is = tempo_switch::flag!("TEMPO_PATCH_WAITS");
             ON.store(if is { 2 } else { 1 }, Relaxed);
             is
         }

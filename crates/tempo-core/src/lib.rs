@@ -21,7 +21,7 @@ pub mod pad;
 pub mod policy;
 pub mod profiles;
 pub mod signature;
-pub mod switch;
+pub use tempo_switch as switch;
 pub mod title;
 pub mod vendor;
 

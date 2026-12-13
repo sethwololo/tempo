@@ -380,7 +380,7 @@ impl OwnedFast {
 fn regions_fast() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_REGIONS_FAST").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_REGIONS_FAST");
         if on {
             tracing::info!(
                 "regions: owned-memory and heap-range checks without a lock (TEMPO_REGIONS_FAST=1)"
@@ -963,9 +963,8 @@ pub(crate) fn log_pool(textures: &[(usize, usize, u64)], all: &[(usize, usize, u
     // the card's memory (64 KiB steps).
     let mut buffers = [0u64; 4];
     let mut buffer_ranges = Vec::new();
-    static DUMP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        std::env::var_os("TEMPO_ALIAS_POOL_DUMP").is_some_and(|v| v == "1")
-    });
+    static DUMP: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| tempo_switch::flag!("TEMPO_ALIAS_POOL_DUMP"));
     let mut window_ranges = Vec::new();
     for &(from, to) in &pool {
         for (start, len, window) in crate::shadow::owned_in(from as u64, to as u64) {

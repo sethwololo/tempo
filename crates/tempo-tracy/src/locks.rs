@@ -98,7 +98,7 @@ pub fn on() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let on = std::env::var("TEMPO_PAR_WAITS").is_ok_and(|v| v.trim() == "1");
+            let on = tempo_switch::flag!("TEMPO_PAR_WAITS");
             ON.store(if on { 2 } else { 1 }, Relaxed);
             on
         }
@@ -389,7 +389,7 @@ pub fn made_yield() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let on = std::env::var("TEMPO_MADE_YIELD").is_ok_and(|v| v.trim() == "1");
+            let on = tempo_switch::flag!("TEMPO_MADE_YIELD");
             ON.store(if on { 2 } else { 1 }, Relaxed);
             on
         }
@@ -665,8 +665,7 @@ pub fn boost_on() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let on =
-                cfg!(windows) && std::env::var("TEMPO_LOCK_BOOST").is_ok_and(|v| v.trim() == "1");
+            let on = cfg!(windows) && tempo_switch::flag!("TEMPO_LOCK_BOOST");
             ON.store(if on { 2 } else { 1 }, Relaxed);
             on
         }

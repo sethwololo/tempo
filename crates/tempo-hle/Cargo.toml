@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+tempo-switch.workspace = true
 anyhow.workspace = true
 tempo-core.workspace = true
 egui.workspace = true

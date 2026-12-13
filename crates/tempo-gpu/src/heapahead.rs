@@ -101,9 +101,7 @@ fn state() -> MutexGuard<'static, State> {
 #[inline]
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("TEMPO_HEAP_AHEAD").is_ok_and(|v| v.trim() == "1") && started()
-    })
+    *ON.get_or_init(|| tempo_switch::flag!("TEMPO_HEAP_AHEAD") && started())
 }
 
 /// `TEMPO_HEAP_AHEAD=order`: the order alone is put right, with no thread of ours. The pass stays where it is made

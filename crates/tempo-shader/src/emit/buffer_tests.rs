@@ -1507,7 +1507,7 @@ mod gpu {
     /// A device as [`device`] makes it, with the debug layer and GPU-based validation on when
     /// `TEMPO_TEST_GBV` is set.
     fn checked_device(warp: bool) -> Result<Host, String> {
-        if std::env::var_os("TEMPO_TEST_GBV").is_some() {
+        if tempo_switch::flag!("TEMPO_TEST_GBV") {
             // SAFETY: a plain D3D12 call with a valid out pointer, before any device is made.
             unsafe {
                 let mut debug: Option<ID3D12Debug1> = None;
@@ -1718,7 +1718,7 @@ mod gpu {
     /// console's wave size.
     #[test]
     fn lanes_that_skipped_a_region_store_through_the_descriptor_it_loaded() {
-        let gbv = std::env::var_os("TEMPO_TEST_GBV").is_some();
+        let gbv = tempo_switch::flag!("TEMPO_TEST_GBV");
         const VCC_LO: u32 = 106;
         const EXEC_LO: u32 = 126;
         let body = [

@@ -225,8 +225,7 @@ fn before(pool: Pool, usable: usize) -> usize {
 
 /// Whether the pools are sized by the rule: `TEMPO_THREADS_AUTO=1` (bandaid: off by default).
 pub fn auto() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_THREADS_AUTO").is_ok_and(|v| v.trim() == "1"))
+    tempo_switch::flag!("TEMPO_THREADS_AUTO")
 }
 
 /// The pool's size: by the rule, or with `TEMPO_THREADS_AUTO=0` its size

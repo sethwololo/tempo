@@ -992,13 +992,11 @@ fn ownerless_cap() -> usize {
         std::env::var("TEMPO_OWNERLESS_VIEWS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(
-                if std::env::var("TEMPO_VIEW_LEAKS").is_ok_and(|v| v.trim() == "1") {
-                    1 << 20
-                } else {
-                    0
-                },
-            )
+            .unwrap_or(if tempo_switch::flag!("TEMPO_VIEW_LEAKS") {
+                1 << 20
+            } else {
+                0
+            })
     })
 }
 
@@ -1499,7 +1497,7 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
 fn spin_yield() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_SPIN_YIELD").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_SPIN_YIELD");
         if on {
             tracing::info!("descriptors: a reader of a record being written yields its core after 32 turns (TEMPO_SPIN_YIELD=1)");
         }
