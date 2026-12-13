@@ -238,7 +238,7 @@ fn pgo_writer() {
 /// switches").
 /// Each is set only if the environment does not name it already, so a value set by the user wins; a
 /// value set to the empty string or to `off` turns the default off (the variable is then removed, as if
-/// it had never been set).
+/// it had never been set, and named in [`DEFAULTS_OFF`]).
 const DEFAULT_SWITCHES: &[(&str, &str)] = &[
     ("TEMPO_PERF_OVERLAY", "1"),
     ("TEMPO_DEFER", "1"),
@@ -295,17 +295,34 @@ const DEFAULT_SWITCHES: &[(&str, &str)] = &[
 /// there, else in the cache folder.
 const PIPE_PRELOAD_FILE: &str = "used-pipelines.txt";
 
+/// The defaults ([`DEFAULT_SWITCHES`], `TEMPO_PIPE_PRELOAD`) turned off at the start, by name, comma
+/// separated: a `tempo` the title relaunches inherits this process's environment, which no longer names
+/// them, and leaves them off too.
+const DEFAULTS_OFF: &str = "TEMPO_DEFAULTS_OFF";
+
 /// Sets [`DEFAULT_SWITCHES`] and `TEMPO_PIPE_PRELOAD` ([`PIPE_PRELOAD_FILE`]) in this process's
 /// environment, as described there.
 fn default_switches() {
-    let wanted = |name: &str| match std::env::var_os(name) {
-        None => true,
-        Some(v) if v.is_empty() || v.eq_ignore_ascii_case("off") => {
-            // SAFETY: see below; the same single-threaded start.
-            unsafe { std::env::remove_var(name) };
-            false
+    let inherited = std::env::var(DEFAULTS_OFF).unwrap_or_default();
+    let mut off: Vec<&str> = inherited
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let mut wanted = |name: &'static str| {
+        if off.contains(&name) {
+            return false;
         }
-        Some(_) => false,
+        match std::env::var_os(name) {
+            None => true,
+            Some(v) if v.is_empty() || v.eq_ignore_ascii_case("off") => {
+                // SAFETY: see below; the same single-threaded start.
+                unsafe { std::env::remove_var(name) };
+                off.push(name);
+                false
+            }
+            Some(_) => false,
+        }
     };
     // `tempo precompile` makes every listed pipeline: not only those earlier runs drew with.
     let precompile = std::env::args().nth(1).as_deref() == Some("precompile");
@@ -336,6 +353,10 @@ fn default_switches() {
     {
         // SAFETY: as above.
         unsafe { std::env::set_var("TEMPO_PIPE_PRELOAD", file) };
+    }
+    if !off.is_empty() {
+        // SAFETY: as above.
+        unsafe { std::env::set_var(DEFAULTS_OFF, off.join(",")) };
     }
 }
 

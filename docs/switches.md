@@ -131,4 +131,5 @@ not change the translation, run over a census, lists no program.
 | Switch | What it is |
 |---|---|
 | `TEMPO_RELAUNCHED_FROM` | In a relaunched `tempo`: an inherited handle of the process it replaces. |
+| `TEMPO_DEFAULTS_OFF` | The default switches turned off at the start (set empty or `off`), by name: a `tempo` the title relaunches leaves them off too. |
 | `TEMPO_EASTER_EGG=1` | Set by the launcher when its Easter egg toggle is on: a short loop beside the pipelines' progress over the game (`tempo_theme::easter_egg`). |
