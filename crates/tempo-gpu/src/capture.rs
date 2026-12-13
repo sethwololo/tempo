@@ -228,8 +228,7 @@ const RING_LINES: usize = 6000;
 
 /// Whether `TEMPO_CAPTURE_WORLD` is set.
 fn world_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("TEMPO_CAPTURE_WORLD").is_some())
+    tempo_switch::flag!("TEMPO_CAPTURE_WORLD")
 }
 
 /// The first frame that ran 500 draws or more (`TEMPO_CAPTURE_WORLD`).
@@ -502,12 +501,9 @@ static TARGETS: std::sync::Mutex<Vec<(usize, std::sync::Arc<crate::resource::Hos
 /// every captured frame ([`recorded`]).
 #[cfg(feature = "diagnostics")]
 fn dumped(window: u64) -> bool {
-    static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // `recorded` first: its `listed` is what finds the file.
     recorded(window).is_some_and(|frame| {
-        folder().is_some()
-            && (on_demand(frame)
-                || *ALL.get_or_init(|| std::env::var_os("TEMPO_DUMP_TARGETS").is_some()))
+        folder().is_some() && (on_demand(frame) || tempo_switch::flag!("TEMPO_DUMP_TARGETS"))
     })
 }
 

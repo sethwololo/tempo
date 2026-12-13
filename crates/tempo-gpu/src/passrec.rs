@@ -153,7 +153,7 @@ fn read_config() -> Option<Config> {
         copies: var("TEMPO_RECORD_COPIES", 64u32),
         consts: var("TEMPO_RECORD_CONSTANTS", 512u32),
         ring: mb("TEMPO_RECORD_RING_MB", 2048),
-        flash: std::env::var_os("TEMPO_RECORD_FLASH").is_some_and(|v| v == "1"),
+        flash: tempo_switch::flag!("TEMPO_RECORD_FLASH"),
         crop,
         depth: var("TEMPO_RECORD_DEPTH", 1u32) != 0,
         pool: mb("TEMPO_RECORD_POOL_MB", 1024),

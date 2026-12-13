@@ -14,6 +14,7 @@ publish = false
 bcpack-rs = { git = "https://github.com/Ahmet-Dedeler/bcpack-rs", rev = "95da8ca0e27cba836b1d87df919f654d7476692a", default-features = false }
 # Internal crates
 tempo-core = { path = "crates/tempo-core" }
+tempo-switch = { path = "crates/tempo-switch" }
 tempo-pe = { path = "crates/tempo-pe" }
 tempo-loader = { path = "crates/tempo-loader" }
 tempo-hle = { path = "crates/tempo-hle" }

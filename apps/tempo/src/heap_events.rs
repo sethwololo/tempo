@@ -1447,7 +1447,7 @@ static UNHELD: AtomicU64 = AtomicU64::new(0);
 fn finish_guard() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_VIEW_FINISH_GUARD").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_VIEW_FINISH_GUARD");
         if on {
             tracing::info!(
                 "view finish: objects the frame's instance map lacks are left out of the finish job's list (larp-homie \

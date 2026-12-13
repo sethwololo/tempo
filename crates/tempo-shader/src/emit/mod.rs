@@ -178,10 +178,7 @@ pub fn loop_limit() -> u32 {
 /// card may run without early depth tests.
 pub fn loop_report() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        cfg!(feature = "diagnostics")
-            && std::env::var_os("TEMPO_LOOP_REPORT").is_some_and(|v| v != "0")
-    })
+    *ON.get_or_init(|| cfg!(feature = "diagnostics") && tempo_switch::flag!("TEMPO_LOOP_REPORT"))
 }
 
 /// Whether this process runs under Wine (ntdll exports `wine_get_version`), as `tempo-gpu`'s
@@ -1289,8 +1286,7 @@ fn widen(
 /// without it all ten bits are taken as the index, and a primitive with an edge flag set
 /// names a vertex past the declared count and is culled.
 fn corner_index_mask() -> u32 {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("TEMPO_MESH_EDGE_FLAGS").is_some_and(|v| v == "1")) {
+    if tempo_switch::flag!("TEMPO_MESH_EDGE_FLAGS") {
         0x1FF
     } else {
         0x3FF

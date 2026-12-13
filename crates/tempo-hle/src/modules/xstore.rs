@@ -166,8 +166,7 @@ const ULTIMATE: [&str; 4] = [
 
 /// Whether the player owns the Ultimate Edition (`TEMPO_ULTIMATE=1`).
 fn ultimate() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_ULTIMATE").is_ok_and(|v| v.trim() == "1"))
+    tempo_switch::flag!("TEMPO_ULTIMATE")
 }
 
 /// Whether the durable `store_id` is owned: one of [`ULTIMATE`], where the player owns them

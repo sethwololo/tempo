@@ -3215,8 +3215,7 @@ pub(crate) fn before_resize() {
 /// the first generated one (`TEMPO_FG_PACE_MADE`, on unless `0`) or at the
 /// title's present, as before.
 fn pace_from_made() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_FG_PACE_MADE").map_or(true, |v| v.trim() != "0"))
+    tempo_switch::flag!("TEMPO_FG_PACE_MADE", on)
 }
 
 /// The thread that shows the pictures that wait, each at its time.

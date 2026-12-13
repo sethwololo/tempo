@@ -54,7 +54,7 @@ pub(crate) fn on() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let on = std::env::var("TEMPO_NOTE_PROBE").is_ok_and(|v| v.trim() == "1");
+            let on = tempo_switch::flag!("TEMPO_NOTE_PROBE");
             ON.store(if on { 2 } else { 1 }, Ordering::Relaxed);
             if on {
                 tracing::info!(

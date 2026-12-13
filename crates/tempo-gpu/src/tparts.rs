@@ -221,8 +221,7 @@ impl TableHash {
 #[inline]
 pub(crate) fn on() -> bool {
     *ON.get_or_init(|| {
-        let on = crate::parwaits::on()
-            && std::env::var("TEMPO_PAR_PARTS").is_ok_and(|v| v.trim() == "1");
+        let on = crate::parwaits::on() && tempo_switch::flag!("TEMPO_PAR_PARTS");
         if on {
             // The counter's rate, from 20 ms against the clock.
             let t = std::time::Instant::now();

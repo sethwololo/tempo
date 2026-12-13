@@ -2032,7 +2032,7 @@ pub(crate) fn submission() {
 pub(crate) fn tex_ahead() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_TEX_AHEAD").is_ok_and(|v| v.trim() == "1");
+        let on = tempo_switch::flag!("TEMPO_TEX_AHEAD");
         if on {
             tracing::info!("mip handles: textures are made where their reads land, ahead of the submission (TEMPO_TEX_AHEAD=1)");
         }
@@ -2049,8 +2049,7 @@ pub(crate) fn tex_ahead() -> bool {
 fn kept_check() -> bool {
     #[cfg(feature = "diagnostics")]
     {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("TEMPO_KEPT_CHECK").is_some_and(|v| v == "1"))
+        tempo_switch::flag!("TEMPO_KEPT_CHECK")
     }
     #[cfg(not(feature = "diagnostics"))]
     false

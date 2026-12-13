@@ -65,7 +65,6 @@ start.
 | `TEMPO_DSTORAGE_CACHE_GB` | The most decoded DirectStorage data kept across runs (default 256). |
 | `TEMPO_STALL_S` | Seconds without a frame before a stall is reported (default 20; 0: never). |
 | `TEMPO_ONE_QUEUE=1` | The title's compute submissions run on the graphics queue, in order, to tell whether a fault needs two queues. |
-| `TEMPO_OWNED` | Store ids of add-ons the user owns (comma-separated): their licences are valid. |
 | `TEMPO_MNK_BINDINGS` | A `bindings.ini` that maps mouse and keyboard to the pad. |
 | `TEMPO_INPUT_SCRIPT` | A script of timed pad input played on slot 0, for runs nobody plays. |
 

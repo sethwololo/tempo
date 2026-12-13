@@ -335,9 +335,7 @@ fn spoil_bucket(handle: u64) -> usize {
 #[inline]
 pub(crate) fn tail_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        crate::parwaits::on() && std::env::var("TEMPO_PAR_TAIL").is_ok_and(|v| v.trim() == "1")
-    })
+    *ON.get_or_init(|| crate::parwaits::on() && tempo_switch::flag!("TEMPO_PAR_TAIL"))
 }
 
 /// The title writes the record of the view slot at `handle` (counted with `TEMPO_PAR_TAIL=1`).
@@ -585,7 +583,7 @@ pub(crate) fn on() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let on = std::env::var("TEMPO_DEFER").is_ok_and(|v| v.trim() == "1");
+            let on = tempo_switch::flag!("TEMPO_DEFER");
             ON.store(if on { 2 } else { 1 }, Ordering::Relaxed);
             if on {
                 start();
@@ -984,7 +982,7 @@ fn start() {
             |p| format!("{} ({})", p.0, p.1)
         ),
     );
-    let sticky = std::env::var("TEMPO_DEFER_STICKY").is_ok_and(|v| v.trim() == "1");
+    let sticky = tempo_switch::flag!("TEMPO_DEFER_STICKY");
     let pool = POOL.get_or_init(|| Pool {
         ready: Mutex::new(VecDeque::new()),
         work: Condvar::new(),
@@ -1104,8 +1102,7 @@ pub(crate) fn queue(list: usize, slot: &Arc<Slot>) {
     add(C_QUEUED, 1);
     // `TEMPO_DEFER_EAGER=1` (to tell faults of the notes from faults of their lateness): the
     // list's own thread runs the notes at the close.
-    static EAGER: OnceLock<bool> = OnceLock::new();
-    if *EAGER.get_or_init(|| std::env::var("TEMPO_DEFER_EAGER").is_ok_and(|v| v.trim() == "1")) {
+    if tempo_switch::flag!("TEMPO_DEFER_EAGER") {
         if slot
             .phase
             .compare_exchange(QUEUED, RUNNING, Ordering::AcqRel, Ordering::Acquire)
@@ -1608,7 +1605,7 @@ pub(crate) fn settle(list: usize, slot: &Slot, why: &'static str, execute: bool)
 pub(crate) fn exec_order_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = on() && std::env::var("TEMPO_EXEC_ORDER").is_ok_and(|v| v.trim() == "1");
+        let on = on() && tempo_switch::flag!("TEMPO_EXEC_ORDER");
         if on {
             tracing::info!("deferred lists: an execute's lists not begun go to the front of the translators' line (TEMPO_EXEC_ORDER=1)");
         }
@@ -1656,7 +1653,7 @@ pub(crate) fn to_front(lists: &[usize]) {
 pub(crate) fn help_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = on() && std::env::var("TEMPO_EXEC_HELP").is_ok_and(|v| v.trim() == "1");
+        let on = on() && tempo_switch::flag!("TEMPO_EXEC_HELP");
         if on {
             tracing::info!(
                 "deferred lists: an execute that waits for a list under translation translates its later lists no thread \

@@ -367,9 +367,8 @@ fn heap_unmap(apu: u32) -> Option<*mut u8> {
 /// frames instead of an error, XMA's end-of-packet marker, a carry checked before the decoder is reset, a heap
 /// range that wraps, a decoder thread that did not start). `0` puts back what was before, for an A/B.
 pub(crate) fn audio_fixes() -> bool {
-    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        !std::env::var("TEMPO_AUDIO_FIXES").is_ok_and(|v| v.trim() == "0")
-    });
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| tempo_switch::flag!("TEMPO_AUDIO_FIXES", on));
     *ON
 }
 

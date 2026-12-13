@@ -18,8 +18,7 @@ use std::sync::OnceLock;
 /// `TEMPO_AUDIO_FIXES` (on unless `0`): larpcity's XMA fixes (the end-of-packet marker in the frame scan, a carry
 /// checked before the reset); `0` puts back what was before, for an A/B.
 fn audio_fixes() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !std::env::var("TEMPO_AUDIO_FIXES").is_ok_and(|v| v.trim() == "0"))
+    tempo_switch::flag!("TEMPO_AUDIO_FIXES", on)
 }
 
 use tables::*;

@@ -904,7 +904,7 @@ mod ahead {
     pub(super) fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| {
-            let on = std::env::var("TEMPO_APU_AHEAD").is_ok_and(|v| v.trim() == "1");
+            let on = tempo_switch::flag!("TEMPO_APU_AHEAD");
             if on {
                 tracing::info!(
                     "audio decoder: commands run after the enqueue on a thread of the layer's, below normal priority, the \
