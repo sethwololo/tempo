@@ -215,7 +215,9 @@ unsafe impl Send for Stamps {}
 /// their own ("tempo-stamps") while the card's time is summed. A host list takes one at its first mark; a burst of new
 /// host lists (CreateQueryHeap and CreateCommittedResource on the translators, milliseconds of their processor a
 /// frame in slow frames) takes them from here and never makes one on a translator. The pool is kept at half
-/// of all handed out so far (at least 192, at most 512 free); a list that finds it empty is not measured.
+/// of all handed out so far (at least 1,024, at most 2,048 free); a list that finds it empty is not measured.
+/// With a mark at every draw and dispatch, 192 to 512 left 1,653 lists unmeasured in a run of 856 handed out
+/// (2026-12-12): the lists are made in bursts faster than one thread makes heaps.
 mod pool {
     use super::Stamps;
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -229,7 +231,7 @@ mod pool {
     static COUNT: AtomicU64 = AtomicU64::new(0);
 
     fn target() -> usize {
-        (HANDED.load(Relaxed) as usize / 2).clamp(192, 512)
+        (HANDED.load(Relaxed) as usize / 2).clamp(1024, 2048)
     }
 
     /// Starts the maker (once) for heaps of `count` timestamps and wakes it.
