@@ -23,6 +23,13 @@ of the code) and gets a row when it is added.
 | `TEMPO_SHADERS_DIR` | At build time: the local folder holding `replace\` (replacement shader sources, kept out of the repository), compiled into `target\shader-replace`. |
 | `TEMPO_AFTERMATH_PATH` | NVIDIA Aftermath's library, in place of the executable's folder (builds with the `aftermath` feature). |
 | `TEMPO_DXIL` | The `dxil.dll` that validates emitted shaders, in place of the newest Windows SDK's. |
+| `TEMPO_SKODAR_PATH`, `TEMPO_STREAMLINE_PATH` | Streamline's files for the Skodar frame generation path, before `TEMPO_STREAMLINE_DIR` and `streamline\` beside the program (`crate::skodar`). |
+| `TEMPO_MFG_UNLOCKER_DLL` | The frame generation unlocker `TEMPO_MFG_UNLOCKER=1` loads, in place of the folders it looks in (`apps/tempo/src/mfg.rs`). |
+| `TEMPO_PANEL_SHADER_NAMES` | The file of program names the panels show (default `shader-names.tsv` beside the executable). |
+| `TEMPO_PANEL_SHADER_SOURCES` | The folder of `.hlsl` files whose names the panels show for programs (default `shaders\replace` of the build tree). |
+| `TEMPO_DEFLATE_SRC` | At build time: libdeflate's sources, in place of `third-party/libdeflate-1.27`. |
+| `TEMPO_OPUS_SRC` | At build time: Opus's sources, in place of `third-party/opus-1.5.2`. |
+| `TEMPO_XMA_STREAMS`, `TEMPO_XMA_REFERENCE` | For `tempo-formats`' XMA tests: saved input buffers with their context words, and reference decodes, made outside the repository. |
 
 ## Settings
 
@@ -42,6 +49,21 @@ start.
 | `TEMPO_REFLEX` | NVIDIA Reflex: `off`, `on` or `boost`. |
 | `TEMPO_TEXTURE_DETAIL` | Streamed textures 0, 1 or 2 levels coarser. |
 | `TEMPO_ULTIMATE` | `1`: the player owns the Ultimate Edition, whose add-on's licence the store then finds valid (`tempo_hle` `xstore`). |
+| `TEMPO_NATIVE_OUTPUT`, `TEMPO_NATIVE_SIZE` | Older names of `TEMPO_RESOLUTION`, read where it is unset. |
+| `TEMPO_DISPLAY_MODE` | `borderless`: the window starts borderless over its monitor; else a window with a frame (Alt+Enter switches). |
+| `TEMPO_MONITOR` | The display the window opens on, by its Windows number (`main`, `2`, `3`, `4`). |
+| `TEMPO_HDR_PAPER_WHITE` | On an HDR10 output, the brightness of the picture's white in nits (150 by default). |
+| `TEMPO_DLSS_RR_PRESET` | Ray Reconstruction's model: `d`, `e` or `f` (the driver's by default). |
+| `TEMPO_FG_BACKEND` | DLSS frame generation's path: the layer's own (`native`, the default) or `streamline`. |
+| `TEMPO_NO_VIGNETTE=1` | The title's darkening toward the corners left out. |
+| `TEMPO_NO_SCREEN_GRADIENT=1` | The title's dark top and bottom edges left out. |
+| `TEMPO_NO_SCREEN_OVERLAY=1` | The title's whole-screen overlay left out. |
+| `TEMPO_NO_LENS_FLARE=1` | The title's lens flares (ghosts, halos, star streaks) left out. |
+| `TEMPO_NO_DOF=1` | Depth of field left out: the circle of confusion each depth of field program works out is made 0. |
+| `TEMPO_MOUSE_MODE` | Mouse look: `direct` (the default: the camera turns one to one) or `stick` (as the right stick). `controls.ini` wins. |
+| `TEMPO_MOUSE_SENS` | Look sensitivity, 1.0 the layer's own. `controls.ini` wins. |
+| `TEMPO_MOUSE_INVERT_Y=1` | Moving the mouse up looks down. `controls.ini` wins. |
+| `TEMPO_DS_LIGHTBAR` | A DualSense or DualShock 4 light bar: `dynamic` (the title's effects, the default), a colour, or `off`. |
 
 ## What the layer does
 
@@ -53,6 +75,7 @@ start.
 | `TEMPO_TURN_LIMIT=1` | The title's limit on the camera's turn between two frames stays in place (`tempo_game::hooks::Hooks::turn_limit`); without it the limit is taken out, so the motion vectors of a fast turn are whole. For an A/B. |
 | `TEMPO_XESS_JITTER=negate` | XeSS is given the title's jitter with its sign turned, to look for a sign slip (`crate::xess`). |
 | `TEMPO_PERF_OVERLAY=1` | The performance panel shows from the start (F9 toggles it). |
+| `TEMPO_D3D12_ADAPTER` | The host card: its index, or a part of its name in any case, in place of the default adapter. |
 | `TEMPO_CORES` | Thread placement: `fast` (default; the title's threads on the host's better cores), `title` (the title's masks passed on), `free` (nothing bound). |
 | `TEMPO_SUBRENDER_WORKERS` | Recording threads, 6 to 8 (5 leaves the title's count). |
 | `TEMPO_ALIAS_SHARE=1` or `0` | The title's alias pool shares host memory between its resources, or not, whatever the card's budget. |
@@ -99,8 +122,8 @@ start.
 | `TEMPO_RECORD_FLASH=1` | The recorder's ring is saved when a flash shows in the presented picture. |
 | `TEMPO_RECORD_CROP` | `x,y,w,h` (fractions) of each texture copied, not all of it. |
 | `TEMPO_RECORD_DEPTH=0` | Depth textures left out of the copies. |
-| `TEMPO_RECORD_FIRST`, `_COPIES`, `_CONSTANTS` | Executions recorded in full a frame (4), texture copies (64) and constant ranges (512) a frame. |
-| `TEMPO_RECORD_RING_MB`, `_POOL_MB`, `_CHUNK_MB`, `_BACKLOG_MB`, `_TOGGLE_GB` | The recorder's ring (2048), the F8 toggle's read-back pool (1024), chunk (128) and unsaved backlog (1536), and the most a toggle session saves (40 GB). |
+| `TEMPO_RECORD_FIRST`, `TEMPO_RECORD_COPIES`, `TEMPO_RECORD_CONSTANTS` | Executions recorded in full a frame (4), texture copies (64) and constant ranges (512) a frame. |
+| `TEMPO_RECORD_RING_MB`, `TEMPO_RECORD_POOL_MB`, `TEMPO_RECORD_CHUNK_MB`, `TEMPO_RECORD_BACKLOG_MB`, `TEMPO_RECORD_TOGGLE_GB` | The recorder's ring (2048), the F8 toggle's read-back pool (1024), chunk (128) and unsaved backlog (1536), and the most a toggle session saves (40 GB). |
 | `TEMPO_SHADER_SAVE=<folder>` | Each shader as the title gave it and as translated, by hash. |
 | `TEMPO_SHADER_OPT` | Which clean-up passes run on a translation (unset: all; `0`: none; a bit set). |
 | `TEMPO_SHADER_LOOP_LIMIT` | Iterations after which a translated loop is left (diagnostics). |
@@ -112,6 +135,189 @@ start.
 | `TEMPO_STREAMED_FINAL_CHECK=1`, `TEMPO_WCHEAP_FINAL_CHECK=1` | Whether ranges the title calls final keep their bytes. |
 | `TEMPO_DSTORAGE_CACHE_CHECK=1` | A cached DirectStorage result is decoded again and compared (diagnostics). |
 | `TEMPO_ALIAS_POOL_DUMP=1` | The alias pool's resources and the pages under each, for offline study. |
+
+## Carried from the forks: experiments and tuning
+
+Switches that came with bandaid and the forks it carries (`docs/bandaid.md`) and that no row above
+lists. Most are off by default and are there for an A/B or a measurement; the comment where each is
+read says more. A value in a row is the one that changes something; a number in parentheses is the
+default.
+
+### Translation
+
+Every one of these is part of the shader cache's key.
+
+| Switch | What it changes |
+|---|---|
+| `TEMPO_MINMAX_NONZERO=1` | Float `max`/`min` without the two-zeros test where one operand is a constant that is no zero. Exact. |
+| `TEMPO_BFE_NATIVE=1` | `v_bfe_*`/`s_bfe_*` as DXIL `Ibfe`/`Ubfe`. Exact. |
+| `TEMPO_COLOUR_GUARD=1` | A pixel program's float colour export with NaN made 0 and a magnitude past 64512 held to it; wrong for a 32-bit float target that holds such values. |
+| `TEMPO_BARRIER_UAV=1` | A group barrier fences UAVs only where a device memory access reaches it. |
+| `TEMPO_LEGACY_NEUTRAL=1` | A legacy multiply by a finite constant other than 0 is a plain product (a zero may be -0 where the console gives +0). |
+| `TEMPO_LEGACY_FINITE=1` | Constant buffer, texture and buffer reads, and float sums, products and selects of them, taken as finite in legacy multiplies. Changes the picture where such a value is not finite. |
+| `TEMPO_MOVREL_WATERFALL=1` | Waterfall loops over an M0 register index (`v_movrels`/`v_movreld`) proven like a descriptor's and run once for every lane (`resource.rs`). |
+| `TEMPO_TILE_BALANCE_CAP=1`, or a count | `CS_ShadowTileBalanceRTCost`'s loops stop after 1,024 rounds (or the count) instead of 4,096. Off: on, the sun shadow showed tile staircases. |
+| `TEMPO_MAD64_CARRY_DWORDS`, `TEMPO_I64_COMPARE_DWORDS` | 64-bit carries and compares made dword by dword, which AMD's compiler gets right. Exact; `1` or `0` decides, else on for AMD cards only. |
+| `TEMPO_BVH_FENCES` | A device memory fence before each atomic of the console's ray-tracing structure builder. `1` or `0` decides, else on for AMD cards only. |
+| `TEMPO_JOIN_EDGES` | Empty blocks on the edges into a join left out of the emitted code. `1` or `0` decides, else on for AMD cards only. |
+| `TEMPO_F16_NATIVE=1` | The console's 16-bit float results narrowed by a shorter sequence that gives the same bits as the emulation. |
+| `TEMPO_INTERP_HIGH_HALF` | 16-bit pixel interpolation into the half of the register its instruction names: `report` only counts the programs it would change, `1` translates so. |
+
+### Recording, translating and sending lists
+
+| Switch | What it changes |
+|---|---|
+| `TEMPO_DEFER_CORES` | Where the translating threads run: `free` (the default), `fast` (where the title's threads run) or `mask:<hex>`. |
+| `TEMPO_DEFER_EAGER=1` | A list's own thread runs its notes at its close (to tell faults of the notes from faults of their lateness). |
+| `TEMPO_DEFER_PIECE=<draws>` | A long list translated in stretches of that many draws side by side, each into a host list of its own. |
+| `TEMPO_DEFER_STICKY=1` | A line per translating thread in place of the one they share (a test switch). |
+| `TEMPO_DEFER_TABLES=off` | The table writes that would wait (`wait`, the default) are only counted. |
+| `TEMPO_EXEC_AGE=<ms>` | A translating thread first takes the list that has waited in the line longest, once it has waited more than this since its close. |
+| `TEMPO_EXEC_ORDER=1` | At the title's execute, its lists still waiting for translation go to the front of the line, in the execute's order. |
+| `TEMPO_PLACE=demand` | The layer's worker pools (translators, storage, the audio decoder) live on the slow cores; a worker a critical thread waits for is raised to the title's level and the fast cores until its item is done. |
+| `TEMPO_XLATE_CLASS=fast` | Translating threads on the fast cores at normal priority, always. |
+| `TEMPO_XLATE_LEVEL=title` or `above` | Translating threads at the title's top worker level at all times (`above`: one step over it). |
+| `TEMPO_XLATE_PRIO=below` or `lowest` | Translating threads below normal priority, so the title's threads get a processor first; normal while an execute waits. |
+| `TEMPO_BEHIND=1` | Submissions sent ahead go through a line of their own thread: the title runs at most `TEMPO_BEHIND_FRAMES` (1) presents ahead of what is sent, and a submission returns once at most `TEMPO_BEHIND_DEPTH` (64) are in the line; `TEMPO_BEHIND_PRIORITY=1` raises the line's thread. |
+| `TEMPO_LATE_MOST` | The most host lists in the air before the submitting thread waits for fewer. |
+| `TEMPO_LIST_KEEP_KB` | The largest a host list's containers may stay, in KiB, when the list is kept for reuse. |
+| `TEMPO_PRESEND=<ms>` | A thread makes a submission of no title list once the title's submitting thread has been out of every execute that long (`1`: 2 ms). |
+| `TEMPO_MIRROR_AHEAD=1` | The slots a submission's texture drain makes are made on a helper thread, in order, while the submission goes on. |
+| `TEMPO_OBJECT_ONCE=1` | Each object goes up once a submission, however many of its lists use it. |
+| `TEMPO_OPT_LIST_REUSE=1` | No second clear of a list at its reset; recycled lists' locks taken once a batch. |
+| `TEMPO_PREALLOC=1` | The submitting thread's vectors of lists made with room for the whole submission, and kept for the next. |
+| `TEMPO_BIND_LEAN=1` | A pipeline change to a pipeline the host list already holds sets it without keeping it and its root signature again. |
+| `TEMPO_ROOT_SHARE=1` | One root signature object per distinct blob, so a bind between pipelines of one layout sends no root signature or argument again. |
+| `TEMPO_FAST_HEAP_TABLES=1` | The heap tables of a draw answer the same list and heaps as last time without a look at the heap. |
+| `TEMPO_HEAP_PASS_THREADS=<n>` | The heap pass's looks at the slots made by n threads (1 to 8; 1). |
+| `TEMPO_MADE_STRIPES=<n>` | A host heap's record of made slots in n parts (2 to 64), each with its own lock (1). |
+| `TEMPO_OPT_VIEW_MIRROR=1` | larp-homie's lighter mirroring of view slots, without its 64 stripes (`descriptor/host.rs`). |
+| `TEMPO_OWNERLESS_VIEWS=<n>` | Views out of use kept: n (0: all); a million with `TEMPO_VIEW_LEAKS=1`. |
+| `TEMPO_TABLE_LOCKS=block` | A lock per block of the table in place of the one global lock. |
+| `TEMPO_SCOPED_COPY_BARRIER=1` | Buffer-only copy waits narrowed to the buffer, shader, copy and ray-tracing stages, so render target and depth work is not drained. |
+| `TEMPO_CULL_FIRST=0` | The title's culling on the card may run before its pipelines are made, as before (on: never without them). |
+
+### Memory, uploads and streaming
+
+| Switch | What it changes |
+|---|---|
+| `TEMPO_BUFFER_AHEAD_LEAD_MS`, `TEMPO_BUFFER_AHEAD_FRAME_MB`, `TEMPO_BUFFER_AHEAD_FRAME_N`, `TEMPO_BUFFER_AHEAD_IDLE_MB` | Bounds of `TEMPO_BUFFER_AHEAD`'s copies made ahead: the lead (5 ms), per frame (32 MiB, 32 copies) and undrawn (128 MiB). |
+| `TEMPO_COPY_SLABS_MB`, `TEMPO_COPY_SLABS_CARD_MB` | Bounds of `TEMPO_COPY_SLABS`' heaps: in all (256 MiB) and on the card (1024 MiB). |
+| `TEMPO_COPY_SLABS_MEM=card` | The slabs in the card's memory (a GPU upload heap), not the PC's (`pc`, the default). |
+| `TEMPO_FEED_HEAP=system` | Measuring: the fed heap's buffer in the PC's memory, not the card's. |
+| `TEMPO_FEED_HOLD=lean` | Announcements to the fed heap do less inside its lock. |
+| `TEMPO_FEED_PATH=tickets` | Announcements take a ticket and queue in their thread's lane, with no feed lock. |
+| `TEMPO_FEED_PROBE=1` | Measuring: whether title memory still holds at the send the bytes taken at the announcement (a second read of every byte). |
+| `TEMPO_HOST_RAM_FLOOR_MB` | The least free physical memory for making new host copies (768; `0` turns the gate off). |
+| `TEMPO_LOW4G_CUSHION=1` | Address space reserved below 4 GiB before the host device is made, so a driver that fills it first leaves room for the title's 32-bit heap. |
+| `TEMPO_CVV=1` | NVIDIA's CPU-visible video memory heaps (NVAPI) on cards without GPU upload heaps; also the menu's `nvapi_cvv`. |
+| `TEMPO_TILE_MERGE=1` | Contiguous tile runs of one buffer and heap mapped as one region. |
+| `TEMPO_CHANGED_AVX2=1` | Changed bytes found 32 at a time with AVX2. |
+| `TEMPO_RT_STRUCT_CACHE=1` | Rehydrated ray-tracing structures kept by their inputs, within `TEMPO_RT_STRUCT_CACHE_MB` (64) and `TEMPO_RT_STRUCT_CACHE_SECS` (30) unused; `report` and `verify` measure. |
+| `TEMPO_RT_FAST_TRACE` | Ray-tracing builds asked to prefer fast tracing: `1` top levels and never-refitted bottom levels, `2` every build. |
+| `TEMPO_DSTORAGE_HIT_DIRECT=1` | A record bound for a transient buffer is read straight into it. |
+| `TEMPO_DSTORAGE_READ_FIRST=1` | A plain file read finishes before the title's guarded pages are opened. |
+| `TEMPO_BUDGET_WARN=0` | No warning when the streaming budget asked for refuses the title's loads by the thousands. |
+
+### Threads and priorities
+
+| Switch | What it changes |
+|---|---|
+| `TEMPO_CPU_CLASS=above` or `high` | The process's priority class. |
+| `TEMPO_ECOQOS=1` | Throughput threads nobody waits for also ask Windows for the efficiency quality of service. |
+| `TEMPO_GPU_PRIORITY=high` | The layer's three host queues made at high priority. |
+| `TEMPO_GPU_CLASS=above` or `high` | The process asks the card's scheduler for that priority class. |
+| `TEMPO_PLACE_PRIO=above` or `highest` | The placed threads also get that priority. |
+| `TEMPO_REC_PRIO=above` | A title thread that resets lists runs above normal priority. |
+| `TEMPO_PIPE_PRIO=normal` | Pipeline workers at normal priority once the menu's hold is over. |
+| `TEMPO_PRELOAD_THREADS` (or `TEMPO_PRELOAD_CPU`) | Pipeline workers: a count, or `low`, `medium`, `high` or `max` of the processors. |
+| `TEMPO_THREADS_AUTO=1` | The layer's thread pools sized from the processors. |
+| `TEMPO_YIELD=1` | Work off the card's path gives way to the title's threads. |
+| `TEMPO_YIELD_PIPES=1` | Pipeline workers prefer the slowest cores once the menu's hold is over. |
+| `TEMPO_STORAGE_HELP=1` | A throughput thread the title waits for runs as the frame's chain work while it waits. |
+| `TEMPO_STORAGE_PLACE=fast` | The storage threads are left where the scheduler puts them. |
+| `TEMPO_STORAGE_SPLIT=1` | Storage workers stay on the slow cores for reads nobody waits on. |
+| `TEMPO_STORAGE_WAKE=1` | The title's sleep while it polls a pending storage request is taken by the layer and ends when the request does. |
+| `TEMPO_SYNC=spin[:<us>]` | A title thread about to block on an event or semaphore the title signals spins first. |
+| `TEMPO_PATCH_WAITS=1` | A console wait another thread replaced while this one ran it goes on into the replacement. |
+
+### Sound
+
+| Switch | What it changes |
+|---|---|
+| `TEMPO_AUDIO_BUFFER_MS` | Lead decoded ahead in each voice's ring, in ms (60, at most 500). |
+| `TEMPO_AUDIO_DEVICE_MS` | The title's shared-mode audio streams ask the host device for a buffer at least this long, in ms (at most 200). |
+| `TEMPO_AUDIO_FIXES=0` | larpcity's XMA fixes left out, for an A/B. |
+| `TEMPO_AUDIO_GAIN` | Every decoded voice scaled (0.25 to 4), peaks bent softly toward full scale. |
+| `TEMPO_AUDIO_LOCK=1` | The audio memory held in the process's working set (at most 1 GiB). |
+| `TEMPO_AUDIO_PRIORITY=0` | The decoding thread at normal priority, out of the Pro Audio class. |
+| `TEMPO_AUDIO_REVERB=0` | The title's reverb puts out silence. |
+| `TEMPO_SPATIAL_FALLBACK=0` | The title's spatial audio setup left unwrapped (wrapped, a failing setup is tried again in stereo and on the other outputs). |
+| `TEMPO_XMA_CARRY=0` | A frame that runs past its input buffer is not read on into the next. |
+| `TEMPO_XMA_HOLD_MS` | How long a voice whose inputs ran dry waits for a refill, in ms (50; `0` off). |
+| `TEMPO_XMA_KEEP_DRY=1` | A voice dry in the middle of a frame is held until refilled or disabled. |
+| `TEMPO_XMA_PAD_END=1` | An ended, drained voice goes on in silence while the title keeps it enabled. |
+| `TEMPO_XMA_REFILL=0` | A voice whose input ran out stays silent until enabled again. |
+| `TEMPO_XMA_DUMP=<dir>` | The context words and first input of the first 32 voices saved, to test the decoder outside the title. |
+| `TEMPO_VOICE_LOG=<ms>` | A log of the voices every that many ms. |
+
+### Pads and input
+
+| Switch | What it changes |
+|---|---|
+| `TEMPO_DS_HAPTICS=0` | No haptics on a PlayStation pad. |
+| `TEMPO_DS_TOUCHPAD` | The touchpad: `on` (the default: map pan and zoom, swipes as the D-pad), `map`, `split`, or `off`. |
+| `TEMPO_DS_TRIGGER_RUMBLE=wall` | Trigger rumble as a rigid wall in place of a vibration. |
+| `TEMPO_DS_TRIGGER_STRENGTH` | The adaptive triggers' strength at the start (the menu changes it live). |
+| `TEMPO_HAPTICS_GAIN_DB` | The USB haptics gain in dB at the start. |
+| `TEMPO_WHEEL_SCROLL_INVERT=1` | The mouse wheel turned the other way (`controls.ini` wins). |
+| `TEMPO_PAR_SCRIPT_ONLY=1` | Test runs: no pad or key of the machine is read, only the input script. |
+| `TEMPO_PAR_INPUT_UNTIL_DRAWS=<n>` | Test runs: the script's steps timed from the world begin once a frame counts n draws. |
+
+### Picture and frame generation
+
+| Switch | What it changes |
+|---|---|
+| `TEMPO_HDR_MAX_NITS` | The display's peak brightness in nits, in place of what Windows reports. |
+| `TEMPO_FSR_AUTO_EXPOSURE=0` | FSR made without the title's auto exposure. |
+| `TEMPO_FSR_PRE_EXPOSURE` | The pre-exposure each FSR dispatch gives, in place of the title's. |
+| `TEMPO_FSR_VERSION` | The FSR upscaler whose version starts so (`3`, `3.1`, `4.0.2`), in place of the newest. |
+| `TEMPO_FG_HUDLESS=0` | Frame generation without the picture captured before the interface. |
+| `TEMPO_FG_PACE_MADE=0` | Generated frames paced from the title's present, as before (on: from the first generated one). |
+| `TEMPO_SLFG_CAMERA`, `TEMPO_SLFG_DILATED`, `TEMPO_SLFG_JITTERED` | DLSS frame generation's flags for camera motion and dilated or jittered vectors, `0` or `1`. |
+| `TEMPO_SKODAR_AUTO=0` | Automatic frame generation keeps the layer's own path in place of Skodar. |
+| `TEMPO_STREAMLINE_LOG=<dir>` | Streamline's log written to that folder. |
+| `TEMPO_MFG_UNLOCKER=1` | A frame generation unlocker loaded for RTX 20 and 30 cards (`mfg_unlocker`). |
+| `TEMPO_MVFG_OFF` | Rules of the motion vector fix left out for comparing, by name, comma-separated. |
+| `TEMPO_LUMASHARPEN_CLAMP` | The most luma sharpening moves the luma, above 0 to 1. |
+| `TEMPO_VIBRANCE_BALANCE=r,g,b` | Vibrance's weight per channel, 0 to 4 each. |
+| `TEMPO_STRETCH=1` | The picture stretched to a window of another shape, not letterboxed. |
+| `TEMPO_NVIDIA_SHADOW_REPLACE` | Which build of the NVIDIA shadow replacement: `o3`, `od`, or `off`. |
+| `TEMPO_RT_SUN_FLOOR=1` | Ray-traced sun shadows raised to Medium at least. |
+
+### Measuring
+
+| Switch | What it adds |
+|---|---|
+| `TEMPO_BURN=<threads>:<ms>:<cores>:<priority>` | Threads that keep processors busy, to measure the title under load. |
+| `TEMPO_BYTES_CHECK=1` | Whether the bytes of a view record as read may name bytes by their place. |
+| `TEMPO_CARD_WATCH=<hash>,...` | Card times of the kinds whose name holds one of these, however light. |
+| `TEMPO_CHAIN_PANEL=1`, `TEMPO_GPU_PANEL=1` | The frame chain panel (F6) or the GPU panel shown from the start. |
+| `TEMPO_FRAME_CHAIN=1` | The frame chain's wrappers of the title's waits installed without the panel. |
+| `TEMPO_PANEL_SCHEDULE=<panel>:<from>-<to>,...` | A panel (`chain` or `gpu`) shown in each stretch of seconds since the start. |
+| `TEMPO_HLE_CENSUS=1` | The title's calls into the system layer counted by import. |
+| `TEMPO_NOTE_PROBE=1` | A probe for taking list translation off the title's recording threads. |
+| `TEMPO_SYNC_COUNT=1` | The title's synchronisation calls counted by function and thread role. |
+| `TEMPO_PAR_WAITS=1` | Where the card works and stands in the title's frame, and where the title's threads wait for it in the layer. |
+| `TEMPO_PAR_PARTS=1`, `TEMPO_PAR_TAIL=1`, `TEMPO_PAR_SPAN=1` | With `TEMPO_PAR_WAITS=1`: where translation's time goes, the tail forecast, and the threads' states. |
+| `TEMPO_PAR_EXTRA=1` | More counts of in-place textures. |
+| `TEMPO_PAR_FRAMES=<file>` | Frame times written to that file, for percentiles over minutes. |
+| `TEMPO_PAR_VQ=1` | The frame's VirtualQuery calls and their time. |
+| `TEMPO_PAR_INSN=1` | What one console instruction exception costs on this host, measured before the title runs. |
+| `TEMPO_PAR_APU_DELAY` | Test runs: a delay made in the title's audio command calls. |
+| `TEMPO_HAPTICS_LOG=1`, `TEMPO_PAD_EFFECTS_LOG=1` | The haptics' levels, and the pad effects the title builds, logged. |
+| `TEMPO_PAD_SECONDS` | The pad test's seconds of state changes (20). |
+| `TEMPO_PGO_WRITE_AT` | Profile-guided builds: seconds after the start at which the profile is written (360). |
 
 ## The offline translator (`tempo translate`)
 
@@ -125,6 +331,8 @@ not change the translation, run over a census, lists no program.
 | `TEMPO_HOST_MAX_WAVE=32` | Translates as for a host whose waves have at most 32 lanes. |
 | `TEMPO_VIEW_LIMIT` | Translates as on a host whose view heap is capped at that null slot. |
 | `TEMPO_WARP=1` | The check that emitted shaders make pipelines runs on WARP, not the default adapter. |
+| `TEMPO_BOOK=<file>` | For a test of `tempo-shader` (`emit/levers.rs`): every container in that local shader book translated as on a 32-lane host and checked, counted by outcome. |
+| `TEMPO_BOOK_DIGESTS=<file>` | With `TEMPO_BOOK`: each translation's offset in the book and digest written to that file, to compare two runs. |
 
 ## Set by the layer itself
 
