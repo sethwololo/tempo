@@ -103,6 +103,30 @@ impl File {
         text.push('\n');
         text
     }
+
+    /// What this file gives the options the layer reads only at its start
+    /// ([`Setting::at_launch`]), each as its variable and value: what the
+    /// chosen choice gives it ([`super::Choice::variable`]; `default`, and a
+    /// choice whose variable is left out, give none), or a value the option
+    /// does not list, as it is written. The launcher gives them to the run it
+    /// starts, and `tempo run` to itself.
+    pub fn launch_vars(&self) -> Vec<(&'static str, String)> {
+        SETTINGS
+            .iter()
+            .filter(|s| s.at_launch())
+            .filter_map(|s| {
+                let var = s.env?;
+                let written = self.entries().filter(|e| e.key == s.key).last()?.value;
+                match pick(s, written) {
+                    Some(choice) => {
+                        let value = s.choices[choice?].variable()?;
+                        Some((var, value.to_owned()))
+                    }
+                    None => Some((var, written.to_owned())),
+                }
+            })
+            .collect()
+    }
 }
 
 /// The choice of `s` whose text is `value` (any case) or whose number it
@@ -223,4 +247,32 @@ pub fn default_text() -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::File;
+
+    #[test]
+    fn launch_vars_give_the_chosen_value_and_a_value_not_listed_as_it_is() {
+        let vars = |text: &str| File::parse(text).launch_vars();
+        assert_eq!(
+            vars("[game]\nmovies = skip intros\n"),
+            [("TEMPO_SKIP_BINK", "1".to_owned())]
+        );
+        assert_eq!(
+            vars("[game]\nmovies = Skip All\n"),
+            [("TEMPO_SKIP_BINK", "all".to_owned())]
+        );
+        assert!(
+            vars("[game]\nmovies = play\n").is_empty(),
+            "a choice that leaves it out"
+        );
+        assert!(vars("[game]\nmovies = default\n").is_empty());
+        assert!(vars("[game]\n").is_empty(), "not written");
+        assert_eq!(
+            vars("[game]\nmovies = sometimes\n"),
+            [("TEMPO_SKIP_BINK", "sometimes".to_owned())]
+        );
+    }
 }

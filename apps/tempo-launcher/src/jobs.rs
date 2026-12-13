@@ -75,27 +75,10 @@ pub fn settings_file(data: &Path, game: &Path) -> Option<PathBuf> {
     Some(data.join(title.folder_name()).join("settings.ini"))
 }
 
-/// Gives the run each option read only at its start that `file` sets, in its variable: what
-/// the choice gives it (`Choice::variable`; a choice whose variable is left out leaves the
-/// run's default), or a value it does not list as it is.
+/// Gives the run each option read only at its start that `file` sets, in its variable
+/// (`File::launch_vars`).
 fn launch_env(cmd: &mut Command, file: &tempo_game::settings::file::File) {
-    for def in tempo_game::settings::SETTINGS
-        .iter()
-        .filter(|s| s.at_launch())
-    {
-        let Some(var) = def.env else { continue };
-        match crate::pages::settings::current(file, def) {
-            Ok(None) => {}
-            Ok(Some(i)) => {
-                if let Some(value) = def.choices[i].variable() {
-                    cmd.env(var, value);
-                }
-            }
-            Err(text) => {
-                cmd.env(var, text);
-            }
-        }
-    }
+    cmd.envs(file.launch_vars());
 }
 
 /// The command that makes the pipelines of earlier runs into the cache.
