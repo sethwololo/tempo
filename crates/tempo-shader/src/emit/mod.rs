@@ -924,16 +924,19 @@ fn emit_forms(
                 }
             }
         }
+        // Every skip left out that the code after it cannot see ([`ir::without_skips`],
+        // `deep`), made once for the two places below that try it.
+        let deep = std::cell::OnceCell::new();
+        let deep = || deep.get_or_init(|| form(ir::without_skips(p, true)));
         // exact first: each host wave on its own where that is exact (the idiom, every
         // form; no barriers), then the other exact forms; then approximate
         for exact in [true, false] {
             if !exact {
                 // Before anything approximate, the exact forms that cost group barriers.
-                // Every skip left out that the code after it cannot see
-                // ([`ir::without_skips`], `deep`): most of the body is then code every
-                // lane runs, where the two host waves can exchange.
-                let deep = form(ir::without_skips(p, true));
-                if let Some((p, st, io, res)) = &deep {
+                // Every skip left out that the code after it cannot see (`deep`): most of
+                // the body is then code every lane runs, where the two host waves can
+                // exchange.
+                if let Some((p, st, io, res)) = deep() {
                     let again = emit_program(c, native, p, st, io, res);
                     if done(&again) {
                         return named("without deep skips", again);
@@ -1007,9 +1010,8 @@ fn emit_forms(
         // waves (its pipeline fails, E_INVALIDARG on an RTX 5070), so it never runs either
         // way. On an RTX 5070 this brings `CS_Tiling_Generate_Opaque` and `CS_Visibility` to
         // 32 lanes.
-        let deep = form(ir::without_skips(p, true));
         let (base, base_st, base_io, base_res) =
-            [deep.as_ref(), forms[1].as_ref(), forms[0].as_ref()]
+            [deep().as_ref(), forms[1].as_ref(), forms[0].as_ref()]
                 .into_iter()
                 .flatten()
                 .map(|(p, st, io, res)| (p, st, io, res))
