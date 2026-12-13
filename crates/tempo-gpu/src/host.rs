@@ -9461,8 +9461,9 @@ struct Plots {
 }
 
 /// [`Plots::read`]'s figures, and those of them the one-second lines take.
-const PLOTTED: usize = 32;
-const TAKEN_EACH_SECOND: [usize; 14] = [2, 4, 5, 6, 7, 8, 9, 25, 26, 27, 28, 29, 30, 31];
+const PLOTTED: usize = 37;
+const TAKEN_EACH_SECOND: [usize; 17] =
+    [2, 4, 5, 6, 7, 8, 9, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34];
 /// The settles' reasons [`Plots::read`] takes the waits of ([`LATE_WAITED`]),
 /// from place 25 on, and their words in the line of a frame that took long.
 const SETTLED_FOR: [(usize, &str); 7] = [
@@ -9523,6 +9524,12 @@ impl Plots {
         for (i, (why, _)) in SETTLED_FOR.iter().enumerate() {
             v[25 + i] = LATE_WAITED[*why].load(Ordering::Relaxed);
         }
+        // The relay's flights landed, its wait for the card, its landing.
+        for (i, at) in [1, 2, 4].into_iter().enumerate() {
+            v[32 + i] = RELAY_STATS[at].load(Ordering::Relaxed);
+        }
+        v[35] = crate::hostmem::made_on_card();
+        v[36] = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
         v
     }
 
@@ -9666,9 +9673,11 @@ impl Meter {
         tracing::info!(
             "a frame took {ms:.0} ms from the present before: the title began {} frames in it; our present {ours:.1} ms \
              (the swap chain's Present {swap}); {} submissions, preparing them {:.1} ms (title memory copies {:.1} ms, \
-             {:.1} MB), waiting for the card {:.1} ms (settling flights for: {settled}); copying back {:.1} ms, {:.1} MB; {} draws, {} dispatches, {} \
+             {:.1} MB), waiting for the card {:.1} ms (settling flights for: {settled}); the relay landed {} flights, \
+             waited {:.1} ms for the card and was {:.1} ms landing; copying back {:.1} ms, {:.1} MB; {} draws, {} dispatches, {} \
              draws dropped; pipelines: {} created by the title, {} made, title threads waited for them {:.1} ms; \
              ray-tracing structures recorded: {} bottom levels built, {} rehydrated, {} updated, {} top levels; \
+             memory made on the card: the layer's {:.1} MB, the placed textures' heaps grew {:.1} MB; \
              {unsaid} such frames since the last line not said",
             d[17],
             d[3],
@@ -9676,6 +9685,9 @@ impl Meter {
             d[6] / 1e3,
             d[7] / 1e6,
             d[5] / 1e3,
+            d[32],
+            d[33] / 1e3,
+            d[34] / 1e3,
             d[8] / 1e3,
             d[9] / 1e6,
             d[0],
@@ -9688,6 +9700,8 @@ impl Meter {
             d[22],
             d[23],
             d[24],
+            d[35] / 1e6,
+            d[36] / 1e6,
         );
     }
 
