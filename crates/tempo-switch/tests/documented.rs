@@ -1,6 +1,7 @@
-//! Every `TEMPO_*` variable the sources name is listed in `docs/switches.md`, and the list names
-//! none they do not. The names not listed yet are in `undocumented.txt`, which may only shrink: a
-//! name documented, or no longer read, leaves it.
+//! Every `TEMPO_*` variable the sources name is documented, in `docs/switches.md` or, for those
+//! merged from bandaid, in `docs/bandaid.md`, and `docs/switches.md` names none they do not. The
+//! names not documented yet are in `undocumented.txt`, which may only shrink: a name documented,
+//! or no longer read, leaves it.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -67,10 +68,12 @@ fn every_variable_read_is_documented() {
                 .filter(|n| !n.starts_with("TEMPO_TEST_")),
         );
     }
-    let listed = names(
-        &std::fs::read_to_string(repo.join("docs/switches.md")).expect("docs/switches.md"),
-        false,
-    );
+    let doc = |name: &str| {
+        let text = std::fs::read_to_string(repo.join("docs").join(name)).expect(name);
+        names(&text, false)
+    };
+    let listed = doc("switches.md");
+    let documented: BTreeSet<String> = listed.union(&doc("bandaid.md")).cloned().collect();
     let known: BTreeSet<String> = include_str!("undocumented.txt")
         .lines()
         .map(str::trim)
@@ -80,11 +83,11 @@ fn every_variable_read_is_documented() {
 
     let missing: Vec<_> = read
         .iter()
-        .filter(|n| !listed.contains(*n) && !known.contains(*n))
+        .filter(|n| !documented.contains(*n) && !known.contains(*n))
         .collect();
     assert!(
         missing.is_empty(),
-        "read but not in docs/switches.md (add a row): {missing:?}"
+        "read but not documented (add a row to docs/switches.md): {missing:?}"
     );
     let stale: Vec<_> = listed.difference(&read).collect();
     assert!(
@@ -93,7 +96,7 @@ fn every_variable_read_is_documented() {
     );
     let done: Vec<_> = known
         .iter()
-        .filter(|n| listed.contains(*n) || !read.contains(*n))
+        .filter(|n| documented.contains(*n) || !read.contains(*n))
         .collect();
     assert!(
         done.is_empty(),

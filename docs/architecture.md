@@ -7,19 +7,21 @@ title's side down:
 
 | Crate | What it is | Lines |
 |---|---|---|
-| `apps/tempo` | The command line: `run` (the title), `check` (this computer), `precompile` (pipelines of earlier runs), `translate` and `shader-info` (shaders offline), `inspect`, `census`, `lib-exports`, `config`. The title-specific hooks it places at a run's start, and the Agility runtime's choice. | 12k |
-| `apps/tempo-launcher` | The window over `tempo`: game, profile, options, settings, caches, the vendors' runtimes, the run's log. | 3k |
-| `tempo-loader` | Maps the title's image as a module of our process, binds its imports, runs its entry point and threads; traps an unimplemented import by name. | 5k |
-| `tempo-hle` | The console's system APIs the title imports (memory, files, threads, input, audio, storage, the store, users, the graphics runtime's entry points), with the profile picker and the settings menu. | 22k |
-| `tempo-gpu` | D3D12.X on host D3D12: the title's command lists, resources, descriptors and pipelines as host objects; title memory's host copies; upscaling, frame generation, Reflex; the overlay. | 113k |
-| `tempo-shader` | The console's shaders (DXBC containers with GFX10 code) translated to DXIL. | 45k |
-| `tempo-formats` | Pure data formats: tiled texture layouts, BCPack, XMA2. | 3k |
-| `tempo-game` | What is specific to the title: its builds, hooks by offset or signature, its settings' fields. | 5k |
+| `apps/tempo` | The command line: `run` (the title), `check` (this computer), `precompile` (pipelines of earlier runs), `translate` and `shader-info` (shaders offline; `translate --record/--against` compares a census with an earlier one), `inspect`, `census`, `lib-exports`, `config`. The title-specific hooks it places at a run's start, and the Agility runtime's choice. | 16k |
+| `apps/tempo-launcher` | The window over `tempo`: game, profile, options, settings, caches, the vendors' runtimes, the run's log. | 5k |
+| `tempo-loader` | Maps the title's image as a module of our process, binds its imports, runs its entry point and threads; traps an unimplemented import by name. | 7k |
+| `tempo-hle` | The console's system APIs the title imports (memory, files, threads, input, audio, storage, the store, users, the graphics runtime's entry points), with the profile picker and the settings menu. | 45k |
+| `tempo-gpu` | D3D12.X on host D3D12: the title's command lists, resources, descriptors and pipelines as host objects; title memory's host copies; upscaling, frame generation, Reflex; the overlay. | 162k |
+| `tempo-shader` | The console's shaders (DXBC containers with GFX10 code) translated to DXIL. | 81k |
+| `tempo-formats` | Pure data formats: tiled texture layouts, BCPack, XMA2. | 6k |
+| `tempo-game` | What is specific to the title: its builds, hooks by offset or signature, its settings' fields. | 11k |
 | `tempo-pe` | Read-only PE32+ and COFF analysis. | 0.5k |
 | `tempo-pipeline` | Offline conversion of user data with a content-addressed cache. | 0.1k |
-| `tempo-core` | Paths, the guard that keeps title data out of the tree, logging, profiles, the title's manifest, the vendors' folders and signatures. | 0.8k |
-| `tempo-tracy` | Tracy instrumentation, empty without the `tracy` feature. | 0.5k |
-| `tempo-theme` | The look the launcher and the overlay share: colours, fonts (Work Sans, Nordwand Mono), egui's style, the mark. | 0.3k |
+| `tempo-core` | Paths, the guard that keeps title data out of the tree, logging, profiles, the title's manifest, the vendors' folders and signatures. | 1k |
+| `tempo-switch` | The `TEMPO_*` switches: on/off, word, number and text values, each declared where it is read and read once; a test checks `switches.md` lists every one. | 0.6k |
+| `tempo-opus`, `tempo-deflate` | libopus and libdeflate, built from their source folders, for the audio decoder and the storage emulation. | 0.3k |
+| `tempo-tracy` | Tracy instrumentation, empty without the `tracy` feature. | 2.6k |
+| `tempo-theme` | The look the launcher and the overlay share: colours, fonts (Work Sans, Nordwand Mono), egui's style, the mark. | 0.4k |
 
 A run (`tempo run <exe> --execute`): `tempo` picks the Direct3D 12 runtime, reads the title's
 manifest and settings, and has `tempo-loader` map the image; each import binds to `tempo-hle`, to
@@ -29,12 +31,19 @@ are kept at zero), which records them on host D3D12, translating each shader thr
 `tempo-shader` and caching translations and pipelines in the cache directory.
 [switches.md](switches.md) lists the environment switches.
 
+The two largest types keep their methods by family in child modules, each an `impl` block of its
+own: the emitter (`tempo-shader/src/emit/lower.rs`, `Lower`) in `emit/lower/` (inputs, memory,
+operands, waves, LDS, scalar and vector ALU, descriptors, interpolation, images, exports, control
+flow), and the host device and its lists (`tempo-gpu/src/host.rs`, `Host`, `HostList`) in `host/`
+(the layer's own sends, the card's work, the submission, the device's removal, a list's uses and
+its deferred work).
+
 ## Principles
 
 1. **One way to do each thing.** A feature a player chooses is a row of `tempo_game::settings`,
-   shown by the in-game menu and the launcher. A `TEMPO_*` switch exists only for an experiment
-   and is listed in [switches.md](switches.md); the inherited ones are folded into defaults or
-   settings over time.
+   shown by the in-game menu and the launcher. A `TEMPO_*` switch exists only for an experiment,
+   is declared where it is read (`tempo-switch`) and is listed in [switches.md](switches.md); the
+   inherited ones are folded into defaults or settings over time.
 2. **Fail loudly on the CPU side.** An unimplemented import traps with its name (`dll!function`);
    an unexpected state panics with the values that made it unexpected. A stub that invents a
    value is a bug waiting months to surface. The GPU side is tolerant: work it cannot make is
