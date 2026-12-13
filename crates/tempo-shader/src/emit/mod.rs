@@ -861,7 +861,7 @@ fn emit_forms(
         // around its cross-lane code are the whole wave's ([`widen`]), and the two host
         // waves exchange there.
         if by_hash::rule(c) == Some(by_hash::Rule::WaveWide) {
-            let again = widen(c, native, p, false);
+            let again = widen(c, native, p, st, io, res, false);
             if done(&again) {
                 return named("wave-wide (by hash)", again);
             }
@@ -872,7 +872,7 @@ fn emit_forms(
         // exchange there, and first-lane reads of values made of scalars need no exchange
         // ([`lower::with_made`]).
         if by_hash::rule(c) == Some(by_hash::Rule::WaveWideMade) {
-            let again = lower::with_made(|| widen(c, native, p, false));
+            let again = lower::with_made(|| widen(c, native, p, st, io, res, false));
             if done(&again) {
                 return named("wave-wide made (by hash)", again);
             }
@@ -885,7 +885,7 @@ fn emit_forms(
         // as the console does (CS_ProjDecalResolve_Scalarized, e4a9f58e3acfcf7b, translated
         // without its early-outs: half tiles, one host wave each, lost their decals in play).
         if by_hash::rule(c) == Some(by_hash::Rule::ConsoleBranches) {
-            let again = lower::with_console_branches(|| widen(c, native, p, true));
+            let again = lower::with_console_branches(|| widen(c, native, p, st, io, res, true));
             if done(&again) {
                 return named("console branches (by hash)", again);
             }
@@ -893,8 +893,9 @@ fn emit_forms(
         // A program named in [`by_hash`]: as above, with its first-lane reads of values made of
         // scalars given as each thread's scalars make them ([`lower::with_made`]).
         if by_hash::rule(c) == Some(by_hash::Rule::ConsoleBranchesMade) {
-            let again =
-                lower::with_made(|| lower::with_console_branches(|| widen(c, native, p, true)));
+            let again = lower::with_made(|| {
+                lower::with_console_branches(|| widen(c, native, p, st, io, res, true))
+            });
             if done(&again) {
                 return named("console branches made (by hash)", again);
             }
@@ -1007,17 +1008,16 @@ fn emit_forms(
         // way. On an RTX 5070 this brings `CS_Tiling_Generate_Opaque` and `CS_Visibility` to
         // 32 lanes.
         let deep = form(ir::without_skips(p, true));
-        let bases = [
-            deep.as_ref().map(|f| &f.0),
-            forms[1].as_ref().map(|f| &f.0),
-            forms[0].as_ref().map(|f| &f.0),
-            Some(p),
-        ];
-        if let Some(base) = bases.into_iter().flatten().next() {
-            let again = widen(c, native, base, false);
-            if done(&again) {
-                return named("widened, last", again);
-            }
+        let (base, base_st, base_io, base_res) =
+            [deep.as_ref(), forms[1].as_ref(), forms[0].as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|(p, st, io, res)| (p, st, io, res))
+                .next()
+                .unwrap_or((p, st, io, res));
+        let again = widen(c, native, base, base_st, base_io, base_res, false);
+        if done(&again) {
+            return named("widened, last", again);
         }
         // Still at 64 lanes: the host refuses the pipeline (E_INVALIDARG) and the program
         // never runs. Once more without the cautious half of the stall guard of
@@ -1049,7 +1049,7 @@ fn emit_forms(
         Err(ShaderError::Unsupported { what, .. })
             if native.stage == HwStage::Cs && what == lower::LANE_MASK =>
         {
-            let again = widen(c, native, p, false);
+            let again = widen(c, native, p, st, io, res, false);
             match again {
                 Ok(_) => named("widened at a lane mask", again),
                 // (a descriptor joined after a per-lane skip: each lane's own, non-uniform,
@@ -1172,10 +1172,17 @@ fn barrier_in_wide(
 /// console code either way: a lane in EXEC is served on the pass that reads its own value,
 /// and a lane outside EXEC (which the per-lane form does not bring there) has every
 /// instruction of the loop masked off and leaves after one pass.
+///
+/// `st`, `io` and `res` are `p`'s structure, I/O and resources (tracked on `st`) as the caller
+/// made them: the first round, no branch yet wave-wide, is `p` as it is, and the I/O does not
+/// change with the branches taken.
 fn widen(
     c: &Container,
     native: &NativeProgram,
     p: &ir::Program,
+    st: &structure::Structured,
+    io: &io::Io,
+    res: &resource::Resources,
     per_lane_resources: bool,
 ) -> Result<(HostShader, Option<u32>), ShaderError> {
     const NOT: ShaderError = ShaderError::Unsupported {
@@ -1198,30 +1205,27 @@ fn widen(
         _ => false,
     };
     let mut wide = std::collections::HashSet::new();
-    let per_lane = if per_lane_resources {
-        let st = structure::structure(p)?;
-        Some(resource::track(p, &native.layout, native.stage, Some(&st))?)
-    } else {
-        None
-    };
     loop {
-        let st = structure::structure_wide(p, &wide)?;
-        let io = io::raise(p, native)?;
-        let tracked;
-        let res = match &per_lane {
-            Some(res) => res,
-            None => {
-                tracked = resource::track(p, &native.layout, native.stage, Some(&st))?;
+        let (widened, tracked);
+        let (st, res) = if wide.is_empty() {
+            (st, res)
+        } else {
+            widened = structure::structure_wide(p, &wide)?;
+            let res = if per_lane_resources {
+                res
+            } else {
+                tracked = resource::track(p, &native.layout, native.stage, Some(&widened))?;
                 &tracked
-            }
+            };
+            (&widened, res)
         };
-        if several_waves && barrier_in_wide(p, &st, &wide) {
+        if several_waves && barrier_in_wide(p, st, &wide) {
             #[cfg(test)]
             WIDENED.set(0);
             return Err(BARRIER_IN_WIDE);
         }
         lower::take_needs();
-        let r = emit_program(c, native, p, &st, &io, res);
+        let r = emit_program(c, native, p, st, io, res);
         let needs = lower::take_needs();
         // (or translated for 64-lane waves still: shared memory read and written where not
         // every lane runs, whose blocks the lowering names too)
@@ -1240,10 +1244,10 @@ fn widen(
                     offset: 0,
                     what: "a scalar written where some lanes run, read where the others run",
                 };
-                let escapes = lower::scalar_escapes(p, &st).ok_or(ESCAPES)?;
+                let escapes = lower::scalar_escapes(p, st).ok_or(ESCAPES)?;
                 if !escapes.is_empty() {
                     let block = |offset: usize| p.blocks.iter().position(|b| b.offset == offset);
-                    let regions = lower::lane_regions(&st).ok_or(ESCAPES)?;
+                    let regions = lower::lane_regions(st).ok_or(ESCAPES)?;
                     let more: Vec<usize> = regions
                         .iter()
                         .filter(|(d, region)| {
@@ -1266,7 +1270,7 @@ fn widen(
             WIDENED.set(wide.len());
             return r;
         }
-        let more: Vec<usize> = lower::branches_around_of(p, &st, res, &needs)
+        let more: Vec<usize> = lower::branches_around_of(p, st, res, &needs)
             .unwrap_or_default()
             .into_iter()
             .filter(|b| !wide.contains(b))
@@ -1870,7 +1874,7 @@ mod widen_tests {
         let b = build_fixture(body, threads, wave64);
         let c = empty_container();
         super::WIDENED.set(0);
-        let (shader, _) = super::widen(&c, &b.native, &b.p, false)?;
+        let (shader, _) = super::widen(&c, &b.native, &b.p, &b.st, &b.io, &b.res, false)?;
         validate_dxil(&shader.dxil);
         Ok(shader)
     }
@@ -2042,8 +2046,11 @@ mod widen_tests {
             let b = build_fixture(&select_on_a_chosen_mask(exec), 64, true);
             let c = empty_container();
             super::WIDENED.set(0);
-            let wide =
-                || super::lower::with_console_branches(|| super::widen(&c, &b.native, &b.p, true));
+            let wide = || {
+                super::lower::with_console_branches(|| {
+                    super::widen(&c, &b.native, &b.p, &b.st, &b.io, &b.res, true)
+                })
+            };
             let (shader, _) = with_host_wave32(true, || {
                 if made {
                     super::lower::with_made(wide)
