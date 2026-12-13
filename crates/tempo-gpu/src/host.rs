@@ -9450,19 +9450,30 @@ struct Presenter {
     meter: Meter,
 }
 
-/// The profiler's plots (`tempo_tracy`), at each present: the frame's
-/// time and its share of counters, some of which the lines below take
-/// every second (`Second`) or every five (`Lines`, diagnostics builds).
-/// Each is read at every present and the difference plotted; a counter
-/// taken by a line counts from 0 again.
+/// Each present's share of counters, some of which the lines below take
+/// every second (`Second`) or every five (`Lines`, diagnostics builds):
+/// read at every present (a few atomic loads), plotted when the profiler
+/// runs (`tempo_tracy`), and said for a frame that took long
+/// ([`Meter::hitch`]); a counter taken by a line counts from 0 again.
 struct Plots {
     at: Option<std::time::Instant>,
     last: [u64; PLOTTED],
 }
 
 /// [`Plots::read`]'s figures, and those of them the one-second lines take.
-const PLOTTED: usize = 17;
-const TAKEN_EACH_SECOND: [usize; 7] = [2, 4, 5, 6, 7, 8, 9];
+const PLOTTED: usize = 32;
+const TAKEN_EACH_SECOND: [usize; 14] = [2, 4, 5, 6, 7, 8, 9, 25, 26, 27, 28, 29, 30, 31];
+/// The settles' reasons [`Plots::read`] takes the waits of ([`LATE_WAITED`]),
+/// from place 25 on, and their words in the line of a frame that took long.
+const SETTLED_FOR: [(usize, &str); 7] = [
+    (WHY_SYNC, "a synchronous submission or present"),
+    (WHY_VALUE, "a wait for a memory value"),
+    (WHY_STALE, "title memory changed under shader writes"),
+    (WHY_READ, "title memory read"),
+    (WHY_RUN, "a step of ours"),
+    (WHY_MOST, "lists in the air"),
+    (WHY_FENCE, "a blocking fence wait"),
+];
 #[cfg(feature = "diagnostics")]
 const TAKEN_BY_LINES: [usize; 7] = [10, 11, 12, 13, 14, 15, 16];
 
@@ -9476,9 +9487,6 @@ impl Plots {
 
     fn read() -> [u64; PLOTTED] {
         let mut v = [0; PLOTTED];
-        if !tempo_tracy::ON {
-            return v;
-        }
         v[0] = crate::draw::drawn();
         v[1] = crate::draw::dispatched();
         v[2] = crate::draw::dropped_now();
@@ -9508,17 +9516,28 @@ impl Plots {
                 v[10 + i] = count(c);
             }
         }
+        v[17] = crate::frame::current();
+        let [created, made, waited] = crate::pipeline::counts();
+        (v[18], v[19], v[20]) = (created, made, waited);
+        v[21..25].copy_from_slice(&crate::rt::recorded());
+        for (i, (why, _)) in SETTLED_FOR.iter().enumerate() {
+            v[25 + i] = LATE_WAITED[*why].load(Ordering::Relaxed);
+        }
         v
     }
 
-    /// A frame was presented: its plots.
-    fn frame(&mut self) {
-        if !tempo_tracy::ON {
-            return;
-        }
+    /// A frame was presented: its share of the counters, plotted.
+    fn frame(&mut self) -> [f64; PLOTTED] {
         let now = Plots::read();
         let d: [f64; PLOTTED] = std::array::from_fn(|i| now[i].saturating_sub(self.last[i]) as f64);
         self.last = now;
+        if tempo_tracy::ON {
+            self.plot(&d);
+        }
+        d
+    }
+
+    fn plot(&mut self, d: &[f64; PLOTTED]) {
         let at = std::time::Instant::now();
         if let Some(before) = self.at.replace(at) {
             tempo_tracy::plot!("frame ms", (at - before).as_secs_f64() * 1e3);
@@ -9571,6 +9590,26 @@ struct Meter {
     /// The caption the window had, once read.
     caption: Option<Vec<u16>>,
     plots: Plots,
+    /// Lines of frames that took long ([`Meter::hitch`]) said since the
+    /// frame-rate line, and such frames not said since the last one was.
+    hitches: [u32; 2],
+}
+
+/// A frame that took this long or longer from the present before has a
+/// line of its own ([`Meter::hitch`]): two frames of the title's 30, and
+/// some.
+const HITCH_MS: f64 = 65.0;
+
+/// Lines of frames that took long said at most between two frame-rate
+/// lines (about a second); the frames past them are counted into the next.
+const HITCHES_A_SECOND: u32 = 4;
+
+/// Where the present that ended a frame spent its time: from its call to
+/// its end, and in the swap chain's `Present` (`None` when frame generation
+/// presents).
+struct PresentTimes {
+    entered: std::time::Instant,
+    swap_present: Option<std::time::Duration>,
 }
 
 impl Meter {
@@ -9587,7 +9626,69 @@ impl Meter {
             intervals: Vec::new(),
             caption: None,
             plots: Plots::new(),
+            hitches: [0; 2],
         }
+    }
+
+    /// The line of a frame that took [`HITCH_MS`] or longer from the present
+    /// before (`took`), with what the layer did meanwhile (`d`, the counters'
+    /// shares of it, [`Plots::frame`]): what the frame line's average and
+    /// the intervals' percentiles cannot say, where one long frame's time
+    /// went. Time not in these is the title's own (its threads' work, its
+    /// waits for one another) or the card's beyond what we waited for.
+    fn hitch(&mut self, took: std::time::Duration, d: &[f64; PLOTTED], present: &PresentTimes) {
+        let ms = took.as_secs_f64() * 1e3;
+        if ms < HITCH_MS {
+            return;
+        }
+        if self.hitches[0] >= HITCHES_A_SECOND {
+            self.hitches[1] += 1;
+            return;
+        }
+        self.hitches[0] += 1;
+        let unsaid = std::mem::take(&mut self.hitches[1]);
+        let ours = present.entered.elapsed().as_secs_f64() * 1e3;
+        let settled: Vec<String> = SETTLED_FOR
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| d[25 + i] >= 100.0)
+            .map(|(i, (_, what))| format!("{what} {:.1} ms", d[25 + i] / 1e3))
+            .collect();
+        let settled = if settled.is_empty() {
+            "none".to_owned()
+        } else {
+            settled.join(", ")
+        };
+        let swap = present.swap_present.map_or_else(
+            || "frame generation's".to_owned(),
+            |t| format!("{:.1} ms", t.as_secs_f64() * 1e3),
+        );
+        tracing::info!(
+            "a frame took {ms:.0} ms from the present before: the title began {} frames in it; our present {ours:.1} ms \
+             (the swap chain's Present {swap}); {} submissions, preparing them {:.1} ms (title memory copies {:.1} ms, \
+             {:.1} MB), waiting for the card {:.1} ms (settling flights for: {settled}); copying back {:.1} ms, {:.1} MB; {} draws, {} dispatches, {} \
+             draws dropped; pipelines: {} created by the title, {} made, title threads waited for them {:.1} ms; \
+             ray-tracing structures recorded: {} bottom levels built, {} rehydrated, {} updated, {} top levels; \
+             {unsaid} such frames since the last line not said",
+            d[17],
+            d[3],
+            d[4] / 1e3,
+            d[6] / 1e3,
+            d[7] / 1e6,
+            d[5] / 1e3,
+            d[8] / 1e3,
+            d[9] / 1e6,
+            d[0],
+            d[1],
+            d[2],
+            d[18],
+            d[19],
+            d[20] / 1e3,
+            d[21],
+            d[22],
+            d[23],
+            d[24],
+        );
     }
 
     /// The line of the times between the title's presents since the last
@@ -9623,12 +9724,17 @@ impl Meter {
         self.intervals = times;
     }
 
-    /// Counts a presented frame.
-    fn frame(&mut self, hwnd: HWND) {
+    /// Counts a presented frame, whose present spent `present`.
+    fn frame(&mut self, hwnd: HWND, present: PresentTimes) {
         let now = std::time::Instant::now();
-        if let Some(before) = self.presented.replace(now) {
+        let took = self.presented.replace(now).map(|before| now - before);
+        if let Some(took) = took {
             self.intervals
-                .push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
+                .push(took.as_micros().min(u128::from(u32::MAX)) as u32);
+        }
+        let shares = self.plots.frame();
+        if let Some(took) = took {
+            self.hitch(took, &shares, &present);
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "tempo_gpu::frame", token = crate::frame::current(), "present: counted");
@@ -9639,7 +9745,6 @@ impl Meter {
         {
             self.copy_stats_frames += 1;
         }
-        self.plots.frame();
         crate::overlay::perf::frame();
         crate::cardzones::frame();
         crate::copyslab::frame(); // `TEMPO_COPY_SLABS`: per-frame counts, the worker's nudge
@@ -9657,6 +9762,7 @@ impl Meter {
         crate::PAR_DRAWS_A_FRAME.store(draws as u64, Ordering::Relaxed);
         crate::PAR_FRAMES.fetch_add(u64::from(self.frames), Ordering::Relaxed);
         (self.since, self.frames, self.drawn) = (std::time::Instant::now(), 0, drawn);
+        self.hitches[0] = 0;
         // Of a frame, ms preparing submissions and ms waiting for the GPU.
         let [cpu, gpu] =
             [0, 1].map(|i| SUBMISSION_US[i].swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames);
@@ -10058,6 +10164,7 @@ impl Host {
         frame: u64,
     ) -> Option<bool> {
         let _zone = tempo_tracy::zone!("present: copy and Present");
+        let entered = std::time::Instant::now();
         let texture = &shown.texture;
         // SAFETY: a live resource.
         let desc = unsafe { texture.GetDesc() };
@@ -10168,7 +10275,11 @@ impl Host {
             format,
             read_now,
         ) {
-            p.meter.frame(p.hwnd);
+            let times = PresentTimes {
+                entered,
+                swap_present: None,
+            };
+            p.meter.frame(p.hwnd, times);
             return Some(false);
         }
         // SAFETY: our swap chain, list and a live source texture.
@@ -10345,11 +10456,13 @@ impl Host {
             if let Some((buffer, footprint)) = capture {
                 crate::capture::save_read_back(frame, &buffer, &footprint);
             }
+            let swap_present;
             {
                 let _zone = tempo_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
                 crate::xefg::before_present();
                 presented(p.swap_chain.Present(0, present_flags()));
+                swap_present = called.elapsed();
                 crate::xefg::after_present();
                 crate::skodar::presented();
                 // bandaid: how DXGI says the frames reach the screen, asked once a logged line.
@@ -10358,7 +10471,11 @@ impl Host {
                     present_ahead(flown, air, called.elapsed());
                 }
             }
-            p.meter.frame(p.hwnd);
+            let times = PresentTimes {
+                entered,
+                swap_present: Some(swap_present),
+            };
+            p.meter.frame(p.hwnd, times);
             #[cfg(feature = "diagnostics")]
             return Some(probe.is_some_and(|b| crate::capture::black(&b)));
             #[cfg(not(feature = "diagnostics"))]
