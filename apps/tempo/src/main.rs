@@ -20,7 +20,7 @@ mod subrender;
 mod translate;
 mod weather;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -339,15 +339,47 @@ fn default_switches() {
     }
 }
 
+/// For `tempo run`: the options of the title's settings file read only at the start (its intro
+/// movies, the Ultimate Edition's content, ...) given to this process as the launcher gives them
+/// to the run it starts (`File::launch_vars`), but a variable already set keeps its value. Before
+/// [`default_switches`], as in a run the launcher starts; the variables given, for the log.
+fn launch_settings(exe: &Path) -> Vec<(&'static str, String)> {
+    let Ok(config) = tempo_core::Config::load() else {
+        return Vec::new();
+    };
+    let title = tempo_core::title::Title::beside(exe.parent().unwrap_or(Path::new("")));
+    let path = config
+        .data_dir
+        .join(title.folder_name())
+        .join("settings.ini");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| tempo_game::settings::file::default_text());
+    let mut given = tempo_game::settings::file::File::parse(&text).launch_vars();
+    given.retain(|(var, _)| std::env::var_os(var).is_none());
+    for (var, value) in &given {
+        // SAFETY: called first thing in `main`, before any thread of this process is started and
+        // before anything reads the environment (as `default_switches`).
+        unsafe { std::env::set_var(var, value) };
+    }
+    given
+}
+
 fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let from_settings = match &cli.command {
+        Command::Run { exe, .. } => launch_settings(exe),
+        _ => Vec::new(),
+    };
     default_switches();
     agility::choose();
     tempo_core::logging::init();
+    for (var, value) in from_settings {
+        tracing::info!("settings.ini, read at the start: {var}={value}");
+    }
     #[cfg(feature = "pgo-gen")]
     pgo_writer();
     tempo_tracy::thread_name("tempo-main");
     tempo_tracy::wait_for_profiler();
-    let cli = Cli::parse();
     match cli.command {
         Command::Inspect {
             file,
