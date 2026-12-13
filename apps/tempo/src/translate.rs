@@ -109,6 +109,23 @@ impl Tally {
             .0 += 1;
     }
 
+    /// An empty tally for one program, or one form of it, listing and recording as this one.
+    fn fresh(&self) -> Tally {
+        Tally {
+            list: self.list,
+            recording: self.recording,
+            ..Tally::default()
+        }
+    }
+
+    /// `other`'s counts, of a form of this tally's program that stands: its DXIL too.
+    fn take(&mut self, other: Tally) {
+        if other.dxil.is_some() {
+            self.dxil = other.dxil;
+        }
+        self.merge(other);
+    }
+
     fn merge(&mut self, other: Tally) {
         self.containers += other.containers;
         self.duplicates += other.duplicates;
@@ -646,59 +663,20 @@ fn translate_programs(
 ) {
     for (i, p) in programs.into_iter().enumerate() {
         let key = format!("{hash} {i} {:?}", p.stage);
-        // A pixel program whose killed lanes go on with their quad and does not translate so:
-        // once more with them leaving at the kill, as `emit::translate` does
-        // (`structure::without_live_quads`).
-        let mut first = Tally {
-            list: t.list,
-            recording: t.recording,
-            ..Tally::default()
-        };
-        let emitted = translate_program(container, hash, &p, example, &mut first, checks);
-        let quads = || {
-            tempo_shader::spill::build(&p)
-                .is_ok_and(|q| !structure::live_quad_sources(&q).is_empty())
-        };
-        if emitted || !quads() {
-            if t.recording {
-                t.record.push((key, Outcome::of(&first)));
-            }
-            t.merge(first);
-            continue;
-        }
-        let mut again = Tally {
-            list: t.list,
-            recording: t.recording,
-            ..Tally::default()
-        };
-        if structure::without_live_quads(|| {
-            translate_program(container, hash, &p, example, &mut again, checks)
-        }) {
-            again.live_quads_before += 1;
-            if again.list {
-                // (the reason, and where: the example's offset)
-                let why = first
-                    .failed
-                    .iter()
-                    .next()
-                    .map_or(String::new(), |(why, (_, e))| {
-                        format!("{why}{}", e.rfind(" at 0x").map_or("", |at| &e[at..]))
-                    });
-                again.lines.push(format!(
-                    "{} {:?}  killed lanes leave at the kill, as before (going on with their quad: {why})",
-                    example(),
-                    p.stage
-                ));
-            }
-        }
+        let mut one = t.fresh();
+        translate_program(container, hash, &p, example, &mut one, checks);
         if t.recording {
-            t.record.push((key, Outcome::of(&again)));
+            t.record.push((key, Outcome::of(&one)));
         }
-        t.merge(again);
+        t.merge(one);
     }
 }
 
-/// [`translate_programs`] of one program: whether it was emitted.
+/// [`translate_programs`] of one program, in the forms the layer tries (`emit::translate`):
+/// its listed structure walks as host ray queries, with the code of their candidate bodies
+/// that assumes one candidate for the wave taken per lane (`emit::sites::with_own_lanes`), and
+/// with its walks where that form does not translate. `t` is the program's own tally: the
+/// counts of the form that stands.
 fn translate_program(
     container: &Container,
     hash: &str,
@@ -706,136 +684,28 @@ fn translate_program(
     example: &dyn Fn() -> String,
     t: &mut Tally,
     checks: &mut Checks,
-) -> bool {
+) {
     let _zone = tempo_tracy::zone!("translate program", "{:?}", p.stage);
     t.programs += 1;
-    let mut emitted = false;
-    match tempo_shader::spill::build(p) {
+    let emitted = match tempo_shader::spill::build(p) {
         Ok(program) => {
-            // Listed structure walks as host ray queries, as the layer translates them.
-            let program = emit::sites::substituted(container, p, &program).unwrap_or(program);
-            t.translated += 1;
-            t.instructions += program.blocks.iter().map(|b| b.insts.len()).sum::<usize>();
-            // Per-lane descriptors are traced on the per-lane form; its
-            // failure is listed after the resources' and I/O's.
-            let structured = structure::structure(&program);
-            let lanes = structured.as_ref().ok();
-            let res = match resource::track(&program, &p.layout, p.stage, lanes) {
-                Ok(r) => {
-                    tally_resources(p, &r, t);
-                    Some(r)
-                }
-                Err(ShaderError::Unsupported { offset, what }) => {
-                    t.fail(format!("resources: {what}"), || {
-                        format!("{} {:?} at {offset:#x}", example(), p.stage)
-                    });
-                    None
-                }
-                Err(e) => {
-                    t.fail(e.to_string(), || format!("{} {:?}", example(), p.stage));
-                    None
-                }
-            };
-            let graphics = matches!(p.stage, HwStage::Vs | HwStage::Ps);
-            let compute = p.stage == HwStage::Cs;
-            let mut raised = None;
-            if graphics || compute || p.stage == HwStage::Ms {
-                t.io_programs += usize::from(graphics);
-                match io::raise(&program, p) {
-                    Ok(r) => {
-                        if graphics {
-                            tally_io(&r, t);
-                        }
-                        raised = Some(r);
-                    }
-                    Err(ShaderError::Unsupported { offset, what }) => t
-                        .fail(format!("I/O: {what}"), || {
-                            format!("{} {:?} at {offset:#x}", example(), p.stage)
-                        }),
-                    Err(e) => t.fail(e.to_string(), || format!("{} {:?}", example(), p.stage)),
+            let mut emitted = false;
+            if let Some(rays) = emit::sites::substituted(container, p, &program) {
+                let mut form = t.fresh();
+                if emit::sites::with_own_lanes(container, || {
+                    translate_form(container, hash, p, &rays, example, &mut form, checks)
+                }) {
+                    t.take(form);
+                    emitted = true;
+                } else if t.list {
+                    t.lines.push(format!(
+                        "{} {:?}  translated with its walks: its host ray queries do not translate",
+                        example(),
+                        p.stage
+                    ));
                 }
             }
-            let structured = match structured {
-                Ok(s) => {
-                    tally_structured(&program, &s, t);
-                    Some(s)
-                }
-                Err(e) => {
-                    let reason = match e {
-                        ShaderError::Unsupported { what, .. } => format!("structure: {what}"),
-                        ShaderError::Isa { reason, .. } => format!("structure: {reason}"),
-                        e => e.to_string(),
-                    };
-                    t.fail(reason, || format!("{} {:?}", example(), p.stage));
-                    None
-                }
-            };
-            if let (Some(r), Some(i), Some(s)) = (res, raised, structured) {
-                let label = || format!("{} {:?}", example(), p.stage);
-                *counter(t, p.stage, 0) += 1;
-                match emit::emit(container, p, &program, &s, &i, &r) {
-                    Ok(mut shader) => {
-                        *counter(t, p.stage, 1) += 1;
-                        emitted = true;
-                        // Kills whose killed lanes go on with their quad.
-                        let [by_quad, on] = emit::live_quads_lowered();
-                        if by_quad + on > 0 {
-                            t.live_quads += 1;
-                            t.live_quad_kills[0] += by_quad as usize;
-                            t.live_quad_kills[1] += on as usize;
-                            if t.list {
-                                t.lines.push(format!(
-                                    "{}  killed lanes go on with their quad: {by_quad} kills a quad without a live lane leaves at, {on} every lane goes on past",
-                                    label()
-                                ));
-                            }
-                        }
-                        if t.list
-                            && let StageIo::Cs(cs) = &p.io
-                        {
-                            let [x, y, z] = cs.threads;
-                            let console = format!(
-                                "wave{} {x}x{y}x{z}, LDS {} B",
-                                if p.wave64 { 64 } else { 32 },
-                                cs.lds_bytes()
-                            );
-                            t.lines.push(form_line(&label(), &console, &shader.form));
-                        }
-                        let [made, left] = shader.lds_meetings;
-                        if made + left > 0 {
-                            t.lds_split += 1;
-                            t.lds_meetings[0] += made as usize;
-                            t.lds_meetings[1] += left as usize;
-                            if t.list {
-                                t.lines.push(format!(
-                                    "{}  LDS meetings: {made} made, {left} left out",
-                                    label()
-                                ));
-                            }
-                        }
-                        // As the layer does, our own code in place of
-                        // the translation's; the checks below are then of it.
-                        let replaced = shader_replace::stage_name(shader.stage)
-                            .and_then(|stage| shader_replace::apply(hash, stage, &mut shader));
-                        if let Some(file) = replaced {
-                            t.replaced += 1;
-                            if t.list {
-                                t.lines.push(format!(
-                                    "{}  replaced by {}",
-                                    label(),
-                                    file.display()
-                                ));
-                            }
-                        }
-                        check(shader, t, checks, label);
-                    }
-                    Err(ShaderError::Unsupported { offset, what }) => t
-                        .fail(format!("emit: {what}"), || {
-                            format!("{} at {offset:#x}", label())
-                        }),
-                    Err(e) => t.fail(format!("emit: {e}"), label),
-                }
-            }
+            emitted || translate_form(container, hash, p, &program, example, t, checks)
         }
         Err(e) => {
             let reason = match e {
@@ -843,8 +713,9 @@ fn translate_program(
                 e => e.to_string(),
             };
             t.fail(reason, || format!("{} {:?}", example(), p.stage));
+            false
         }
-    }
+    };
     if !emitted && let Some(stage) = shader_replace::stage_name(p.stage) {
         // As the layer does: a replacement with an interface of its own made from the layout.
         let replaced =
@@ -865,6 +736,191 @@ fn translate_program(
                 check(shader, t, checks, label);
             }
             None => shader_replace::untranslated(hash, stage),
+        }
+    }
+}
+
+/// One form of a program ([`translate_program`]) as `emit::translate_built` takes it: a pixel
+/// program whose killed lanes go on with their quad and does not translate so, once more with
+/// them leaving at the kill (`structure::without_live_quads`, as programs of other stages are
+/// taken). Whether it was emitted; `t`
+/// gets the counts of the attempt that stands.
+fn translate_form(
+    container: &Container,
+    hash: &str,
+    p: &NativeProgram,
+    program: &tempo_shader::ir::Program,
+    example: &dyn Fn() -> String,
+    t: &mut Tally,
+    checks: &mut Checks,
+) -> bool {
+    if p.stage != HwStage::Ps {
+        // Whole-quad mode is a pixel program's: no other stage has a kill that goes on.
+        return structure::without_live_quads(|| {
+            translate_built(container, hash, p, program, example, t, checks)
+        });
+    }
+    let mut first = t.fresh();
+    let emitted = translate_built(container, hash, p, program, example, &mut first, checks);
+    if emitted || structure::live_quad_sources(program).is_empty() {
+        t.take(first);
+        return emitted;
+    }
+    let mut again = t.fresh();
+    let emitted = structure::without_live_quads(|| {
+        translate_built(container, hash, p, program, example, &mut again, checks)
+    });
+    if emitted {
+        again.live_quads_before += 1;
+        if again.list {
+            // (the reason, and where: the example's offset)
+            let why = first
+                .failed
+                .iter()
+                .next()
+                .map_or(String::new(), |(why, (_, e))| {
+                    format!("{why}{}", e.rfind(" at 0x").map_or("", |at| &e[at..]))
+                });
+            again.lines.push(format!(
+                "{} {:?}  killed lanes leave at the kill, as before (going on with their quad: {why})",
+                example(),
+                p.stage
+            ));
+        }
+    }
+    t.take(again);
+    emitted
+}
+
+/// [`translate_form`] of one attempt: the program's resources, I/O and structure, its emission
+/// and the checks asked for. Whether it was emitted.
+fn translate_built(
+    container: &Container,
+    hash: &str,
+    p: &NativeProgram,
+    program: &tempo_shader::ir::Program,
+    example: &dyn Fn() -> String,
+    t: &mut Tally,
+    checks: &mut Checks,
+) -> bool {
+    let mut emitted = false;
+    t.translated += 1;
+    t.instructions += program.blocks.iter().map(|b| b.insts.len()).sum::<usize>();
+    // Per-lane descriptors are traced on the per-lane form; its
+    // failure is listed after the resources' and I/O's.
+    let structured = structure::structure(program);
+    let lanes = structured.as_ref().ok();
+    let res = match resource::track(program, &p.layout, p.stage, lanes) {
+        Ok(r) => {
+            tally_resources(p, &r, t);
+            Some(r)
+        }
+        Err(ShaderError::Unsupported { offset, what }) => {
+            t.fail(format!("resources: {what}"), || {
+                format!("{} {:?} at {offset:#x}", example(), p.stage)
+            });
+            None
+        }
+        Err(e) => {
+            t.fail(e.to_string(), || format!("{} {:?}", example(), p.stage));
+            None
+        }
+    };
+    let graphics = matches!(p.stage, HwStage::Vs | HwStage::Ps);
+    let compute = p.stage == HwStage::Cs;
+    let mut raised = None;
+    if graphics || compute || p.stage == HwStage::Ms {
+        t.io_programs += usize::from(graphics);
+        match io::raise(program, p) {
+            Ok(r) => {
+                if graphics {
+                    tally_io(&r, t);
+                }
+                raised = Some(r);
+            }
+            Err(ShaderError::Unsupported { offset, what }) => t
+                .fail(format!("I/O: {what}"), || {
+                    format!("{} {:?} at {offset:#x}", example(), p.stage)
+                }),
+            Err(e) => t.fail(e.to_string(), || format!("{} {:?}", example(), p.stage)),
+        }
+    }
+    let structured = match structured {
+        Ok(s) => {
+            tally_structured(program, &s, t);
+            Some(s)
+        }
+        Err(e) => {
+            let reason = match e {
+                ShaderError::Unsupported { what, .. } => format!("structure: {what}"),
+                ShaderError::Isa { reason, .. } => format!("structure: {reason}"),
+                e => e.to_string(),
+            };
+            t.fail(reason, || format!("{} {:?}", example(), p.stage));
+            None
+        }
+    };
+    if let (Some(r), Some(i), Some(s)) = (res, raised, structured) {
+        let label = || format!("{} {:?}", example(), p.stage);
+        *counter(t, p.stage, 0) += 1;
+        match emit::emit(container, p, program, &s, &i, &r) {
+            Ok(mut shader) => {
+                *counter(t, p.stage, 1) += 1;
+                emitted = true;
+                // Kills whose killed lanes go on with their quad.
+                let [by_quad, on] = emit::live_quads_lowered();
+                if by_quad + on > 0 {
+                    t.live_quads += 1;
+                    t.live_quad_kills[0] += by_quad as usize;
+                    t.live_quad_kills[1] += on as usize;
+                    if t.list {
+                        t.lines.push(format!(
+                            "{}  killed lanes go on with their quad: {by_quad} kills a quad without a live lane leaves at, {on} every lane goes on past",
+                            label()
+                        ));
+                    }
+                }
+                if t.list
+                    && let StageIo::Cs(cs) = &p.io
+                {
+                    let [x, y, z] = cs.threads;
+                    let console = format!(
+                        "wave{} {x}x{y}x{z}, LDS {} B",
+                        if p.wave64 { 64 } else { 32 },
+                        cs.lds_bytes()
+                    );
+                    t.lines.push(form_line(&label(), &console, &shader.form));
+                }
+                let [made, left] = shader.lds_meetings;
+                if made + left > 0 {
+                    t.lds_split += 1;
+                    t.lds_meetings[0] += made as usize;
+                    t.lds_meetings[1] += left as usize;
+                    if t.list {
+                        t.lines.push(format!(
+                            "{}  LDS meetings: {made} made, {left} left out",
+                            label()
+                        ));
+                    }
+                }
+                // As the layer does, our own code in place of
+                // the translation's; the checks below are then of it.
+                let replaced = shader_replace::stage_name(shader.stage)
+                    .and_then(|stage| shader_replace::apply(hash, stage, &mut shader));
+                if let Some(file) = replaced {
+                    t.replaced += 1;
+                    if t.list {
+                        t.lines
+                            .push(format!("{}  replaced by {}", label(), file.display()));
+                    }
+                }
+                check(shader, t, checks, label);
+            }
+            Err(ShaderError::Unsupported { offset, what }) => t
+                .fail(format!("emit: {what}"), || {
+                    format!("{} at {offset:#x}", label())
+                }),
+            Err(e) => t.fail(format!("emit: {e}"), label),
         }
     }
     emitted

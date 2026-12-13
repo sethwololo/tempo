@@ -488,8 +488,7 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
     // Host ray queries in place of listed structure walks ([`sites`]); as before if that
     // form does not translate.
     if let Some(q) = sites::substituted(&c, &native, &p) {
-        let own = sites::own_lane_bodies(by_hash::hash(&c));
-        match lower::with_own_lanes(own, || translate_built(&c, &native, &q)) {
+        match sites::with_own_lanes(&c, || translate_built(&c, &native, &q)) {
             Ok(shader) => return Ok(shader),
             Err(e) => sites::note(
                 by_hash::hash(&c),

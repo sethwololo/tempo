@@ -480,6 +480,12 @@ pub fn own_lane_bodies(hash: u64) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// Runs `f` with the candidate bodies [`own_lane_bodies`] names for `c`'s program taken per
+/// lane, as [`super::translate`] translates its substituted form ([`substituted`]).
+pub fn with_own_lanes<R>(c: &crate::Container, f: impl FnOnce() -> R) -> R {
+    super::lower::with_own_lanes(own_lane_bodies(super::by_hash::hash(c)), f)
+}
+
 /// Host structure views a program may query: the root SRVs [`SLOT_RTAS`]`..+RTAS_VIEWS`.
 pub const RTAS_VIEWS: u8 = 4;
 /// The root SRV `t<SLOT_RTAS + k>` in `ROOT_CBV_SPACE`: the host top-level structure for the
