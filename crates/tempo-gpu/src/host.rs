@@ -9604,8 +9604,8 @@ struct Meter {
 
 /// A frame that took this long or longer from the present before has a
 /// line of its own ([`Meter::hitch`]): two frames of the title's 30, and
-/// some.
-const HITCH_MS: f64 = 65.0;
+/// some. The card's frame of this length has its line too (`crate::cardzones`).
+pub(crate) const HITCH_MS: f64 = 65.0;
 
 /// Lines of frames that took long said at most between two frame-rate
 /// lines (about a second); the frames past them are counted into the next.
@@ -10333,7 +10333,7 @@ impl Host {
             let list = &copy.list;
             // Its card time under its own name; it goes with the
             // submission made of it below (`crate::cardzones::layer`).
-            crate::cardzones::layer(list, false, "layer: the present's copy");
+            crate::cardzones::layer(list, false, crate::cardzones::PRESENT_COPY);
             let reads = if whole {
                 crate::barriers::ACCESS_COPY_SOURCE
             } else {
