@@ -167,6 +167,18 @@ static IN_HEAPS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// Objects that took no private data, so are not counted (said once).
 static UNTAGGED: AtomicU64 = AtomicU64::new(0);
 
+/// Bytes the layer made on the card since the start: committed resources,
+/// heaps used whole and `crate::heaps`' heaps (not the pieces cut from
+/// them, nor `crate::texheap`'s heaps). Never taken back: read at each
+/// present for the line of a frame that took long (`crate::host`), where
+/// new memory is memory the system makes ready before the card may use it.
+static MADE_ON_CARD: AtomicU64 = AtomicU64::new(0);
+
+/// [`MADE_ON_CARD`].
+pub(crate) fn made_on_card() -> u64 {
+    MADE_ON_CARD.load(Ordering::Relaxed)
+}
+
 fn add(pool: Pool, place: Place, bytes: u64) {
     BYTES[pool as usize][place as usize].fetch_add(bytes, Ordering::Relaxed);
 }
@@ -208,6 +220,9 @@ pub(crate) fn heap(pool: Pool, heap: &ID3D12Heap) {
 /// [`heap_of_pieces_gone`] when it is released.
 pub(crate) fn heap_of_pieces(place: Place, bytes: u64) {
     HEAPS[place as usize].fetch_add(bytes, Ordering::Relaxed);
+    if place == Place::Card {
+        MADE_ON_CARD.fetch_add(bytes, Ordering::Relaxed);
+    }
 }
 
 /// A heap [`heap_of_pieces`] counted was released.
@@ -242,6 +257,9 @@ fn tag(object: &ID3D12Object, pool: Pool, place: Place, bytes: u64) {
     let unknown = unsafe { IUnknown::from_raw(tag.cast()) };
     // Counted first: the host may release the tag at once on a refusal.
     add(pool, place, bytes);
+    if place == Place::Card {
+        MADE_ON_CARD.fetch_add(bytes, Ordering::Relaxed);
+    }
     // SAFETY: a plain call on a live object; the host takes a reference of
     // its own and releases it when it destroys the object.
     if let Err(e) = unsafe { object.SetPrivateDataInterface(&KEY, &unknown) } {
