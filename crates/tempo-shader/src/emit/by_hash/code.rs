@@ -630,6 +630,38 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             // 303c s_nop 0; 3040 s_nop 0 (v_readfirstlane_b32 s88, v105)
         ],
     },
+    // ptfx_CS_lightAtlas_Sprite 2561af9577c47289 ([`WHOLE`]: wave-wide made): the same walk
+    // of light bits, 0x3978-0x6124, inside the loop over the words 0x3898-0x612c. The bits
+    // still to visit are carried in s10 (0x3964 on entry; `s_xor_b32 s10, s80, s67` at 0x611c
+    // after each round) and taken round the loop through a VGPR: `v_mov_b32 v81, s10` (0x3978)
+    // and back with `v_readfirstlane_b32 s67, v81` (0x3980). The walk ends when one bit is
+    // left (`s_cmp_eq_u32 s67, s80`, 0x6120; s80 = 1 << ff1(s67), 0x3984-0x398c). EXEC at
+    // 0x3978 is the lanes of the region the skip at 0x377c enters only with some lane
+    // (`s_and_saveexec_b64` at 0x3778); between there and 0x3978 EXEC is changed only inside
+    // pairs that put it back (0x38b4-0x38d8, 0x38dc-0x3934), and the walk puts back at 0x6118
+    // what 0x397c saved. On the console EXEC is never empty at 0x3978 and s67 is s10. Here the
+    // branch into the walk at 0x3970 is one each lane takes, and a lane outside EXEC (its VCC
+    // bit clear) walks in: on a host of 32-lane waves the read at 0x3980 stands where not every
+    // lane runs and is the host wave's own first lane, and a host wave with no lane of EXEC
+    // reads a thread whose v81 the v_mov never wrote. Its s67 then never changes and the walk
+    // goes to the iteration limit, in every group where one host wave has no lane of the
+    // region (seen in play 2026-12-12 with the loop report: the loop at 0x3978, again in nearly
+    // every 5 s report). The replacement moves the scalar itself: s_mov_b32 s67, s10 in place
+    // of the v_mov, and no read at 0x3980. v81 is written again at 0x3990 under the same EXEC
+    // (0x397c-0x398c write only scalars) before any other read, so no lane's v81 changes for
+    // anything that reads it. On the console the code gives the same s67.
+    Code {
+        len: 28992,
+        fnv: 0xfe53_99c1_b32a_7514,
+        from: 0x3978,
+        to: 0x3984,
+        every_host: false,
+        words: &[
+            0xBEC3_030A, // 3978 s_mov_b32 s67, s10 (v_mov_b32 v81, s10 in the title's code)
+            0xBEAE_047E, // 397c s_mov_b64 s[46:47], exec (as in the title's code)
+            // 3980 s_nop 0 (v_readfirstlane_b32 s67, v81)
+        ],
+    },
     // CS_TransmissionVolumetrics 6871d6e4b3ac9a10, the transmission volumetrics for water
     // run over the whole half-size image (8x8 groups, one console wave, group ids x and y
     // from s7 and s8), where CS_TV_Tiled 5dc3b25986622949 runs over a tile list: the title

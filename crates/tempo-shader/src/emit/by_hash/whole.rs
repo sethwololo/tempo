@@ -207,12 +207,14 @@
     // bits is walked bit by bit (0x3978-0x6124), each lane working at its own bits
     // (0x3990-0x3998). The minimum, maximum and OR are used as data, so each must be the
     // console wave's: both host waves give theirs where every thread stands (the skips at
-    // 0x1cc, 0x24c, 0x33c, 0x13b4, 0x352c, 0x377c and the branches at 0x3970 and 0x612c taken
-    // by the console wave). The skip at 0x377c is kept: the word loop 0x3898-0x612c is left
+    // 0x1cc, 0x24c, 0x33c, 0x13b4, 0x352c, 0x377c and the branch at 0x612c taken by the
+    // console wave). The skip at 0x377c is kept: the word loop 0x3898-0x612c is left
     // only by `v_cmp_eq_u32 vcc, s65, v66; s_cbranch_vccz 0x3898` (0x6128), which needs a lane
     // in EXEC. The other first-lane reads are of values made of scalars (light records read
     // with `s_buffer_load`, squared, normalised and converted in VGPRs: 0x35b8, 0x3824-0x3854,
-    // 0x38a0, 0x3960, 0x3980, 0x3ab0-0x3b00, 0x401c, 0x414c, 0x4168).
+    // 0x38a0, 0x3960, 0x3ab0-0x3b00, 0x401c, 0x414c, 0x4168); the one at 0x3980, the bits the
+    // walk still has to visit, stands inside the walk, which each lane enters on its own at
+    // 0x3970, and is replaced by a scalar move (`CODE`).
     (0x2561_af95_77c4_7289, Rule::WaveWideMade),
     // CS_DeferredFallbacksAlpha_SkyProbe (8 x 8 x 1). Wave-wide values: the OR over the wave of
     // the lanes' probe-mask words (0x1ff0 and 0x2d38: `WaveActiveBitOr` expanded, over the word
