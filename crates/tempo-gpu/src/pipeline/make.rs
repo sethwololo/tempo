@@ -762,6 +762,7 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     }
     let waited = started.elapsed();
+    WAITED_US.fetch_add(waited.as_micros() as u64, Ordering::Relaxed);
     let mut episode = EPISODE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(e) = episode.as_mut() {
         e.waits += 1;
@@ -1021,6 +1022,7 @@ fn wait_lasting(p: &Arc<Pending>, frame: u64) {
         bump(p);
         until_made(p, left);
     }
+    WAITED_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
     let waited = started.elapsed().min(left);
     {
         let mut spent = SPENT.lock().unwrap_or_else(|e| e.into_inner());
@@ -1364,6 +1366,23 @@ pub fn wait_until_all_made() {
 /// Pipelines made of those ever queued (by workers and by title threads).
 static FINISHED: AtomicU64 = AtomicU64::new(0);
 
+/// The microseconds title threads spent waiting for pipelines to be made
+/// (or making them), over all three waits: in the frame's budget
+/// ([`wait`]), past it ([`wait_lasting`]) and until made ([`wait_for`]).
+static WAITED_US: AtomicU64 = AtomicU64::new(0);
+
+/// Since the start: pipelines the title created, pipelines made (by
+/// workers and by title threads), and the microseconds title threads waited
+/// for them ([`WAITED_US`]). Read at each present for the line of a frame
+/// that took long (`crate::host`).
+pub(crate) fn counts() -> [u64; 3] {
+    [
+        CREATED[0].load(Ordering::Relaxed) + CREATED[1].load(Ordering::Relaxed),
+        FINISHED.load(Ordering::Relaxed),
+        WAITED_US.load(Ordering::Relaxed),
+    ]
+}
+
 /// One left the queue made.
 fn finished() {
     FINISHED.fetch_add(1, Ordering::Relaxed);
@@ -1476,6 +1495,7 @@ fn wait(p: &Pending, frame: u64) {
     } else {
         until_made(p, left);
     }
+    WAITED_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
     let waited = started.elapsed().min(left);
     {
         let mut spent = SPENT.lock().unwrap_or_else(|e| e.into_inner());

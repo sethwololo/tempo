@@ -689,6 +689,17 @@ fn buffer(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option
 
 static TIER: AtomicU64 = AtomicU64::new(0);
 
+/// Host structure builds recorded since the start, never taken by a line:
+/// bottom levels built from their descriptions, rehydrates, updates, top
+/// levels. Read at each present for the line of a frame that took long
+/// (`crate::host`).
+static RECORDED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// [`RECORDED`].
+pub(crate) fn recorded() -> [u64; 4] {
+    RECORDED.each_ref().map(|c| c.load(Ordering::Relaxed))
+}
+
 const C_BUILDS: usize = 0;
 const C_UPDATES: usize = 1;
 const C_REHYDRATES: usize = 2;
@@ -3870,13 +3881,14 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 k,
                 at,
             ));
-            let counter = match (rehydrate, job.top, updating) {
-                (true, ..) => C_REHYDRATES,
-                (_, true, _) => C_TOPS,
-                (_, _, true) => C_UPDATES,
-                _ => C_BUILDS,
+            let (counter, kind) = match (rehydrate, job.top, updating) {
+                (true, ..) => (C_REHYDRATES, 1),
+                (_, true, _) => (C_TOPS, 3),
+                (_, _, true) => (C_UPDATES, 2),
+                _ => (C_BUILDS, 0),
             };
             C[counter].fetch_add(1, Ordering::Relaxed);
+            RECORDED[kind].fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             if job.top {
                 let described = Arc::new(std::mem::take(&mut job.described));

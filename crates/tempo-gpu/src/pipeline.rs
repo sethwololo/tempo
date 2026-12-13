@@ -643,6 +643,12 @@ pub(crate) fn host_counts() -> [u64; 4] {
     ]
 }
 
+/// Since the start: pipelines the title created, pipelines made, and the
+/// microseconds title threads waited for them.
+pub(crate) fn counts() -> [u64; 3] {
+    make::counts()
+}
+
 /// Draws and dispatches dropped since the last [`take_drops`], by reason
 /// (diagnostics).
 #[cfg(feature = "diagnostics")]
