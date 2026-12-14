@@ -952,6 +952,14 @@ fn form_line(label: &str, console: &str, form: &emit::Form) -> String {
         let headers: Vec<String> = form.limited.iter().map(|at| format!("{at:#x}")).collect();
         line.push_str(&format!("; loops with the limit: {}", headers.join(", ")));
     }
+    if !form.first_thread.is_empty() {
+        let entries: Vec<String> = form
+            .first_thread
+            .iter()
+            .map(|at| format!("{at:#x}"))
+            .collect();
+        line.push_str(&format!("; first thread alone: {}", entries.join(", ")));
+    }
     line
 }
 

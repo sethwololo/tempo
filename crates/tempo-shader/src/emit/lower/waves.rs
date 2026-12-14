@@ -316,6 +316,12 @@ impl<'a> Lower<'a> {
         self.per_host_wave.push((at, why));
     }
 
+    /// Whether only the group's first thread runs IR block `b`, the one lane of its console
+    /// wave there ([`first_thread_regions`]).
+    pub(super) fn first_thread(&self, b: usize) -> bool {
+        self.first_thread.get(b).copied().unwrap_or(false)
+    }
+
     /// Whether every lane runs IR block `b` (always true without `exchange`).
     pub(super) fn all_lanes(&self, b: usize) -> bool {
         self.exchange
