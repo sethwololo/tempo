@@ -100,6 +100,8 @@ pub(crate) struct Lowered {
     pub per_host_wave: Vec<(usize, Why)>,
     /// See [`super::Form::limited`].
     pub limited: Vec<usize>,
+    /// See [`super::Form::first_thread`].
+    pub first_thread: Vec<usize>,
     pub user_data: Vec<UserData>,
     pub samplers: Vec<[u32; 4]>,
     /// The wave size the shader requires of the host, if any.
@@ -493,6 +495,10 @@ struct Lower<'a> {
     /// With `exchange`: the wave ORs that only steer a loop over each lane's own bits, which
     /// a host wave takes over its own lanes wherever they stand ([`super::own_bits`]).
     own_bits: super::own_bits::OwnBits,
+    /// Per IR block: only the group's first thread runs it, alone in its console wave
+    /// ([`first_thread_regions`]); and the regions' entries, for the log.
+    first_thread: Vec<bool>,
+    first_entries: Vec<usize>,
     /// The console lane (0..63) of this thread, made in the entry block.
     clane: Option<V>,
     /// The first exchange dword of this thread's console wave ([`Self::exchange_pair`]).
@@ -2012,11 +2018,17 @@ const MEETING_MODE: u32 = 1 | 8;
 /// all-lane block's branch skips to the block the region ends in (`if (lane < 16) { ... }`):
 /// the lanes in it run the same instructions in the same order, and the other half goes
 /// straight from the meeting before the region to the meeting after it.
+///
+/// `first`: the blocks only the group's first thread runs, alone in its console wave
+/// ([`first_thread_regions`]). A region of such blocks may read and write too, whatever its
+/// shape: its one lane makes its accesses in the console's order, and the meetings before and
+/// after it order them with the rest of the group's.
 fn lds_meetings(
     p: &crate::ir::Program,
     st: &Structured,
     all: &[bool],
     lane: Option<Value>,
+    first: &[bool],
 ) -> Option<Vec<Meetings>> {
     let n = st.exits.len();
     let succ = |b: usize| -> Vec<usize> {
@@ -2069,23 +2081,30 @@ fn lds_meetings(
         }
     }
     let halves = lane.map(|v| half_atoms(p, v));
-    let mut memo: HashMap<(Bool, Atom), bool> = HashMap::new();
+    let mut memo = HashMap::new();
     for r in (0..n).filter(|&r| reads[r] && writes[r]) {
-        // the region's one block, between a branch of an all-lane block and that branch's
-        // other way
         let blocks: Vec<usize> = (0..n)
             .filter(|&b| !all[b] && find(&mut region, b) == r)
             .collect();
+        // (the first thread alone)
+        if blocks
+            .iter()
+            .all(|&b| first.get(b).copied().unwrap_or(false))
+        {
+            continue;
+        }
+        // the region's one block, between a branch of an all-lane block and that branch's
+        // other way
         let one_half = match (&blocks[..], &halves) {
             (&[b], Some((lower, upper))) => {
                 let skipped = match (&p.blocks[b].preds[..], st.exits[b]) {
                     (&[d], LaneExit::Jump(j)) => all[d] && all[j] && succ(d).contains(&j),
                     _ => false,
                 };
-                let only = |atoms: &[Atom], memo: &mut HashMap<(Bool, Atom), bool>| {
+                let only = |atoms: &[Atom], memo: &mut HashMap<(Bool, Atom, bool), bool>| {
                     atoms
                         .iter()
-                        .any(|&a| holds_only_with(st, st.reach[b], a, memo))
+                        .any(|&a| holds_only_with(st, st.reach[b], a, true, memo))
                 };
                 skipped && (only(lower, &mut memo) || only(upper, &mut memo))
             }
@@ -2342,26 +2361,198 @@ fn half_atoms(p: &Program, lane: Value) -> (Vec<Atom>, Vec<Atom>) {
     (lower, upper)
 }
 
-/// Whether `b` holds only in lanes where `a` does.
+/// Whether `b` holds only in lanes where `a` is `value`.
 fn holds_only_with(
     st: &Structured,
     b: Bool,
     a: Atom,
-    memo: &mut HashMap<(Bool, Atom), bool>,
+    value: bool,
+    memo: &mut HashMap<(Bool, Atom, bool), bool>,
 ) -> bool {
     if b == Bool::FALSE {
         return true;
     }
-    if let Some(&r) = memo.get(&(b, a)) {
+    if let Some(&r) = memo.get(&(b, a, value)) {
         return r;
     }
     let r = match st.bools.node(b) {
         None => false,
-        Some((x, lo, _)) if x == a => lo == Bool::FALSE,
-        Some((_, lo, hi)) => holds_only_with(st, lo, a, memo) && holds_only_with(st, hi, a, memo),
+        // (the lanes where `a` is not `value` must have `b` false)
+        Some((x, lo, hi)) if x == a => (if value { lo } else { hi }) == Bool::FALSE,
+        Some((_, lo, hi)) => {
+            holds_only_with(st, lo, a, value, memo) && holds_only_with(st, hi, a, value, memo)
+        }
     };
-    memo.insert((b, a), r);
+    memo.insert((b, a, value), r);
     r
+}
+
+/// The compares of the thread id `id` (one dimension of the thread's place in its group, as
+/// the hardware loads it) with 0, as the atoms of their results: with `true`, a lane's bit is
+/// set exactly where its id is 0 (`v_cmp_eq_u32 vcc, 0, v0`); with `false`, exactly where it
+/// is not (`v_cmp_ne_u32`).
+fn first_thread_atoms(p: &Program, id: Value) -> Vec<(Atom, bool)> {
+    let mut out = Vec::new();
+    for inst in p.blocks.iter().flat_map(|b| &b.insts) {
+        let Fields::Valu(v) = &inst.fields else {
+            continue;
+        };
+        let name = inst.name();
+        let Some(rest) = name
+            .strip_prefix("v_cmpx_")
+            .or_else(|| name.strip_prefix("v_cmp_"))
+        else {
+            continue;
+        };
+        let Some(test) = rest
+            .strip_suffix("_u32")
+            .or_else(|| rest.strip_suffix("_i32"))
+        else {
+            continue;
+        };
+        if v.dpp.is_some() || v.sdwa.is_some() || v.abs != 0 || v.neg != 0 {
+            continue;
+        }
+        let zero = |o: &Operand| match *o {
+            Operand::Const(c) => crate::resource::inline(c) == Some(0),
+            Operand::Literal(x) => x == 0,
+            _ => false,
+        };
+        let is_id = |o: &Operand| matches!(*o, Operand::Vector { reg, .. } if inst.read(Reg::V(reg)) == Some(id));
+        let set_at_zero = match (&v.src[..], test) {
+            ([a, b], "eq") if zero(a) && is_id(b) || is_id(a) && zero(b) => true,
+            ([a, b], "ne") if zero(a) && is_id(b) || is_id(a) && zero(b) => false,
+            _ => continue,
+        };
+        out.extend(
+            inst.writes
+                .iter()
+                .filter(|w| matches!(w.0, Reg::S(_)))
+                .map(|w| (Atom::Lane(w.1), set_at_zero)),
+        );
+    }
+    out
+}
+
+/// Per IR block: it is in the region of a per-lane branch ([`lane_regions`]) that only the
+/// first thread of the group can enter, and that the console's first wave runs as that one
+/// lane alone. In such a region the thread is the whole wave: its first-lane reads are its
+/// own values, and its LDS accesses come in the order it makes them, so the region is a host
+/// branch with no exchange and no meeting inside ([`Lower::first_thread`], [`lds_meetings`]).
+/// The console's other waves have no lane there and skip it, as the host's other threads do
+/// (docs/notes/translation.md, "A region only the group's first thread enters").
+///
+/// A region counts when:
+/// - every lane that enters any of its blocks has thread id 0 in each dimension of the group
+///   that has more than one thread: what holds there ([`Structured::reach`]) implies the
+///   result of a compare of that id with 0 ([`first_thread_atoms`]);
+/// - none of its blocks holds the program's own group barrier (`s_barrier`), which the
+///   group's other threads would never reach;
+/// - nothing after it sees a scalar it wrote: no instruction outside it reads a scalar
+///   register (EXEC, VCC and M0 included) or SCC that it wrote, and no join after it takes from
+///   it another value than the one the way around it brings. On the console the region's
+///   scalar code runs for the whole first wave, whose other lanes skip it here.
+///
+/// The entries of the regions (the console offset of each one's first block, outermost only)
+/// come with it.
+pub(super) fn first_thread_regions(
+    p: &Program,
+    st: &Structured,
+    inputs: &[(Value, Input)],
+    threads: [u32; 3],
+) -> (Vec<bool>, Vec<usize>) {
+    let n = st.exits.len().min(p.blocks.len());
+    let none = (vec![false; n], Vec::new());
+    let mut atoms = Vec::new();
+    for c in (0..3u8).filter(|&c| threads[usize::from(c)] > 1) {
+        let Some(&(id, _)) = inputs.iter().find(|(_, i)| *i == Input::ThreadIdInGroup(c)) else {
+            return none;
+        };
+        let found = first_thread_atoms(p, id);
+        if found.is_empty() {
+            return none;
+        }
+        atoms.push(found);
+    }
+    if atoms.is_empty() {
+        return none;
+    }
+    let mut memo = HashMap::new();
+    let first: Vec<bool> = (0..n)
+        .map(|b| {
+            atoms.iter().all(|dim| {
+                dim.iter()
+                    .any(|&(a, value)| holds_only_with(st, st.reach[b], a, value, &mut memo))
+            })
+        })
+        .collect();
+    let Some(mut regions) = lane_regions(st) else {
+        return none;
+    };
+    regions.sort_by_key(|(d, _)| p.blocks[*d].offset);
+    let scalar = |r: Reg| matches!(r, Reg::S(_) | Reg::Scc);
+    let (mut out, mut entries) = (vec![false; n], Vec::new());
+    for (d, region) in regions {
+        let inside = |b: usize| region.get(b).copied().unwrap_or(false);
+        let blocks: Vec<usize> = (0..n).filter(|&b| inside(b)).collect();
+        if blocks.is_empty()
+            || !blocks.iter().all(|&b| first[b])
+            || blocks
+                .iter()
+                .any(|&b| p.blocks[b].insts.iter().any(|i| i.name() == "s_barrier"))
+        {
+            continue;
+        }
+        let written: HashSet<Value> = blocks
+            .iter()
+            .flat_map(|&b| {
+                let block = &p.blocks[b];
+                block
+                    .insts
+                    .iter()
+                    .flat_map(|i| i.writes.iter().copied())
+                    .chain(block.phis.iter().map(|phi| (phi.reg, phi.value)))
+            })
+            .filter(|&(r, _)| scalar(r))
+            .map(|(_, v)| v)
+            .collect();
+        let seen = (0..p.blocks.len()).filter(|&t| !inside(t)).any(|t| {
+            let block = &p.blocks[t];
+            let joined = block.phis.iter().filter(|phi| scalar(phi.reg)).any(|phi| {
+                let from = |within: bool| {
+                    block
+                        .preds
+                        .iter()
+                        .zip(&phi.args)
+                        .filter(move |(q, _)| inside(**q) == within)
+                        .map(|(_, &a)| a)
+                };
+                let around: Vec<Value> = from(false).collect();
+                from(true).any(|a| !around.contains(&a))
+            });
+            joined
+                || block
+                    .insts
+                    .iter()
+                    .any(|i| i.reads.iter().any(|r| written.contains(&r.1)))
+        });
+        if seen {
+            continue;
+        }
+        if !out[d] {
+            entries.push(
+                blocks
+                    .iter()
+                    .map(|&b| p.blocks[b].offset)
+                    .min()
+                    .unwrap_or(0),
+            );
+        }
+        for b in blocks {
+            out[b] = true;
+        }
+    }
+    (out, entries)
 }
 
 /// Masks held as numbers or constant lane sets in guards or lane branches: the lane tests its
@@ -2985,6 +3176,9 @@ impl<'a> Lower<'a> {
         let mut batch_slots: Option<(u32, u32)> = None;
         let mut gone_slot: Option<u32> = None;
         let mut lds_held = None;
+        // a console wave64 program in host waves of 32: the regions only the group's first
+        // thread runs (`first_thread_regions`)
+        let mut first_thread = (Vec::new(), Vec::new());
         if let StageIo::Cs(cs) = x.native.io {
             s.threads = Some(cs.threads);
             s.lds_dwords = cs.lds_bytes() / 4;
@@ -3053,6 +3247,7 @@ impl<'a> Lower<'a> {
                         None => all_lane_blocks(x.st),
                     };
                     if let Some(all) = every {
+                        first_thread = first_thread_regions(p, x.st, &x.io.inputs, cs.threads);
                         let within = |blocks: &[bool]| {
                             p.blocks.iter().enumerate().all(|(b, blk)| {
                                 blk.insts.iter().all(|inst| {
@@ -3084,10 +3279,12 @@ impl<'a> Lower<'a> {
                             .collect();
                         if split && !own_barriers && !within(&once) {
                             let lane = half_lane(p, x.native);
-                            if let Some(meet) = lds_meetings(p, x.st, &once, lane) {
+                            let first = &first_thread.0;
+                            if let Some(meet) = lds_meetings(p, x.st, &once, lane, first) {
                                 lds_meet = Some((once, meet));
                                 lds_ok = true;
-                            } else if !lds_ok && let Some(meet) = lds_meetings(p, x.st, &all, lane)
+                            } else if !lds_ok
+                                && let Some(meet) = lds_meetings(p, x.st, &all, lane, first)
                             {
                                 lds_meet = Some((all.clone(), meet));
                                 lds_ok = true;
@@ -3330,6 +3527,8 @@ impl<'a> Lower<'a> {
             lane_batch: HashMap::new(),
             own_bits,
             exchange,
+            first_entries: first_thread.1,
+            first_thread: first_thread.0,
             clane: None,
             pair: None,
             halves,
@@ -4209,6 +4408,12 @@ impl<'a> Lower<'a> {
             layout,
             per_host_wave: std::mem::take(&mut self.per_host_wave),
             limited: std::mem::take(&mut self.limited),
+            // (only where a console wave is cut into host waves: elsewhere nothing changes)
+            first_thread: if self.halves.is_some() {
+                std::mem::take(&mut self.first_entries)
+            } else {
+                Vec::new()
+            },
             constant_reads: self
                 .constant_reads
                 .iter()

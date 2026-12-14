@@ -756,3 +756,66 @@ Source: public: "RDNA 2", chapter 12's descriptions of those instructions; obser
 1.9.2602 compiles `mad` to `dx.op.tertiary.f32(i32 46, ...)`, `FMad`, and the Windows SDK's DXC
 (10.0.26100) `round` to `dx.op.unary.f32(i32 26, ...)`, `Round_ne`.
 Used by: `tempo_shader::translate`.
+
+## A region only the group's first thread enters is that thread's own branch, with no meeting inside
+
+A console wave64 compute program on a host of 32-lane waves runs each console wave as two host
+waves. Where the console's code counts on the wave running in step (an LDS write that another
+lane of the wave reads later, a first-lane read), the two meet at a group barrier, which every
+thread of the group must reach: none can stand in the region of a per-lane branch, which only
+some threads run. A region that both reads and writes LDS was therefore walked by every thread,
+EXEC a guard on each instruction. The tile classification programs
+(`CS_CalcRasterClassificationListCounts`, `eae3498e6553afa8`, its variants `4e9b58cc637d9272` and
+`67353810417f6c19`; `WriteRasterClassificationResults`, `b8f3f7979d6bbc50`), in groups of 1024
+threads (sixteen console waves), walked so a prefix sum of 25 x 16 steps that only thread 0 runs,
+at about seven group barriers a step.
+
+Those regions are entered by `v_cmp_eq_u32 vcc, 0, v0` (v0 the thread's id in x as the hardware
+loads it, docs/notes/shader-metadata.md; the group 1024 x 1 x 1), `s_and_saveexec_b64 s[n:n+1],
+vcc`, and `s_cbranch_execz` past the region. EXEC there holds at most lane 0 of the group's first
+wave, which is that wave's only lane in the region: `v_readfirstlane_b32` reads its value whether
+or not it is in EXEC (lane 0 when EXEC is empty, docs/notes/gfx10-isa.md), and its LDS accesses
+come one after another in the order of the code. The group's other waves have no lane in EXEC and
+skip the region; the first wave's other lanes run only its scalar code.
+
+So the translation takes such a region as a branch of the host thread that is the group's first
+thread (the per-lane branch of the structure): its first-lane reads are the thread's own values,
+and its LDS accesses have no meeting inside. The group meets before the region and after it, at
+the blocks every thread runs, so that what the thread writes there is seen by the reads that
+follow, as on the console. A region counts when:
+
+- every lane that may enter one of its blocks has id 0 in each dimension of the group that has
+  more than one thread: what holds there implies the result of a compare of that id with 0;
+- none of its blocks holds the program's own `s_barrier`;
+- nothing after it sees a scalar register (EXEC, VCC and M0 included) or SCC that it wrote: no
+  read outside it, and no join after it that takes from it another value than the way around it
+  brings. On the console the region's scalar code runs for the whole first wave, whose other
+  lanes skip it here.
+
+Other cross-lane code in such a region (a lane read, a mask read as a number, a ballot) is
+refused there as before, and the program is translated in its other forms.
+
+In `b8f3f7979d6bbc50` the compare is at 0x274 (v0 is not written before 0xf38); its regions are
+0x288 to 0xf2c (400 `ds_write2_b32` clearing the LDS) and 0xfc0 to 0x1054 (the prefix sum: `ds_read`,
+`v_readfirstlane_b32`, `ds_write`, with `s_load` and `buffer_load`), each followed by `s_barrier`.
+The scalars they write (s0 to s3, s6 to s11, SCC) are written again before any read after them
+(0x1060, 0x1070, 0x1098, the compare at 0x1108). With both regions the first thread's, the four
+programs translate without their early-outs (`ir::without_early_outs`) where they took every
+skip out before, with 5 LDS meetings instead of 404.
+
+In the gameplay census (19,050 programs) 36 compute programs have such a region and 18 translate
+otherwise: the four above; `CS_DrawBatch` (`f8f50ab85e7b10bb`, its region 0x3e2c to 0x3e5c reads
+a count from LDS, adds it to a buffer and writes the old value back) as it is, where it took its
+skips out; five programs of 64 threads (`39998898c90889b2`, `c042a10ed3428758`,
+`d89ff746914b8cf7`, `e5d3e62bd4dfc1fb`, `fcd8b294ee41c57f`) as they are, in place of a form
+widened to 64 lanes; and eight whose first-lane reads in the region were the host wave's first
+lane and are now the thread's own (`1372e2d51663b33d`, `339d476c267c03c7`, `5c85d508f4659843`,
+`80e25fa666764942`, `c85cb6bc1cd8e2ad`, `d697ebf7e762100b`, and the local-wave forms of
+`6832a9da15c2e584` and `6b82bc7d22016cb5`). All 36 validate and make pipelines.
+
+Source: public: "RDNA 2", section 3.3 (EXEC), the descriptions of `S_AND_SAVEEXEC_B64`,
+`S_CBRANCH_EXECZ` and `V_READFIRSTLANE_B32`, section 3.12.2 (the thread ids in v0 to v2);
+observed: the four programs' listings (`tempo shader-info --disasm`), and their translations
+(`tempo translate --list`, the regions listed as "first thread alone").
+Used by: `tempo_shader::emit::lower` (`first_thread_regions`, `lds_meetings`,
+`Lower::first_thread`).

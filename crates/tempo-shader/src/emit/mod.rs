@@ -445,6 +445,10 @@ pub struct Form {
     /// The loops that count their passes against the iteration limit (`lower::LOOP_LIMIT`),
     /// by the console offset of their header: those whose end the code does not state.
     pub limited: Vec<usize>,
+    /// The regions only the group's first thread runs, alone in its console wave, lowered as
+    /// that thread's own branch (`lower::first_thread_regions`), by the console offset of
+    /// their first block.
+    pub first_thread: Vec<usize>,
 }
 
 /// The entry of [`HostShader::slot_views`] that stands for every entry of
@@ -1029,7 +1033,10 @@ fn emit_forms(
         // sum over the group's waves, whose two loops are bounded by scalar counters and end
         // on any wave, and an RTX 4090 refused all three (one dispatch a frame dropped, the
         // tile lists the shadow and lighting passes read left stale). From larp (CNF),
-        // crates/larp-shader/src/emit/mod.rs, commit 101e63b9.
+        // crates/larp-shader/src/emit/mod.rs, commit 101e63b9. (Those four, with
+        // CS_WriteRasterClassificationResults, no longer come here: their thread-0 regions are
+        // the first thread's own, `lower::first_thread_regions`, and they translate without
+        // early-outs.)
         if matches!(&original, Ok((_, Some(64)))) {
             if ir::stall_guard_off() {
                 ir::note_still_wide();
@@ -1455,6 +1462,7 @@ fn emit_program(
             wave: wave_size,
             per_host_wave: l.per_host_wave,
             limited: l.limited,
+            first_thread: l.first_thread,
         },
     };
     Ok((shader, wave_size))
@@ -2361,5 +2369,132 @@ mod widen_tests {
                 }
             });
         }
+    }
+
+    /// A region of thread 0 as the title's classification programs write it (wave64, groups of
+    /// several console waves, 512 bytes of LDS): every thread writes its own dword (`v1 = v0 *
+    /// 4`) and the group meets; then `v_cmp_eq_u32 vcc, k, v0`, `s_and_saveexec_b64 s[0:1],
+    /// vcc` and an `s_cbranch_execz` over a region that reads dword 1, takes it to a scalar
+    /// with `v_readfirstlane_b32 s12`, and writes that to dword 0; EXEC restored, the group
+    /// meets again, and every thread reads its dword back. A `v_mbcnt_lo_u32_b32` makes the
+    /// halves of a console wave exchange. The region's first block is at 0x34.
+    /// - `k`: the inline constant the thread id is compared with (0x80: 0, 0x81: 1);
+    /// - `barrier`: an `s_barrier` closes the region;
+    /// - `read_after`: `v_mov_b32 v0, s12` after the region reads the scalar it wrote.
+    fn first_thread_region(k: u32, barrier: bool, read_after: bool) -> Vec<u32> {
+        const DS_READ_B32: u32 = 0xD8D8_0000;
+        const DS_WRITE_B32: u32 = 0xD834_0000;
+        const S_WAITCNT_LGKM0: u32 = 0xBF8C_C07F;
+        let mut region = vec![
+            // v_mov_b32 v2, 4
+            0x7E04_0284,
+            // ds_read_b32 v3, v2
+            DS_READ_B32,
+            3 << 24 | 2,
+            S_WAITCNT_LGKM0,
+            // v_readfirstlane_b32 s12, v3
+            0x7E00_0000 | 12 << 17 | 0x02 << 9 | (256 + 3),
+            // v_mov_b32 v4, s12
+            0x7E00_0000 | 4 << 17 | 0x01 << 9 | 12,
+            // v_mov_b32 v5, 0
+            0x7E0A_0280,
+            // ds_write_b32 v5, v4
+            DS_WRITE_B32,
+            4 << 8 | 5,
+        ];
+        if barrier {
+            region.push(S_BARRIER);
+        }
+        let mut body = vec![
+            // v_mbcnt_lo_u32_b32 v6, -1, 0
+            0xD765_0006,
+            0x0001_00C1,
+            // v_lshlrev_b32 v1, 2, v0
+            0x3402_0082,
+            // ds_write_b32 v1, v0
+            DS_WRITE_B32,
+            1,
+            S_WAITCNT_LGKM0,
+            S_BARRIER,
+            // v_cmp_eq_u32 vcc, k, v0
+            0x7D84_0000 | k,
+            // s_and_saveexec_b64 s[0:1], vcc
+            0xBE80_2400 | VCC_LO,
+            // s_cbranch_execz past the region
+            0xBF88_0000 | region.len() as u32,
+        ];
+        body.extend(region);
+        body.extend([
+            // s_mov_b64 exec, s[0:1]
+            0xBEFE_0400,
+            S_WAITCNT_LGKM0,
+            S_BARRIER,
+            // ds_read_b32 v0, v1
+            DS_READ_B32,
+            1,
+            S_WAITCNT_LGKM0,
+        ]);
+        if read_after {
+            // v_mov_b32 v0, s12
+            body.push(0x7E00_0000 | 0x01 << 9 | 12);
+        }
+        body
+    }
+
+    /// [`first_thread_region`]'s `COMPUTE_PGM_RSRC2`: five user SGPRs, 512 bytes of LDS.
+    const FIRST_THREAD_RSRC2: u32 = 5 << 1 | 1 << 15;
+
+    /// [`super::lower::first_thread_regions`]: the region behind a compare of the thread id with 0
+    /// is the first thread's, in a group of one row of threads; not behind a compare with 1, nor
+    /// with an `s_barrier` in it, nor where a scalar it writes is read after it, nor in a group
+    /// that also has rows (only x is compared).
+    #[test]
+    fn a_region_behind_a_compare_of_the_thread_id_with_0_is_the_first_threads() {
+        let regions = |k: u32, barrier: bool, read_after: bool, threads: [u32; 3]| {
+            let body = first_thread_region(k, barrier, read_after);
+            let b = build_fixture_rsrc2(&body, 128, true, FIRST_THREAD_RSRC2);
+            super::lower::first_thread_regions(&b.p, &b.st, &b.io.inputs, threads).1
+        };
+        assert_eq!(regions(0x80, false, false, [128, 1, 1]), [0x34]);
+        assert_eq!(regions(0x81, false, false, [128, 1, 1]), [0usize; 0]);
+        assert_eq!(regions(0x80, true, false, [128, 1, 1]), [0usize; 0]);
+        assert_eq!(regions(0x80, false, true, [128, 1, 1]), [0usize; 0]);
+        assert_eq!(regions(0x80, false, false, [16, 8, 1]), [0usize; 0]);
+    }
+
+    /// The first thread's region on a host of 32-lane waves: the program translates as it is,
+    /// in waves of 32 whose halves exchange, with the region as that thread's branch. Its LDS
+    /// read and write need no meeting inside it (the group meets before the region and after
+    /// it, besides the meetings of the accesses every thread makes), and its first-lane read is
+    /// the thread's own, not the host wave's. The DXIL validates.
+    #[test]
+    fn the_first_threads_region_runs_alone_with_its_lds_accesses() {
+        let body = first_thread_region(0x80, false, false);
+        let b = build_fixture_rsrc2(&body, 128, true, FIRST_THREAD_RSRC2);
+        let c = empty_container();
+        let shader = with_host_wave32(true, || {
+            super::emit(&c, &b.native, &b.p, &b.st, &b.io, &b.res)
+        })
+        .expect("the program translates");
+        validate_dxil(&shader.dxil);
+        assert_eq!(shader.form.name, "as is");
+        assert_eq!(shader.form.layout, "halves exchanging");
+        assert_eq!(shader.form.wave, Some(32));
+        assert_eq!(shader.form.first_thread, [0x34]);
+        assert!(shader.form.per_host_wave.is_empty());
+        // made: the write every thread makes, and the meetings before and after the region;
+        // left out: the read every thread makes after that, with no write since
+        assert_eq!(shader.lds_meetings, [3, 1]);
+        // Compared with 1 the region is not the first thread's: the program is translated in
+        // another form, every thread walking the region.
+        let other = first_thread_region(0x81, false, false);
+        let b = build_fixture_rsrc2(&other, 128, true, FIRST_THREAD_RSRC2);
+        let shader = with_host_wave32(true, || {
+            super::emit(&c, &b.native, &b.p, &b.st, &b.io, &b.res)
+        })
+        .expect("the program translates");
+        validate_dxil(&shader.dxil);
+        assert!(shader.form.first_thread.is_empty());
+        assert_ne!(shader.form.name, "as is");
     }
 }

@@ -1121,6 +1121,11 @@ impl<'a> Lower<'a> {
                 if own_lane(inst.machine.offset) {
                     return int(self, a);
                 }
+                // (a region only the group's first thread runs: it is console lane 0, the
+                // lane read whether or not it is in EXEC)
+                if self.first_thread(self.cur_ir) {
+                    return int(self, a);
+                }
                 // two host waves that exchange: the console's first lane may be in the other
                 // one, unless every lane holds the same value
                 let alike = match v.src.first() {
