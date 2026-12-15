@@ -5634,10 +5634,14 @@ pub(crate) static CONSTANTS_IN_PLACE: crate::hotcount::Counter = crate::hotcount
 /// the fed graphics heap where they are; on the card where they are; read
 /// from a piece's system copy; copied on the card; filled from title memory
 /// at submission; of no bytes (zeros). And of those in the fed graphics
-/// heap, not read there: for not lying on 256 bytes, for the room. And
-/// those filled at submission by an earlier bind of the list.
-pub(crate) static PROMOTED_CONSTANTS: [crate::hotcount::Counter; 9] =
-    [const { crate::hotcount::Counter::new() }; 9];
+/// heap, not read there: for not lying where a binding may begin (on 16
+/// bytes, or on 256 where the shader adds no rows), for the room. Those
+/// filled at submission by an earlier bind of the list. And buffer views
+/// read as constants (`crate::draw` `promoted_buffer`): with no host copy
+/// (zeros); in their copy where they are; copied on the card; with no room
+/// to copy (zeros).
+pub(crate) static PROMOTED_CONSTANTS: [crate::hotcount::Counter; 13] =
+    [const { crate::hotcount::Counter::new() }; 13];
 /// Constant views whose bytes are in a buffer on the card
 /// (`crate::draw` `table_constants`, `root_view`). Tables' views of what
 /// flights write: bound where they are, copied for not lying on 256 bytes,
@@ -7176,10 +7180,12 @@ fn promoted_line(frames: f64) {
         .map(|c| c.take() as f64 / frames)
         .collect();
     tracing::debug!(
-        "  tables' constant views bound as root CBVs of their own, a frame: {:.1} in the fed graphics heap \
+        "  tables' views bound as root CBVs of their own, a frame: {:.1} in the fed graphics heap \
          where they are, {:.1} on the card where they are, {:.1} from a piece's system copy, {:.1} copied on \
          the card, {:.1} filled at submission, {:.1} of no bytes; of the fed heap's not read there, {:.1} \
-         not on 256 bytes, {:.1} for the room; {:.1} filled by an earlier bind of the list",
+         not where a binding may begin, {:.1} for the room; {:.1} filled by an earlier bind of the list; buffer views read as \
+         constants: {:.1} with no host copy, {:.1} in it where they are, {:.1} copied on the card, {:.1} with no \
+         room",
         p[0],
         p[1],
         p[2],
@@ -7189,6 +7195,10 @@ fn promoted_line(frames: f64) {
         p[6],
         p[7],
         p[8],
+        p[9],
+        p[10],
+        p[11],
+        p[12],
     );
 }
 

@@ -136,9 +136,9 @@ pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,
     PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY,
     SLOT_SHIFTS, SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE,
-    USER_MEMORY_BASE, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, VIEW_INTEGER,
-    VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit,
-    view_heap_limit, view_title_limit,
+    USER_MEMORY_BASE, USER_PROMOTED_SHIFTS, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
+    USER_ZERO, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit,
+    set_view_title_limit, view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 
@@ -418,12 +418,14 @@ pub struct HostShader {
     /// lie in place of a view ([`BYTES_IN_HEAP`]): the program makes only
     /// raw handles of it, which take the dword either way, or none.
     pub slot_views: Vec<(u8, u32)>,
-    /// The tables' constant views the program reads through root CBVs of
-    /// their own ([`PROMOTED_CBV_BASE`] on, among [`Self::root_cbvs`]) at
-    /// offsets its code fixes. The host binds each to the card address of
-    /// the constants the view's descriptor names, with at least
-    /// [`PromotedCbv::reach`] bytes there it may read: a root CBV has no
-    /// bounds.
+    /// The tables' views the program reads through root CBVs of their own
+    /// ([`PROMOTED_CBV_BASE`] on, among [`Self::root_cbvs`]), each only by
+    /// scalar loads at offsets its code fixes: constant views, and buffer
+    /// views it reads as constants. The host binds each on the 256 bytes
+    /// before the card address of the bytes the view's descriptor names, with
+    /// the rows it begins early by in [`USER_PROMOTED_SHIFTS`], and at least
+    /// [`PromotedCbv::reach`] bytes from the view's start it may read: a root
+    /// CBV has no bounds.
     pub promoted_cbvs: Vec<PromotedCbv>,
     /// How [`emit`] took the program, for `translate --list`. Not kept by the shader cache.
     pub form: Form,
@@ -522,8 +524,7 @@ pub fn root_dwords(user_data: &[UserData], cbvs: &[u8], srvs: &[u8], uavs: &[u8]
     user.next_multiple_of(4) + 2 * cbvs.len() as u32 + srvs + uavs
 }
 
-/// A table's constant view read through a root CBV
-/// ([`HostShader::promoted_cbvs`]).
+/// A table's view read through a root CBV ([`HostShader::promoted_cbvs`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PromotedCbv {
     /// The root CBV's register (in [`ROOT_CBV_SPACE`]).
@@ -534,6 +535,9 @@ pub struct PromotedCbv {
     pub entry: u32,
     /// The end of the bytes the code reads of it.
     pub reach: u32,
+    /// Whether its binding may begin early ([`USER_PROMOTED_SHIFTS`]); else
+    /// it begins at the view's bytes, which are on 256 bytes or copied.
+    pub early: bool,
 }
 
 /// One dword of user data and the root parameter that fills it.

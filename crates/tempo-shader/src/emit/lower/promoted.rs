@@ -1,4 +1,5 @@
-//! Tables' constant views read through root CBVs of their own.
+//! Tables' constant views, and buffer views read as constants, read
+//! through root CBVs of their own.
 //!
 //! Adapted from vodka (skuza-oss/vodka v0.7.3, GPL-3.0-or-later,
 //! `crates/larp-shader/src/emit/lower.rs`: `plan_promoted_cbvs`,
@@ -11,7 +12,12 @@
 //! no raw view. Unlike vodka's, a view is promoted only where the code reads
 //! it at offsets it fixes, so the bytes it reads (its reach) are known: a
 //! root CBV has no bounds, and the host makes sure the memory it binds
-//! covers them ([`super::super::HostShader::promoted_cbvs`]).
+//! covers them ([`super::super::HostShader::promoted_cbvs`]). A buffer view
+//! the code reads only by scalar loads (`s_buffer_load_dword*`) is read the
+//! same way: its bytes are constants to it (vodka promotes those as root
+//! SRVs). A root CBV begins on 256 bytes, a view on 16: the host binds the
+//! 256 bytes before it and says by how many rows of 16 bytes it begins early
+//! ([`USER_PROMOTED_SHIFTS`]), which every row read adds.
 
 use super::*;
 
@@ -45,12 +51,14 @@ impl<'a> Lower<'a> {
         (dword % 8 == 0).then_some((slot, dword / 8))
     }
 
-    /// The tables' constant views to read through root CBVs, by table place
-    /// (root parameter, entry): their register and reach (the end of the
-    /// bytes read there). A view qualifies at the scalar buffer loads that
-    /// read it at offsets the code fixes, within the 64 KiB a constant
-    /// buffer reaches; its other reads keep the list. The views read most
-    /// are promoted first, at most [`Self::promote_most`].
+    /// The tables' views to read through root CBVs, by table place (root
+    /// parameter, entry): their register and reach (the end of the bytes
+    /// read there). A constant view qualifies at the scalar buffer loads
+    /// that read it at offsets the code fixes, within the 64 KiB a constant
+    /// buffer reaches; its other reads keep the list. With bindings that may
+    /// begin early ([`Self::promote_early`]) a buffer view qualifies too, and
+    /// the reach is 240 bytes shorter. The views read most are promoted
+    /// first, at most [`Self::promote_most`].
     pub(super) fn plan_promoted(&self) -> BTreeMap<(u8, u32), (u8, u32)> {
         if !promote_cbvs() || self.promote_most == 0 {
             return BTreeMap::new();
@@ -85,17 +93,16 @@ impl<'a> Lower<'a> {
                 let Some(&src) = self.descriptors.get(&(site, false)) else {
                     continue;
                 };
-                if !self
-                    .used_kind(src)
-                    .is_some_and(|u| u.kind == ResourceType::Cbv)
-                {
+                if !self.used_kind(src).is_some_and(|u| {
+                    u.kind == ResourceType::Cbv || self.promote_early && u.kind == ResourceType::Srv
+                }) {
                     continue;
                 }
                 let Some(place) = self.promotable_place(src) else {
                     continue;
                 };
                 let end = *offset as u32 + 4 * count;
-                if end > 0x1_0000 {
+                if end > 0x1_0000 - if self.promote_early { 240 } else { 0 } {
                     continue;
                 }
                 let e = found.entry(place).or_insert((0, 0));
@@ -111,6 +118,24 @@ impl<'a> Lower<'a> {
             .enumerate()
             .map(|(k, (place, (_, reach)))| (place, (PROMOTED_CBV_BASE + k as u8, reach)))
             .collect()
+    }
+
+    /// The rows of 16 bytes the host's binding of root CBV `register` begins
+    /// before the view's bytes ([`USER_PROMOTED_SHIFTS`]), read in the entry
+    /// block.
+    pub(super) fn promoted_shift(&mut self, register: u8) -> V {
+        if let Some(&x) = self.promoted_shifts.get(&register) {
+            return x;
+        }
+        let k = u32::from(register - PROMOTED_CBV_BASE);
+        let word = self.host_word(RootType::Other(USER_PROMOTED_SHIFTS), 0, k / 8);
+        let entry = self.s.entry;
+        let at = self.s.m.i32(4 * (k % 8));
+        let x = self.s.m.bin(entry, Bin::LShr, word, at);
+        let low = self.s.m.i32(15);
+        let x = self.s.m.bin(entry, Bin::And, x, low);
+        self.promoted_shifts.insert(register, x);
+        x
     }
 
     /// The root CBV register a read of `src` through bytes up to `end` takes
