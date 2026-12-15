@@ -385,7 +385,24 @@ fn launch_settings(exe: &Path) -> Vec<(&'static str, String)> {
     given
 }
 
+/// Makes the process per-monitor DPI aware (v2), before any window is made or any display
+/// is asked about: Windows then gives it every size in the monitor's own pixels, so the
+/// default output size is the display's real one (a 3840x2160 display scaled to 150% is not
+/// told 2560x1440) and the game's window and its swap chain are the size they show, never
+/// stretched by the display's scaling.
+fn dpi_aware() -> std::result::Result<(), std::io::Error> {
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    };
+    // SAFETY: a plain call on this process, made before it has any window.
+    if unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    let dpi = dpi_aware();
     let cli = Cli::parse();
     let from_settings = match &cli.command {
         Command::Run { exe, .. } => launch_settings(exe),
@@ -394,6 +411,11 @@ fn main() -> Result<()> {
     default_switches();
     agility::choose();
     tempo_core::logging::init();
+    if let Err(why) = dpi {
+        tracing::warn!(
+            "the process is not per-monitor DPI aware ({why}): Windows' display scaling may shrink the default output size and stretch the window"
+        );
+    }
     for (var, value) in from_settings {
         tracing::info!("settings.ini, read at the start: {var}={value}");
     }

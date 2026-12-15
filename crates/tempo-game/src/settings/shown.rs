@@ -69,17 +69,17 @@ pub struct Needs {
     pub any_of: &'static [&'static str],
 }
 
-/// Every upscaler of the layer's, and the default (one of them).
-const AN_UPSCALER: &[&str] = &["default", "dlss", "fsr", "dittosr", "xess"];
+/// Every upscaler of the layer's (the default is the title's own, off).
+const AN_UPSCALER: &[&str] = &["dlss", "fsr", "dittosr", "xess"];
 
 impl Setting {
     /// What it needs to be listed, in the launcher and the menu alike: an option that only
     /// does something with another one's choice is not shown without it.
     pub fn needs(&self) -> Option<Needs> {
         let (key, any_of): (_, &'static [&'static str]) = match self.key {
-            "ray_reconstruction" => ("upscaler", &["default", "dlss"]),
+            "ray_reconstruction" => ("upscaler", &["dlss"]),
             "rr_model" => ("ray_reconstruction", &["on"]),
-            "sr_model" => ("upscaler", &["default", "dlss"]),
+            "sr_model" => ("upscaler", &["dlss"]),
             "upscaler_mode" | "upscaler_sharpening" => ("upscaler", AN_UPSCALER),
             "frame_generator" => ("frame_generation", &["2x", "3x", "4x"]),
             "fg_backend" => ("frame_generator", &["default", "dlss"]),
@@ -230,6 +230,7 @@ mod tests {
     fn the_default_is_a_choice_where_one_says_it() {
         assert_eq!(setting("gamma").default_choice(), Some(15));
         assert_eq!(setting("upscaler_sharpening").default_choice(), Some(0));
+        assert_eq!(setting("upscaler").default_choice(), Some(0));
         assert_eq!(setting("exposure").default_choice(), Some(6));
         assert_eq!(setting("mouse_sensitivity").default_choice(), Some(4));
         assert_eq!(setting("lighting_quality").default_choice(), None);
@@ -272,7 +273,8 @@ mod tests {
             }
         };
         assert!(setting("ray_reconstruction").listed(&with("dlss", "default")));
-        assert!(setting("ray_reconstruction").listed(&with("default", "default")));
+        assert!(!setting("ray_reconstruction").listed(&with("default", "default")));
+        assert!(!setting("upscaler_mode").listed(&with("default", "default")));
         assert!(!setting("ray_reconstruction").listed(&with("fsr", "default")));
         assert!(!setting("rr_model").listed(&with("dlss", "default")));
         assert!(setting("rr_model").listed(&with("dlss", "on")));
