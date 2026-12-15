@@ -5629,6 +5629,15 @@ static FILL_LATE: [std::sync::atomic::AtomicU64; 6] =
 /// graphics heap read where they are, in the heap view
 /// (`crate::draw`'s `table_constants`).
 pub(crate) static CONSTANTS_IN_PLACE: crate::hotcount::Counter = crate::hotcount::Counter::new();
+/// Since the last frame-rate line: binds of tables' constant views read
+/// through root CBVs of their own (`crate::draw` `promoted_constants`): in
+/// the fed graphics heap where they are; on the card where they are; read
+/// from a piece's system copy; copied on the card; filled from title memory
+/// at submission; of no bytes (zeros). And of those in the fed graphics
+/// heap, not read there: for not lying on 256 bytes, for the room. And
+/// those filled at submission by an earlier bind of the list.
+pub(crate) static PROMOTED_CONSTANTS: [crate::hotcount::Counter; 9] =
+    [const { crate::hotcount::Counter::new() }; 9];
 /// Constant views whose bytes are in a buffer on the card
 /// (`crate::draw` `table_constants`, `root_view`). Tables' views of what
 /// flights write: bound where they are, copied for not lying on 256 bytes,
@@ -7156,6 +7165,31 @@ fn relay_hand_back(back: &[Declared]) {
         crate::copystat::compared(*from, to - from, written);
         let _ = (from, to);
     }
+}
+
+/// For the frame-rate line: where the tables' constant views read through
+/// root CBVs of their own were bound since the last one
+/// ([`PROMOTED_CONSTANTS`]).
+fn promoted_line(frames: f64) {
+    let p: Vec<f64> = PROMOTED_CONSTANTS
+        .iter()
+        .map(|c| c.take() as f64 / frames)
+        .collect();
+    tracing::debug!(
+        "  tables' constant views bound as root CBVs of their own, a frame: {:.1} in the fed graphics heap \
+         where they are, {:.1} on the card where they are, {:.1} from a piece's system copy, {:.1} copied on \
+         the card, {:.1} filled at submission, {:.1} of no bytes; of the fed heap's not read there, {:.1} \
+         not on 256 bytes, {:.1} for the room; {:.1} filled by an earlier bind of the list",
+        p[0],
+        p[1],
+        p[2],
+        p[3],
+        p[4],
+        p[5],
+        p[6],
+        p[7],
+        p[8],
+    );
 }
 
 /// For the frame-rate line, with [`late`]: what the line of flights did
@@ -9856,6 +9890,7 @@ impl Meter {
             );
         }
         late_line(frames);
+        promoted_line(frames);
         #[cfg(feature = "diagnostics")]
         crate::queues::line(frames);
         #[cfg(feature = "diagnostics")]

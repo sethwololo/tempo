@@ -177,9 +177,15 @@ impl<'a> Lower<'a> {
             }
             _ => None,
         };
+        // A table's constant view the stage reads through a root CBV of its
+        // own ([`Self::plan_promoted`]): its rows as a constant buffer's.
+        let promoted =
+            constant.and_then(|base| self.promoted_register(src, base.saturating_add(4 * count)));
         // A table's constant view: its bytes where they lie
         // ([`Self::table_constants`]).
-        if let Some((h, at)) = self.table_constants(src)? {
+        if promoted.is_none()
+            && let Some((h, at)) = self.table_constants(src)?
+        {
             self.note_constants(src, constant.map(|base| base.saturating_add(4 * count)));
             let mut rows: HashMap<u32, V> = HashMap::new();
             for k in 0..count {
@@ -207,7 +213,13 @@ impl<'a> Lower<'a> {
             }
             return Ok(());
         }
-        let h = self.handle(site, src, false, (13, 0x1_0000))?;
+        let h = match promoted {
+            Some(register) => {
+                self.note_constants(src, constant.map(|base| base.saturating_add(4 * count)));
+                self.s.root_cbv_handle(register)
+            }
+            None => self.handle(site, src, false, (13, 0x1_0000))?,
+        };
         let mut rows: HashMap<u32, V> = HashMap::new();
         for k in 0..count {
             let x = match constant {

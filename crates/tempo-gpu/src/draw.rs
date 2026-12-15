@@ -464,6 +464,12 @@ pub(crate) struct State {
     /// bandaid (`TEMPO_BIND_LEAN=1`): the host list (its id) and the host pipelines it was told of and holds
     /// already: a pipeline change to one of them names it and keeps it and its root signature no more.
     pipes_told: (u64, crate::host::FastSet<usize>),
+    /// The host list (its id) and the copies in its scratch memory, filled
+    /// at its submission, of tables' constant views read through root CBVs
+    /// of their own, by title address, size and the bytes copied
+    /// ([`promoted_constants`]): one copy a list for each, as every fill of
+    /// the same bytes in a list reads them at the same time.
+    promoted_fills: (u64, crate::host::FastMap<(u64, u32, u32), u64>),
     /// bandaid (the count of `TEMPO_PAR_PARTS`): per bind point (graphics, compute), whether a setter that a bind
     /// reads ran since its last bind, and what that bind stood under (host list, host pipeline, staged slots moved,
     /// frame, the list's refresh and texture-write counts).
@@ -2016,6 +2022,14 @@ pub(crate) fn dispatched() -> u64 {
     DISPATCHED.load(Ordering::Relaxed)
 }
 
+/// Whether root CBV register `slot` is one of a table's constant views the
+/// shader reads through a root CBV of its own
+/// (`tempo_shader::emit::PROMOTED_CBV_BASE`), not a title root view.
+pub(crate) fn is_promoted(slot: u8) -> bool {
+    use tempo_shader::emit::{PROMOTED_CBV_BASE, PROMOTED_CBV_MOST};
+    (PROMOTED_CBV_BASE..PROMOTED_CBV_BASE + PROMOTED_CBV_MOST).contains(&slot)
+}
+
 /// The host address of a root constant buffer view: its buffer's host
 /// copy, or for a constant buffer not 256-byte aligned there (the console
 /// needs 16) a copy in upload memory.
@@ -2064,6 +2078,131 @@ fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Optio
         len as usize,
         crate::host::StepFrom::FillRoot,
     );
+    Some(gpu)
+}
+
+/// The host address a table's constant view read through a root CBV of
+/// its own (`tempo_shader::emit::HostShader::promoted_cbvs`) is bound at
+/// for a draw of `list`: of the constants of `size` bytes at `address`, on
+/// 256 bytes, with at least `reach` bytes there (a root view has no bounds:
+/// the shader reads up to `reach`). They are found as
+/// [`table_constants`] finds them for the stage's lists. Read where they
+/// lie when that holds there: the fed graphics heap; the copy on the card
+/// of what flights write or the GPU owns. Else copied: inside a piece no
+/// program writes, from its system copy now; elsewhere on the card, from
+/// the copy there, for what the card writes; into the list's scratch
+/// memory at submission for the rest, once a list (`fills`). A copy has zeros past the view, as
+/// the console's range check reads; in place the bytes past it are what
+/// lies there, as in the heap view. With no bytes the view reads zeros;
+/// None when there is no room to copy them.
+fn promoted_constants(
+    list: &HostList,
+    memo: &mut Memo,
+    fills: &mut crate::host::FastMap<(u64, u32, u32), u64>,
+    address: u64,
+    size: u32,
+    reach: u32,
+) -> Option<u64> {
+    use crate::host::PROMOTED_CONSTANTS as COUNT;
+    if address == 0 || size == 0 {
+        COUNT[5].add(1);
+        return crate::shadow::zeros();
+    }
+    let need = u64::from(reach.max(16)).next_multiple_of(256);
+    // (what the shader may read of the view: past the reach, nothing)
+    let size = u64::from(size).min(need);
+    let ask = || Ask::sized(Who::TableCbv, size);
+    let in_place = |shadow: &crate::shadow::Shadow| {
+        let gpu = shadow.gpu(address);
+        (gpu.is_multiple_of(256) && shadow.room(address) >= need).then_some(gpu)
+    };
+    if crate::heapfeed::holds(address, size)
+        && let Some(shadow) = memo.find(address, size, Asker::Constants)
+        && shadow.fed()
+    {
+        if let Some(gpu) = in_place(&shadow) {
+            shadow.refresh(list, address, size, ask());
+            COUNT[0].add(1);
+            return Some(gpu);
+        }
+        COUNT[if shadow.gpu(address).is_multiple_of(256) {
+            7
+        } else {
+            6
+        }]
+        .add(1);
+    }
+    let on_card = |shadow: &std::sync::Arc<crate::shadow::Shadow>| {
+        shadow.refresh(list, address, size, ask());
+        if let Some(gpu) = in_place(shadow) {
+            COUNT[1].add(1);
+            return Some(gpu);
+        }
+        if shadow.pieces_buffer()
+            && let Some(from) =
+                crate::pieces::readable_unwritten(address, size, crate::pieces::Reader::Constants)
+            && let Some((gpu, to)) = list.scratch(need)
+        {
+            // SAFETY: `need` bytes of the list's scratch memory, which it
+            // holds until its reset.
+            let into = unsafe { std::slice::from_raw_parts_mut(to, need as usize) };
+            let (bytes, past) = into.split_at_mut(size as usize);
+            if crate::host::read_title(from as *const u8, bytes) {
+                past.fill(0);
+                COUNT[2].add(1);
+                return Some(gpu);
+            }
+        }
+        // (the bytes past the view are what lies past it in the copy)
+        let len = need.min(shadow.left(address));
+        if len.next_multiple_of(256) < need {
+            return None;
+        }
+        COUNT[3].add(1);
+        list.card_constants(shadow, address, len)
+    };
+    if crate::host::late()
+        && crate::host::flights_write(address as usize, (address + size) as usize)
+        && let Some(shadow) = memo.find(address, size, Asker::Constants)
+        && !shadow.writes_stay()
+        && crate::host::flights_write_only(&shadow, address as usize, (address + size) as usize)
+        && let Some(gpu) = on_card(&shadow)
+    {
+        return Some(gpu);
+    }
+    if (crate::regions::owned(address as usize, size as usize)
+        || crate::pieces::holds(address, size))
+        && let Some(shadow) = memo.find(address, size, Asker::Constants)
+        && shadow.owned()
+        && let Some(gpu) = on_card(&shadow)
+    {
+        return Some(gpu);
+    }
+    if crate::regions::touches_owned(address as usize, size as usize) {
+        crate::regions::refused(
+            crate::regions::Refused::Constants,
+            address as usize,
+            size as usize,
+        );
+    }
+    // (filled once a list: each fill reads the bytes at its submission)
+    let key = (address, size as u32, need as u32);
+    if let Some(&gpu) = fills.get(&key) {
+        COUNT[8].add(1);
+        return Some(gpu);
+    }
+    let (gpu, to) = list.scratch(need)?;
+    fills.insert(key, gpu);
+    // SAFETY: `need` bytes of the list's scratch memory, which it holds
+    // until its reset; the fill writes the first `size` at submission.
+    unsafe { std::ptr::write_bytes(to.add(size as usize), 0, (need - size) as usize) };
+    list.defer_fill(
+        to,
+        address as *const u8,
+        size as usize,
+        crate::host::StepFrom::FillTable,
+    );
+    COUNT[4].add(1);
     Some(gpu)
 }
 
@@ -2764,6 +2903,7 @@ impl State {
             part,
             scratch,
             pipes_told: _,
+            promoted_fills: _,
             bind_dirty,
             bind_key: _,
             memo,
@@ -4026,6 +4166,46 @@ impl State {
     /// descriptors its tables hold.
     /// False if the draw or dispatch must not run: a root SRV it reads
     /// could not be given a view.
+    /// The host address of the constants a stage reads through its root
+    /// CBV `register` ([`promoted_constants`]): of the constant view at its
+    /// place in the bound table. None with no constant view there.
+    fn promoted(
+        &mut self,
+        list: &HostList,
+        stage: &crate::pipeline::host::Stage,
+        compute: bool,
+        register: u8,
+    ) -> Option<u64> {
+        let place = stage
+            .translated()
+            .host
+            .promoted_cbvs
+            .iter()
+            .find(|p| p.register == register)?;
+        let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(place.slot)) else {
+            once!("promoted constant view: its table is not set");
+            return None;
+        };
+        let handle = table.wrapping_add(u64::from(place.entry) * 32);
+        let Some(View::Constant(address, size)) = crate::descriptor::view(handle) else {
+            once!("promoted constant view: its table's entry holds no constant view");
+            return None;
+        };
+        let reach = place.reach;
+        if self.promoted_fills.0 != list.id() {
+            self.promoted_fills.0 = list.id();
+            self.promoted_fills.1.clear();
+        }
+        promoted_constants(
+            list,
+            &mut self.memo,
+            &mut self.promoted_fills.1,
+            address,
+            size,
+            reach,
+        )
+    }
+
     pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) -> bool {
         let _part = crate::tparts::part(crate::tparts::BIND);
         let _side = crate::tparts::part(if compute {
@@ -4255,6 +4435,22 @@ impl State {
             let mut arrays = [None; tempo_shader::emit::sites::RTAS_VIEWS as usize];
             for (views, srv) in [(&stage.root_cbvs, false), (&stage.root_srvs, true)] {
                 for &(slot, param) in views {
+                    if !srv && is_promoted(slot) {
+                        // Ours: a table's constant view the shader reads
+                        // through a root CBV of its own; with no view there,
+                        // zeros.
+                        let Some(gpu) = self
+                            .promoted(list, stage, compute, slot)
+                            .or_else(crate::shadow::zeros)
+                        else {
+                            return false;
+                        };
+                        // SAFETY: an open list; the address is in a buffer
+                        // the list holds, or in the buffer of zeros, which
+                        // lives as long as the process.
+                        unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
+                        continue;
+                    }
                     if srv && slot == tempo_shader::emit::SLOT_MEMORY {
                         // Ours: the directory of title memory by address.
                         if let Some(m) = &memory {
@@ -5655,7 +5851,7 @@ impl State {
             (&stage.root_uavs, "uav"),
         ] {
             for &(slot, _) in views {
-                if slot >= tempo_shader::emit::sites::SLOT_RTAS {
+                if slot >= tempo_shader::emit::sites::SLOT_RTAS || is_promoted(slot) {
                     continue;
                 }
                 let name = format!("root{slot} {what}");
@@ -6221,7 +6417,7 @@ impl State {
                 (&stage.root_uavs, "uav (written)"),
             ] {
                 for &(slot, _) in views {
-                    if slot >= tempo_shader::emit::sites::SLOT_RTAS {
+                    if slot >= tempo_shader::emit::sites::SLOT_RTAS || is_promoted(slot) {
                         continue;
                     }
                     match self.roots_ref(compute).get(usize::from(slot)) {
