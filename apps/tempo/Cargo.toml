@@ -14,7 +14,7 @@ tempo-pe.workspace = true
 tempo-loader.workspace = true
 tempo-hle.workspace = true
 tempo-gpu.workspace = true
-windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
+windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_HiDpi"] }
 tempo-shader = { workspace = true, features = ["host"] }
 tempo-game.workspace = true
 # The global allocator (`main.rs` `HEAP`).

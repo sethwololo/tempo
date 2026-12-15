@@ -78,12 +78,14 @@ pub enum Target {
 
 impl Target {
     /// The text of what the layer does with one of its own options left
-    /// at default; `None` for a field of the title's, whose default is the
-    /// title's value.
+    /// at default, or with the output size (the display's, which the layer
+    /// picks); `None` for another field of the title's, whose default is
+    /// the title's value.
     pub const fn layer_default(self) -> Option<&'static str> {
         match self {
-            Target::Field { .. } | Target::OutputSize { .. } => None,
-            Target::Upscaler => Some("DLSS on NVIDIA, else FSR"),
+            Target::Field { .. } => None,
+            Target::OutputSize { .. } => Some("the display's size"),
+            Target::Upscaler => Some("off"),
             Target::RayReconstruction => Some("off"),
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("off"),
@@ -431,7 +433,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "resolution",
         page: Page::Display,
         label: "Resolution",
-        about: "Output size the title renders at: its window, its back buffers and the targets sized from the output (the render size is a part of it).",
+        about: "Output size the title renders at: its window, its back buffers and the targets sized from the output (the render size is a part of it). Left at default, the display's size (the largest listed one that fits it).",
         // video.resolutionFullscreen: frame_settings_fill_device_cfg copies
         // it into the device config and takes the mode of that size from
         // the title's own fixed list (these five sizes; one not in it

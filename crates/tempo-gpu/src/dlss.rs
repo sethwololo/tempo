@@ -1,5 +1,6 @@
-//! NVIDIA DLSS or AMD FSR in place of the title's FidelityFX upscaler
-//! (on by default; `TEMPO_UPSCALER=off` leaves the title as it is).
+//! NVIDIA DLSS or AMD FSR in place of the title's FidelityFX upscaler,
+//! when the player picks one: the default is the title's own, and
+//! `TEMPO_UPSCALER=off` leaves the title unhooked.
 //!
 //! The title calls FidelityFX through four imports of
 //! `amd_fidelityfx_loader_xbox.dll`; `apps/tempo` puts [`create_context`],
@@ -76,12 +77,9 @@ pub const DITTO: u32 = 4;
 /// Intel XeSS ([`crate::xess`]; from vodka, skuza-oss/vodka b199bad, GPL-3.0-or-later): only
 /// when asked for, `xess`.
 pub const XESS: u32 = 5;
-/// Asked for: the default ([`ask_upscaler`]).
-const DEFAULT: u32 = u32::MAX;
-
-/// What is asked for: the upscaler, and the render size as a part of the
-/// output size (an `f32`'s bits).
-static ASKED_UPSCALER: AtomicU32 = AtomicU32::new(DEFAULT);
+/// What is asked for: the upscaler (the title's own until the player picks
+/// one), and the render size as a part of the output size (an `f32`'s bits).
+static ASKED_UPSCALER: AtomicU32 = AtomicU32::new(OWN);
 static ASKED_SCALE: AtomicU32 = AtomicU32::new(0x3F00_0000);
 
 /// What the title is answered with: the scale's bits, the upscaler above
@@ -139,10 +137,10 @@ fn upscaler_of(taken: u64) -> u32 {
     (taken >> UPSCALER_SHIFT) as u32
 }
 
-/// The upscaler asked for, as it can answer: the default is DLSS where it
-/// is ready, else FSR where it is, else the title's own; one asked that is
-/// not ready is the default's choice ([`status`] says why), so DLSS asked on
-/// an AMD or Intel card, a GeForce GTX card (no DLSS) or a saved setting is FSR.
+/// The upscaler asked for, as it can answer: one asked that is not ready
+/// ([`status`] says why) is DLSS where it is ready, else FSR where it is,
+/// else the title's own, so DLSS asked on an AMD or Intel card, a GeForce
+/// GTX card (no DLSS) or a saved setting is FSR.
 fn asked_upscaler() -> u32 {
     with_rr(
         pick(ASKED_UPSCALER.load(Relaxed), ready),
@@ -191,10 +189,10 @@ pub fn rr_status() -> String {
 }
 
 fn pick(asked: u32, ready: impl Fn(u32) -> bool) -> u32 {
-    match asked {
-        u if u != DEFAULT && ready(u) => u,
-        _ => [DLSS, FSR].into_iter().find(|&u| ready(u)).unwrap_or(OWN),
+    if ready(asked) {
+        return asked;
     }
+    [DLSS, FSR].into_iter().find(|&u| ready(u)).unwrap_or(OWN)
 }
 
 fn asked_for() -> u64 {
@@ -202,7 +200,7 @@ fn asked_for() -> u64 {
 }
 
 /// Asks for an upscaler: [`OWN`], [`DLSS`], [`FSR`], [`DITTO`] or [`XESS`]; `None` (or any
-/// other number) for the default. [`DLSS_RR`], the earlier way to ask for Ray Reconstruction,
+/// other number) for the default, the title's own. [`DLSS_RR`], the earlier way to ask for Ray Reconstruction,
 /// is DLSS with it asked for ([`ask_rr`]). From any thread, taken at the title's frame reset
 /// (module comment).
 pub fn ask_upscaler(which: Option<u32>) {
@@ -212,7 +210,7 @@ pub fn ask_upscaler(which: Option<u32>) {
             DLSS
         }
         Some(w) if matches!(w, OWN | DLSS | FSR | DITTO | XESS) => w,
-        _ => DEFAULT,
+        _ => OWN,
     };
     ASKED_UPSCALER.store(which, Relaxed);
 }
@@ -2181,13 +2179,13 @@ mod tests {
     fn an_upscaler_not_there_falls_back_to_fsr() {
         // An AMD or Intel card: no NGX, FSR's runtime there.
         let fsr_only = |u: u32| u == FSR || u == OWN;
-        for asked in [DEFAULT, DLSS, DLSS_RR, FSR] {
+        for asked in [DLSS, DLSS_RR, FSR] {
             assert_eq!(pick(asked, fsr_only), FSR);
         }
         assert_eq!(pick(OWN, fsr_only), OWN);
-        // NVIDIA: DLSS by default, RR only when asked, RR without its model is DLSS.
+        // NVIDIA: the title's own by default, RR only when asked, RR without its model is DLSS.
         let all = |_: u32| true;
-        assert_eq!(pick(DEFAULT, all), DLSS);
+        assert_eq!(pick(OWN, all), OWN);
         assert_eq!(pick(DLSS_RR, all), DLSS_RR);
         assert_eq!(pick(FSR, all), FSR);
         assert_eq!(pick(DLSS_RR, |u: u32| u != DLSS_RR), DLSS);
@@ -2204,7 +2202,7 @@ mod tests {
         assert!(ASKED_RR.load(Relaxed));
         ask_rr(false);
         ask_upscaler(Some(9));
-        assert_eq!(ASKED_UPSCALER.load(Relaxed), DEFAULT);
+        assert_eq!(ASKED_UPSCALER.load(Relaxed), OWN);
         assert_eq!(name(DLSS_RR), "DLSS Ray Reconstruction");
         // Only DLSS takes it, and only where its model is there.
         let all = |_: u32| true;
@@ -2267,13 +2265,11 @@ mod tests {
         let gtx = |u| u == FSR || u == OWN;
         let rtx = |_| true;
         let none = |u| u == OWN;
-        assert_eq!(pick(DEFAULT, rtx), DLSS);
-        assert_eq!(pick(DEFAULT, gtx), FSR);
-        assert_eq!(pick(DEFAULT, none), OWN);
+        assert_eq!(pick(OWN, rtx), OWN);
+        assert_eq!(pick(DLSS, rtx), DLSS);
         assert_eq!(pick(DLSS, gtx), FSR);
         assert_eq!(pick(DLSS, none), OWN);
         assert_eq!(pick(FSR, none), OWN);
-        assert_eq!(pick(OWN, rtx), OWN);
     }
 }
 
