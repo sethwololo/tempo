@@ -534,13 +534,16 @@ mod gpu {
     /// `stride` there. An unordered view of the buffer from byte 64 (for
     /// stores; the translation reads a view the program picks from the heap
     /// and does not write as a shader resource), or with `read` a shader
-    /// resource view of other memory whose first two dwords are those.
+    /// resource view of other memory whose first two dwords are those. With
+    /// `raw` dwords (not 0), a raw shader resource view of that many dwords
+    /// of other memory instead, dword i `0xD000_0000 | i`.
     #[derive(Clone, Copy)]
     struct Typed {
         slot: u32,
         format: DXGI_FORMAT,
         stride: u32,
         read: Option<[u32; 2]>,
+        raw: u32,
     }
 
     /// Points the one-view table at root parameter `param`
@@ -696,6 +699,35 @@ mod gpu {
                     ptr: cpu.ptr + t.slot as usize * step,
                 };
                 match t.read {
+                    _ if t.raw > 0 => {
+                        let b = buffer(
+                            device,
+                            256,
+                            D3D12_HEAP_TYPE_UPLOAD,
+                            D3D12_RESOURCE_STATE_GENERIC_READ,
+                        );
+                        let mut q = std::ptr::null_mut();
+                        b.Map(0, None, Some(&mut q)).map_err(|e| e.to_string())?;
+                        for i in 0..64 {
+                            q.cast::<u32>().add(i).write(0xD000_0000 | i as u32);
+                        }
+                        b.Unmap(0, None);
+                        let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                            Format: DXGI_FORMAT_R32_TYPELESS,
+                            ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
+                            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                                Buffer: D3D12_BUFFER_SRV {
+                                    FirstElement: 0,
+                                    NumElements: t.raw,
+                                    Flags: D3D12_BUFFER_SRV_FLAG_RAW,
+                                    ..Default::default()
+                                },
+                            },
+                        };
+                        device.CreateShaderResourceView(&b, Some(&view), at);
+                        _source = Some(b);
+                    }
                     None => {
                         let view = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                             Format: t.format,
@@ -1134,6 +1166,7 @@ mod gpu {
                         format,
                         stride,
                         read,
+                        raw: 0,
                     };
                     let case = [data[0], data[1], 0, 32 * slot];
                     run_cases_with(
@@ -1150,6 +1183,112 @@ mod gpu {
                         },
                     );
                 }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// SOP2 `s_and_b32 s<dst>, s<a>, src1` (`src1`: an operand code, such as
+    /// an inline constant: 193..=208 = -1..=-16).
+    const fn s_and_b32(dst: u8, a: u8, src1: u8) -> u32 {
+        0x8000_0000 | 0x0E << 23 | (dst as u32) << 16 | (src1 as u32) << 8 | a as u32
+    }
+
+    /// SMEM `s_buffer_load_dword<op> s[dst:..], s[base:base+3], s<soffset>`
+    /// (op 8: one dword, 9: x2, 10: x4).
+    const fn s_buffer_load_at(op: u8, dst: u8, base: u8, soffset: u8) -> [u32; 2] {
+        [
+            0x3D << 26 | (op as u32) << 18 | (dst as u32) << 6 | (base as u32 >> 1),
+            (soffset as u32) << 25,
+        ]
+    }
+
+    /// A scalar buffer load of 4 or 2 dwords from a raw view the program
+    /// picks from the heap reads what loads of one dword read: by one load
+    /// where the offset is aligned (the code masks it), D3D12 giving zero
+    /// for each dword past the view's end on its own and for a load that
+    /// ends just below 2^32; one dword at a time, each wrapping at 32 bits,
+    /// where it is not.
+    #[test]
+    fn scalar_buffer_loads_in_chunks_read_what_dword_loads_read() {
+        // The view: 6 dwords, dword i = 0xD000_0000 | i.
+        let d = |i: u32| 0xD000_0000 | i;
+        // (s_buffer_load op, dwords, mask the offset to (-16 / -8, or none),
+        // the load's mask wanted, then (offset, the dwords wanted))
+        type Case = (u32, [u32; 4]);
+        let programs: [(u8, u32, Option<u8>, u8, &[Case]); 3] = [
+            (
+                10,
+                4,
+                Some(208),
+                15,
+                &[
+                    (0, [d(0), d(1), d(2), d(3)]),
+                    (16, [d(4), d(5), 0, 0]),
+                    (32, [0; 4]),
+                    (0xFFFF_FFF0, [0; 4]),
+                ],
+            ),
+            (
+                9,
+                2,
+                Some(200),
+                3,
+                &[
+                    (16, [d(4), d(5), 0, 0]),
+                    (24, [0; 4]),
+                    (0xFFFF_FFF8, [0; 4]),
+                ],
+            ),
+            (
+                10,
+                4,
+                None,
+                1,
+                &[
+                    (4, [d(1), d(2), d(3), d(4)]),
+                    (0xFFFF_FFF8, [0, 0, d(0), d(1)]),
+                ],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (op, dwords, align, mask, cases) in programs {
+            for k in 0..dwords {
+                // s7 = 0; s[12:15] the descriptor at byte s3 of the view heap;
+                // the offset in s2, masked; v0 = dword k.
+                let mut body = vec![s_mov_b32(7, 0x80)];
+                body.extend(s_load_dwordx4_at(12, 6, 3));
+                if let Some(m) = align {
+                    body.push(s_and_b32(2, 2, m));
+                }
+                body.extend(s_buffer_load_at(op, 16, 12, 2));
+                body.push(vop1(0x001, 0, sgpr(16 + k as u8)));
+                let shader = build_cs_full(&body, true, [1, 1, 1], false, false, None, |l| {
+                    let mask = i64::from(mask);
+                    assert!(
+                        l.raw_load_masks.contains(&mask)
+                            && l.raw_load_masks.iter().all(|&m| m == mask || m == 1),
+                        "op {op}: raw loads of masks {:?}, want {mask}",
+                        l.raw_load_masks
+                    );
+                });
+                let typed = Typed {
+                    slot: 2,
+                    format: DXGI_FORMAT_R32_TYPELESS,
+                    stride: 4,
+                    read: None,
+                    raw: 6,
+                };
+                let inputs: Vec<[u32; 4]> = cases.iter().map(|&(at, _)| [0, 0, at, 64]).collect();
+                run_cases_with(&shader, &inputs, Some(typed), |backend, case, got| {
+                    let want = cases.iter().find(|c| c.0 == case[2]).unwrap().1[k as usize];
+                    if got != want {
+                        wrong.push(format!(
+                            "{backend}: op {op} at {:#x}, dword {k}: {got:#010x}, want {want:#010x}",
+                            case[2]
+                        ));
+                    }
+                });
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));

@@ -85,29 +85,11 @@ impl<'a> Lower<'a> {
             let h = self.handle(site, src, false, (11, 0))?;
             // The bytes the host's raw view begins early by (`view_shift`).
             let shift = self.view_shift(src)?;
-            let mut raw = Vec::new();
-            for k in 0..count {
-                let b = self.cur;
-                let off = self.s.m.i32(4 * k);
-                let a = self.s.m.bin(b, Bin::Add, addr, off);
-                let a = match shift {
-                    Some(shift) => self.shifted(a, shift),
-                    None => a,
-                };
-                let mask = self.s.m.i8(1);
-                let (u, al) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
-                let r = self.s.op(
-                    b,
-                    "rawBufferLoad.f32",
-                    Attr::ReadOnly,
-                    self.s.t.res_ret,
-                    139,
-                    &[h, a, u, mask, al],
-                );
-                let x = self.s.m.extract(b, r, 0);
-                let x = self.as_int(x);
-                raw.push((x, zero));
-            }
+            let raw: Vec<(V, V)> = self
+                .raw_dwords(h, addr, shift, count)
+                .into_iter()
+                .map(|x| (x, zero))
+                .collect();
             let raw = self.end_guarded(at, &raw);
             let other = self.s.m.cmp(self.cur, pred::EQ, stride, zero);
             let at = self.begin_guarded(Some(other));
@@ -194,25 +176,11 @@ impl<'a> Lower<'a> {
             let h = self.handle(site, src, false, (11, 0))?;
             // The bytes the host's raw view begins early by (`view_shift`).
             let shift = self.view_shift(src)?;
-            for k in 0..count {
-                let off = self.s.m.i32(4 * k);
-                let a = self.s.m.bin(c, Bin::Add, addr, off);
-                let a = match shift {
-                    Some(shift) => self.shifted(a, shift),
-                    None => a,
-                };
-                let mask = self.s.m.i8(1);
-                let (u, al) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
-                let r = self.s.op(
-                    c,
-                    "rawBufferLoad.f32",
-                    Attr::ReadOnly,
-                    self.s.t.res_ret,
-                    139,
-                    &[h, a, u, mask, al],
-                );
-                let x = self.s.m.extract(c, r, 0);
-                let x = self.as_int(x);
+            for (k, x) in self
+                .raw_dwords(h, addr, shift, count)
+                .into_iter()
+                .enumerate()
+            {
                 self.write(inst, Reg::S(code + k as u8), x, None);
             }
             return Ok(());
@@ -1794,6 +1762,77 @@ impl<'a> Lower<'a> {
         );
         let f = self.s.m.extract(c, r, 0);
         self.as_int(f)
+    }
+
+    /// `count` dwords of the raw view `h` from the byte offset `addr` (a
+    /// view that begins `shift` bytes early), in the current block, as many
+    /// loads of one dword at `addr + 4k` read them, each offset wrapping at
+    /// 32 bits: by loads of 4 or 2 dwords where those dwords cannot pass 2^32
+    /// ([`super::super::bitcode::Module::raw_chunk_cannot_wrap`]), else of
+    /// one. D3D12 gives zero for each dword past a raw view's end on its own,
+    /// for a wide load as for a narrow one (the bounded reads above, and
+    /// `buffer_tests` `scalar_buffer_loads_in_chunks_read_what_dword_loads_read`).
+    /// From vodka `crates/larp-shader/src/emit/lower.rs`
+    /// `raw_buffer_load_dwords`, adapted from Arkenoz #1088 (70b64292);
+    /// `TEMPO_SMEM_CHUNKS=0` loads one dword at a time.
+    pub(super) fn raw_dwords(&mut self, h: V, addr: V, shift: Option<V>, count: u32) -> Vec<V> {
+        let mut out = Vec::with_capacity(count as usize);
+        while out.len() < count as usize {
+            let b = self.cur;
+            let pos = out.len() as u32;
+            let off = self.s.m.i32(4 * pos);
+            let at = self.s.m.bin(b, Bin::Add, addr, off);
+            let rem = count - pos;
+            let n = [4, 2]
+                .into_iter()
+                .find(|&n| smem_chunks() && rem >= n && self.s.m.raw_chunk_cannot_wrap(at, n))
+                .unwrap_or(1);
+            let a = match shift {
+                Some(shift) if n > 1 => self.shifted_chunk(at, shift, n),
+                Some(shift) => self.shifted(at, shift),
+                None => at,
+            };
+            let mask = self.s.m.i8((1u8 << n) - 1);
+            let (u, al) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
+            let r = self.s.op(
+                b,
+                "rawBufferLoad.f32",
+                Attr::ReadOnly,
+                self.s.t.res_ret,
+                139,
+                &[h, a, u, mask, al],
+            );
+            for k in 0..n {
+                let x = self.s.m.extract(b, r, k);
+                out.push(self.as_int(x));
+            }
+            if n > 1 {
+                SMEM_CHUNKS.with(|c| {
+                    let mut v = c.get();
+                    v[usize::from(n == 2)] += 1;
+                    c.set(v);
+                });
+            }
+        }
+        out
+    }
+
+    /// [`Self::shifted`] for the `n` dwords from `at` that one load reads:
+    /// `at + shift`, or `at` itself where the last dword's offset passes 2^32
+    /// once shifted (`at + 4 (n - 1)` does not: [`Self::raw_dwords`]). Where
+    /// only the last dwords pass, loads of one dword read the first ones
+    /// shifted and the others not, all of them at offsets past the end of
+    /// any view (the bytes from 2^32 less the shift less 12 on, and a view at
+    /// most [`super::super::CONSTANTS_REACH`] bytes long, its shift inside
+    /// it); the load reads them all unshifted, past it as well.
+    fn shifted_chunk(&mut self, at: V, shift: V, n: u32) -> V {
+        let c = self.cur;
+        let biased = self.s.m.bin(c, Bin::Add, at, shift);
+        let span = self.s.m.i32(4 * (n - 1));
+        let end = self.s.m.bin(c, Bin::Add, at, span);
+        let end_biased = self.s.m.bin(c, Bin::Add, end, shift);
+        let wrapped = self.s.m.cmp(c, pred::IULT, end_biased, shift);
+        self.s.m.select(c, wrapped, at, biased)
     }
 
     /// The byte offset `off` through a raw view that begins `shift` bytes

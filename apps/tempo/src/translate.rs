@@ -96,6 +96,9 @@ struct Tally {
     /// console does, and because they have no effects
     /// (`emit::early_depth_lowered`).
     early_depth: [usize; 2],
+    /// Programs whose scalar buffer loads read raw views 4 or 2 dwords at
+    /// once, and those loads of 4 and of 2 (`emit::smem_chunks_lowered`).
+    smem_chunks: [usize; 3],
     past_budget: [usize; 4],
     most_dwords: [u32; 4],
     /// Reason → programs stopped by it, and the first one.
@@ -191,6 +194,9 @@ impl Tally {
         self.lds_meetings[1] += other.lds_meetings[1];
         self.early_depth[0] += other.early_depth[0];
         self.early_depth[1] += other.early_depth[1];
+        for k in 0..3 {
+            self.smem_chunks[k] += other.smem_chunks[k];
+        }
         for k in 0..4 {
             self.promoted[k][0] += other.promoted[k][0];
             self.promoted[k][1] += other.promoted[k][1];
@@ -414,6 +420,11 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         "early depth  {} pixel programs tested before they run as the console tests them, {} more \
          because they have no effect the test could come after",
         t.early_depth[0], t.early_depth[1]
+    );
+    println!(
+        "scalar loads {} programs read raw views by loads of 4 dwords ({}) and of 2 ({}) where loads of \
+         one did",
+        t.smem_chunks[0], t.smem_chunks[1], t.smem_chunks[2]
     );
     println!(
         "LDS meetings {} compute programs whose console waves are two host waves meeting around their \
@@ -940,6 +951,12 @@ fn translate_built(
                     let [console, recovered] = emit::early_depth_lowered();
                     t.early_depth[0] += usize::from(console);
                     t.early_depth[1] += usize::from(recovered);
+                }
+                let [fours, twos] = emit::smem_chunks_lowered();
+                if fours + twos > 0 {
+                    t.smem_chunks[0] += 1;
+                    t.smem_chunks[1] += fours as usize;
+                    t.smem_chunks[2] += twos as usize;
                 }
                 // Kills whose killed lanes go on with their quad.
                 let [by_quad, on] = emit::live_quads_lowered();
