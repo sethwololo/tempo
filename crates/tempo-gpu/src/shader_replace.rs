@@ -8,7 +8,10 @@
 //! and the build compiles the replacements into `target\shader-replace`).
 //! `tempo run` and `translate` stop at their start, with the folders
 //! they looked for, when none is found or it cannot be read ([`open`]):
-//! the programs the layer runs are those with their replacements.
+//! the programs the layer runs are those with their replacements. A
+//! `.disable` file in the folder (`tempo_core::replacements::DISABLE`,
+//! which the launcher's Shaders page writes and removes) turns them all off:
+//! the folder is then read as if empty.
 //!
 //! The folder holds `<hash>.<stage>.dxil`: the 16 hex digits the layer
 //! prints for a program, and `vertex`, `pixel`, `compute` or `mesh`. Only
@@ -217,34 +220,33 @@ fn files() -> &'static HashMap<(String, &'static str), File> {
         .expect("shader_replace::open succeeded at the start")
 }
 
-/// The replacements' folder: `TEMPO_SHADER_REPLACE` when set, else the
-/// first that exists of `<executable's folder>\shader-replace` and
-/// `<executable's folder>\..\shader-replace` and `..\..\shader-replace` (the build's `target\shader-replace`, for an
-/// executable in `target\<profile>` or `target\<target>\<profile>`).
+/// The replacements' folder, for the executable's folder
+/// (`tempo_core::replacements::folder`).
 fn folder() -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("TEMPO_SHADER_REPLACE") {
-        return Ok(PathBuf::from(dir));
-    }
     let exe = std::env::current_exe().map_err(|e| {
         format!("no replacement shaders: the executable's folder is not known ({e})")
     })?;
-    let at = exe.parent().unwrap_or(Path::new("."));
-    let looked: Vec<PathBuf> = [Some(at), at.parent(), at.parent().and_then(Path::parent)]
-        .into_iter()
-        .flatten()
-        .map(|d| d.join("shader-replace"))
-        .collect();
-    looked.iter().find(|d| d.is_dir()).cloned().ok_or_else(|| {
+    tempo_core::replacements::folder(exe.parent().unwrap_or(Path::new("."))).map_err(|looked| {
         let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
         format!(
-            "no replacement shaders: none of these folders exists: {} (TEMPO_SHADER_REPLACE=<folder> names another)",
-            looked.join(", ")
+            "no replacement shaders: none of these folders exists: {} ({}=<folder> names another)",
+            looked.join(", "),
+            tempo_core::replacements::VARIABLE
         )
     })
 }
 
 fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
     let mut files = HashMap::new();
+    if tempo_core::replacements::disabled(dir) {
+        tracing::info!(
+            folder = %dir.display(),
+            "shader replacements: turned off by the folder's {} file (the launcher's Shaders page turns them \
+             on); every program runs its translation",
+            tempo_core::replacements::DISABLE
+        );
+        return Ok(files);
+    }
     let mut refused = 0u64;
     let entries = std::fs::read_dir(dir).map_err(|e| {
         format!(

@@ -75,8 +75,8 @@ The rest of this page is for those who want the details.
 - **Profiles**: the players, each with its own gamertag and saves.
 - **Settings**: graphics, upscaling, frame generation, controls and more; each option names its
   default and can be reset.
-- **Shaders**: the caches, and the pipelines earlier runs used made ahead (after a driver update
-  or a cleared cache).
+- **Shaders**: the caches, the pipelines earlier runs used made ahead (after a driver update
+  or a cleared cache), and whether replacement shaders, where there are any, are used.
 - **Components**: the vendors' runtimes the layer loads but does not ship (below).
 - **Logs**: the run's output.
 

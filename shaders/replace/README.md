@@ -7,7 +7,9 @@ and without one the layer translates every program itself. Each file of the copy
 `<hash>.<stage>.hlsl`, compiles to `target/shader-replace/<hash>.<stage>.dxil`; every run uses the compiled
 container in place of the translator's code for that program. The layer finds that folder from its executable's
 place (or `shader-replace` beside it, a distribution's), and `TEMPO_SHADER_REPLACE=<folder, as a Windows path>`
-names another. The mechanism, the folder's lookup and what it checks: `crates/tempo-gpu/src/shader_replace.rs`.
+names another. A `.disable` file in that folder turns every replacement off, as if it were empty: the launcher's
+Shaders page writes and removes it ("Use replacement shaders"). The mechanism, the folder's lookup and what it checks:
+`crates/tempo-gpu/src/shader_replace.rs` (the lookup and the file: `crates/tempo-core/src/replacements.rs`).
 
 - `<hash>`: the program's 16 lower-case hex digits as the layer's log prints them (`hash=` in "first bind",
   "shader translated").
