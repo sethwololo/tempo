@@ -25,7 +25,9 @@
 //! the image's word in the stage's list names. A sample then waits on no
 //! list word: the slot comes with the root signature. The views and images
 //! share the stage's root signature dwords by vodka's weights (its unified
-//! planner, `crates/larp-shader/src/emit/abi.rs`: `stage_weight`, `plan`).
+//! planner, `crates/larp-shader/src/emit/abi.rs`: `stage_weight`, `plan`),
+//! a use inside loops counting more for each loop around it (`use_weight`,
+//! `loop_depths`).
 
 use super::*;
 
@@ -44,6 +46,81 @@ pub(super) fn promote_images() -> bool {
     promote_cbvs()
         && *ON
             .get_or_init(|| std::env::var("TEMPO_PROMOTE_IMAGES").map_or(true, |v| v.trim() != "0"))
+}
+
+/// Whether a use inside loops counts [`LOOP_BOOST`] times more for each loop
+/// around it when views are chosen, and a mesh stage's use of a buffer view
+/// as constants 6 instead of 4 (`TEMPO_PROMOTE_LOOPS`, on but for `0`).
+fn promote_loops() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_PROMOTE_LOOPS").map_or(true, |v| v.trim() != "0"))
+}
+
+/// How many times a use counts for each loop around it, up to
+/// [`LOOP_LEVELS`] loops ([`use_weight`]).
+const LOOP_BOOST: u64 = 8;
+const LOOP_LEVELS: u32 = 3;
+
+/// What a use at loop depth `depth` counts for in [`Lower::plan_promoted`]:
+/// a use inside a loop runs once a round. From vodka
+/// `crates/larp-shader/src/emit/abi.rs` `use_weight`.
+fn use_weight(depth: u32) -> u64 {
+    LOOP_BOOST.pow(depth.min(LOOP_LEVELS))
+}
+
+/// Each block's loop depth: the natural loops (a back edge to a block that
+/// dominates its source) it lies in, loops that share a header being one;
+/// 0 for a block not reached. From vodka
+/// `crates/larp-shader/src/emit/abi.rs` `loop_depths`.
+fn loop_depths(blocks: &[crate::ir::Block]) -> Vec<u32> {
+    let n = blocks.len();
+    let mut depth = vec![0u32; n];
+    if n == 0 {
+        return depth;
+    }
+    let order = crate::ir::reverse_postorder(blocks);
+    let mut index = vec![usize::MAX; n];
+    for (i, &b) in order.iter().enumerate() {
+        index[b] = i;
+    }
+    let idom = crate::ir::idoms(blocks, &order, &index);
+    let dominates = |a: usize, mut b: usize| {
+        loop {
+            if a == b {
+                return true;
+            }
+            let d = idom[b];
+            if d == usize::MAX || d == b {
+                return false;
+            }
+            b = d;
+        }
+    };
+    // (one body per header)
+    let mut bodies: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
+    for &b in &order {
+        for s in blocks[b].exit.successors() {
+            if index[s] == usize::MAX || !dominates(s, b) {
+                continue;
+            }
+            let body = bodies.entry(s).or_insert_with(|| vec![false; n]);
+            body[s] = true;
+            let mut stack = vec![b];
+            while let Some(x) = stack.pop() {
+                if body[x] || index[x] == usize::MAX {
+                    continue;
+                }
+                body[x] = true;
+                stack.extend(blocks[x].preds.iter().copied());
+            }
+        }
+    }
+    for body in bodies.values() {
+        for (b, &inside) in body.iter().enumerate() {
+            depth[b] += u32::from(inside);
+        }
+    }
+    depth
 }
 
 /// The root signature dwords the host spends on the stage `l` lowers
@@ -70,14 +147,16 @@ impl<'a> Lower<'a> {
     }
 
     /// The tables' views a stage may read through root CBVs, by table place
-    /// (root parameter, entry): how many scalar loads read each and its reach
-    /// (the end of the bytes read there). A constant view qualifies at the
+    /// (root parameter, entry): what the scalar loads that read each weigh
+    /// (vodka's `stage_weight` times [`use_weight`] at the block's loop depth
+    /// in `depth`: 4 a use, 6 for a buffer view's in a mesh stage) and its
+    /// reach (the end of the bytes read there). A constant view qualifies at the
     /// scalar buffer loads that read it at offsets the code fixes, within the
     /// 64 KiB a constant buffer reaches; its other reads keep the list. With
     /// bindings that may begin early ([`Self::promote_early`]) a buffer view
     /// qualifies too, and the reach is 240 bytes shorter.
-    fn cbv_candidates(&self) -> BTreeMap<(u8, u32), (u32, u32)> {
-        let mut found: BTreeMap<(u8, u32), (u32, u32)> = BTreeMap::new();
+    fn cbv_candidates(&self, depth: &[u32]) -> BTreeMap<(u8, u32), (u64, u32)> {
+        let mut found: BTreeMap<(u8, u32), (u64, u32)> = BTreeMap::new();
         if !promote_cbvs() {
             return found;
         }
@@ -110,11 +189,11 @@ impl<'a> Lower<'a> {
                 let Some(&src) = self.descriptors.get(&(site, false)) else {
                     continue;
                 };
-                if !self.used_kind(src).is_some_and(|u| {
+                let Some(used) = self.used_kind(src).filter(|u| {
                     u.kind == ResourceType::Cbv || self.promote_early && u.kind == ResourceType::Srv
-                }) {
+                }) else {
                     continue;
-                }
+                };
                 let Some(place) = self.promotable_place(src) else {
                     continue;
                 };
@@ -122,8 +201,16 @@ impl<'a> Lower<'a> {
                 if end > 0x1_0000 - if self.promote_early { 240 } else { 0 } {
                     continue;
                 }
+                let weight = if promote_loops()
+                    && self.x.native.stage == HwStage::Ms
+                    && used.kind == ResourceType::Srv
+                {
+                    6
+                } else {
+                    4
+                };
                 let e = found.entry(place).or_insert((0, 0));
-                e.0 += 1;
+                e.0 += weight * use_weight(depth[b]);
                 e.1 = e.1.max(end);
             }
         }
@@ -131,11 +218,13 @@ impl<'a> Lower<'a> {
     }
 
     /// The tables' images a stage may read through one-view tables of their
-    /// own, by table place: how many image instructions read each. An image
-    /// qualifies where the code reads it (samples, loads, sizes) from a fixed
-    /// place, as a view it only reads.
-    fn image_candidates(&self) -> BTreeMap<(u8, u32), u32> {
-        let mut found: BTreeMap<(u8, u32), u32> = BTreeMap::new();
+    /// own, by table place: what the image instructions that read each weigh
+    /// (6 a use in a pixel stage, 4 elsewhere, times [`use_weight`] at the
+    /// block's loop depth in `depth`). An image qualifies where the code reads
+    /// it (samples, loads, sizes) from a fixed place, as a view it only reads.
+    fn image_candidates(&self, depth: &[u32]) -> BTreeMap<(u8, u32), u64> {
+        let mut found: BTreeMap<(u8, u32), u64> = BTreeMap::new();
+        let weight = if self.s.pixel { 6 } else { 4 };
         if !promote_images() {
             return found;
         }
@@ -162,7 +251,7 @@ impl<'a> Lower<'a> {
                     written.insert(place);
                     continue;
                 }
-                *found.entry(place).or_insert(0) += 1;
+                *found.entry(place).or_insert(0) += weight * use_weight(depth[b]);
             }
         }
         found.retain(|place, _| !written.contains(place));
@@ -173,8 +262,10 @@ impl<'a> Lower<'a> {
     /// table place: register and reach; and the images it reads through
     /// one-view tables of their own: register. Chosen together, as vodka's
     /// planner does, by what a root signature dword spent on each buys: its
-    /// uses times a weight (an image read by a pixel stage 6, any other use
-    /// 4) over its dwords (a root CBV two, a one-view table one), the best
+    /// uses times a weight (an image read by a pixel stage 6, a buffer view
+    /// read as constants by a mesh stage 6, any other use 4; 8 times that for
+    /// each loop around the use, up to 3) over its dwords (a root CBV two, a
+    /// one-view table one), the best
     /// first while they fit in [`Self::promote_allow`] dwords. A use whose
     /// view properties differ from an image's first use keeps the list
     /// ([`Self::promoted_image`]).
@@ -185,16 +276,21 @@ impl<'a> Lower<'a> {
         if self.promote_allow == 0 {
             return (cbvs, images);
         }
-        let image_weight = if self.s.pixel { 6 } else { 4 };
-        // (place, image, uses times weight, dwords, reach)
+        let blocks = &self.x.p.blocks;
+        let depth = if promote_loops() {
+            loop_depths(blocks)
+        } else {
+            vec![0; blocks.len()]
+        };
+        // (place, image, weight, dwords, reach)
         let mut ranked: Vec<((u8, u32), bool, u64, u64, u32)> = self
-            .cbv_candidates()
+            .cbv_candidates(&depth)
             .into_iter()
-            .map(|(place, (uses, reach))| (place, false, 4 * u64::from(uses), 2, reach))
+            .map(|(place, (weight, reach))| (place, false, weight, 2, reach))
             .chain(
-                self.image_candidates()
+                self.image_candidates(&depth)
                     .into_iter()
-                    .map(|(place, uses)| (place, true, image_weight * u64::from(uses), 1, 0)),
+                    .map(|(place, weight)| (place, true, weight, 1, 0)),
             )
             .collect();
         // By weight per dword, the best first (w1 / c1 > w2 / c2), then
@@ -290,4 +386,51 @@ pub(super) fn first_allow(native: &NativeProgram) -> u32 {
         .count() as u32;
     let base = user + descriptors + 3;
     super::super::root_budget(native.stage).saturating_sub(base)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LOOP_BOOST, LOOP_LEVELS, loop_depths, use_weight};
+    use crate::ir::{Block, Exit};
+
+    fn block(preds: &[usize], exit: Exit) -> Block {
+        Block {
+            offset: 0,
+            preds: preds.to_vec(),
+            phis: Vec::new(),
+            insts: Vec::new(),
+            exit,
+        }
+    }
+
+    /// After vodka's `loop_depths_count_the_loops_around_a_block`.
+    #[test]
+    fn loop_depths_count_the_loops_around_a_block() {
+        // 0 -> 1 (outer header) -> 2 (inner header) -> 3 -> 2, 3 -> 4 -> 1, 4 -> 5.
+        let blocks = vec![
+            block(&[], Exit::Jump(1)),
+            block(&[0, 4], Exit::Jump(2)),
+            block(&[1, 3], Exit::Jump(3)),
+            block(
+                &[2],
+                Exit::Branch {
+                    taken: 2,
+                    not_taken: 4,
+                },
+            ),
+            block(
+                &[3],
+                Exit::Branch {
+                    taken: 1,
+                    not_taken: 5,
+                },
+            ),
+            block(&[4], Exit::End),
+        ];
+        assert_eq!(loop_depths(&blocks), vec![0, 1, 2, 2, 1, 0]);
+        assert_eq!(loop_depths(&[block(&[], Exit::End)]), vec![0]);
+        assert_eq!(use_weight(0), 1);
+        assert_eq!(use_weight(2), LOOP_BOOST * LOOP_BOOST);
+        assert_eq!(use_weight(9), use_weight(LOOP_LEVELS));
+    }
 }
