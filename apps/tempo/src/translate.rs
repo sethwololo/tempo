@@ -92,6 +92,10 @@ struct Tally {
     /// Likewise for tables' images read through one-view tables of their own
     /// (`emit::HostShader::promoted_images`).
     promoted_images: [[usize; 2]; 4],
+    /// Pixel programs the host tests depth and stencil before: because the
+    /// console does, and because they have no effects
+    /// (`emit::early_depth_lowered`).
+    early_depth: [usize; 2],
     past_budget: [usize; 4],
     most_dwords: [u32; 4],
     /// Reason → programs stopped by it, and the first one.
@@ -185,6 +189,8 @@ impl Tally {
         self.lds_split += other.lds_split;
         self.lds_meetings[0] += other.lds_meetings[0];
         self.lds_meetings[1] += other.lds_meetings[1];
+        self.early_depth[0] += other.early_depth[0];
+        self.early_depth[1] += other.early_depth[1];
         for k in 0..4 {
             self.promoted[k][0] += other.promoted[k][0];
             self.promoted[k][1] += other.promoted[k][1];
@@ -403,6 +409,11 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
          without a live lane leaves at, {} every lane goes on past; listed with --list); {} \
          translated with them leaving at the kill, as before",
         t.live_quads, t.live_quad_kills[0], t.live_quad_kills[1], t.live_quads_before
+    );
+    println!(
+        "early depth  {} pixel programs tested before they run as the console tests them, {} more \
+         because they have no effect the test could come after",
+        t.early_depth[0], t.early_depth[1]
     );
     println!(
         "LDS meetings {} compute programs whose console waves are two host waves meeting around their \
@@ -925,6 +936,11 @@ fn translate_built(
             Ok(mut shader) => {
                 *counter(t, p.stage, 1) += 1;
                 emitted = true;
+                if shader.stage == HwStage::Ps {
+                    let [console, recovered] = emit::early_depth_lowered();
+                    t.early_depth[0] += usize::from(console);
+                    t.early_depth[1] += usize::from(recovered);
+                }
                 // Kills whose killed lanes go on with their quad.
                 let [by_quad, on] = emit::live_quads_lowered();
                 if by_quad + on > 0 {

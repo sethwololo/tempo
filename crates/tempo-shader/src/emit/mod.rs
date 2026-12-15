@@ -747,6 +747,14 @@ pub fn live_quads_fell_back() -> Option<ShaderError> {
     FELL_BACK.take()
 }
 
+/// Of the last pixel program emitted on this thread ([`emit`]): whether the
+/// host tests depth and stencil before it because the console does, and
+/// whether because it has no effect the test could come after
+/// (`TEMPO_EARLY_DEPTH`).
+pub fn early_depth_lowered() -> [bool; 2] {
+    shader::take_early_depth()
+}
+
 /// The kills of the last emission on this thread ([`emit`]) whose branch a lane takes by its
 /// quad ([`structure::live_quad_sources`]): those where a quad with no live lane leaves, and
 /// those where every lane goes on (the kill sits where a quad's lanes may be apart).

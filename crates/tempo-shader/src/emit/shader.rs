@@ -239,6 +239,27 @@ pub const USER_ZERO: u32 = 0x10a;
 /// bytes; the views the title makes begin on 16.
 pub const USER_PROMOTED_SHIFTS: u32 = 0x10b;
 
+/// Whether a pixel program without effects is declared early depth and
+/// stencil though the console tests after it (`TEMPO_EARLY_DEPTH`, on but for
+/// `0`; [`Shader::can_recover_early_depth`]). From vodka's
+/// `early_depth_recover` (`LARP_EARLY_DEPTH_RECOVER`).
+fn early_depth_recover() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_EARLY_DEPTH").map_or(true, |v| v.trim() != "0"))
+}
+
+thread_local! {
+    /// [`take_early_depth`].
+    static EARLY_DEPTH_MADE: std::cell::Cell<[bool; 2]> = const { std::cell::Cell::new([false; 2]) };
+}
+
+/// Of the last pixel program finished on this thread since the last call:
+/// whether it is tested early because the console tests it so, and whether
+/// because it has no effects ([`Shader::can_recover_early_depth`]).
+pub(crate) fn take_early_depth() -> [bool; 2] {
+    EARLY_DEPTH_MADE.take()
+}
+
 /// `ShaderFlags` bits (metadata) and their `SFI0` feature bits.
 pub(crate) mod flags {
     pub const RAW_BUFFERS: u64 = 1 << 4;
@@ -911,6 +932,15 @@ impl Shader {
                     self.flags &= !flag;
                 }
             }
+            if self.pixel {
+                let console = self.flags & flags::EARLY_DEPTH != 0;
+                let recovered =
+                    !console && self.can_recover_early_depth(&used) && early_depth_recover();
+                if recovered {
+                    self.flags |= flags::EARLY_DEPTH;
+                }
+                EARLY_DEPTH_MADE.set([console, recovered]);
+            }
         }
         let mut resources = None;
         let mut bindings = Vec::new();
@@ -1347,6 +1377,24 @@ impl Shader {
         container::build(&parts)
     }
 
+    /// Whether the host may test depth and stencil before this pixel program
+    /// whatever the console's depth control says: the program has no effect
+    /// the test could come after (no discard, which the quad mask variant's
+    /// kill also is; no UAV store or atomic, which a rasterizer-ordered
+    /// program also has) and exports no depth, stencil value or coverage
+    /// mask, so the pixels it writes are the same either way. From vodka
+    /// `crates/larp-shader/src/emit/shader.rs` `can_recover_early_depth`.
+    fn can_recover_early_depth(&self, used: &super::bitcode::opt::Usage) -> bool {
+        self.pixel
+            && !self.ordered_views
+            && !used.discard
+            && !used.uav_writes
+            && !self
+                .outputs
+                .iter()
+                .any(|o| matches!(o.kind, 14 | 17 | 18 | 19 | 20))
+    }
+
     /// The user-data buffer's annotation carries its size, known only now.
     fn fix_user_data_size(&mut self, size: u32) {
         let old = [self.m.i32(13), self.m.i32(u32::MAX)];
@@ -1394,5 +1442,83 @@ impl Shader {
             list.push(Some(self.m.md_node(ops)));
         }
         Some(self.m.md_node(list))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::bitcode::{Attr, Term};
+    use super::*;
+
+    /// A pixel program with no effect gets early depth and stencil; one that
+    /// discards, stores through a UAV or exports depth, stencil or coverage
+    /// does not, and neither does another stage. After vodka's
+    /// `early_depth_recover_rejects_discard_uav_rov_depth_export_and_quad_mask`.
+    #[test]
+    fn early_depth_only_for_pixel_programs_without_effects() {
+        let element = |name: &str, kind: u8, row: u32, cols: u8| SigElement {
+            name: name.into(),
+            index: 0,
+            kind,
+            cols,
+            row: Some(row),
+            col: 0,
+            interp: 0,
+            comp: 3,
+            usage: (1 << cols) - 1,
+            half: false,
+        };
+        let check = |pixel: bool, body: fn(&mut Shader, usize), extra: Option<u8>| -> bool {
+            let mut s = Shader::new(pixel);
+            if pixel {
+                s.outputs.push(element("SV_Target", 16, 0, 4));
+                if let Some(kind) = extra {
+                    s.outputs.push(element("SV_Depth", kind, 1, 1));
+                }
+            } else {
+                s.threads = Some([64, 1, 1]);
+            }
+            let b = s.entry;
+            body(&mut s, b);
+            s.m.terminate(b, Term::Ret);
+            let recovered = s.can_recover_early_depth(&s.m.usage());
+            assert_eq!(&s.finish()[..4], b"DXBC");
+            recovered
+        };
+        assert!(check(true, |_, _| {}, None));
+        assert!(!check(false, |_, _| {}, None));
+        assert!(!check(
+            true,
+            |s, b| {
+                let kill = s.m.bool(true);
+                s.op(b, "discard", Attr::NoUnwind, s.t.void, 82, &[kill]);
+            },
+            None,
+        ));
+        assert!(!check(
+            true,
+            |s, b| {
+                let h = s.root_uav_handle(0);
+                let zero = s.m.i32(0);
+                let undef = s.m.undef(s.t.i32);
+                let (mask, align) = (s.m.i8(1), s.m.i32(4));
+                let args = [h, zero, undef, zero, zero, zero, zero, mask, align];
+                s.op(
+                    b,
+                    "rawBufferStore.i32",
+                    Attr::NoUnwind,
+                    s.t.void,
+                    140,
+                    &args,
+                );
+            },
+            None,
+        ));
+        let mut ordered = Shader::new(true);
+        ordered.ordered_views = true;
+        assert!(!ordered.can_recover_early_depth(&ordered.m.usage()));
+        for kind in [14, 17, 18, 19, 20] {
+            assert!(!check(true, |_, _| {}, Some(kind)), "output kind {kind}");
+        }
     }
 }
