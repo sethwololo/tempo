@@ -61,8 +61,9 @@ cites the note. Running another implementation to observe behaviour is a source.
 
 A commit that relies on a fact only the GDKX gives carries the trailer `Justification: pending` and
 a row in the local ledger (see `CLAUDE.local.md`). The pre-push hook refuses those commits; before
-the first push they are rewritten once the fact is justified, or dropped. The repo has no remote
-yet: nothing is pushed anywhere.
+they are pushed they are rewritten once the fact is justified, or dropped. The remote is
+github.com/sethwololo/tempo (`origin`): only `main`, `develop`, the branches of pull requests and the
+release tags are pushed there, never a local branch kept for reference or `refs/synthetic/*`.
 
 Anything from the title (binaries, programs, dumps, captures, screenshots) lives in `local/`, which is
 ignored.
