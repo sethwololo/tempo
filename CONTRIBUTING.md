@@ -1,0 +1,96 @@
+# Contributing to tempo
+
+Thank you for helping. Bug reports, fixes, performance work and support for other graphics cards
+are all welcome. This page says what may enter the repository, how a change is checked, and how
+to send it.
+
+## Reporting a problem
+
+Open an issue with:
+
+- what you did and what happened (a crash, a wrong picture, a slow scene);
+- your graphics card and driver version, your processor and your Windows version;
+- the settings you changed from their defaults, if any;
+- the log of that run: the launcher's *Logs* page shows it, and the files are in
+  `%LOCALAPPDATA%\tempo\data\logs`.
+
+One problem per issue. If a newer release fixed it, say so and close it.
+
+## The rules that keep the project safe
+
+These are not negotiable: a change that breaks one is refused, whatever it fixes.
+
+- **Nothing from the game.** No executables, data files, shader programs, dumps, captures or
+  decompiled code, rewritten or not, enters the repository. A change to one of the game's
+  programs is made at translation time (by the program's hash, an offset and the words written) or
+  by a pass of our own, never by carrying the program's text. Keep such material in `local/`,
+  which git ignores.
+- **Don't name the game's files.** Commits and tracked files never name the game's executable or
+  the files it ships (archives, packs, their extensions or paths). Name a file by its role ("one
+  of its texture archives") and quote a crash address as `<exe>+0x...`. The game's internal
+  shader and pass names may appear in comments.
+- **Only public sources.** Facts come from public documentation, from observation (what the game
+  does, what the hardware does) or from measurement. Nothing under a non-disclosure agreement and
+  nothing leaked. A fact the code relies on goes in a note under [docs/notes/](docs/notes/) with
+  its source, and the code cites the note.
+- **Licences.** tempo is GPL-3.0-or-later. Code may be adapted from projects whose licence
+  GPL-3.0 can take (GPL-3.0, MIT, Apache-2.0, BSD): the item names its origin in a comment (the
+  project and path, and the upstream the item itself names), keeps any licence notice it carries,
+  and [CREDITS.md](CREDITS.md) lists the project and its copyright. Code under a licence GPL-3.0
+  cannot take (GPL-2.0-only, for one), or with no licence, stays out; its ideas may still guide
+  code written anew. Projects taken down by their rights holders are leads at most.
+- **No network for the game.** Nothing reaches an external server on the game's behalf; the
+  game's network functions answer offline. The launcher downloads only the vendors' components,
+  from their vendors, when the player asks.
+
+## How the code is written
+
+- **Fail loudly on the CPU side**: an unimplemented import traps naming `dll!function`; an
+  unexpected state panics with the values that made it unexpected.
+- **Be tolerant on the GPU side**: work that cannot be made is skipped and counted, and the frame
+  goes on.
+- **One way per thing**: a choice the player makes is a row of `tempo_game::settings` (the F10
+  menu and the launcher show it), not a new `TEMPO_*` variable. A new variable exists only for an
+  experiment, is listed in [docs/switches.md](docs/switches.md), and is folded into a default or a
+  setting later.
+- **Concrete types**: one function per console API method; a trait, generic or new crate needs a
+  second real user first.
+- **Known crates** over our own code, where a maintained and fast one fits.
+- **Vendor-specific fixes act only on their vendor.** tempo is developed on NVIDIA; fixes for
+  AMD and Intel cards, or other processors, are welcome when they change nothing elsewhere.
+- **Measure performance changes**: before and after, in the same scene, and put the numbers in
+  the commit message.
+
+[docs/architecture.md](docs/architecture.md) maps the crates and explains a run.
+
+## Checks
+
+A change is ready when these pass with no warnings over the whole tree:
+
+```
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+GitHub runs the same three on every pull request and every push to `main`
+(`.github/workflows/check.yml`).
+
+Some tests run shaders on the graphics card (or on WARP, Windows' software renderer, which is
+what GitHub's machines have). A change
+to the shader translator should also keep every program of a census translating and validating
+(`tempo translate <folder of saved programs> --validate --pipelines`, see
+[docs/switches.md](docs/switches.md) for `TEMPO_SHADER_SAVE`), and should be seen in the game.
+
+After cloning, enable the repository's hooks once: `git config core.hooksPath .githooks`.
+
+## Commits and pull requests
+
+- The subject is `crate: <what is now true>`, a present-tense sentence about behaviour
+  (`tempo-hle: an import missing from the table traps with its dll and name`). The body says why,
+  and for performance, the measurement.
+- One topic per pull request. Say how you tested it: the card and driver, the scene, what you
+  looked at; for performance, the numbers before and after.
+- A port of a feature from another project may be one large commit; name the project, the
+  commit or release, and its authors.
+- By contributing you agree that your work is licensed under GPL-3.0-or-later.

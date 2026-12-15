@@ -1,0 +1,53 @@
+# Builds the player's package (scripts/dist.ps1) and publishes it.
+#
+# A pushed tag `v<version>` (the workspace version in Cargo.toml) publishes a GitHub release with
+# `tempo-<version>.zip`; the README's download link points at the latest one. Run by hand
+# (Actions > release > Run workflow), it builds the same zip and keeps it as the run's artifact,
+# publishing nothing.
+
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins the compiler; this installs it.
+      - name: Toolchain
+        run: rustup toolchain install
+
+      - name: Version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "the tag $env:GITHUB_REF_NAME is not v$version, the version in Cargo.toml"
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Package
+        shell: pwsh
+        run: scripts/dist.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tempo-${{ env.VERSION }}
+          path: target/dist/tempo-${{ env.VERSION }}.zip
+
+      - name: Publish
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = "Download **tempo-$env:VERSION.zip** below, extract it to a folder of its own and run ``tempo-launcher.exe``. The [README](https://github.com/$env:GITHUB_REPOSITORY#getting-started) walks through the first start."
+          gh release create $env:GITHUB_REF_NAME "target/dist/tempo-$env:VERSION.zip" --title "tempo $env:VERSION" --notes $notes --generate-notes
