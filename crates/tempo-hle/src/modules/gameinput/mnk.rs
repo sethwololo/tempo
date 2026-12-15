@@ -422,12 +422,6 @@ fn prompt_keys_of(b: &Bindings) -> Vec<(tempo_core::pad::PadControl, Vec<u8>)> {
     out
 }
 
-/// The cursor is hidden: mouse and keyboard on, F10 closed, the cursor held
-/// at the window's centre for the look.
-pub(crate) fn hides_cursor() -> bool {
-    enabled() && !MENU_OPEN.load(Relaxed) && (crate::mouselook::captured() || mouse().centered)
-}
-
 #[derive(Default)]
 struct Mouse {
     window: usize,
@@ -749,8 +743,8 @@ static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 
 /// The windows' message handler (`tempo_gpu::on_window_input`): mouse
 /// buttons and the wheel noted, the buttons forgotten with the focus, and
-/// the cursor hidden over the client area while the look holds it. Every
-/// message but a hidden cursor's goes on to the window as before.
+/// the cursor over the client area chosen (an arrow only while a menu takes
+/// the mouse). Every other message goes on to the window as before.
 pub(crate) fn window_message(
     hwnd: *mut std::ffi::c_void,
     message: u32,
@@ -766,6 +760,22 @@ pub(crate) fn window_message(
     {
         return Some(0);
     }
+    // The cursor over the picture: an arrow while a menu of ours (the settings, the profile
+    // picker) or the title's own menus and map (`mouselook::ui_mode`, with bindings.ini) take the
+    // mouse, and none otherwise, with a pad in hand as with the mouse aiming. Left to the title's
+    // window, the shape the system set last stayed (its "working" one from the start among them).
+    if message == wm::WM_SETCURSOR && (lparam & 0xFFFF) as u32 == wm::HTCLIENT {
+        let arrow = super::f10_open() || crate::mouselook::ui_mode() != UiMode::None;
+        let shape = if arrow {
+            // SAFETY: a system cursor, loaded by its id.
+            unsafe { wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW) }
+        } else {
+            std::ptr::null_mut()
+        };
+        // SAFETY: a plain Win32 call on the window's thread.
+        unsafe { wm::SetCursor(shape) };
+        return Some(1);
+    }
     // Without bindings.ini: the keyboard and mouse of `TEMPO_CONTROLS` (`mouse`).
     if !enabled() {
         return super::mouse::handle_window_message(hwnd, message, wparam, lparam).then_some(0);
@@ -775,11 +785,6 @@ pub(crate) fn window_message(
     let ui = crate::mouselook::ui_mode();
     if ui != UiMode::None {
         match message {
-            wm::WM_SETCURSOR if (lparam & 0xFFFF) as u32 == wm::HTCLIENT => {
-                // SAFETY: plain Win32 calls on the window's thread; a system cursor.
-                unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
-                return Some(1);
-            }
             wm::WM_KILLFOCUS => forget_buttons(),
             _ => {
                 super::menumouse::window_message(ui, hwnd, message, wparam, lparam);
@@ -790,11 +795,6 @@ pub(crate) fn window_message(
     match message {
         wm::WM_MOUSEWHEEL => wheel_scroll(hwnd, i32::from((wparam >> 16) as u16 as i16)),
         wm::WM_KILLFOCUS => forget_buttons(),
-        wm::WM_SETCURSOR if (lparam & 0xFFFF) as u32 == wm::HTCLIENT && hides_cursor() => {
-            // SAFETY: a plain Win32 call on the window's thread.
-            unsafe { wm::SetCursor(std::ptr::null_mut()) };
-            return Some(1);
-        }
         _ => {
             note_button(message, wparam);
         }
