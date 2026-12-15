@@ -1214,6 +1214,12 @@ impl HostHeap {
         self.count
     }
 
+    /// The slots a list's word may name: the title's, its null slot, the
+    /// single slots and the staged views (those [`HostHeap::kept`] holds).
+    pub(crate) fn slots(&self) -> u32 {
+        self.kept.len() as u32
+    }
+
     /// The GPU address of the table of element strides by title slot (view
     /// heaps).
     pub(crate) fn strides_gpu(&self) -> Option<u64> {

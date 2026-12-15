@@ -11,7 +11,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::UserData;
 use super::bitcode::{Attr, Bin, Cast, Rmw, Term, V, pred};
 use super::container::SigElement;
-use super::shader::{PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, Shader, USER_PROMOTED_SHIFTS, flags};
+use super::shader::{
+    PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, PROMOTED_IMAGE_BASE, PROMOTED_IMAGE_MOST, Shader,
+    USER_PROMOTED_SHIFTS, flags,
+};
 use crate::ShaderError;
 use crate::gfx10::{Dpp, Fields, NULL, Operand};
 use crate::io::{Barycentric, Export, Input, Interp, Io, Target};
@@ -95,6 +98,8 @@ pub(crate) struct Lowered {
     pub slot_views: Vec<(u8, u32)>,
     /// See [`super::HostShader::promoted_cbvs`].
     pub promoted_cbvs: Vec<super::PromotedCbv>,
+    /// See [`super::HostShader::promoted_images`].
+    pub promoted_images: Vec<super::PromotedImage>,
     /// See [`super::HostShader::lds_meetings`].
     pub lds_meetings: [u32; 2],
     /// See [`super::Form::layout`].
@@ -189,11 +194,11 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
     let _zone = tempo_tracy::zone!("shader: lower");
     let mut bad = HashMap::new();
     let (mut ask, mut together, mut wavewise) = (HashSet::new(), HashSet::new(), HashSet::new());
-    // How many tables' constant views the stage may read through root CBVs
-    // of their own (`promoted`): first as estimated, then, when what the
-    // translation binds takes more of the root signature than the stage
-    // has, fewer.
-    let mut most = promoted::first_most(parts.native);
+    // The root signature dwords the stage may spend on the tables' views it
+    // reads through bindings of their own (`promoted`): first as estimated,
+    // then, when what the translation binds takes more than the stage's
+    // share, fewer.
+    let mut allow = promoted::first_allow(parts.native);
     // And whether their bindings may begin early (`USER_PROMOTED_SHIFTS`),
     // which also promotes buffer views read as constants: until the dword
     // that says by how much takes the stage past its share.
@@ -202,7 +207,7 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
         // The kills are counted for the attempt that stands, not for each one tried.
         LIVE_QUADS.set([0; 2]);
         let mut low = Lower::new(parts, &bad, &ask, &together, &wavewise);
-        low.promote_most = most;
+        low.promote_allow = allow;
         low.promote_early = early;
         match low.run() {
             Ok(l) => {
@@ -210,15 +215,19 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
                     promoted::root_dwords(&l),
                     super::root_budget(parts.native.stage),
                 );
-                if used <= budget || l.promoted_cbvs.is_empty() {
+                let spent = 2 * l.promoted_cbvs.len() as u32 + l.promoted_images.len() as u32;
+                if used <= budget || spent == 0 {
                     return Ok(l);
                 }
-                if early {
+                // A stage that promotes no image gives up the early
+                // bindings' dword first (it keeps its views: the mesh
+                // stage's), one that does the views worth least.
+                let over = used - budget;
+                if early && (l.promoted_images.is_empty() || over >= spent) {
                     early = false;
                     continue;
                 }
-                let over = (used - budget).div_ceil(2) as usize;
-                most = l.promoted_cbvs.len().saturating_sub(over);
+                allow = spent.saturating_sub(over);
             }
             Err(Stop::Retry(v, why)) => {
                 if bad.insert(v, why).is_some() {
@@ -437,12 +446,15 @@ struct Lower<'a> {
     /// own; whether their bindings may begin early (and buffer views read as
     /// constants are among them, [`USER_PROMOTED_SHIFTS`]); and those it
     /// reads so, by table place (root parameter, entry): register and reach
-    /// ([`Self::plan_promoted`]).
-    promote_most: usize,
+    /// ([`Self::plan_promoted`]). The most is in root signature dwords.
+    promote_allow: u32,
     promote_early: bool,
     promoted: BTreeMap<(u8, u32), (u8, u32)>,
     /// [`Self::promoted_shift`], by register.
     promoted_shifts: HashMap<u8, V>,
+    /// The tables' images the stage reads through one-view tables of their
+    /// own, by table place: their register ([`Self::plan_promoted`]).
+    promoted_images: BTreeMap<(u8, u32), u8>,
     samplers: Vec<[u32; 4]>,
     descriptors: HashMap<(Site, bool), &'a Source>,
     scalar: HashMap<Site, Address>,
@@ -3504,10 +3516,11 @@ impl<'a> Lower<'a> {
             constant_reads: BTreeMap::new(),
             slot_entries: Default::default(),
             halves_only: Default::default(),
-            promote_most: 0,
+            promote_allow: 0,
             promote_early: false,
             promoted: BTreeMap::new(),
             promoted_shifts: HashMap::new(),
+            promoted_images: BTreeMap::new(),
             samplers: Vec::new(),
             descriptors: x
                 .res
@@ -4259,7 +4272,7 @@ impl<'a> Lower<'a> {
     fn run(mut self) -> Result<Lowered, Stop> {
         let p = self.x.p;
         self.halves_only = self.places_read_as_halves();
-        self.promoted = self.plan_promoted();
+        (self.promoted, self.promoted_images) = self.plan_promoted();
         let order = crate::ir::reverse_postorder(&p.blocks);
         for (n, &b) in order.iter().enumerate() {
             self.rpo[b] = n;
@@ -4430,7 +4443,24 @@ impl<'a> Lower<'a> {
                 early: self.promote_early,
             })
             .collect();
-        let root_srvs = self.s.root_srvs.iter().map(|r| r.0).collect();
+        // (those whose register the code reads, as above)
+        let promoted_images = self
+            .promoted_images
+            .iter()
+            .filter(|&(_, register)| self.s.promoted_images.iter().any(|r| r.0 == *register))
+            .map(|(&(slot, entry), &register)| super::PromotedImage {
+                register,
+                slot,
+                entry,
+            })
+            .collect();
+        let root_srvs = self
+            .s
+            .root_srvs
+            .iter()
+            .map(|r| r.0)
+            .chain(self.s.promoted_images.iter().map(|r| r.0))
+            .collect();
         let root_uavs = self.s.root_uavs.iter().map(|r| r.0).collect();
         let cmp_samplers = self.s.cmp_samplers;
         let wave_size = self.s.wave_size;
@@ -4479,6 +4509,7 @@ impl<'a> Lower<'a> {
                 .collect(),
             slot_views: std::mem::take(&mut self.slot_entries).into_iter().collect(),
             promoted_cbvs,
+            promoted_images,
             dxil,
             user_data,
             samplers: self.samplers,

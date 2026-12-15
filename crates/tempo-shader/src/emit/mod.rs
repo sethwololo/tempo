@@ -134,11 +134,12 @@ pub use rect::rect_list_gs;
 pub use sampler::StaticSampler;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,
-    PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY,
-    SLOT_SHIFTS, SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE,
-    USER_MEMORY_BASE, USER_PROMOTED_SHIFTS, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
-    USER_ZERO, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit,
-    set_view_title_limit, view_heap_limit, view_title_limit,
+    PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, PROMOTED_IMAGE_BASE, PROMOTED_IMAGE_MOST, ROOT_CBV_SPACE,
+    SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES, SLOT_STRIDES_COUNT,
+    SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_PROMOTED_SHIFTS,
+    USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, VIEW_INTEGER, VIEW_SIGNED,
+    VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit,
+    view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 
@@ -427,6 +428,11 @@ pub struct HostShader {
     /// [`PromotedCbv::reach`] bytes from the view's start it may read: a root
     /// CBV has no bounds.
     pub promoted_cbvs: Vec<PromotedCbv>,
+    /// The tables' images the program reads through one-view tables of their
+    /// own ([`PROMOTED_IMAGE_BASE`] on, among [`Self::root_srvs`]): the host
+    /// points each at the heap slot the word of its entry in the stage's list
+    /// names ([`SLOT_TABLES`]).
+    pub promoted_images: Vec<PromotedImage>,
     /// How [`emit`] took the program, for `translate --list`. Not kept by the shader cache.
     pub form: Form,
 }
@@ -515,7 +521,13 @@ pub fn root_dwords(user_data: &[UserData], cbvs: &[u8], srvs: &[u8], uavs: &[u8]
     let user = user_data.iter().map(|u| u.index + 1).max().unwrap_or(0);
     let srvs: u32 = srvs
         .iter()
-        .map(|&s| if s == SLOT_TABLES { 1 } else { 2 })
+        .map(|&s| {
+            if s == SLOT_TABLES || is_promoted_image(s) {
+                1
+            } else {
+                2
+            }
+        })
         .sum();
     let uavs: u32 = uavs
         .iter()
@@ -538,6 +550,24 @@ pub struct PromotedCbv {
     /// Whether its binding may begin early ([`USER_PROMOTED_SHIFTS`]); else
     /// it begins at the view's bytes, which are on 256 bytes or copied.
     pub early: bool,
+}
+
+/// A table's image read through a one-view table of its own
+/// ([`HostShader::promoted_images`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromotedImage {
+    /// The table's register (`t<register>` in [`ROOT_CBV_SPACE`]).
+    pub register: u8,
+    /// The image's place: the table's root parameter and its entry (of
+    /// eight dwords) in the table.
+    pub slot: u8,
+    pub entry: u32,
+}
+
+/// Whether root SRV `slot` is a promoted image's one-view table
+/// ([`PROMOTED_IMAGE_BASE`]).
+pub fn is_promoted_image(slot: u8) -> bool {
+    (PROMOTED_IMAGE_BASE..PROMOTED_IMAGE_BASE + PROMOTED_IMAGE_MOST).contains(&slot)
 }
 
 /// One dword of user data and the root parameter that fills it.
@@ -637,6 +667,7 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
         promoted_cbvs: Vec::new(),
+        promoted_images: Vec::new(),
         lds_meetings: [0; 2],
         form: Form::default(),
     })
@@ -1529,6 +1560,7 @@ fn emit_program(
         constant_reads: l.constant_reads,
         slot_views: l.slot_views,
         promoted_cbvs: l.promoted_cbvs,
+        promoted_images: l.promoted_images,
         form: Form {
             name: "as is",
             layout: l.layout,

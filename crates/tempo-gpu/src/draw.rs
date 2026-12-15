@@ -785,6 +785,9 @@ struct Scratch {
     /// [`State::bind`]: the root CBVs of the views a stage reads through
     /// ones of their own: register, host address, rows begun early by.
     promoted: Vec<(u8, u64, u8)>,
+    /// The one-view tables of the stage's promoted images, by register: the
+    /// handle of the heap slot each points at ([`State::listed_slot`]).
+    images: Vec<(u8, u64)>,
 }
 
 impl Scratch {
@@ -800,6 +803,7 @@ impl Scratch {
             starts,
             selected,
             promoted,
+            images,
         } = self;
         values.reuse();
         made.reuse();
@@ -810,6 +814,7 @@ impl Scratch {
         starts.reuse();
         selected.reuse();
         promoted.reuse();
+        images.reuse();
     }
 }
 
@@ -2027,12 +2032,14 @@ pub(crate) fn dispatched() -> u64 {
     DISPATCHED.load(Ordering::Relaxed)
 }
 
-/// Whether root CBV register `slot` is one of a table's constant views the
-/// shader reads through a root CBV of its own
-/// (`tempo_shader::emit::PROMOTED_CBV_BASE`), not a title root view.
+/// Whether root view register `slot` is one of a table's views the shader
+/// reads through a root CBV of its own (`tempo_shader::emit::PROMOTED_CBV_BASE`)
+/// or, among SRVs, a one-view table of its own
+/// (`tempo_shader::emit::PROMOTED_IMAGE_BASE`): not a title root view.
 pub(crate) fn is_promoted(slot: u8) -> bool {
-    use tempo_shader::emit::{PROMOTED_CBV_BASE, PROMOTED_CBV_MOST};
+    use tempo_shader::emit::{PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, is_promoted_image};
     (PROMOTED_CBV_BASE..PROMOTED_CBV_BASE + PROMOTED_CBV_MOST).contains(&slot)
+        || is_promoted_image(slot)
 }
 
 /// The host address of a root constant buffer view: its buffer's host
@@ -4486,6 +4493,25 @@ impl State {
                 promoted.push((place.register, gpu, early));
             }
             self.scratch.promoted = promoted;
+            // The images it reads through one-view tables of their own: the
+            // heap slot each one's word in the stage's lists names.
+            let mut images = std::mem::take(&mut self.scratch.images);
+            images.clear();
+            if !t.host.promoted_images.is_empty() {
+                let Some(heap) = (match self.heaps[0] {
+                    0 => None,
+                    h => crate::descriptor::heap(h as This).host(),
+                }) else {
+                    return false;
+                };
+                use crate::host::PROMOTED_IMAGES as COUNT;
+                for place in &t.host.promoted_images {
+                    let index = self.listed_slot(compute, place.slot, place.entry, heap);
+                    COUNT[usize::from(index == heap.title_null())].add(1);
+                    images.push((place.register, heap.gpu_handle(index).ptr));
+                }
+            }
+            self.scratch.images = images;
             if let Some((param, dwords)) = stage.user_data {
                 let mut values = std::mem::take(&mut self.scratch.values);
                 values.clear();
@@ -4536,6 +4562,17 @@ impl State {
                         // the list holds, or in the buffer of zeros, which
                         // lives as long as the process.
                         unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
+                        continue;
+                    }
+                    if srv && tempo_shader::emit::is_promoted_image(slot) {
+                        // Ours: a table's image the shader reads through a
+                        // one-view table of its own, at the slot found above.
+                        let Some(&(_, gpu)) = self.scratch.images.iter().find(|p| p.0 == slot)
+                        else {
+                            return false;
+                        };
+                        // SAFETY: an open list; the slot is in the bound view heap.
+                        unsafe { self.sent.set(list, compute, param, Arg::Table, gpu) };
                         continue;
                     }
                     if srv && slot == tempo_shader::emit::SLOT_MEMORY {
@@ -7765,6 +7802,33 @@ impl State {
             At::Slot(slot) => &self.table_slots[usize::from(compute)][usize::from(slot)].built,
             At::Persistent(i) => &self.persistent[&i],
         }
+    }
+
+    /// The heap slot the word of entry `entry` of table `slot` names in the
+    /// stage's lists [`State::table_lists`] made last, for a promoted image
+    /// (`tempo_shader::emit::HostShader::promoted_images`): the slot the
+    /// shader would have read there. The title's null slot past the list, or
+    /// for a word that is no slot of `heap` (a constant view's place); a
+    /// dynamic slot (a view made for the list) is one.
+    fn listed_slot(
+        &self,
+        compute: bool,
+        slot: u8,
+        entry: u32,
+        heap: &crate::descriptor::host::HostHeap,
+    ) -> u32 {
+        let k = entry as usize;
+        let word = self
+            .scratch
+            .starts
+            .iter()
+            .find(|p| p.slot == slot && k < p.len)
+            .and_then(|p| match p.source {
+                Source::Table(at) => self.built_ref(compute, at).words.get(k).copied(),
+                Source::Own(start) => self.scratch.words.get(start + k).copied(),
+            });
+        word.filter(|&w| w < heap.slots())
+            .unwrap_or_else(|| heap.title_null())
     }
 
     /// Room for `n` words of lists in `list`'s scratch memory: the chunk

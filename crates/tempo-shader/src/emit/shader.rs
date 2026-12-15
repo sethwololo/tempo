@@ -94,6 +94,18 @@ pub const PROMOTED_CBV_BASE: u8 = 128;
 /// The most root CBVs a stage promotes ([`PROMOTED_CBV_BASE`]).
 pub const PROMOTED_CBV_MOST: u8 = 14;
 
+/// The first register of the one-view tables a table's images are read
+/// through when the stage promotes them ([`super::HostShader::promoted_images`]):
+/// `t<PROMOTED_IMAGE_BASE + k>` in [`ROOT_CBV_SPACE`], a table the host
+/// points at the view's heap slot, which the shader reads through a handle of
+/// its own instead of the heap slot in its list ([`SLOT_TABLES`]). Below the
+/// slots of ours above ([`super::sites::SLOT_RTAS`] and on), above any root
+/// parameter of the title's.
+pub const PROMOTED_IMAGE_BASE: u8 = 128;
+
+/// The most images a stage promotes ([`PROMOTED_IMAGE_BASE`]).
+pub const PROMOTED_IMAGE_MOST: u8 = 24;
+
 /// The bit of a constant view's dword in a table's list ([`SLOT_TABLES`])
 /// that says its constants lie in title memory the card reads in place.
 pub const CONSTANTS_IN_HEAP: u32 = 1 << 31;
@@ -333,6 +345,9 @@ pub(crate) struct Shader {
     pub root_srvs: Vec<(u8, V)>,
     /// Root UAVs (raw buffers) read or written, likewise.
     pub root_uavs: Vec<(u8, V)>,
+    /// Promoted images ([`PROMOTED_IMAGE_BASE`]), by register, with their
+    /// handles and the properties they are read with.
+    pub promoted_images: Vec<(u8, V, (u32, u32))>,
     pub flags: u64,
     /// Every UAV heap handle is rasterizer ordered (`by_hash::ORDERED_VIEWS`).
     pub ordered_views: bool,
@@ -427,6 +442,7 @@ impl Shader {
             root_cbvs: Vec::new(),
             root_srvs: Vec::new(),
             root_uavs: Vec::new(),
+            promoted_images: Vec::new(),
             flags: 0,
             ordered_views: false,
             threads: None,
@@ -643,6 +659,31 @@ impl Shader {
         let h = self.annotate(block, h, 16, 0);
         self.flags |= flags::RAW_BUFFERS | flags::RAYTRACING_TIER_1_1;
         self.root_srvs.push((slot, h));
+        h
+    }
+
+    /// The handle of the promoted image `t<register>` in [`ROOT_CBV_SPACE`]
+    /// ([`PROMOTED_IMAGE_BASE`]), a view of the kind `props` names, made in
+    /// the entry block.
+    pub fn promoted_image_handle(&mut self, register: u8, props: (u32, u32)) -> V {
+        if let Some(&(_, h, _)) = self.promoted_images.iter().find(|r| r.0 == register) {
+            return h;
+        }
+        let r = self.m.i32(u32::from(register));
+        let bind = [r, r, self.m.i32(ROOT_CBV_SPACE), self.m.i8(0)];
+        let bind = self.m.aggregate(self.t.bind, &bind);
+        let f = self.m.bool(false);
+        let block = self.entry;
+        let h = self.op(
+            block,
+            "createHandleFromBinding",
+            Attr::ReadNone,
+            self.t.handle,
+            217,
+            &[bind, r, f],
+        );
+        let h = self.annotate(block, h, props.0, props.1);
+        self.promoted_images.push((register, h, props));
         h
     }
 
@@ -882,6 +923,7 @@ impl Shader {
             || !self.root_cbvs.is_empty()
             || !self.root_srvs.is_empty()
             || !self.root_uavs.is_empty()
+            || !self.promoted_images.is_empty()
         {
             let empty = self.m.md_str("");
             let mut cbvs = None;
@@ -936,7 +978,7 @@ impl Shader {
                 cbvs = Some(self.m.md_node(cbv_list));
             }
             let mut srvs = None;
-            if !self.root_srvs.is_empty() {
+            if !self.root_srvs.is_empty() || !self.promoted_images.is_empty() {
                 let ty = self
                     .m
                     .named_struct("struct.ByteAddressBuffer", vec![self.t.i32]);
@@ -974,6 +1016,41 @@ impl Shader {
                         kind: 4,
                         space: ROOT_CBV_SPACE,
                         register: u32::from(slot),
+                        dxil_kind: shape,
+                    });
+                }
+                // Promoted images: the shape their reads annotate, and the
+                // element type (tag 0) of their channels.
+                for (register, _, props) in self.promoted_images.clone() {
+                    let shape = props.0 & 0xff;
+                    let ty = self.m.named_struct(
+                        &format!("class.Texture{shape}.{:x}", props.1 & 0xff),
+                        vec![self.t.i32],
+                    );
+                    let p = self.m.ptr(ty);
+                    let u = self.m.undef(p);
+                    let extra = vec![
+                        Some(i32c(&mut self, 0)),
+                        Some(i32c(&mut self, props.1 & 0xff)),
+                    ];
+                    let extra = Some(self.m.md_node(extra));
+                    let ops = vec![
+                        Some(i32c(&mut self, list.len() as u32)),
+                        Some(self.m.md_value(u)),
+                        Some(empty),
+                        Some(i32c(&mut self, ROOT_CBV_SPACE)),
+                        Some(i32c(&mut self, u32::from(register))),
+                        Some(i32c(&mut self, 1)),
+                        Some(i32c(&mut self, shape)),
+                        Some(i32c(&mut self, 0)),
+                        extra,
+                    ];
+                    list.push(Some(self.m.md_node(ops)));
+                    // (PSV0: a typed view, 3)
+                    bindings.push(Binding {
+                        kind: 3,
+                        space: ROOT_CBV_SPACE,
+                        register: u32::from(register),
                         dxil_kind: shape,
                     });
                 }
