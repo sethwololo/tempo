@@ -1,7 +1,7 @@
 //! Host pads through SDL3's gamepad API: XInput's pads, and those XInput
 //! does not see, the DualShock 4 and the DualSense over USB and Bluetooth.
-//! `SDL3.dll` is loaded at run time from the folder `TEMPO_SDL_PATH` names,
-//! else from beside the executable; without it, or when SDL's gamepads do
+//! `SDL3.dll` is loaded at run time from `sdl\` beside the executable, or the
+//! folder `TEMPO_SDL_PATH` names ([`tempo_core::vendor::SDL`]); without it, or when SDL's gamepads do
 //! not start, the pads come from XInput (`super::host`). The keyboard is
 //! read as with XInput (`host::keys`).
 //!
@@ -141,24 +141,18 @@ api! {
 }
 
 impl Api {
-    /// `SDL3.dll` from `TEMPO_SDL_PATH`'s folder or the executable's, and its
-    /// path.
+    /// `SDL3.dll` from its folder ([`tempo_core::vendor::SDL`]), and its path.
     fn load() -> Result<(Api, PathBuf), String> {
-        let folder = match std::env::var_os("TEMPO_SDL_PATH").filter(|p| !p.is_empty()) {
-            Some(folder) => PathBuf::from(folder),
-            None => std::env::current_exe()
-                .map_err(|e| format!("no SDL3.dll: the executable's folder is not known ({e})"))?
-                .parent()
-                .map(PathBuf::from)
-                .unwrap_or_default(),
-        };
-        let path = folder.join("SDL3.dll");
+        let path = tempo_core::vendor::SDL
+            .of_this_run()
+            .ok_or("no SDL3.dll: the executable's folder is not known")?
+            .join("SDL3.dll");
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         // SAFETY: a terminated path.
         let module = unsafe { LoadLibraryW(wide.as_ptr()) };
         if module.is_null() {
             return Err(format!(
-                "SDL3.dll not loaded from {} ({}; TEMPO_SDL_PATH names its folder)",
+                "SDL3.dll not loaded from {} ({}; the launcher's Components page installs it)",
                 path.display(),
                 std::io::Error::last_os_error()
             ));

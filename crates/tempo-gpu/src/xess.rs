@@ -9,8 +9,8 @@
 //! where the dispatch stands.
 //!
 //! The runtime is Intel's `libxess.dll` (XeSS SDK, `xess.h`,
-//! `xess_d3d12.h`), loaded by path from `xess\` beside `tempo.exe`,
-//! `tempo.exe`'s own folder, or the folder `TEMPO_XESS_PATH` names. It runs
+//! `xess_d3d12.h`), loaded by path from `xess\` beside `tempo.exe` or the
+//! folder `TEMPO_XESS_PATH` names ([`tempo_core::vendor::XESS`]). It runs
 //! on any D3D12 card with shader model 6.4 (the DP4a path off Intel cards).
 //!
 //! What the SDK's guide (`xess_sr_developer_guide_english.md`) asks, and
@@ -177,29 +177,16 @@ static SKIPPED: AtomicU64 = AtomicU64::new(0);
 /// The library's file name.
 const LIBRARY: &str = "libxess.dll";
 
-/// The library to load: in the folder `TEMPO_XESS_PATH` names; without it,
-/// the first of `xess\` beside `tempo.exe` and `tempo.exe`'s own folder that
-/// holds one.
+/// The library to load, in XeSS's folder ([`tempo_core::vendor::XESS`]).
 fn library_path() -> Result<String, String> {
-    if let Some(folder) = std::env::var("TEMPO_XESS_PATH")
-        .ok()
-        .filter(|p| !p.trim().is_empty())
-    {
-        return Ok(format!(
-            r"{}\{LIBRARY}",
-            folder.trim_end_matches(['\\', '/'])
-        ));
+    let file = tempo_core::vendor::XESS
+        .of_this_run()
+        .ok_or("no folder for its files")?
+        .join(LIBRARY);
+    if !file.is_file() {
+        return Err(format!("no {}", file.display()));
     }
-    let program = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-    [program.as_ref().map(|p| p.join("xess")), program]
-        .into_iter()
-        .flatten()
-        .map(|folder| folder.join(LIBRARY))
-        .find(|file| file.is_file())
-        .map(|file| file.display().to_string())
-        .ok_or_else(|| format!("no {LIBRARY} in xess\\ beside tempo.exe or beside tempo.exe, and TEMPO_XESS_PATH unset"))
+    Ok(file.display().to_string())
 }
 
 fn wide(s: &str) -> Vec<u16> {

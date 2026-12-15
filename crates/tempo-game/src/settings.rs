@@ -478,7 +478,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Upscaling,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off). DLSS on an AMD or Intel card gives FSR. dittosr: DittoSR (its folder dittosr beside the program, or TEMPO_DITTOSR_PATH; not included). xess: Intel XeSS, on any card (libxess.dll in a folder xess beside the program, or TEMPO_XESS_PATH; not included).",
+        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off). DLSS on an AMD or Intel card gives FSR. dittosr: DittoSR (its folder dittosr beside the program, or TEMPO_DITTOSR_PATH; not included). xess: Intel XeSS, on any card (the launcher's Components page installs it).",
         target: Target::Upscaler,
         choices: &[
             c("off", 0.0),
@@ -603,7 +603,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Upscaling,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (RTX 40 and 50; 3x and 4x on RTX 50), AMD FSR's (any card), MVFG, the layer's own from the title's motion vectors (any card, up to 4x), Ditto (DittoSR's runtime, not included), or Skodar: DLSS frame generation through NVIDIA Streamline, whose swap chain shows and paces the frames (RTX 40 and 50; Streamline's files in a streamline folder beside the program; taken at the next start), or xess: Intel XeSS frame generation, whose swap chain shows and paces the frames (any card; 2x, up to 4x on Intel Arc; libxess_fg.dll and libxell.dll in a folder xess beside the program, not included; taken at the next start). Each works with any upscaler but the title's own; DLSS on an AMD or Intel card gives FSR's.",
+        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (RTX 40 and 50; 3x and 4x on RTX 50), AMD FSR's (any card), MVFG, the layer's own from the title's motion vectors (any card, up to 4x), Ditto (DittoSR's runtime, not included), or Skodar: DLSS frame generation through NVIDIA Streamline, whose swap chain shows and paces the frames (RTX 40 and 50; Streamline's files in a streamline folder beside the program; taken at the next start), or xess: Intel XeSS frame generation, whose swap chain shows and paces the frames (any card; 2x, up to 4x on Intel Arc; the launcher's Components page installs it; taken at the next start). Each works with any upscaler but the title's own; DLSS on an AMD or Intel card gives FSR's.",
         target: Target::FrameGenerator,
         choices: &[
             c("dlss", 1.0),

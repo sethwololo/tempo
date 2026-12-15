@@ -1,11 +1,12 @@
-//! The vendors' runtimes the layer loads and does not ship
+//! The vendors' runtimes and libraries the layer loads and does not ship
 //! ([`tempo_core::vendor`]): what each is, where it comes from, and its
 //! install. Nothing is fetched until the player asks; each file is
-//! checked against the SHA-256 pinned here and against its Authenticode
-//! signature before it is put beside `tempo.exe`.
+//! checked against the SHA-256 pinned here and, where its maker signs it,
+//! against its Authenticode signature before it is put beside `tempo.exe`.
 //!
-//! The hashes were measured on the vendors' own downloads (2026-12-08);
-//! the Streamline archive's matches the digest GitHub publishes for it.
+//! The hashes were measured on the vendors' own downloads (2026-12-08;
+//! XeSS and SDL3 2026-12-15); the archives from GitHub releases (Streamline,
+//! XeSS, SDL3) match the digests GitHub publishes for them.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -46,6 +47,9 @@ pub struct Component {
     pub folder: Folder,
     pub source: Source,
     pub files: &'static [File],
+    /// Its maker signs its files (Authenticode), and each is checked for it.
+    /// SDL's are not signed: they are trusted by their pinned hashes alone.
+    pub signed: bool,
 }
 
 impl Component {
@@ -67,7 +71,7 @@ impl Component {
     }
 }
 
-pub const ALL: [Component; 4] = [
+pub const ALL: [Component; 6] = [
     Component {
         label: "DirectX 12 Agility SDK",
         version: "1.620.2",
@@ -91,6 +95,7 @@ pub const ALL: [Component; 4] = [
                 sha256: "3140822f550003d322b0a0681e0c40af7364c561296a1d7eeb96b3258c9cd32d",
             },
         ],
+        signed: true,
     },
     Component {
         label: "NVIDIA Streamline",
@@ -135,6 +140,7 @@ pub const ALL: [Component; 4] = [
                 sha256: "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
             },
         ],
+        signed: true,
     },
     Component {
         label: "NVIDIA DLSS",
@@ -148,6 +154,7 @@ pub const ALL: [Component; 4] = [
             from: "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlss.dll",
             sha256: "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
         }],
+        signed: true,
     },
     Component {
         label: "AMD FidelityFX",
@@ -173,6 +180,55 @@ pub const ALL: [Component; 4] = [
                 sha256: "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6",
             },
         ],
+        signed: true,
+    },
+    Component {
+        label: "Intel XeSS",
+        version: "3.0.2",
+        about: "XeSS upscaling and frame generation, on any card (frame generation 2x, up to 4x on Intel Arc), in place of DLSS or FSR. Without it, XeSS is not offered.",
+        licence: "https://github.com/intel/xess/blob/v3.0.2/LICENSE.txt",
+        folder: vendor::XESS,
+        source: Source::Archive {
+            url: "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip",
+            sha256: "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990",
+            bytes: 76_839_749,
+        },
+        files: &[
+            File {
+                name: "libxess.dll",
+                from: "bin/libxess.dll",
+                sha256: "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+            },
+            File {
+                name: "libxess_fg.dll",
+                from: "bin/libxess_fg.dll",
+                sha256: "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27",
+            },
+            File {
+                name: "libxell.dll",
+                from: "bin/libxell.dll",
+                sha256: "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7",
+            },
+        ],
+        signed: true,
+    },
+    Component {
+        label: "SDL3",
+        version: "3.4.22",
+        about: "Reads the controllers Windows' XInput does not, the PlayStation DualShock 4 and DualSense among them, as the game's pad. Without it, Xbox controllers, the keyboard and the mouse still work.",
+        licence: "https://github.com/libsdl-org/SDL/blob/release-3.4.22/LICENSE.txt",
+        folder: vendor::SDL,
+        source: Source::Archive {
+            url: "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22-win32-x64.zip",
+            sha256: "274a51d063f1e66dc4a529af80e52e5f9de382be3f045b84f0560d76b277f417",
+            bytes: 1_168_379,
+        },
+        files: &[File {
+            name: "SDL3.dll",
+            from: "SDL3.dll",
+            sha256: "6cffcf8abea2d0368ac7685e1e9bdf02a4f8d02bc33f623801f5898de70c9aa1",
+        }],
+        signed: false,
     },
 ];
 
@@ -305,9 +361,11 @@ fn run(
             }
         }
     }
-    step(job, "checking the signatures", repaint);
-    for f in c.files {
-        tempo_core::signature::verify(&staging.join(f.name))?;
+    if c.signed {
+        step(job, "checking the signatures", repaint);
+        for f in c.files {
+            tempo_core::signature::verify(&staging.join(f.name))?;
+        }
     }
     for f in c.files {
         let to = dir.join(f.name);
@@ -479,6 +537,7 @@ mod tests {
             },
             source: Source::Files { bytes: 2 },
             files: FILES,
+            signed: false,
         };
         let dir =
             std::env::temp_dir().join(format!("tempo-launcher-components-{}", std::process::id()));
