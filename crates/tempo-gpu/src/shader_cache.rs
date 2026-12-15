@@ -112,6 +112,19 @@ pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, St
     translation(container, "shader-quad-mask.dxil", translate)
 }
 
+/// The translation of a container with no table view or image read through
+/// a binding of its own (`tempo_shader::emit::without_promotion`), for a
+/// program whose code is a replacement made against that interface
+/// (`crate::shader_replace`): an entry of its own, beside the program's
+/// translation.
+pub(crate) fn host_shader_unpromoted(container: &[u8]) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| {
+        tempo_shader::emit::without_promotion(|| tempo_shader::emit::translate(c))
+            .map_err(|e| e.to_string())
+    };
+    translation(container, "shader-unpromoted.dxil", translate)
+}
+
 fn translation(
     container: &[u8],
     id: &'static str,

@@ -30,19 +30,20 @@
 use super::*;
 
 /// Whether table constant views are promoted (`TEMPO_PROMOTE_CBVS`, on but
-/// for `0`).
+/// for `0`; never inside [`super::without_promotion`]).
 pub(super) fn promote_cbvs() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_PROMOTE_CBVS").map_or(true, |v| v.trim() != "0"))
+    !UNPROMOTED.get()
+        && *ON.get_or_init(|| std::env::var("TEMPO_PROMOTE_CBVS").map_or(true, |v| v.trim() != "0"))
 }
 
 /// Whether tables' images are promoted (`TEMPO_PROMOTE_IMAGES`, on but for
 /// `0`; never without [`promote_cbvs`]).
 pub(super) fn promote_images() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        promote_cbvs() && std::env::var("TEMPO_PROMOTE_IMAGES").map_or(true, |v| v.trim() != "0")
-    })
+    promote_cbvs()
+        && *ON
+            .get_or_init(|| std::env::var("TEMPO_PROMOTE_IMAGES").map_or(true, |v| v.trim() != "0"))
 }
 
 /// The root signature dwords the host spends on the stage `l` lowers

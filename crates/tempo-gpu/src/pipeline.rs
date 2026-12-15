@@ -146,7 +146,14 @@ impl Shader {
     pub(crate) fn translated(&self) -> Option<&Translated> {
         timed(&self.translated, || {
             let zone = tempo_tracy::zone!("shader translation", "{} {}", self.stage, self.hash);
-            let mut done = translate(&self.container, false);
+            // A program with a replacement is translated with the interface the
+            // replacement was made against (`shader_replace::has`).
+            let form = if crate::shader_replace::has(&self.hash, self.stage) {
+                Form::Unpromoted
+            } else {
+                Form::Plain
+            };
+            let mut done = translate(&self.container, form);
             drop(zone);
             // A program that does not translate, with a replacement whose interface is made
             // from the console layout (`shader_replace::without_translation`).
@@ -284,7 +291,7 @@ impl Shader {
             }
             let zone =
                 tempo_tracy::zone!("shader translation (quad mask variant)", "{}", self.hash);
-            let done = translate(&self.container, true);
+            let done = translate(&self.container, Form::QuadMasked);
             drop(zone);
             match done {
                 Ok(t) => {
@@ -412,9 +419,22 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
     Some(native_half(host, programs))
 }
 
-/// The translation of `container`, or with `quad_masked` its quad mask variant
-/// (`tempo_shader::emit::translate_quad_masked`).
-fn translate(container: &[u8], quad_masked: bool) -> Result<Translated, String> {
+/// Which translation of a container [`translate`] makes.
+#[derive(Clone, Copy)]
+enum Form {
+    /// The program's translation.
+    Plain,
+    /// A pixel program's quad mask variant
+    /// (`tempo_shader::emit::translate_quad_masked`).
+    QuadMasked,
+    /// The translation with no table view or image read through a binding of
+    /// its own (`tempo_shader::emit::without_promotion`): the interface a
+    /// replacement was made against.
+    Unpromoted,
+}
+
+/// The translation of `container` in `form`.
+fn translate(container: &[u8], form: Form) -> Result<Translated, String> {
     use tempo_shader::{Container, FourCC};
     // The translation depends on it (a view index past a capped heap).
     crate::descriptor::host::probe_view_limit();
@@ -423,10 +443,10 @@ fn translate(container: &[u8], quad_masked: bool) -> Result<Translated, String> 
         Some(part) => tempo_shader::native_programs(part.data).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
-    let host = if quad_masked {
-        crate::shader_cache::host_shader_quad_masked(container)?
-    } else {
-        crate::shader_cache::host_shader(container)?
+    let host = match form {
+        Form::Plain => crate::shader_cache::host_shader(container)?,
+        Form::QuadMasked => crate::shader_cache::host_shader_quad_masked(container)?,
+        Form::Unpromoted => crate::shader_cache::host_shader_unpromoted(container)?,
     };
     Ok(native_half(host, programs))
 }
