@@ -28,8 +28,18 @@
 //! planner, `crates/larp-shader/src/emit/abi.rs`: `stage_weight`, `plan`),
 //! a use inside loops counting more for each loop around it (`use_weight`,
 //! `loop_depths`).
+//!
+//! A table's texture UAV read and written at a fixed place is promoted the
+//! same way (vodka's promoted table UAVs, `table_uav_candidates`): a
+//! one-view table of its own (`u<PROMOTED_UAV_BASE + k>`) the host points at
+//! the heap slot the UAV's word names. Unlike vodka's, which copies the
+//! descriptors into a table of the stage's, the table points at the slot the
+//! list names: the same view, so nothing new about when it is written.
 
 use super::*;
+
+/// Promoted places by table place (root parameter, entry).
+pub(super) type Places<T> = BTreeMap<(u8, u32), T>;
 
 /// Whether table constant views are promoted (`TEMPO_PROMOTE_CBVS`, on but
 /// for `0`; never inside [`super::without_promotion`]).
@@ -46,6 +56,14 @@ pub(super) fn promote_images() -> bool {
     promote_cbvs()
         && *ON
             .get_or_init(|| std::env::var("TEMPO_PROMOTE_IMAGES").map_or(true, |v| v.trim() != "0"))
+}
+
+/// Whether tables' texture UAVs are promoted (`TEMPO_PROMOTE_UAVS`, on but
+/// for `0`; never without [`promote_cbvs`]).
+pub(super) fn promote_uavs() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    promote_cbvs()
+        && *ON.get_or_init(|| std::env::var("TEMPO_PROMOTE_UAVS").map_or(true, |v| v.trim() != "0"))
 }
 
 /// Whether a use inside loops counts [`LOOP_BOOST`] times more for each loop
@@ -258,23 +276,117 @@ impl<'a> Lower<'a> {
         found
     }
 
+    /// The view properties a use of `inst` (an image instruction) takes of
+    /// the texture UAV `src` names, as [`Self::image`] annotates its handle:
+    /// a store of four float channels, a load of floats or of integers, the
+    /// sizes. None for a use that is no such access of a UAV (an atomic, a
+    /// store of some channels, a cube or MSAA shape, a read of an SRV).
+    fn uav_props(&self, inst: &Inst, src: &Source) -> Option<(u32, u32)> {
+        let Fields::Image {
+            dim, d16, dmask, ..
+        } = &inst.fields
+        else {
+            return None;
+        };
+        let name = inst.name();
+        let store = name == "image_store";
+        if !store
+            && !self
+                .used_kind(src)
+                .is_some_and(|u| u.kind == ResourceType::Uav)
+        {
+            return None;
+        }
+        let shape = match dim {
+            0 => 1,
+            1 => 2,
+            2 => 4,
+            4 => 6,
+            5 => 7,
+            _ => return None,
+        };
+        let channels = if store {
+            (*dmask == 0xF).then_some(0x409)?
+        } else if matches!(name, "image_load" | "image_load_mip") {
+            if !*d16 && self.image_load_read_as_int(inst) {
+                0x405
+            } else {
+                0x409
+            }
+        } else if name == "image_get_resinfo" {
+            0x409
+        } else {
+            return None;
+        };
+        Some((shape | 0x1000, channels))
+    }
+
+    /// The tables' texture UAVs a stage may read and write through one-view
+    /// tables of their own, by table place: what the uses weigh (5 a use in
+    /// a compute stage, 4 in a pixel stage, times [`use_weight`] at the
+    /// block's loop depth in `depth`) and the view properties they take. A
+    /// place qualifies where every use of it loads, stores or sizes one kind
+    /// of texture through unordered access from a fixed place
+    /// ([`Self::uav_props`]); a place any other use may reach (an atomic, a
+    /// use through a phi, a waterfall or a lane's own load) keeps the list.
+    /// Compute and pixel stages only (elsewhere a UAV needs a feature the
+    /// code does not declare), and not a stage of ordered views. From
+    /// vodka's `table_uav_candidates`.
+    fn uav_candidates(&self, depth: &[u32]) -> BTreeMap<(u8, u32), (u64, (u32, u32))> {
+        let mut found: BTreeMap<(u8, u32), (u64, (u32, u32))> = BTreeMap::new();
+        let stage = self.x.native.stage;
+        if !promote_uavs() || !matches!(stage, HwStage::Cs | HwStage::Ps) || self.s.ordered_views {
+            return found;
+        }
+        let weight = if stage == HwStage::Cs { 5 } else { 4 };
+        let mut banned = std::collections::BTreeSet::new();
+        for (b, block) in self.x.p.blocks.iter().enumerate() {
+            for (i, inst) in block.insts.iter().enumerate() {
+                let Some(&src) = self.descriptors.get(&((b, i), false)) else {
+                    continue;
+                };
+                let props = self.uav_props(inst, src);
+                if let (Some(props), Some(place)) = (props, self.promotable_place(src)) {
+                    let e = found.entry(place).or_insert((0, props));
+                    if e.1 != props {
+                        banned.insert(place);
+                    }
+                    e.0 += weight * use_weight(depth[b]);
+                    continue;
+                }
+                for leaf in src.leaves() {
+                    if let Some((slot, dword)) = self.table_place(leaf)
+                        && dword % 8 == 0
+                    {
+                        banned.insert((slot, dword / 8));
+                    }
+                }
+            }
+        }
+        found.retain(|place, _| !banned.contains(place));
+        found
+    }
+
     /// The tables' views the stage reads through root CBVs of their own, by
-    /// table place: register and reach; and the images it reads through
-    /// one-view tables of their own: register. Chosen together, as vodka's
-    /// planner does, by what a root signature dword spent on each buys: its
-    /// uses times a weight (an image read by a pixel stage 6, a buffer view
-    /// read as constants by a mesh stage 6, any other use 4; 8 times that for
-    /// each loop around the use, up to 3) over its dwords (a root CBV two, a
-    /// one-view table one), the best
-    /// first while they fit in [`Self::promote_allow`] dwords. A use whose
-    /// view properties differ from an image's first use keeps the list
+    /// table place: register and reach; the images it reads through one-view
+    /// tables of their own: register; and the texture UAVs it reads and
+    /// writes so: register and the view properties of their uses. Chosen
+    /// together, as vodka's planner does, by what a root signature dword
+    /// spent on each buys: its uses times a weight (an image read by a pixel
+    /// stage 6, a buffer view read as constants by a mesh stage 6, a UAV
+    /// used by a compute stage 5, any other use 4; 8 times that for each
+    /// loop around the use, up to 3) over its dwords (a root CBV two, a
+    /// one-view table one), the best first while they fit in
+    /// [`Self::promote_allow`] dwords. UAVs stop where the title's root views
+    /// and they would pass [`PROMOTED_UAV_MOST`] registers. A use whose view
+    /// properties differ from an image's first use keeps the list
     /// ([`Self::promoted_image`]).
     pub(super) fn plan_promoted(
         &self,
-    ) -> (BTreeMap<(u8, u32), (u8, u32)>, BTreeMap<(u8, u32), u8>) {
-        let (mut cbvs, mut images) = (BTreeMap::new(), BTreeMap::new());
+    ) -> (Places<(u8, u32)>, Places<u8>, Places<(u8, (u32, u32))>) {
+        let (mut cbvs, mut images, mut uavs) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
         if self.promote_allow == 0 {
-            return (cbvs, images);
+            return (cbvs, images, uavs);
         }
         let blocks = &self.x.p.blocks;
         let depth = if promote_loops() {
@@ -282,44 +394,76 @@ impl<'a> Lower<'a> {
         } else {
             vec![0; blocks.len()]
         };
-        // (place, image, weight, dwords, reach)
-        let mut ranked: Vec<((u8, u32), bool, u64, u64, u32)> = self
+        // (place, kind: 0 a view, 1 an image, 2 a UAV, weight, dwords, reach, UAV properties)
+        let mut ranked: Vec<((u8, u32), u8, u64, u64, u32, (u32, u32))> = self
             .cbv_candidates(&depth)
             .into_iter()
-            .map(|(place, (weight, reach))| (place, false, weight, 2, reach))
+            .map(|(place, (weight, reach))| (place, 0, weight, 2, reach, (0, 0)))
             .chain(
                 self.image_candidates(&depth)
                     .into_iter()
-                    .map(|(place, weight)| (place, true, weight, 1, 0)),
+                    .map(|(place, weight)| (place, 1, weight, 1, 0, (0, 0))),
+            )
+            .chain(
+                self.uav_candidates(&depth)
+                    .into_iter()
+                    .map(|(place, (weight, props))| (place, 2, weight, 1, 0, props)),
             )
             .collect();
         // By weight per dword, the best first (w1 / c1 > w2 / c2), then
-        // views before images, then by place.
+        // views before images before UAVs, then by place.
         ranked.sort_by(|a, b| {
             (b.2 * a.3)
                 .cmp(&(a.2 * b.3))
                 .then(a.1.cmp(&b.1))
                 .then(a.0.cmp(&b.0))
         });
+        // (the title's root views are UAV registers too, as vodka counts them)
+        let root_views = self
+            .x
+            .native
+            .layout
+            .iter()
+            .filter(|e| e.root == RootType::Descriptor)
+            .count();
+        let most_uavs = usize::from(PROMOTED_UAV_MOST).saturating_sub(root_views);
         let mut left = u64::from(self.promote_allow);
-        for (place, image, _, dwords, reach) in ranked {
+        for (place, kind, _, dwords, reach, props) in ranked {
             if dwords > left {
                 continue;
             }
-            if image {
-                if images.len() >= usize::from(PROMOTED_IMAGE_MOST) {
-                    continue;
+            match kind {
+                0 => {
+                    if cbvs.len() >= usize::from(PROMOTED_CBV_MOST) {
+                        continue;
+                    }
+                    cbvs.insert(place, (PROMOTED_CBV_BASE + cbvs.len() as u8, reach));
                 }
-                images.insert(place, PROMOTED_IMAGE_BASE + images.len() as u8);
-            } else {
-                if cbvs.len() >= usize::from(PROMOTED_CBV_MOST) {
-                    continue;
+                1 => {
+                    if images.len() >= usize::from(PROMOTED_IMAGE_MOST) {
+                        continue;
+                    }
+                    images.insert(place, PROMOTED_IMAGE_BASE + images.len() as u8);
                 }
-                cbvs.insert(place, (PROMOTED_CBV_BASE + cbvs.len() as u8, reach));
+                _ => {
+                    if uavs.len() >= most_uavs {
+                        continue;
+                    }
+                    uavs.insert(place, (PROMOTED_UAV_BASE + uavs.len() as u8, props));
+                }
             }
             left -= dwords;
         }
-        (cbvs, images)
+        (cbvs, images, uavs)
+    }
+
+    /// The handle of a use of the table's texture UAV `src` as a view of
+    /// `props` through its one-view table, if it is promoted
+    /// ([`Self::plan_promoted`]) with those properties.
+    pub(super) fn promoted_uav(&mut self, src: &Source, props: (u32, u32)) -> Option<V> {
+        let place = self.promotable_place(src)?;
+        let &(register, planned) = self.promoted_uavs.get(&place)?;
+        (planned == props).then(|| self.s.promoted_uav_handle(register, props))
     }
 
     /// The handle of a read of the table image `src` as a view of `props`

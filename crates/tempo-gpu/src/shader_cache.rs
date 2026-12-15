@@ -349,10 +349,12 @@ fn encode(s: &HostShader) -> Vec<u8> {
             word(&mut out, value);
         }
     }
-    word(&mut out, s.promoted_images.len() as u32);
-    for p in &s.promoted_images {
-        for value in [u32::from(p.register), u32::from(p.slot), p.entry] {
-            word(&mut out, value);
+    for promoted in [&s.promoted_images, &s.promoted_uavs] {
+        word(&mut out, promoted.len() as u32);
+        for p in promoted {
+            for value in [u32::from(p.register), u32::from(p.slot), p.entry] {
+                word(&mut out, value);
+            }
         }
     }
     word(&mut out, s.slot_views.len() as u32);
@@ -456,15 +458,19 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
             early: r.word()? != 0,
         });
     }
-    let n = r.word()? as usize;
-    let mut promoted_images = Vec::with_capacity(n.min(256));
-    for _ in 0..n {
-        promoted_images.push(tempo_shader::emit::PromotedImage {
-            register: u8::try_from(r.word()?).ok()?,
-            slot: u8::try_from(r.word()?).ok()?,
-            entry: r.word()?,
-        });
+    let mut promoted = [Vec::new(), Vec::new()];
+    for list in &mut promoted {
+        let n = r.word()? as usize;
+        list.reserve(n.min(256));
+        for _ in 0..n {
+            list.push(tempo_shader::emit::PromotedImage {
+                register: u8::try_from(r.word()?).ok()?,
+                slot: u8::try_from(r.word()?).ok()?,
+                entry: r.word()?,
+            });
+        }
     }
+    let [promoted_images, promoted_uavs] = promoted;
     let n = r.word()? as usize;
     let mut slot_views = Vec::with_capacity(n.min(256));
     for _ in 0..n {
@@ -487,6 +493,7 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
         slot_views,
         promoted_cbvs,
         promoted_images,
+        promoted_uavs,
         form: Default::default(),
     })
 }

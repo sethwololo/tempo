@@ -546,8 +546,10 @@ impl Plan {
             })
             .collect();
         Plan {
-            // (a stage whose images are promoted reads their slots from them on the host)
-            lists: host.root_srvs.contains(&SLOT_TABLES) || !host.promoted_images.is_empty(),
+            // (a stage whose images or UAVs are promoted reads their slots from them on the host)
+            lists: host.root_srvs.contains(&SLOT_TABLES)
+                || !host.promoted_images.is_empty()
+                || !host.promoted_uavs.is_empty(),
             memory: host.root_srvs.contains(&SLOT_MEMORY),
             structures: host.root_srvs.iter().any(|&s| sites::is_rtas_slot(s)),
             biased,

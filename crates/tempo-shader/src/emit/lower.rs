@@ -12,8 +12,8 @@ use super::UserData;
 use super::bitcode::{Attr, Bin, Cast, Rmw, Term, V, pred};
 use super::container::SigElement;
 use super::shader::{
-    PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, PROMOTED_IMAGE_BASE, PROMOTED_IMAGE_MOST, Shader,
-    USER_PROMOTED_SHIFTS, flags,
+    PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, PROMOTED_IMAGE_BASE, PROMOTED_IMAGE_MOST,
+    PROMOTED_UAV_BASE, PROMOTED_UAV_MOST, Shader, USER_PROMOTED_SHIFTS, flags,
 };
 use crate::ShaderError;
 use crate::gfx10::{Dpp, Fields, NULL, Operand};
@@ -103,6 +103,8 @@ pub(crate) struct Lowered {
     pub promoted_cbvs: Vec<super::PromotedCbv>,
     /// See [`super::HostShader::promoted_images`].
     pub promoted_images: Vec<super::PromotedImage>,
+    /// See [`super::HostShader::promoted_uavs`].
+    pub promoted_uavs: Vec<super::PromotedImage>,
     /// See [`super::HostShader::lds_meetings`].
     pub lds_meetings: [u32; 2],
     /// See [`super::Form::layout`].
@@ -219,15 +221,16 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
                     promoted::root_dwords(&l),
                     super::root_budget(parts.native.stage),
                 );
-                let spent = 2 * l.promoted_cbvs.len() as u32 + l.promoted_images.len() as u32;
+                let tables = (l.promoted_images.len() + l.promoted_uavs.len()) as u32;
+                let spent = 2 * l.promoted_cbvs.len() as u32 + tables;
                 if used <= budget || spent == 0 {
                     return Ok(l);
                 }
-                // A stage that promotes no image gives up the early
+                // A stage that promotes no image or UAV gives up the early
                 // bindings' dword first (it keeps its views: the mesh
                 // stage's), one that does the views worth least.
                 let over = used - budget;
-                if early && (l.promoted_images.is_empty() || over >= spent) {
+                if early && (tables == 0 || over >= spent) {
                     early = false;
                     continue;
                 }
@@ -459,6 +462,10 @@ struct Lower<'a> {
     /// The tables' images the stage reads through one-view tables of their
     /// own, by table place: their register ([`Self::plan_promoted`]).
     promoted_images: BTreeMap<(u8, u32), u8>,
+    /// The tables' texture UAVs the stage reads and writes through one-view
+    /// tables of their own, by table place: their register and the view
+    /// properties every use takes ([`Self::plan_promoted`]).
+    promoted_uavs: BTreeMap<(u8, u32), (u8, (u32, u32))>,
     samplers: Vec<[u32; 4]>,
     descriptors: HashMap<(Site, bool), &'a Source>,
     scalar: HashMap<Site, Address>,
@@ -3554,6 +3561,7 @@ impl<'a> Lower<'a> {
             promoted: BTreeMap::new(),
             promoted_shifts: HashMap::new(),
             promoted_images: BTreeMap::new(),
+            promoted_uavs: BTreeMap::new(),
             samplers: Vec::new(),
             descriptors: x
                 .res
@@ -4305,7 +4313,7 @@ impl<'a> Lower<'a> {
     fn run(mut self) -> Result<Lowered, Stop> {
         let p = self.x.p;
         self.halves_only = self.places_read_as_halves();
-        (self.promoted, self.promoted_images) = self.plan_promoted();
+        (self.promoted, self.promoted_images, self.promoted_uavs) = self.plan_promoted();
         let order = crate::ir::reverse_postorder(&p.blocks);
         for (n, &b) in order.iter().enumerate() {
             self.rpo[b] = n;
@@ -4494,7 +4502,23 @@ impl<'a> Lower<'a> {
             .map(|r| r.0)
             .chain(self.s.promoted_images.iter().map(|r| r.0))
             .collect();
-        let root_uavs = self.s.root_uavs.iter().map(|r| r.0).collect();
+        let promoted_uavs = self
+            .promoted_uavs
+            .iter()
+            .filter(|&(_, (register, _))| self.s.promoted_uavs.iter().any(|r| r.0 == *register))
+            .map(|(&(slot, entry), &(register, _))| super::PromotedImage {
+                register,
+                slot,
+                entry,
+            })
+            .collect();
+        let root_uavs = self
+            .s
+            .root_uavs
+            .iter()
+            .map(|r| r.0)
+            .chain(self.s.promoted_uavs.iter().map(|r| r.0))
+            .collect();
         let cmp_samplers = self.s.cmp_samplers;
         let wave_size = self.s.wave_size;
         let layout = self.layout();
@@ -4547,6 +4571,7 @@ impl<'a> Lower<'a> {
             slot_views: std::mem::take(&mut self.slot_entries).into_iter().collect(),
             promoted_cbvs,
             promoted_images,
+            promoted_uavs,
             dxil,
             user_data,
             samplers: self.samplers,

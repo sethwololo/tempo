@@ -5647,6 +5647,9 @@ pub(crate) static PROMOTED_CONSTANTS: [crate::hotcount::Counter; 13] =
 /// null slot.
 pub(crate) static PROMOTED_IMAGES: [crate::hotcount::Counter; 2] =
     [const { crate::hotcount::Counter::new() }; 2];
+/// Likewise for tables' texture UAVs.
+pub(crate) static PROMOTED_UAVS: [crate::hotcount::Counter; 2] =
+    [const { crate::hotcount::Counter::new() }; 2];
 /// The title's barrier calls recorded in the `Barrier` call of the calls
 /// before them, and texture transitions joined into a neighbour's range
 /// (`crate::barriers` `title_run`, `transition_runs`).
@@ -7214,6 +7217,11 @@ fn promoted_line(frames: f64) {
     tracing::debug!(
         "  tables' images bound as one-view tables of their own, a frame: {bound:.1}, {null:.1} of them at the \
          null slot"
+    );
+    let [bound, null] = PROMOTED_UAVS.each_ref().map(|c| c.take() as f64 / frames);
+    tracing::debug!(
+        "  tables' texture UAVs bound as one-view tables of their own, a frame: {bound:.1}, {null:.1} of them at \
+         the null slot"
     );
     let [calls, joined] = BARRIER_BATCHES.each_ref().map(|c| c.take() as f64 / frames);
     tracing::debug!(

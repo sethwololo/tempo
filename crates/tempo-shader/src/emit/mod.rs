@@ -134,12 +134,12 @@ pub use rect::rect_list_gs;
 pub use sampler::StaticSampler;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,
-    PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, PROMOTED_IMAGE_BASE, PROMOTED_IMAGE_MOST, ROOT_CBV_SPACE,
-    SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES, SLOT_STRIDES_COUNT,
-    SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_PROMOTED_SHIFTS,
-    USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, VIEW_INTEGER, VIEW_SIGNED,
-    VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit,
-    view_title_limit,
+    PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, PROMOTED_IMAGE_BASE, PROMOTED_IMAGE_MOST,
+    PROMOTED_UAV_BASE, PROMOTED_UAV_MOST, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY,
+    SLOT_SHIFTS, SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE,
+    USER_MEMORY_BASE, USER_PROMOTED_SHIFTS, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
+    USER_ZERO, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit,
+    set_view_title_limit, view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 
@@ -433,6 +433,10 @@ pub struct HostShader {
     /// points each at the heap slot the word of its entry in the stage's list
     /// names ([`SLOT_TABLES`]).
     pub promoted_images: Vec<PromotedImage>,
+    /// The tables' texture UAVs the program reads and writes through one-view
+    /// tables of their own ([`PROMOTED_UAV_BASE`] on, among
+    /// [`Self::root_uavs`]), likewise.
+    pub promoted_uavs: Vec<PromotedImage>,
     /// How [`emit`] took the program, for `translate --list`. Not kept by the shader cache.
     pub form: Form,
 }
@@ -514,7 +518,8 @@ pub fn root_budget(stage: HwStage) -> u32 {
 /// The root signature dwords the host spends on a translated stage with
 /// this user data and these root views (`tempo-gpu` `pipeline::host`): its
 /// user data's root constants; two for each root descriptor, one for each
-/// one-view table (the lists, the title's root UAVs). Our UAVs (from
+/// one-view table (the lists, the promoted images and texture UAVs, the
+/// title's root UAVs). Our UAVs (from
 /// [`sites::SLOT_RTAS`] on) are counted as root descriptors, which most of
 /// them are.
 pub fn root_dwords(user_data: &[UserData], cbvs: &[u8], srvs: &[u8], uavs: &[u8]) -> u32 {
@@ -552,11 +557,12 @@ pub struct PromotedCbv {
     pub early: bool,
 }
 
-/// A table's image read through a one-view table of its own
-/// ([`HostShader::promoted_images`]).
+/// A table's image (or texture UAV) read through a one-view table of its
+/// own ([`HostShader::promoted_images`], [`HostShader::promoted_uavs`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PromotedImage {
-    /// The table's register (`t<register>` in [`ROOT_CBV_SPACE`]).
+    /// The table's register (`t<register>`, or `u<register>` for a UAV, in
+    /// [`ROOT_CBV_SPACE`]).
     pub register: u8,
     /// The image's place: the table's root parameter and its entry (of
     /// eight dwords) in the table.
@@ -568,6 +574,12 @@ pub struct PromotedImage {
 /// ([`PROMOTED_IMAGE_BASE`]).
 pub fn is_promoted_image(slot: u8) -> bool {
     (PROMOTED_IMAGE_BASE..PROMOTED_IMAGE_BASE + PROMOTED_IMAGE_MOST).contains(&slot)
+}
+
+/// Whether root UAV `slot` is a promoted texture UAV's one-view table
+/// ([`PROMOTED_UAV_BASE`]).
+pub fn is_promoted_uav(slot: u8) -> bool {
+    (PROMOTED_UAV_BASE..PROMOTED_UAV_BASE + PROMOTED_UAV_MOST).contains(&slot)
 }
 
 /// One dword of user data and the root parameter that fills it.
@@ -676,6 +688,7 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
         slot_views: Vec::new(),
         promoted_cbvs: Vec::new(),
         promoted_images: Vec::new(),
+        promoted_uavs: Vec::new(),
         lds_meetings: [0; 2],
         form: Form::default(),
     })
@@ -1583,6 +1596,7 @@ fn emit_program(
         slot_views: l.slot_views,
         promoted_cbvs: l.promoted_cbvs,
         promoted_images: l.promoted_images,
+        promoted_uavs: l.promoted_uavs,
         form: Form {
             name: "as is",
             layout: l.layout,

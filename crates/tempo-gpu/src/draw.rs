@@ -788,6 +788,8 @@ struct Scratch {
     /// The one-view tables of the stage's promoted images, by register: the
     /// handle of the heap slot each points at ([`State::listed_slot`]).
     images: Vec<(u8, u64)>,
+    /// Likewise for its promoted texture UAVs.
+    uavs: Vec<(u8, u64)>,
 }
 
 impl Scratch {
@@ -804,6 +806,7 @@ impl Scratch {
             selected,
             promoted,
             images,
+            uavs,
         } = self;
         values.reuse();
         made.reuse();
@@ -815,6 +818,7 @@ impl Scratch {
         selected.reuse();
         promoted.reuse();
         images.reuse();
+        uavs.reuse();
     }
 }
 
@@ -2034,12 +2038,16 @@ pub(crate) fn dispatched() -> u64 {
 
 /// Whether root view register `slot` is one of a table's views the shader
 /// reads through a root CBV of its own (`tempo_shader::emit::PROMOTED_CBV_BASE`)
-/// or, among SRVs, a one-view table of its own
-/// (`tempo_shader::emit::PROMOTED_IMAGE_BASE`): not a title root view.
+/// or, among SRVs and UAVs, a one-view table of its own
+/// (`tempo_shader::emit::PROMOTED_IMAGE_BASE`, `PROMOTED_UAV_BASE`): not a
+/// title root view.
 pub(crate) fn is_promoted(slot: u8) -> bool {
-    use tempo_shader::emit::{PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, is_promoted_image};
+    use tempo_shader::emit::{
+        PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, is_promoted_image, is_promoted_uav,
+    };
     (PROMOTED_CBV_BASE..PROMOTED_CBV_BASE + PROMOTED_CBV_MOST).contains(&slot)
         || is_promoted_image(slot)
+        || is_promoted_uav(slot)
 }
 
 /// The host address of a root constant buffer view: its buffer's host
@@ -4495,23 +4503,32 @@ impl State {
             self.scratch.promoted = promoted;
             // The images it reads through one-view tables of their own: the
             // heap slot each one's word in the stage's lists names.
+            // And its texture UAVs, likewise.
             let mut images = std::mem::take(&mut self.scratch.images);
+            let mut uavs = std::mem::take(&mut self.scratch.uavs);
             images.clear();
-            if !t.host.promoted_images.is_empty() {
+            uavs.clear();
+            if !t.host.promoted_images.is_empty() || !t.host.promoted_uavs.is_empty() {
                 let Some(heap) = (match self.heaps[0] {
                     0 => None,
                     h => crate::descriptor::heap(h as This).host(),
                 }) else {
                     return false;
                 };
-                use crate::host::PROMOTED_IMAGES as COUNT;
-                for place in &t.host.promoted_images {
-                    let index = self.listed_slot(compute, place.slot, place.entry, heap);
-                    COUNT[usize::from(index == heap.title_null())].add(1);
-                    images.push((place.register, heap.gpu_handle(index).ptr));
+                use crate::host::{PROMOTED_IMAGES, PROMOTED_UAVS};
+                for (places, count, out) in [
+                    (&t.host.promoted_images, &PROMOTED_IMAGES, &mut images),
+                    (&t.host.promoted_uavs, &PROMOTED_UAVS, &mut uavs),
+                ] {
+                    for place in places {
+                        let index = self.listed_slot(compute, place.slot, place.entry, heap);
+                        count[usize::from(index == heap.title_null())].add(1);
+                        out.push((place.register, heap.gpu_handle(index).ptr));
+                    }
                 }
             }
             self.scratch.images = images;
+            self.scratch.uavs = uavs;
             if let Some((param, dwords)) = stage.user_data {
                 let mut values = std::mem::take(&mut self.scratch.values);
                 values.clear();
@@ -4680,6 +4697,16 @@ impl State {
                 }
             }
             for &(slot, param) in &stage.root_uavs {
+                if tempo_shader::emit::is_promoted_uav(slot) {
+                    // Ours: a table's texture UAV the shader reads and writes
+                    // through a one-view table of its own, at the slot found above.
+                    let Some(&(_, gpu)) = self.scratch.uavs.iter().find(|p| p.0 == slot) else {
+                        return false;
+                    };
+                    // SAFETY: an open list; the slot is in the bound view heap.
+                    unsafe { self.sent.set(list, compute, param, Arg::Table, gpu) };
+                    continue;
+                }
                 if crate::rt::is_positions_slot(slot) {
                     // Ours: the positions' pool, or the instance array of the top level bound
                     // to structure view k (`crate::rt`; a replacement that declares positions).
@@ -5628,7 +5655,7 @@ impl State {
             let t = stage.translated();
             stores |= t.stores || t.stores_images;
             for &(slot, _) in &stage.root_uavs {
-                if slot >= tempo_shader::emit::sites::SLOT_RTAS {
+                if slot >= tempo_shader::emit::sites::SLOT_RTAS || is_promoted(slot) {
                     continue;
                 }
                 if let Some(&Root::View(address, size)) = roots.get(usize::from(slot)) {
@@ -7805,8 +7832,9 @@ impl State {
     }
 
     /// The heap slot the word of entry `entry` of table `slot` names in the
-    /// stage's lists [`State::table_lists`] made last, for a promoted image
-    /// (`tempo_shader::emit::HostShader::promoted_images`): the slot the
+    /// stage's lists [`State::table_lists`] made last, for a promoted image or
+    /// texture UAV (`tempo_shader::emit::HostShader::promoted_images`,
+    /// `promoted_uavs`): the slot the
     /// shader would have read there. The title's null slot past the list, or
     /// for a word that is no slot of `heap` (a constant view's place); a
     /// dynamic slot (a view made for the list) is one.
