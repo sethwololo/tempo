@@ -97,3 +97,8 @@ cargo test --workspace
 Commit only when the user asks. The message's subject is `crate: <what is now true>`, a present-tense
 sentence about behaviour ("loader: an import missing from the table traps with its dll and name"),
 followed by why and, for performance, the measurement. A ported feature may be one large commit.
+
+Work is committed on `develop` (or a branch from it, merged back); `main` only receives `develop`
+when a release is cut. Versions follow semantic versioning: the release sets `version` in
+`Cargo.toml` on `develop`, `main` is fast-forwarded to it, and the tag `vMAJOR.MINOR.PATCH` on
+`main` publishes it (`.github/workflows/release.yml`). See CONTRIBUTING.md, "Versions and releases".

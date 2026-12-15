@@ -164,7 +164,8 @@ And in the code:
 ## Building and contributing
 
 Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first, for the rules on what
-may enter the repository and how a change is checked.
+may enter the repository and how a change is checked. Work happens on the `develop` branch; `main`
+holds the released versions, which follow semantic versioning.
 
 Requirements: Rust (pinned in `rust-toolchain.toml`), the MSVC toolchain with a C++17 compiler, and
 `dxc` (the one `DXC` names, else the newest of the Windows Kits, else `dxc` on the path).
