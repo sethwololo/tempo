@@ -29,9 +29,10 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
    `Program Files`: the launcher saves its optional downloads next to itself.
 3. **Open `tempo-launcher.exe`.** If Windows says *"Windows protected your PC"*, click *More info*,
    then *Run anyway* (the program is not signed).
-4. **Get the components** (recommended): on the *Components* page, install NVIDIA DLSS, NVIDIA
-   Streamline (for frame generation) and the DirectX 12 Agility SDK. Each comes straight from its
-   maker and is checked before it is used.
+4. **Get the components** (recommended): on the *Components* page, install the DirectX 12 Agility
+   SDK, and the upscaler of your card: NVIDIA DLSS and NVIDIA Streamline (for frame generation),
+   AMD FidelityFX, or Intel XeSS (which works on any card). With a PlayStation controller, install
+   SDL3 too. Each comes straight from its maker and is checked before it is used.
 5. **Choose the game**: on the *Play* page, click *Browse…* and pick the game's program in the
    folder of your copy. The launcher checks the game's version and your PC, and tells you if
    anything is missing.
@@ -43,9 +44,8 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
 ### Controllers
 
 Keyboard and mouse, and Xbox controllers, work as they are. The button prompts follow what you
-last touched. For a PlayStation controller (DualShock 4 or DualSense), put `SDL3.dll` (from the
-official [SDL 3 release](https://github.com/libsdl-org/SDL/releases), Windows x64) next to
-`tempo.exe`.
+last touched. For a PlayStation controller (DualShock 4 or DualSense), install SDL3 on the
+launcher's *Components* page.
 
 ### Updating
 
@@ -92,8 +92,8 @@ logs) and `cache` (translated shaders and pipelines, which can always be made ag
 
 ### Components
 
-Each is downloaded from its vendor when asked, checked against the SHA-256 the launcher pins and its
-Authenticode signature, and put in a folder beside `tempo.exe`:
+Each is downloaded from its maker when asked, checked against the SHA-256 the launcher pins and its
+Authenticode signature (where its maker signs it), and put in a folder beside `tempo.exe`:
 
 | Folder | What | Without it |
 | --- | --- | --- |
@@ -101,6 +101,8 @@ Authenticode signature, and put in a folder beside `tempo.exe`:
 | `streamline\` | NVIDIA Streamline 2.14.16 (`sl.*.dll`, `nvngx_dlssg.dll`) | no DLSS frame generation |
 | `dlss\` | NVIDIA DLSS 310.9.16 (`nvngx_dlss.dll`) | the model the driver keeps, if any |
 | `fsr\` | AMD FidelityFX 2.4.0 (loader, upscaler, frame generation) | no FSR |
+| `xess\` | Intel XeSS 3.0.2 (`libxess.dll`, `libxess_fg.dll`, `libxell.dll`) | no XeSS |
+| `sdl\` | SDL 3.4.22 (`SDL3.dll`, not signed: checked by its SHA-256 alone) | PlayStation controllers are not read |
 
 ### Command line
 

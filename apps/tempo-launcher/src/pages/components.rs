@@ -26,7 +26,7 @@ pub struct ComponentsPage {
     failed_remove: Option<String>,
 }
 
-/// Reads the folders on a thread: hashing them reads some 200 MB.
+/// Reads the folders on a thread: hashing them reads some 250 MB.
 fn look(tempo_dir: &Path, ctx: &egui::Context) -> Arc<OnceLock<Vec<Found>>> {
     let out = Arc::new(OnceLock::new());
     let (dir, found, ctx) = (tempo_dir.to_owned(), out.clone(), ctx.clone());
@@ -48,7 +48,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let Some(tempo_dir) = app.tempo.parent().map(Path::to_owned) else {
         return;
     };
-    ui.weak("Runtimes from Microsoft, NVIDIA and AMD that tempo loads but does not ship. Each is downloaded from its vendor only when you ask, under the vendor's licence, and checked against the version pinned here and its signature before it is put beside tempo.exe.");
+    ui.weak("Runtimes from Microsoft, NVIDIA, AMD and Intel, and the SDL library, that tempo loads but does not ship. Each is downloaded from its maker only when you ask, under its licence, and checked against the version pinned here (and its signature, where its maker signs it) before it is put beside tempo.exe.");
     ui.add_space(10.0);
     let installing = app
         .components

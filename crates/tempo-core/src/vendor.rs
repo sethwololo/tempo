@@ -1,4 +1,4 @@
-//! The vendors' runtimes the layer loads, none of which it ships: each from
+//! The vendors' runtimes and libraries the layer loads, none of which it ships: each from
 //! a folder of its own beside `tempo.exe`, which a variable may name
 //! elsewhere. The runtime looks there; the launcher installs there.
 
@@ -33,6 +33,17 @@ pub const DLSS: Folder = Folder {
 pub const FSR: Folder = Folder {
     name: "fsr",
     variable: Some("TEMPO_FSR_PATH"),
+};
+/// Intel's XeSS runtime: `libxess.dll` (upscaling), `libxess_fg.dll` and
+/// `libxell.dll` (frame generation and its latency reduction).
+pub const XESS: Folder = Folder {
+    name: "xess",
+    variable: Some("TEMPO_XESS_PATH"),
+};
+/// SDL3's `SDL3.dll`, which reads the host's pads (PlayStation's among them).
+pub const SDL: Folder = Folder {
+    name: "sdl",
+    variable: Some("TEMPO_SDL_PATH"),
 };
 
 impl Folder {

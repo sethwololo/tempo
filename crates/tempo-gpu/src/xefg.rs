@@ -199,27 +199,11 @@ pub(crate) fn capped() -> Option<(u32, u32)> {
     (cap > 0 && asked() > cap).then(|| (asked(), cap))
 }
 
+/// XeSS's folder ([`tempo_core::vendor::XESS`]).
 fn resolve_xess_dir() -> Result<std::path::PathBuf, String> {
-    if let Ok(p) = std::env::var("TEMPO_XESS_PATH") {
-        let trimmed = p.trim();
-        if !trimmed.is_empty() {
-            return Ok(std::path::PathBuf::from(trimmed));
-        }
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe.parent()
-    {
-        for candidate in [parent.join("xess"), parent.to_path_buf()] {
-            if candidate.join("libxess_fg.dll").is_file() && candidate.join("libxell.dll").is_file()
-            {
-                return Ok(candidate);
-            }
-        }
-    }
-    Err(
-        "TEMPO_XESS_PATH unset (and libxess_fg.dll/libxell.dll not found beside exe or in xess\\)"
-            .to_owned(),
-    )
+    tempo_core::vendor::XESS
+        .of_this_run()
+        .ok_or_else(|| "no folder for its files".to_owned())
 }
 
 // (each export's type is its field's in `Api`)
