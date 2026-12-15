@@ -1,12 +1,13 @@
 # The checks a change must pass (CONTRIBUTING.md): formatting, clippy with warnings as errors, and
-# the tests. The shader tests run on the runner's software adapter (WARP); a test that needs a
-# graphics card skips itself where there is none.
+# the tests, on pull requests and on pushes to main and develop. The shader tests run on the
+# runner's software adapter (WARP); a test that needs a graphics card skips itself where there is
+# none.
 
 name: check
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 permissions:

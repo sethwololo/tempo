@@ -73,7 +73,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-GitHub runs the same three on every pull request and every push to `main`
+GitHub runs the same three on every pull request and every push to `develop` and `main`
 (`.github/workflows/check.yml`).
 
 Some tests run shaders on the graphics card (or on WARP, Windows' software renderer, which is
@@ -86,6 +86,8 @@ After cloning, enable the repository's hooks once: `git config core.hooksPath .g
 
 ## Commits and pull requests
 
+- Work happens on `develop`: branch from it and open pull requests against it. `main` holds the
+  released versions only.
 - The subject is `crate: <what is now true>`, a present-tense sentence about behaviour
   (`tempo-hle: an import missing from the table traps with its dll and name`). The body says why,
   and for performance, the measurement.
@@ -94,3 +96,20 @@ After cloning, enable the repository's hooks once: `git config core.hooksPath .g
 - A port of a feature from another project may be one large commit; name the project, the
   commit or release, and its authors.
 - By contributing you agree that your work is licensed under GPL-3.0-or-later.
+
+## Versions and releases
+
+Versions follow [semantic versioning](https://semver.org): `MAJOR.MINOR.PATCH`.
+
+- **PATCH**: fixes only.
+- **MINOR**: new features, settings or supported game builds; what worked keeps working.
+- **MAJOR**: saves, profiles, settings or the command line stop working as they did. Before 1.0.0,
+  such a change may come in a minor version, and the release notes say so.
+
+A release is cut from `develop`:
+
+1. On `develop`, set `version` under `[workspace.package]` in `Cargo.toml`, and commit.
+2. Fast-forward `main` to `develop` (`git switch main`, `git merge --ff-only develop`).
+3. Tag it and push both: `git tag vX.Y.Z`, `git push origin main vX.Y.Z`. The tag starts
+   `.github/workflows/release.yml`, which builds the package and publishes the release; it refuses
+   a tag that differs from the version in `Cargo.toml`.
