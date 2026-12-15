@@ -628,7 +628,18 @@ pub(crate) fn piece_state<'a>(list: usize) -> Option<&'a Mutex<crate::draw::Stat
     unsafe { PIECE.get().1.as_ref() }
 }
 
-/// After how many draws a list's recording is cut (`TEMPO_DEFER_PIECE`; 0, the default: never).
+/// The draws after which a list's recording is cut by default. A long list closed just before
+/// the title's execute kept that execute standing until one thread had translated it all (the
+/// longest list of a frame took ~5 ms), and the card stood idle meanwhile; cut every 256
+/// draws, its pieces are translated side by side while the title records the rest. Measured
+/// at 3840x2160 with no upscaler, standing still, 30 s a run (RTX 4090): the title's executes
+/// stood 3.9 ms a frame with no pieces, 1.4 with 256; the card idle for want of work 1.5 ms,
+/// 0.1; 38.8 fps, 42.1. Smaller pieces cost the card more than they save (64: 37.3 fps, the
+/// card's work +2.3 ms); larger ones leave the execute standing again (512: 2.9 ms).
+pub(crate) const PIECE_DRAWS: u32 = 256;
+
+/// After how many draws a list's recording is cut (`TEMPO_DEFER_PIECE`; 0: never). By default
+/// [`PIECE_DRAWS`].
 #[inline]
 pub(crate) fn piece() -> u32 {
     static N: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -637,7 +648,7 @@ pub(crate) fn piece() -> u32 {
             let n = std::env::var("TEMPO_DEFER_PIECE")
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok())
-                .unwrap_or(0)
+                .unwrap_or(PIECE_DRAWS)
                 .min(1 << 20);
             N.store(n, Ordering::Relaxed);
             n

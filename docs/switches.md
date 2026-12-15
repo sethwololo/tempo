@@ -169,7 +169,7 @@ Every one of these is part of the shader cache's key.
 |---|---|
 | `TEMPO_DEFER_CORES` | Where the translating threads run: `free` (the default), `fast` (where the title's threads run) or `mask:<hex>`. |
 | `TEMPO_DEFER_EAGER=1` | A list's own thread runs its notes at its close (to tell faults of the notes from faults of their lateness). |
-| `TEMPO_DEFER_PIECE=<draws>` | A long list translated in stretches of that many draws side by side, each into a host list of its own. |
+| `TEMPO_DEFER_PIECE=<draws>` | A long list translated in stretches of that many draws side by side, each into a host list of its own (256 by default, `crate::defer::PIECE_DRAWS`; 0: never). |
 | `TEMPO_DEFER_STICKY=1` | A line per translating thread in place of the one they share (a test switch). |
 | `TEMPO_DEFER_TABLES=off` | The table writes that would wait (`wait`, the default) are only counted. |
 | `TEMPO_EXEC_AGE=<ms>` | A translating thread first takes the list that has waited in the line longest, once it has waited more than this since its close. |
