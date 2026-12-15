@@ -198,6 +198,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_OPT_VIEW_MIRROR=1` | larp-homie's lighter mirroring of view slots, without its 64 stripes (`descriptor/host.rs`). |
 | `TEMPO_OWNERLESS_VIEWS=<n>` | Views out of use kept: n (0: all); a million with `TEMPO_VIEW_LEAKS=1`. |
 | `TEMPO_TABLE_LOCKS=block` | A lock per block of the table in place of the one global lock. |
+| `TEMPO_BARRIER_BATCH=0` | The title's barrier calls recorded one by one, as before, instead of one call for the calls next to each other in a list where no range overlaps and no order must hold, and neighbouring mips or slices of one texture moving between the same states as one barrier (`Batch` and `transition_runs` in `crates/tempo-gpu/src/barriers.rs`; vodka's coalesced list barriers and transition runs, its port of Whiskey v0.1.1). For an A/B. |
 | `TEMPO_SCOPED_COPY_BARRIER=1` | Buffer-only copy waits narrowed to the buffer, shader, copy and ray-tracing stages, so render target and depth work is not drained. |
 | `TEMPO_CULL_FIRST=0` | The title's culling on the card may run before its pipelines are made, as before (on: never without them). |
 
