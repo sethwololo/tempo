@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::UserData;
 use super::bitcode::{Attr, Bin, Cast, Rmw, Term, V, pred};
 use super::container::SigElement;
-use super::shader::{Shader, flags};
+use super::shader::{PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, Shader, flags};
 use crate::ShaderError;
 use crate::gfx10::{Dpp, Fields, NULL, Operand};
 use crate::io::{Barycentric, Export, Input, Interp, Io, Target};
@@ -44,6 +44,7 @@ mod interp;
 mod lds;
 mod memory;
 mod operands;
+mod promoted;
 mod scalar;
 mod valu;
 mod waves;
@@ -92,6 +93,8 @@ pub(crate) struct Lowered {
     pub constant_reads: Vec<(u8, u32, u32, u32)>,
     /// See [`super::HostShader::slot_views`].
     pub slot_views: Vec<(u8, u32)>,
+    /// See [`super::HostShader::promoted_cbvs`].
+    pub promoted_cbvs: Vec<super::PromotedCbv>,
     /// See [`super::HostShader::lds_meetings`].
     pub lds_meetings: [u32; 2],
     /// See [`super::Form::layout`].
@@ -186,11 +189,28 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
     let _zone = tempo_tracy::zone!("shader: lower");
     let mut bad = HashMap::new();
     let (mut ask, mut together, mut wavewise) = (HashSet::new(), HashSet::new(), HashSet::new());
+    // How many tables' constant views the stage may read through root CBVs
+    // of their own (`promoted`): first as estimated, then, when what the
+    // translation binds takes more of the root signature than the stage
+    // has, fewer.
+    let mut most = promoted::first_most(parts.native);
     loop {
         // The kills are counted for the attempt that stands, not for each one tried.
         LIVE_QUADS.set([0; 2]);
-        match Lower::new(parts, &bad, &ask, &together, &wavewise).run() {
-            Ok(l) => return Ok(l),
+        let mut low = Lower::new(parts, &bad, &ask, &together, &wavewise);
+        low.promote_most = most;
+        match low.run() {
+            Ok(l) => {
+                let (used, budget) = (
+                    promoted::root_dwords(&l),
+                    super::root_budget(parts.native.stage),
+                );
+                if used <= budget || l.promoted_cbvs.is_empty() {
+                    return Ok(l);
+                }
+                let over = (used - budget).div_ceil(2) as usize;
+                most = l.promoted_cbvs.len().saturating_sub(over);
+            }
             Err(Stop::Retry(v, why)) => {
                 if bad.insert(v, why).is_some() {
                     return Err(ShaderError::Unsupported {
@@ -404,6 +424,11 @@ struct Lower<'a> {
     slot_entries: std::collections::BTreeSet<(u8, u32)>,
     /// [`Self::places_read_as_halves`], found before the code is lowered.
     halves_only: std::collections::BTreeSet<(u8, u32)>,
+    /// The most tables' constant views the stage reads through root CBVs of
+    /// their own, and those it does, by table place (root parameter, entry):
+    /// register and reach ([`Self::plan_promoted`]).
+    promote_most: usize,
+    promoted: BTreeMap<(u8, u32), (u8, u32)>,
     samplers: Vec<[u32; 4]>,
     descriptors: HashMap<(Site, bool), &'a Source>,
     scalar: HashMap<Site, Address>,
@@ -3465,6 +3490,8 @@ impl<'a> Lower<'a> {
             constant_reads: BTreeMap::new(),
             slot_entries: Default::default(),
             halves_only: Default::default(),
+            promote_most: 0,
+            promoted: BTreeMap::new(),
             samplers: Vec::new(),
             descriptors: x
                 .res
@@ -4216,6 +4243,7 @@ impl<'a> Lower<'a> {
     fn run(mut self) -> Result<Lowered, Stop> {
         let p = self.x.p;
         self.halves_only = self.places_read_as_halves();
+        self.promoted = self.plan_promoted();
         let order = crate::ir::reverse_postorder(&p.blocks);
         for (n, &b) in order.iter().enumerate() {
             self.rpo[b] = n;
@@ -4371,7 +4399,20 @@ impl<'a> Lower<'a> {
         }
         let user_data = self.user_reads.values().copied().collect();
         self.s.samplers = self.samplers.len() as u32;
-        let root_cbvs = self.s.root_cbvs.iter().map(|r| r.0).collect();
+        let root_cbvs: Vec<u8> = self.s.root_cbvs.iter().map(|r| r.0).collect();
+        // (those whose register the code reads: a view planned but left in
+        // code that is not lowered has no root parameter)
+        let promoted_cbvs = self
+            .promoted
+            .iter()
+            .filter(|&(_, &(register, _))| root_cbvs.contains(&register))
+            .map(|(&(slot, entry), &(register, reach))| super::PromotedCbv {
+                register,
+                slot,
+                entry,
+                reach,
+            })
+            .collect();
         let root_srvs = self.s.root_srvs.iter().map(|r| r.0).collect();
         let root_uavs = self.s.root_uavs.iter().map(|r| r.0).collect();
         let cmp_samplers = self.s.cmp_samplers;
@@ -4420,6 +4461,7 @@ impl<'a> Lower<'a> {
                 .map(|(&(slot, dword), &(end, computed))| (slot, dword, end, computed))
                 .collect(),
             slot_views: std::mem::take(&mut self.slot_entries).into_iter().collect(),
+            promoted_cbvs,
             dxil,
             user_data,
             samplers: self.samplers,

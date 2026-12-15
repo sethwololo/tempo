@@ -374,6 +374,7 @@ mod gpu {
             lds_meetings: l.lds_meetings,
             constant_reads: l.constant_reads,
             slot_views: l.slot_views,
+            promoted_cbvs: l.promoted_cbvs,
             form: Default::default(),
         };
         if let Ok(mut v) =

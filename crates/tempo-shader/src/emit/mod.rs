@@ -133,11 +133,12 @@ pub use lower::{host_nvidia, host_uses_wave32, set_host_max_wave, set_host_nvidi
 pub use rect::rect_list_gs;
 pub use sampler::StaticSampler;
 pub use shader::{
-    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE,
-    SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES, SLOT_STRIDES_COUNT,
-    SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK,
-    USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS,
-    heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
+    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,
+    PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY,
+    SLOT_SHIFTS, SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE,
+    USER_MEMORY_BASE, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, VIEW_INTEGER,
+    VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit,
+    view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 
@@ -417,6 +418,13 @@ pub struct HostShader {
     /// lie in place of a view ([`BYTES_IN_HEAP`]): the program makes only
     /// raw handles of it, which take the dword either way, or none.
     pub slot_views: Vec<(u8, u32)>,
+    /// The tables' constant views the program reads through root CBVs of
+    /// their own ([`PROMOTED_CBV_BASE`] on, among [`Self::root_cbvs`]) at
+    /// offsets its code fixes. The host binds each to the card address of
+    /// the constants the view's descriptor names, with at least
+    /// [`PromotedCbv::reach`] bytes there it may read: a root CBV has no
+    /// bounds.
+    pub promoted_cbvs: Vec<PromotedCbv>,
     /// How [`emit`] took the program, for `translate --list`. Not kept by the shader cache.
     pub form: Form,
 }
@@ -458,6 +466,17 @@ pub const EVERY_ENTRY: u32 = u32::MAX;
 impl HostShader {
     /// Size of the user-data buffer the shader declares, in dwords (a
     /// multiple of 4; 0 when it reads none). Root constants must cover it.
+    /// The root signature dwords the host spends on the stage
+    /// ([`root_dwords`]).
+    pub fn root_dwords(&self) -> u32 {
+        root_dwords(
+            &self.user_data,
+            &self.root_cbvs,
+            &self.root_srvs,
+            &self.root_uavs,
+        )
+    }
+
     pub fn user_data_dwords(&self) -> u32 {
         let n = self
             .user_data
@@ -467,6 +486,54 @@ impl HostShader {
             .unwrap_or(0);
         n.next_multiple_of(4)
     }
+}
+
+/// The root signature dwords a stage may take with tables' constant views
+/// read through root CBVs of their own ([`HostShader::promoted_cbvs`]): the
+/// whole 64 for a compute pipeline, which has the one stage; a graphics
+/// pipeline's pixel stage and its vertex or mesh stage share the 64 as 36
+/// and 28 (vodka's split). A stage that takes more without them reads none
+/// so.
+pub fn root_budget(stage: HwStage) -> u32 {
+    match stage {
+        HwStage::Cs => 64,
+        HwStage::Ps => 36,
+        HwStage::Vs | HwStage::Ms => 28,
+        _ => 0,
+    }
+}
+
+/// The root signature dwords the host spends on a translated stage with
+/// this user data and these root views (`tempo-gpu` `pipeline::host`): its
+/// user data's root constants; two for each root descriptor, one for each
+/// one-view table (the lists, the title's root UAVs). Our UAVs (from
+/// [`sites::SLOT_RTAS`] on) are counted as root descriptors, which most of
+/// them are.
+pub fn root_dwords(user_data: &[UserData], cbvs: &[u8], srvs: &[u8], uavs: &[u8]) -> u32 {
+    let user = user_data.iter().map(|u| u.index + 1).max().unwrap_or(0);
+    let srvs: u32 = srvs
+        .iter()
+        .map(|&s| if s == SLOT_TABLES { 1 } else { 2 })
+        .sum();
+    let uavs: u32 = uavs
+        .iter()
+        .map(|&s| if s >= sites::SLOT_RTAS { 2 } else { 1 })
+        .sum();
+    user.next_multiple_of(4) + 2 * cbvs.len() as u32 + srvs + uavs
+}
+
+/// A table's constant view read through a root CBV
+/// ([`HostShader::promoted_cbvs`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromotedCbv {
+    /// The root CBV's register (in [`ROOT_CBV_SPACE`]).
+    pub register: u8,
+    /// The view's place: the table's root parameter and its entry (of
+    /// eight dwords) in the table.
+    pub slot: u8,
+    pub entry: u32,
+    /// The end of the bytes the code reads of it.
+    pub reach: u32,
 }
 
 /// One dword of user data and the root parameter that fills it.
@@ -565,6 +632,7 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
         half_accesses: 0,
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
+        promoted_cbvs: Vec::new(),
         lds_meetings: [0; 2],
         form: Form::default(),
     })
@@ -1456,6 +1524,7 @@ fn emit_program(
         lds_meetings: l.lds_meetings,
         constant_reads: l.constant_reads,
         slot_views: l.slot_views,
+        promoted_cbvs: l.promoted_cbvs,
         form: Form {
             name: "as is",
             layout: l.layout,

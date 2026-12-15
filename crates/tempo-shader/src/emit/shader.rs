@@ -82,6 +82,18 @@ pub const SLOT_SHIFTS: u8 = 253;
 /// of them.
 pub const SLOT_TABLES: u8 = 252;
 
+/// The first register of the root CBVs a table's constant views are read
+/// through when the stage promotes them ([`super::HostShader::promoted_cbvs`]):
+/// `b<PROMOTED_CBV_BASE + k>` in [`ROOT_CBV_SPACE`], bound to the card
+/// address of the constants, which the shader reads as a constant buffer
+/// instead of through its list ([`SLOT_TABLES`]) and a raw view. Below the
+/// slots of ours above ([`super::sites::SLOT_RTAS`] and on), above any root
+/// parameter of the title's.
+pub const PROMOTED_CBV_BASE: u8 = 128;
+
+/// The most root CBVs a stage promotes ([`PROMOTED_CBV_BASE`]).
+pub const PROMOTED_CBV_MOST: u8 = 14;
+
 /// The bit of a constant view's dword in a table's list ([`SLOT_TABLES`])
 /// that says its constants lie in title memory the card reads in place.
 pub const CONSTANTS_IN_HEAP: u32 = 1 << 31;

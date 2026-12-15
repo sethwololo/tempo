@@ -83,6 +83,14 @@ struct Tally {
     /// accesses (`emit::HostShader::lds_meetings`), and their meetings made and left out.
     lds_split: usize,
     lds_meetings: [usize; 2],
+    /// Programs that read tables' constant views through root CBVs of their
+    /// own (`emit::HostShader::promoted_cbvs`) and the views, by stage
+    /// (vertex, pixel, compute, mesh); and the programs whose root signature
+    /// dwords are past their stage's share (`emit::root_budget`), with the
+    /// most a program takes.
+    promoted: [[usize; 2]; 4],
+    past_budget: [usize; 4],
+    most_dwords: [u32; 4],
     /// Reason → programs stopped by it, and the first one.
     failed: BTreeMap<String, (usize, String)>,
     /// With `--list`: one line per program and outcome.
@@ -174,6 +182,12 @@ impl Tally {
         self.lds_split += other.lds_split;
         self.lds_meetings[0] += other.lds_meetings[0];
         self.lds_meetings[1] += other.lds_meetings[1];
+        for k in 0..4 {
+            self.promoted[k][0] += other.promoted[k][0];
+            self.promoted[k][1] += other.promoted[k][1];
+            self.past_budget[k] += other.past_budget[k];
+            self.most_dwords[k] = self.most_dwords[k].max(other.most_dwords[k]);
+        }
         for (k, n) in other.exports {
             *self.exports.entry(k).or_default() += n;
         }
@@ -389,6 +403,27 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         "LDS meetings {} compute programs whose console waves are two host waves meeting around their \
          LDS accesses: {} meetings made, {} left out where no LDS write lies since they met (listed with --list)",
         t.lds_split, t.lds_meetings[0], t.lds_meetings[1]
+    );
+    println!(
+        "promoted     tables' constant views read through root CBVs of their own: {} vertex programs ({} views), \
+         {} pixel ({}), {} compute ({}), {} mesh ({}); root signature dwords past the stage's share (28, 36, 64, \
+         28), with or without them: {} {} {} {} programs, the most {} {} {} {}",
+        t.promoted[0][0],
+        t.promoted[0][1],
+        t.promoted[1][0],
+        t.promoted[1][1],
+        t.promoted[2][0],
+        t.promoted[2][1],
+        t.promoted[3][0],
+        t.promoted[3][1],
+        t.past_budget[0],
+        t.past_budget[1],
+        t.past_budget[2],
+        t.past_budget[3],
+        t.most_dwords[0],
+        t.most_dwords[1],
+        t.most_dwords[2],
+        t.most_dwords[3],
     );
     let [_, refused, untranslated] = shader_replace::counts();
     println!(
@@ -890,6 +925,21 @@ fn translate_built(
                         cs.lds_bytes()
                     );
                     t.lines.push(form_line(&label(), &console, &shader.form));
+                }
+                if let Some(k) = match shader.stage {
+                    HwStage::Vs => Some(0),
+                    HwStage::Ps => Some(1),
+                    HwStage::Cs => Some(2),
+                    HwStage::Ms => Some(3),
+                    _ => None,
+                } {
+                    if !shader.promoted_cbvs.is_empty() {
+                        t.promoted[k][0] += 1;
+                        t.promoted[k][1] += shader.promoted_cbvs.len();
+                    }
+                    let dwords = shader.root_dwords();
+                    t.past_budget[k] += usize::from(dwords > emit::root_budget(shader.stage));
+                    t.most_dwords[k] = t.most_dwords[k].max(dwords);
                 }
                 let [made, left] = shader.lds_meetings;
                 if made + left > 0 {
