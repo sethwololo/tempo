@@ -405,7 +405,7 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         t.lds_split, t.lds_meetings[0], t.lds_meetings[1]
     );
     println!(
-        "promoted     tables' constant views read through root CBVs of their own: {} vertex programs ({} views), \
+        "promoted     tables' views read as constants through root CBVs of their own: {} vertex programs ({} views), \
          {} pixel ({}), {} compute ({}), {} mesh ({}); root signature dwords past the stage's share (28, 36, 64, \
          28), with or without them: {} {} {} {} programs, the most {} {} {} {}",
         t.promoted[0][0],

@@ -126,6 +126,54 @@ impl<'a> Lower<'a> {
             }
             return Ok(());
         }
+        let constant = match addr {
+            V::Const(_)
+                if matches!(soffset, Operand::Scalar { code: NULL, .. }) && extra.is_none() =>
+            {
+                Some(*offset as u32)
+            }
+            _ => None,
+        };
+        // A table's constant view, or buffer view read as constants, that
+        // the stage reads through a root CBV of its own
+        // ([`Self::plan_promoted`]): its rows as a constant buffer's, from the
+        // row the host's binding begins early by.
+        if let Some(base) = constant
+            && let Some(register) = self.promoted_register(src, base.saturating_add(4 * count))
+        {
+            if matches!(kind, Some(u) if u.kind == ResourceType::Cbv) {
+                self.note_constants(src, Some(base.saturating_add(4 * count)));
+            }
+            let h = self.s.root_cbv_handle(register);
+            let early = self.promote_early.then(|| self.promoted_shift(register));
+            let mut rows: HashMap<u32, V> = HashMap::new();
+            for k in 0..count {
+                let byte = base + 4 * k;
+                let row = match rows.get(&(byte >> 4)) {
+                    Some(&r) => r,
+                    None => {
+                        let at = self.s.m.i32(byte >> 4);
+                        let ri = match early {
+                            Some(early) => self.s.m.bin(c, Bin::Add, at, early),
+                            None => at,
+                        };
+                        let r = self.s.op(
+                            c,
+                            "cbufferLoadLegacy.i32",
+                            Attr::ReadOnly,
+                            self.s.t.cbuf_ret,
+                            59,
+                            &[h, ri],
+                        );
+                        rows.insert(byte >> 4, r);
+                        r
+                    }
+                };
+                let x = self.s.m.extract(c, row, (byte >> 2) & 3);
+                self.write(inst, Reg::S(code + k as u8), x, None);
+            }
+            return Ok(());
+        }
         if matches!(kind, Some(u) if u.kind == ResourceType::Srv) {
             // The console's range check gives zero for the bytes past the
             // title's view; the whole-heap form of a table entry
@@ -169,23 +217,9 @@ impl<'a> Lower<'a> {
             }
             return Ok(());
         }
-        let constant = match addr {
-            V::Const(_)
-                if matches!(soffset, Operand::Scalar { code: NULL, .. }) && extra.is_none() =>
-            {
-                Some(*offset as u32)
-            }
-            _ => None,
-        };
-        // A table's constant view the stage reads through a root CBV of its
-        // own ([`Self::plan_promoted`]): its rows as a constant buffer's.
-        let promoted =
-            constant.and_then(|base| self.promoted_register(src, base.saturating_add(4 * count)));
         // A table's constant view: its bytes where they lie
         // ([`Self::table_constants`]).
-        if promoted.is_none()
-            && let Some((h, at)) = self.table_constants(src)?
-        {
+        if let Some((h, at)) = self.table_constants(src)? {
             self.note_constants(src, constant.map(|base| base.saturating_add(4 * count)));
             let mut rows: HashMap<u32, V> = HashMap::new();
             for k in 0..count {
@@ -213,13 +247,7 @@ impl<'a> Lower<'a> {
             }
             return Ok(());
         }
-        let h = match promoted {
-            Some(register) => {
-                self.note_constants(src, constant.map(|base| base.saturating_add(4 * count)));
-                self.s.root_cbv_handle(register)
-            }
-            None => self.handle(site, src, false, (13, 0x1_0000))?,
-        };
+        let h = self.handle(site, src, false, (13, 0x1_0000))?;
         let mut rows: HashMap<u32, V> = HashMap::new();
         for k in 0..count {
             let x = match constant {

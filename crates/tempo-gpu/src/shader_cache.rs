@@ -326,7 +326,13 @@ fn encode(s: &HostShader) -> Vec<u8> {
     }
     word(&mut out, s.promoted_cbvs.len() as u32);
     for p in &s.promoted_cbvs {
-        for value in [u32::from(p.register), u32::from(p.slot), p.entry, p.reach] {
+        for value in [
+            u32::from(p.register),
+            u32::from(p.slot),
+            p.entry,
+            p.reach,
+            u32::from(p.early),
+        ] {
             word(&mut out, value);
         }
     }
@@ -428,6 +434,7 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
             slot: u8::try_from(r.word()?).ok()?,
             entry: r.word()?,
             reach: r.word()?,
+            early: r.word()? != 0,
         });
     }
     let n = r.word()? as usize;

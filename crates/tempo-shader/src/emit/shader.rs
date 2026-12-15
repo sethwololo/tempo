@@ -219,6 +219,13 @@ pub const USER_QUAD_MASK: u32 = 0x109;
 /// programs of mesh-shader pipelines (objects drawn black or flashing). The
 /// same rows read at an unknown row are always right.
 pub const USER_ZERO: u32 = 0x10a;
+/// `RootType::Other` code of a user-data dword the host computes: for the
+/// root CBVs the stage reads tables' views through
+/// ([`super::HostShader::promoted_cbvs`]), the rows of 16 bytes (0 to 15) by
+/// which each begins before the view's bytes, four bits a view: those of
+/// `b<PROMOTED_CBV_BASE + 8 * dword + k>` at bit 4k. A root CBV begins on 256
+/// bytes; the views the title makes begin on 16.
+pub const USER_PROMOTED_SHIFTS: u32 = 0x10b;
 
 /// `ShaderFlags` bits (metadata) and their `SFI0` feature bits.
 pub(crate) mod flags {

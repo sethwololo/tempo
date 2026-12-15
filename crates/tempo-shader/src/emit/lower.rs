@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::UserData;
 use super::bitcode::{Attr, Bin, Cast, Rmw, Term, V, pred};
 use super::container::SigElement;
-use super::shader::{PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, Shader, flags};
+use super::shader::{PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, Shader, USER_PROMOTED_SHIFTS, flags};
 use crate::ShaderError;
 use crate::gfx10::{Dpp, Fields, NULL, Operand};
 use crate::io::{Barycentric, Export, Input, Interp, Io, Target};
@@ -194,11 +194,16 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
     // translation binds takes more of the root signature than the stage
     // has, fewer.
     let mut most = promoted::first_most(parts.native);
+    // And whether their bindings may begin early (`USER_PROMOTED_SHIFTS`),
+    // which also promotes buffer views read as constants: until the dword
+    // that says by how much takes the stage past its share.
+    let mut early = true;
     loop {
         // The kills are counted for the attempt that stands, not for each one tried.
         LIVE_QUADS.set([0; 2]);
         let mut low = Lower::new(parts, &bad, &ask, &together, &wavewise);
         low.promote_most = most;
+        low.promote_early = early;
         match low.run() {
             Ok(l) => {
                 let (used, budget) = (
@@ -207,6 +212,10 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
                 );
                 if used <= budget || l.promoted_cbvs.is_empty() {
                     return Ok(l);
+                }
+                if early {
+                    early = false;
+                    continue;
                 }
                 let over = (used - budget).div_ceil(2) as usize;
                 most = l.promoted_cbvs.len().saturating_sub(over);
@@ -424,11 +433,16 @@ struct Lower<'a> {
     slot_entries: std::collections::BTreeSet<(u8, u32)>,
     /// [`Self::places_read_as_halves`], found before the code is lowered.
     halves_only: std::collections::BTreeSet<(u8, u32)>,
-    /// The most tables' constant views the stage reads through root CBVs of
-    /// their own, and those it does, by table place (root parameter, entry):
-    /// register and reach ([`Self::plan_promoted`]).
+    /// The most tables' views the stage reads through root CBVs of their
+    /// own; whether their bindings may begin early (and buffer views read as
+    /// constants are among them, [`USER_PROMOTED_SHIFTS`]); and those it
+    /// reads so, by table place (root parameter, entry): register and reach
+    /// ([`Self::plan_promoted`]).
     promote_most: usize,
+    promote_early: bool,
     promoted: BTreeMap<(u8, u32), (u8, u32)>,
+    /// [`Self::promoted_shift`], by register.
+    promoted_shifts: HashMap<u8, V>,
     samplers: Vec<[u32; 4]>,
     descriptors: HashMap<(Site, bool), &'a Source>,
     scalar: HashMap<Site, Address>,
@@ -3491,7 +3505,9 @@ impl<'a> Lower<'a> {
             slot_entries: Default::default(),
             halves_only: Default::default(),
             promote_most: 0,
+            promote_early: false,
             promoted: BTreeMap::new(),
+            promoted_shifts: HashMap::new(),
             samplers: Vec::new(),
             descriptors: x
                 .res
@@ -4411,6 +4427,7 @@ impl<'a> Lower<'a> {
                 slot,
                 entry,
                 reach,
+                early: self.promote_early,
             })
             .collect();
         let root_srvs = self.s.root_srvs.iter().map(|r| r.0).collect();

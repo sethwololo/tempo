@@ -155,7 +155,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_BARRIER_UAV=1` | A group barrier fences UAVs only where a device memory access reaches it. |
 | `TEMPO_LEGACY_NEUTRAL=1` | A legacy multiply by a finite constant other than 0 is a plain product (a zero may be -0 where the console gives +0). |
 | `TEMPO_LEGACY_FINITE=1` | Constant buffer, texture and buffer reads, and float sums, products and selects of them, taken as finite in legacy multiplies. Changes the picture where such a value is not finite. |
-| `TEMPO_PROMOTE_CBVS=0` | Tables' constant views read through the stage's lists and a raw view, as before, instead of through root CBVs of their own where the code reads them at offsets it fixes (`emit/lower/promoted.rs`; vodka's promoted bindings). For an A/B. |
+| `TEMPO_PROMOTE_CBVS=0` | Tables' constant views, and buffer views read only by scalar loads, read through the stage's lists and a raw view, as before, instead of through root CBVs of their own where the code reads them at offsets it fixes (`emit/lower/promoted.rs`; vodka's promoted bindings). For an A/B. |
 | `TEMPO_MOVREL_WATERFALL=1` | Waterfall loops over an M0 register index (`v_movrels`/`v_movreld`) proven like a descriptor's and run once for every lane (`resource.rs`). |
 | `TEMPO_TILE_BALANCE_CAP=1`, or a count | `CS_ShadowTileBalanceRTCost`'s loops stop after 1,024 rounds (or the count) instead of 4,096. Off: on, the sun shadow showed tile staircases. |
 | `TEMPO_MAD64_CARRY_DWORDS`, `TEMPO_I64_COMPARE_DWORDS` | 64-bit carries and compares made dword by dword, which AMD's compiler gets right. Exact; `1` or `0` decides, else on for AMD cards only. |
