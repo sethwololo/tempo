@@ -2,40 +2,76 @@
   <img src="docs/banner.webp" alt="tempo" width="720">
 </p>
 
-A compatibility layer that runs a console title's x86-64 code natively on Windows, implementing
-the console's system APIs and its D3D12 variant on the host's D3D12. Its code base is CNF's larp (a
-modified version of [VIctory](https://github.com/Marvisak/VIctory)) with
-[bandaid](https://github.com/dasidk/bandaid) merged in, and the work of the forks
-[CREDITS.md](CREDITS.md) names.
+**tempo lets you play your own copy of a console game on a Windows PC**, at PC frame rates and
+with PC features (DLSS, frame generation, HDR), from one launcher where every option is a click
+away.
 
-Our focus is to bring together the fastest and most stable of that work, behind a better
-experience for the player: one launcher and one in-game menu for every option, each with its
-default and a reset, prompts that follow the device in use, and nothing to edit by hand.
+**You need your own copy of the game.** Nothing from any game is in this repository or in its
+releases, and nothing reaches a network server on the game's behalf. This project is not
+affiliated with or endorsed by the game's developer or publisher, or by the console's maker.
 
 <p align="center">
   <img src="docs/screenshots/launcher-play.webp" alt="The launcher's Play page" width="49%">
   <img src="docs/screenshots/launcher-settings.webp" alt="The launcher's Settings page" width="49%">
 </p>
-<p align="center">
-  <img src="docs/screenshots/menu.webp" alt="The settings menu over the game, blurred (the background here is simulated)" width="98%">
-</p>
 
-**You need your own copy of the title.** Nothing from any title is in this repository or in its
-releases, and nothing reaches a network server on the title's behalf. This project is not
-affiliated with or endorsed by the title's developer or publisher, or by the console's maker.
+## What you need
 
-## Requirements
+- Windows 11, 64-bit.
+- An NVIDIA graphics card with a recent driver. Other cards are not tested yet.
+- The game's files, from your own copy, in a folder on this PC.
 
-- Windows 11, x64.
-- An NVIDIA GPU with a recent driver. Other GPUs are not tested; fixes for them are welcome.
-- The title, installed from your own copy.
+## Getting started
 
-## Use
+1. **Download** the latest release: open [the latest release](../../releases/latest) and, under
+   *Assets*, download `tempo-<version>.zip`.
+2. **Extract** the zip into a folder you can write to, for example `C:\Games\tempo`. Avoid
+   `Program Files`: the launcher saves its optional downloads next to itself.
+3. **Open `tempo-launcher.exe`.** If Windows says *"Windows protected your PC"*, click *More info*,
+   then *Run anyway* (the program is not signed).
+4. **Get the components** (recommended): on the *Components* page, install NVIDIA DLSS, NVIDIA
+   Streamline (for frame generation) and the DirectX 12 Agility SDK. Each comes straight from its
+   maker and is checked before it is used.
+5. **Choose the game**: on the *Play* page, click *Browse…* and pick the game's program in the
+   folder of your copy. The launcher checks the game's version and your PC, and tells you if
+   anything is missing.
+6. **Click Play.** The first start prepares the shaders while the game's menu shows; this takes a
+   few minutes, once. Later starts are quick.
+7. **In the game**, press **F10** (or *View* and *Menu* together on a controller) to open tempo's
+   settings: graphics, upscaling, frame generation, controls and more. Most changes apply at once.
 
-Unpack a release and start `tempo-launcher.exe`. Its pages:
+### Controllers
 
-- **Play**: choose the title's executable (its build is checked against the ones the layer knows,
-  and this computer against what the layer needs), then Play.
+Keyboard and mouse, and Xbox controllers, work as they are. The button prompts follow what you
+last touched. For a PlayStation controller (DualShock 4 or DualSense), put `SDL3.dll` (from the
+official [SDL 3 release](https://github.com/libsdl-org/SDL/releases), Windows x64) next to
+`tempo.exe`.
+
+### Updating
+
+Download the new release and extract it over the old folder (or into a new one). Your saves,
+profiles and settings are kept: they live in `%LOCALAPPDATA%\tempo`, not in tempo's folder.
+
+### If something goes wrong
+
+- **The first start is slow**: that is the shaders being prepared; wait for the menu to finish.
+- **After a graphics driver update**, starts are slow again: on the *Shaders* page, prepare the
+  shaders ahead before playing.
+- **The game crashes or shows errors**: try again with *Safe mode* on (on the *Play* page), which
+  turns off the upscaler, frame generation and Reflex for that run.
+- **To report a problem**, open an issue here with what you did, your graphics card and driver,
+  and the log of that run: the *Logs* page shows it, and the files are in
+  `%LOCALAPPDATA%\tempo\data\logs`.
+
+---
+
+The rest of this page is for those who want the details.
+
+## The launcher
+
+- **Play**: the game's program (its build is checked against the ones the layer knows, and this
+  computer against what the layer needs), the console to present (Series X or S), safe mode, a
+  desktop shortcut, then Play.
 - **Profiles**: the players, each with its own gamertag and saves.
 - **Settings**: graphics, upscaling, frame generation, controls and more; each option names its
   default and can be reset.
@@ -44,8 +80,12 @@ Unpack a release and start `tempo-launcher.exe`. Its pages:
 - **Components**: the vendors' runtimes the layer loads but does not ship (below).
 - **Logs**: the run's output.
 
-In the game, **F10** (or View and Menu together on a pad) opens the settings menu. The title's
-account picker opens the layer's own: pick a profile, or name a new one.
+In the game, **F10** (or View and Menu together on a pad) opens the settings menu. The game's
+account picker opens tempo's own: pick a profile, or name a new one.
+
+<p align="center">
+  <img src="docs/screenshots/menu.webp" alt="The settings menu over the game, blurred (the background here is simulated)" width="98%">
+</p>
 
 Everything the layer writes is under `%LOCALAPPDATA%\tempo`: `data` (saves, settings, profiles,
 logs) and `cache` (translated shaders and pipelines, which can always be made again).
@@ -67,7 +107,7 @@ Authenticode signature, and put in a folder beside `tempo.exe`:
 The launcher runs `tempo.exe` from its own folder, which can also be run by hand:
 
 ```
-tempo.exe run <the title's folder>\<its executable> --execute [--profile <name>]
+tempo.exe run <the game's folder>\<its program> --execute [--profile <name>]
 tempo.exe check
 ```
 
@@ -75,27 +115,19 @@ tempo.exe check
 [docs/switches.md](docs/switches.md) lists the `TEMPO_*` environment variables, for
 experiments and diagnosis.
 
-## Build
+## How it works
 
-Requirements: Rust (pinned in `rust-toolchain.toml`), the MSVC toolchain with a C++17 compiler, and
-`dxc` (the one `DXC` names, else the newest of the Windows Kits, else `dxc` on the path).
+tempo is a compatibility layer: it runs the console game's x86-64 code natively on Windows,
+implements the console's system APIs, and translates the console's Direct3D 12 variant and its
+shader programs to the PC's Direct3D 12. Its code base is CNF's larp (a modified version of
+[VIctory](https://github.com/Marvisak/VIctory)) with [bandaid](https://github.com/dasidk/bandaid)
+merged in, and the work of the forks [CREDITS.md](CREDITS.md) names.
 
-```
-cargo build --release -p tempo -p tempo-launcher
-cargo test --workspace
-```
+Our focus is to bring together the fastest and most stable of that work, behind a better
+experience for the player: one launcher and one in-game menu for every option, each with its
+default and a reset, prompts that follow the device in use, and nothing to edit by hand.
 
-`scripts\dist.ps1` builds the release package (`target\dist\tempo-<version>.zip`) with the `dist`
-profile. The build also compiles replacement shaders, from a local copy that `TEMPO_SHADERS_DIR` names
-(they are made from the title's own programs, so none is in the repository), into
-`target\shader-replace\`; without them the layer translates every program itself.
-
-The sources of libopus 1.5.2 and libdeflate 1.27 are included, unmodified, under `third-party/`
-and built by `crates/tempo-opus` and `crates/tempo-deflate`; `TEMPO_OPUS_SRC` and
-`TEMPO_DEFLATE_SRC` name other copies. After cloning, enable the repository's hooks once:
-`git config core.hooksPath .githooks`.
-
-## What tempo adds
+### What tempo adds
 
 Over the code base and the forks it carries, for the player:
 
@@ -112,23 +144,51 @@ Over the code base and the forks it carries, for the player:
   turn its pages, LT and RT Advanced's. Most changes take effect at once.
 - **Prompts of the device in use**: the menu's and the game's own button prompts follow what was
   last touched: an Xbox pad, a PlayStation pad or the keyboard's keys.
-- **Profiles in the game**: the title's account picker opens tempo's own, in the same look; a new
+- **Profiles in the game**: the game's account picker opens tempo's own, in the same look; a new
   profile is named with the pad or the keyboard.
 - **Components fetched safely**: the vendors' runtimes are downloaded on request from their
   vendors, checked against pinned SHA-256 sums and their signatures; nothing of theirs is shipped.
 
 And in the code:
 
-- A lean release: the two programs in a 12.5 MB package, built with whole-program optimization;
+- Shader resources the game reads at fixed places are bound straight through the root signature
+  (after vodka's port of Whiskey's promoted bindings), and long command lists are translated in
+  pieces while the game still records them.
+- A lean release: the two programs in a small package, built with whole-program optimization;
   the translator identifies itself by a hash made at build time rather than by its sources
   carried in the program.
 - Every build (release, diagnostics, profiling, Aftermath) compiles and passes clippy with
   warnings as errors, and the tests pass.
 - Facts the layer relies on are written down with their sources ([docs/notes/](docs/notes/)).
 
+## Building and contributing
+
+Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first, for the rules on what
+may enter the repository and how a change is checked.
+
+Requirements: Rust (pinned in `rust-toolchain.toml`), the MSVC toolchain with a C++17 compiler, and
+`dxc` (the one `DXC` names, else the newest of the Windows Kits, else `dxc` on the path).
+
+```
+cargo build --release -p tempo -p tempo-launcher
+cargo test --workspace
+```
+
+`scripts\dist.ps1` builds the release package (`target\dist\tempo-<version>.zip`) with the `dist`
+profile; pushing a tag `v<version>` builds the same package on GitHub and publishes it as a release
+(`.github/workflows/release.yml`). The build also compiles replacement shaders, from a local copy
+that `TEMPO_SHADERS_DIR` names (they are made from the game's own programs, so none is in the
+repository), into `target\shader-replace\`; without them the layer translates every program
+itself, as the releases do.
+
+The sources of libopus 1.5.2 and libdeflate 1.27 are included, unmodified, under `third-party/`
+and built by `crates/tempo-opus` and `crates/tempo-deflate`; `TEMPO_OPUS_SRC` and
+`TEMPO_DEFLATE_SRC` name other copies. After cloning, enable the repository's hooks once:
+`git config core.hooksPath .githooks`.
+
 ## History
 
-- **From scratch** (early December 2026): a layer written anew reached the title's first screen,
+- **From scratch** (early December 2026): a layer written anew reached the game's first screen,
   its intro and its loading screen. The facts it established are kept, with their sources, in
   [docs/notes/](docs/notes/).
 - **CNF's larp as the base** (2026-12-08): rather than redo what the VIctory forks had reached,
@@ -137,6 +197,9 @@ And in the code:
 - **bandaid merged in** (2026-12-10): bandaid's processor and card work, HDR10, Ray
   Reconstruction, the frame generators and the forks it carries, with tempo's launcher, settings
   menu and profile picker over them.
+- **Promoted bindings** (2026-12-15): from vodka 0.7.2, the shader resources read at fixed places
+  bound through the root signature (in our measurements at 4K, about +9 % frames per second for
+  the constant and buffer views, and 2 % more for the images).
 
 ## Documents
 
@@ -145,6 +208,7 @@ And in the code:
 - [docs/switches.md](docs/switches.md) and [docs/bandaid.md](docs/bandaid.md): the switches, and
   how bandaid's performance work was measured.
 - [CREDITS.md](CREDITS.md): the projects this one builds on, and their authors.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to contribute.
 
 ## License
 
