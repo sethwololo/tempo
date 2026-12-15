@@ -360,6 +360,26 @@ impl Module {
         })
     }
 
+    /// The component mask of each `rawBufferLoad`, before any clean-up.
+    #[cfg(all(test, windows))]
+    pub(super) fn raw_load_masks(&self) -> Vec<i64> {
+        self.insts
+            .iter()
+            .filter_map(|inst| {
+                let Op::Call(func, args) = &inst.op else {
+                    return None;
+                };
+                if !self.funcs[*func as usize]
+                    .name
+                    .starts_with("dx.op.rawBufferLoad.")
+                {
+                    return None;
+                }
+                self.int_value(*args.get(4)?)
+            })
+            .collect()
+    }
+
     /// Each `cbufferLoadLegacy` on `handle`, before any clean-up: its constant row, and the
     /// value added to that row if the row is `row + value` (`None` for a constant row).
     #[cfg(test)]

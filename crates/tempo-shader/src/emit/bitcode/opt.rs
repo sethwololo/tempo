@@ -1103,6 +1103,201 @@ impl Module {
         self.drop_unused_tables();
     }
 
+    fn op_of(&self, v: V) -> Option<&Op> {
+        let V::Inst(i) = v else { return None };
+        Some(&self.insts[i as usize].op)
+    }
+
+    /// A bound on the unsigned value of the integer `v` of `bits` bits,
+    /// looking `depth` instructions back: the full range where an operation
+    /// could wrap at the width or a value is not known. From vodka
+    /// `crates/larp-shader/src/emit/bitcode/opt.rs` `unsigned_max`, without
+    /// its bounds for the host's tables (they come with the range pass).
+    fn unsigned_max(&self, v: V, bits: u32, depth: u32) -> u64 {
+        if let Some((_, k)) = self.int_k(v) {
+            return k;
+        }
+        let full = mask(bits);
+        let V::Inst(i) = v else { return full };
+        if depth == 0 {
+            return full;
+        }
+        let bound = |x| self.unsigned_max(x, bits, depth - 1);
+        let constant = |x| self.int_k(x).map(|(_, k)| k);
+        let op = &self.insts[i as usize].op;
+        match *op {
+            Op::Bin(Bin::And, a, b) => {
+                let a = bound(a);
+                if a == 0 { 0 } else { a.min(bound(b)) }
+            }
+            Op::Bin(Bin::Or | Bin::Xor, a, b) => {
+                // The numeric maximum is not itself a mask of possible bits.
+                let possible = |x| {
+                    constant(x).unwrap_or_else(|| {
+                        u64::MAX.checked_shr(bound(x).leading_zeros()).unwrap_or(0)
+                    })
+                };
+                let a = possible(a);
+                if a == full {
+                    full
+                } else {
+                    (a | possible(b)).min(full)
+                }
+            }
+            Op::Bin(Bin::Add, a, b) => bound(a).saturating_add(bound(b)).min(full),
+            Op::Bin(Bin::Mul, a, b) => bound(a).saturating_mul(bound(b)).min(full),
+            Op::Bin(Bin::LShr | Bin::Shl, a, b) => {
+                let Some(n) = constant(b).filter(|&n| n < u64::from(bits)) else {
+                    return full;
+                };
+                let max = bound(a);
+                if matches!(op, Op::Bin(Bin::LShr, ..)) {
+                    max >> n
+                } else if max <= full >> n {
+                    max << n
+                } else {
+                    full & (full << n)
+                }
+            }
+            Op::Cast(Cast::ZExt, x) => match self.int_bits(self.type_of(x)) {
+                Some(from) => self.unsigned_max(x, from, depth - 1),
+                None => full,
+            },
+            Op::Select(_, a, b) => {
+                let a = bound(a);
+                if a == full { full } else { a.max(bound(b)) }
+            }
+            Op::Phi(ref incoming) if !incoming.is_empty() => {
+                // A cycle reaches the depth limit and gives the full range,
+                // unless a mask or clamp on the back edge bounds it.
+                let mut max = 0;
+                for &(x, _) in incoming {
+                    max = max.max(bound(x));
+                    if max == full {
+                        break;
+                    }
+                }
+                max
+            }
+            _ => full,
+        }
+    }
+
+    /// Whether the low `count` bits of the integer `v` are zero, looking
+    /// `depth` instructions back. From vodka's `low_bits_zero`.
+    fn low_bits_zero(&self, v: V, count: u32, depth: u32) -> bool {
+        if count == 0 {
+            return true;
+        }
+        if let Some((_, k)) = self.int_k(v) {
+            return k.trailing_zeros() >= count;
+        }
+        if depth == 0 {
+            return false;
+        }
+        let aligned = |x| self.low_bits_zero(x, count, depth - 1);
+        match self.op_of(v) {
+            Some(&Op::Bin(Bin::Shl, x, s)) => self.int_k(s).is_some_and(|(bits, s)| {
+                s < u64::from(bits)
+                    && self.low_bits_zero(x, count.saturating_sub(s as u32), depth - 1)
+            }),
+            Some(&Op::Bin(Bin::Mul, a, b)) => {
+                if let Some((_, k)) = self.int_k(a) {
+                    k == 0
+                        || self.low_bits_zero(
+                            b,
+                            count.saturating_sub(k.trailing_zeros()),
+                            depth - 1,
+                        )
+                } else if let Some((_, k)) = self.int_k(b) {
+                    k == 0
+                        || self.low_bits_zero(
+                            a,
+                            count.saturating_sub(k.trailing_zeros()),
+                            depth - 1,
+                        )
+                } else {
+                    aligned(a) || aligned(b)
+                }
+            }
+            Some(&Op::Bin(Bin::Add | Bin::Sub | Bin::Or | Bin::Xor, a, b))
+            | Some(&Op::Select(_, a, b)) => aligned(a) && aligned(b),
+            Some(&Op::Bin(Bin::And, a, b)) => aligned(a) || aligned(b),
+            Some(Op::Phi(incoming)) if !incoming.is_empty() => {
+                incoming.iter().all(|&(inc, _)| {
+                    if inc == v {
+                        return true;
+                    }
+                    // a step of an aligned amount on the back edge
+                    if let Some(&Op::Bin(Bin::Add | Bin::Sub | Bin::Or | Bin::Xor, a, b)) =
+                        self.op_of(inc)
+                        && ((a == v && aligned(b)) || (b == v && aligned(a)))
+                    {
+                        return true;
+                    }
+                    aligned(inc)
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// The 32-bit byte address `v` as a base and a constant added to it (or
+    /// or'ed into low bits the base has clear). From vodka's
+    /// `aligned_const_offset`.
+    fn aligned_const_offset(&self, v: V) -> Option<(V, u32)> {
+        let &Op::Bin(op, a, b) = self.op_of(v)? else {
+            return None;
+        };
+        if !matches!(op, Bin::Add | Bin::Or) {
+            return None;
+        }
+        let (base, k) = if let Some((32, k)) = self.int_k(b) {
+            (a, k as u32)
+        } else if let Some((32, k)) = self.int_k(a) {
+            (b, k as u32)
+        } else {
+            return None;
+        };
+        if op == Bin::Or {
+            let m = u32::BITS - k.leading_zeros();
+            if m >= 32 || !self.low_bits_zero(base, m, 6) {
+                return None;
+            }
+        }
+        Some((base, k))
+    }
+
+    /// Whether the `n` dwords (1 to 4) from the 32-bit byte offset `at`
+    /// lie below 2^32: then one raw load of `n` components reads what `n`
+    /// loads of one dword at `at + 4k`, each wrapping at 32 bits, read. By
+    /// a bound on `at`, or by its alignment (16 bytes for 3 or 4 dwords, 8
+    /// for 2), or by an aligned base with a constant that keeps the dwords
+    /// inside one aligned block. From vodka's `raw_chunk_cannot_wrap`
+    /// (after Arkenoz #1088).
+    pub(crate) fn raw_chunk_cannot_wrap(&self, at: V, n: u32) -> bool {
+        if n <= 1 {
+            return true;
+        }
+        let span = 4 * (n - 1);
+        if self.unsigned_max(at, 32, 8) <= u64::from(u32::MAX - span) {
+            return true;
+        }
+        let min_bits = if n <= 2 { 3 } else { 4 };
+        if self.low_bits_zero(at, min_bits, 8) {
+            return true;
+        }
+        if let Some((base, off)) = self.aligned_const_offset(at) {
+            for bits in min_bits..=12 {
+                let align = 1u32 << bits;
+                if (off & (align - 1)) + 4 * n <= align && self.low_bits_zero(base, bits, 8) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// See [`Usage`]: over the blocks reached from the entry.
     pub(crate) fn usage(&self) -> Usage {
         let mut u = Usage::default();

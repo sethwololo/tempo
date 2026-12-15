@@ -755,6 +755,12 @@ pub fn early_depth_lowered() -> [bool; 2] {
     shader::take_early_depth()
 }
 
+/// The raw loads of 4 and of 2 dwords the last emission on this thread
+/// ([`emit`]) made for scalar buffer loads (`TEMPO_SMEM_CHUNKS`).
+pub fn smem_chunks_lowered() -> [u32; 2] {
+    lower::take_smem_chunks()
+}
+
 /// The kills of the last emission on this thread ([`emit`]) whose branch a lane takes by its
 /// quad ([`structure::live_quad_sources`]): those where a quad with no live lane leaves, and
 /// those where every lane goes on (the kill sits where a quad's lanes may be apart).

@@ -79,6 +79,9 @@ pub(crate) struct Lowered {
     pub dxil: Vec<u8>,
     #[cfg(all(test, windows))]
     pub(super) typed_buffer_accesses: Vec<(String, [i64; 2], Option<i64>)>,
+    /// For tests: the component mask of each `rawBufferLoad` of the lowered IR.
+    #[cfg(all(test, windows))]
+    pub(super) raw_load_masks: Vec<i64>,
     /// For tests: each user-data `cbufferLoadLegacy` of the lowered IR, before clean-up, as
     /// (constant row, the value added to it if any; see `bitcode::Module::cbuffer_rows`).
     #[cfg(test)]
@@ -206,6 +209,7 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
     loop {
         // The kills are counted for the attempt that stands, not for each one tried.
         LIVE_QUADS.set([0; 2]);
+        SMEM_CHUNKS.set([0; 2]);
         let mut low = Lower::new(parts, &bad, &ask, &together, &wavewise);
         low.promote_allow = allow;
         low.promote_early = early;
@@ -1269,6 +1273,21 @@ pub(super) fn take_needs() -> Vec<usize> {
 thread_local! {
     /// [`take_live_quads`].
     static LIVE_QUADS: std::cell::Cell<[u32; 2]> = const { std::cell::Cell::new([0; 2]) };
+    /// [`take_smem_chunks`].
+    static SMEM_CHUNKS: std::cell::Cell<[u32; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+/// Whether scalar buffer loads from raw views read 4 or 2 dwords at once
+/// where they can (`Lower::raw_dwords`; `TEMPO_SMEM_CHUNKS`, on but for `0`).
+fn smem_chunks() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_SMEM_CHUNKS").map_or(true, |v| v.trim() != "0"))
+}
+
+/// The raw loads of 4 and of 2 dwords the lowerings on this thread made
+/// since the last call for scalar buffer loads (`Lower::raw_dwords`).
+pub(super) fn take_smem_chunks() -> [u32; 2] {
+    SMEM_CHUNKS.take()
 }
 
 /// The kills of the lowerings on this thread since the last call whose branch a lane takes
@@ -4486,6 +4505,8 @@ impl<'a> Lower<'a> {
             .typed_buffer_accesses()
             .map(|(name, props, mask)| (name.to_owned(), props, mask))
             .collect();
+        #[cfg(all(test, windows))]
+        let raw_load_masks = self.s.m.raw_load_masks();
         #[cfg(test)]
         let user_rows = self
             .user_data
@@ -4497,6 +4518,8 @@ impl<'a> Lower<'a> {
         Ok(Lowered {
             #[cfg(all(test, windows))]
             typed_buffer_accesses,
+            #[cfg(all(test, windows))]
+            raw_load_masks,
             #[cfg(test)]
             user_rows,
             wave_size,
