@@ -612,6 +612,14 @@ pub fn translate_quad_masked(container: &[u8]) -> Result<HostShader, ShaderError
     lower::with_quad_mask(|| translate(container))
 }
 
+/// Runs `f` (a [`translate`] or [`emit`]) with no table view or image read
+/// through a binding of its own (`lower::without_promotion`): the
+/// translation's user data and root views are those it had before promoted
+/// bindings, which a replacement made against them reads.
+pub fn without_promotion<R>(f: impl FnOnce() -> R) -> R {
+    lower::without_promotion(f)
+}
+
 /// The pixel stage of the quad mask variant of a pipeline that has none (depth or
 /// stencil only): it reads the position the first stage writes (`first`, its
 /// translation's container, at the same row of its signature), kills the pixels

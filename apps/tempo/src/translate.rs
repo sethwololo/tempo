@@ -912,7 +912,16 @@ fn translate_built(
     if let (Some(r), Some(i), Some(s)) = (res, raised, structured) {
         let label = || format!("{} {:?}", example(), p.stage);
         *counter(t, p.stage, 0) += 1;
-        match emit::emit(container, p, program, &s, &i, &r) {
+        // As the layer does: a program with a replacement is translated with
+        // the interface the replacement was made against.
+        let replacement = shader_replace::stage_name(p.stage)
+            .is_some_and(|stage| shader_replace::has(hash, stage));
+        let emitted_shader = if replacement {
+            emit::without_promotion(|| emit::emit(container, p, program, &s, &i, &r))
+        } else {
+            emit::emit(container, p, program, &s, &i, &r)
+        };
+        match emitted_shader {
             Ok(mut shader) => {
                 *counter(t, p.stage, 1) += 1;
                 emitted = true;

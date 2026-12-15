@@ -182,6 +182,16 @@ struct Interface {
     samplers: Vec<([u32; 4], bool)>,
 }
 
+/// Whether the folder has a usable replacement for program `hash` of
+/// `stage`. Its code reads the user data and root views of the translation
+/// it was made against, one with no promoted bindings: the program is
+/// translated so ([`tempo_shader::emit::without_promotion`]), and [`apply`]
+/// then takes that interface. (A promoted view's shift dword, among others,
+/// moves the user data after it.)
+pub fn has(hash: &str, stage: &str) -> bool {
+    file(hash, stage).is_some()
+}
+
 /// The usable file for program `hash` of `stage`.
 fn file(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;

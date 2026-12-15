@@ -2851,6 +2851,20 @@ thread_local! {
     static LANE_PAIRS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_quad_mask`].
     static QUAD_MASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// See [`without_promotion`].
+    static UNPROMOTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with no table view or image promoted ([`promoted`]): the stage
+/// reads them all through its lists, with the user data and root views it
+/// had before there were promoted bindings. For a program whose code is a
+/// replacement made against that interface (`tempo-gpu` `shader_replace`),
+/// which reads its user data at the dwords it was made with.
+pub(super) fn without_promotion<R>(f: impl FnOnce() -> R) -> R {
+    let was = UNPROMOTED.replace(true);
+    let r = f();
+    UNPROMOTED.set(was);
+    r
 }
 
 /// Runs `f` with pixel programs lowered as their quad mask variant
