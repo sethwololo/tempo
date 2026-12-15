@@ -1058,6 +1058,15 @@ impl<'a> Lower<'a> {
                     self.note_slot(src);
                     return Ok(h);
                 }
+                // Likewise a table's texture UAV read and written through a
+                // one-view table of its own.
+                if !sampler
+                    && props.0 & 0x1000 != 0
+                    && let Some(h) = self.promoted_uav(src, props)
+                {
+                    self.note_slot(src);
+                    return Ok(h);
+                }
                 let index = self.heap_index(*load, *first, sampler)?;
                 let index = self.listed(src, index, sampler, props);
                 // A waterfall loop's load at the first lane's offset reads

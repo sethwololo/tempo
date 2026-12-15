@@ -106,6 +106,17 @@ pub const PROMOTED_IMAGE_BASE: u8 = 128;
 /// The most images a stage promotes ([`PROMOTED_IMAGE_BASE`]).
 pub const PROMOTED_IMAGE_MOST: u8 = 24;
 
+/// The first register of the one-view tables a table's texture UAVs are
+/// read and written through when the stage promotes them
+/// ([`super::HostShader::promoted_uavs`]): `u<PROMOTED_UAV_BASE + k>` in
+/// [`ROOT_CBV_SPACE`], as [`PROMOTED_IMAGE_BASE`] for images.
+pub const PROMOTED_UAV_BASE: u8 = 128;
+
+/// The most UAV registers a stage binds with the ones it promotes
+/// ([`PROMOTED_UAV_BASE`]): the title's root views take some of them.
+/// Past 8 a stage's UAVs would need the 64-UAV feature.
+pub const PROMOTED_UAV_MOST: u8 = 8;
+
 /// The bit of a constant view's dword in a table's list ([`SLOT_TABLES`])
 /// that says its constants lie in title memory the card reads in place.
 pub const CONSTANTS_IN_HEAP: u32 = 1 << 31;
@@ -267,6 +278,8 @@ pub(crate) mod flags {
     /// ForceEarlyDepthStencil (no `SFI0` bit).
     pub const EARLY_DEPTH: u64 = 1 << 3;
     pub const STENCIL_REF: u64 = 1 << 11;
+    /// More than 8 UAV registers bound (as DXC collects it).
+    pub const UAVS_64: u64 = 1 << 15;
     pub const TYPED_UAV_LOADS: u64 = 1 << 13;
     pub const WAVE_OPS: u64 = 1 << 19;
     pub const BARYCENTRICS: u64 = 1 << 22;
@@ -369,6 +382,8 @@ pub(crate) struct Shader {
     /// Promoted images ([`PROMOTED_IMAGE_BASE`]), by register, with their
     /// handles and the properties they are read with.
     pub promoted_images: Vec<(u8, V, (u32, u32))>,
+    /// Promoted texture UAVs ([`PROMOTED_UAV_BASE`]), likewise.
+    pub promoted_uavs: Vec<(u8, V, (u32, u32))>,
     pub flags: u64,
     /// Every UAV heap handle is rasterizer ordered (`by_hash::ORDERED_VIEWS`).
     pub ordered_views: bool,
@@ -464,6 +479,7 @@ impl Shader {
             root_srvs: Vec::new(),
             root_uavs: Vec::new(),
             promoted_images: Vec::new(),
+            promoted_uavs: Vec::new(),
             flags: 0,
             ordered_views: false,
             threads: None,
@@ -705,6 +721,31 @@ impl Shader {
         );
         let h = self.annotate(block, h, props.0, props.1);
         self.promoted_images.push((register, h, props));
+        h
+    }
+
+    /// The handle of the promoted texture UAV `u<register>` in
+    /// [`ROOT_CBV_SPACE`] ([`PROMOTED_UAV_BASE`]), a view of the kind `props`
+    /// names, made in the entry block.
+    pub fn promoted_uav_handle(&mut self, register: u8, props: (u32, u32)) -> V {
+        if let Some(&(_, h, _)) = self.promoted_uavs.iter().find(|r| r.0 == register) {
+            return h;
+        }
+        let r = self.m.i32(u32::from(register));
+        let bind = [r, r, self.m.i32(ROOT_CBV_SPACE), self.m.i8(1)];
+        let bind = self.m.aggregate(self.t.bind, &bind);
+        let f = self.m.bool(false);
+        let block = self.entry;
+        let h = self.op(
+            block,
+            "createHandleFromBinding",
+            Attr::ReadNone,
+            self.t.handle,
+            217,
+            &[bind, r, f],
+        );
+        let h = self.annotate(block, h, props.0, props.1);
+        self.promoted_uavs.push((register, h, props));
         h
     }
 
@@ -954,6 +995,7 @@ impl Shader {
             || !self.root_srvs.is_empty()
             || !self.root_uavs.is_empty()
             || !self.promoted_images.is_empty()
+            || !self.promoted_uavs.is_empty()
         {
             let empty = self.m.md_str("");
             let mut cbvs = None;
@@ -1087,7 +1129,7 @@ impl Shader {
                 srvs = Some(self.m.md_node(list));
             }
             let mut uavs = None;
-            if !self.root_uavs.is_empty() {
+            if !self.root_uavs.is_empty() || !self.promoted_uavs.is_empty() {
                 let ty = self
                     .m
                     .named_struct("struct.RWByteAddressBuffer", vec![self.t.i32]);
@@ -1119,6 +1161,45 @@ impl Shader {
                         space: ROOT_CBV_SPACE,
                         register: u32::from(slot),
                         dxil_kind: 11,
+                    });
+                }
+                // Promoted texture UAVs: the shape their uses annotate, not
+                // globally coherent, no counter, not rasterizer ordered (a
+                // stage of ordered views promotes none), and the element
+                // type (tag 0) of their channels.
+                for (register, _, props) in self.promoted_uavs.clone() {
+                    let shape = props.0 & 0xff;
+                    let ty = self.m.named_struct(
+                        &format!("class.RWTexture{shape}.{:x}", props.1 & 0xff),
+                        vec![self.t.i32],
+                    );
+                    let p = self.m.ptr(ty);
+                    let u = self.m.undef(p);
+                    let extra = vec![
+                        Some(i32c(&mut self, 0)),
+                        Some(i32c(&mut self, props.1 & 0xff)),
+                    ];
+                    let extra = Some(self.m.md_node(extra));
+                    let ops = vec![
+                        Some(i32c(&mut self, list.len() as u32)),
+                        Some(self.m.md_value(u)),
+                        Some(empty),
+                        Some(i32c(&mut self, ROOT_CBV_SPACE)),
+                        Some(i32c(&mut self, u32::from(register))),
+                        Some(i32c(&mut self, 1)),
+                        Some(i32c(&mut self, shape)),
+                        Some(no),
+                        Some(no),
+                        Some(no),
+                        extra,
+                    ];
+                    list.push(Some(self.m.md_node(ops)));
+                    // (PSV0: a typed UAV, 6)
+                    bindings.push(Binding {
+                        kind: 6,
+                        space: ROOT_CBV_SPACE,
+                        register: u32::from(register),
+                        dxil_kind: shape,
                     });
                 }
                 uavs = Some(self.m.md_node(list));
@@ -1157,7 +1238,7 @@ impl Shader {
             bindings.sort_by_key(|b| match b.kind {
                 2 => 0,
                 1 => 1,
-                7 => 3,
+                6 | 7 => 3,
                 _ => 2,
             });
         }
@@ -1215,6 +1296,10 @@ impl Shader {
         // A pixel shader with an SV_StencilRef output (as DXC collects it).
         if self.pixel && self.outputs.iter().any(|o| o.kind == 20) {
             self.flags |= flags::STENCIL_REF;
+        }
+        // More than 8 UAV registers (as DXC collects it: with the ones it promotes).
+        if self.root_uavs.len() + self.promoted_uavs.len() > 8 {
+            self.flags |= flags::UAVS_64;
         }
         // Entry properties: shader flags (tag 0), geometry state (1),
         // thread-group size (4), wave size (11).
@@ -1315,6 +1400,9 @@ impl Shader {
         }
         if self.flags & flags::STENCIL_REF != 0 {
             features |= 0x200;
+        }
+        if self.flags & flags::UAVS_64 != 0 {
+            features |= 0x8;
         }
         if self.flags & flags::TYPED_UAV_LOADS != 0 {
             features |= 0x800;

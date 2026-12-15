@@ -376,6 +376,7 @@ mod gpu {
             slot_views: l.slot_views,
             promoted_cbvs: l.promoted_cbvs,
             promoted_images: l.promoted_images,
+            promoted_uavs: l.promoted_uavs,
             form: Default::default(),
         };
         if let Ok(mut v) =
