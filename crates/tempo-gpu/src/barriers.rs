@@ -1294,9 +1294,206 @@ pub(crate) fn wait(list: &HostList, wait: Wait) {
     record(&list.list7, &[wait.global()], &[]);
 }
 
+/// Whether consecutive title barrier calls are recorded as one `Barrier`
+/// call where nothing comes between them and their entries allow it
+/// ([`Batch::try_merge`]), and a texture's transitions of neighbouring mips
+/// or slices with the same values as one range ([`transition_runs`])
+/// (`TEMPO_BARRIER_BATCH`, on but for `0`). From vodka's
+/// `LARP_COALESCE_LIST_BARRIERS` and `LARP_TRANSITION_RUNS`.
+pub(crate) fn batch_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_BARRIER_BATCH").map_or(true, |v| v.trim() != "0"))
+}
+
+/// `D3D12_BARRIER_SYNC_SPLIT`: one half of a split barrier.
+const SYNC_SPLIT: u32 = 0x8000_0000;
+
+impl Texture {
+    /// Whether the barrier must keep its place among others: one with flags
+    /// (discarding the contents), from or to the undefined layout, of no
+    /// access, or a split half. From vodka's `Texture::ordering_boundary`.
+    fn ordering_boundary(&self) -> bool {
+        self.flags != 0
+            || self.layout.contains(&LAYOUT_UNDEFINED)
+            || self.access.contains(&ACCESS_NO_ACCESS)
+            || self.sync.iter().any(|s| s & SYNC_SPLIT != 0)
+    }
+}
+
+/// `a` and `b` as one barrier, where they move the same texture with the
+/// same values and `b`'s range continues `a`'s along mips or slices alone
+/// (the planes the same): a range of each, never a flat index, which needs
+/// the texture's shape to read. Adapted from vodka's `adjacent_transition`
+/// (after Whiskey v0.1.1).
+fn adjacent_transition(a: &Texture, b: &Texture) -> Option<Texture> {
+    if a.resource != b.resource
+        || a.sync != b.sync
+        || a.layout != b.layout
+        || a.access != b.access
+        || a.ordering_boundary()
+        || b.flags != 0
+        || a.sub[4..] != b.sub[4..]
+        || a.sub[5] == 0
+    {
+        return None;
+    }
+    let mut joined = *a;
+    let mut extended = false;
+    for i in [0, 2] {
+        let (x, n, y, m) = (a.sub[i], a.sub[i + 1], b.sub[i], b.sub[i + 1]);
+        if n == 0 || m == 0 {
+            return None;
+        }
+        if (x, n) == (y, m) {
+            continue;
+        }
+        if extended || x.checked_add(n)? != y {
+            return None;
+        }
+        y.checked_add(m)?;
+        joined.sub[i + 1] = n.checked_add(m)?;
+        extended = true;
+    }
+    extended.then_some(joined)
+}
+
+/// `textures` with each run of neighbouring transitions joined
+/// ([`adjacent_transition`]): two runs of mips may join again as a run of
+/// slices. From vodka's `transition_runs`.
+fn transition_runs(textures: &[Texture]) -> std::borrow::Cow<'_, [Texture]> {
+    use std::borrow::Cow;
+    if textures.len() < 2 || !batch_on() {
+        return Cow::Borrowed(textures);
+    }
+    let Some(start) = textures
+        .windows(2)
+        .position(|w| adjacent_transition(&w[0], &w[1]).is_some())
+    else {
+        return Cow::Borrowed(textures);
+    };
+    let mut runs = Vec::with_capacity(textures.len());
+    runs.extend_from_slice(&textures[..=start]);
+    for &texture in &textures[start + 1..] {
+        let mut next = texture;
+        while let Some(joined) = runs
+            .last()
+            .and_then(|tail| adjacent_transition(tail, &next))
+        {
+            runs.pop();
+            next = joined;
+        }
+        runs.push(next);
+    }
+    crate::host::BARRIER_BATCHES[1].add((textures.len() - runs.len()) as u64);
+    Cow::Owned(runs)
+}
+
+/// The barriers of consecutive title calls recorded as one `Barrier` call
+/// ([`title_run`]). From vodka's `Batch`.
+#[derive(Default)]
+struct Batch {
+    globals: Vec<Global>,
+    textures: Vec<Texture>,
+}
+
+/// Whether two subresource ranges of one texture may overlap: a flat index
+/// is never read as a range (the texture's shape would say what it covers),
+/// and a range that does not add up proves nothing. From vodka's
+/// `subresources_overlap`.
+fn subresources_overlap(a: [u32; 6], b: [u32; 6]) -> bool {
+    if a[1] == 0 || b[1] == 0 {
+        return a[1] != b[1]
+            || a[0] == ALL_SUBRESOURCES
+            || b[0] == ALL_SUBRESOURCES
+            || a[0] == b[0];
+    }
+    let valid = |r: [u32; 6]| {
+        [0, 2, 4]
+            .into_iter()
+            .all(|i| r[i + 1] != 0 && r[i].checked_add(r[i + 1]).is_some())
+    };
+    !valid(a)
+        || !valid(b)
+        || [0, 2, 4]
+            .into_iter()
+            .all(|i| a[i] < b[i] + b[i + 1] && b[i] < a[i] + a[i + 1])
+}
+
+/// Whether barriers must keep their place among others: a global of
+/// everything, of no access or a split half, or such a texture barrier.
+fn ordering_boundary(globals: &[Global], textures: &[Texture]) -> bool {
+    globals.iter().any(|&g| {
+        g == FULL
+            || g.sync.iter().any(|s| s & SYNC_SPLIT != 0)
+            || g.access.contains(&ACCESS_NO_ACCESS)
+    }) || textures.iter().any(Texture::ordering_boundary)
+}
+
+impl Batch {
+    fn is_empty(&self) -> bool {
+        self.globals.is_empty() && self.textures.is_empty()
+    }
+
+    /// Adds the barriers of the next call, if one `Barrier` call of both
+    /// orders what the two calls did: no global after a texture barrier
+    /// (the call records its globals first), no barrier that keeps its
+    /// place ([`ordering_boundary`]) unless the batch is a global of
+    /// everything and so is the call, no texture's range that may overlap
+    /// one already there. False leaves the batch as it was. From vodka's
+    /// `Batch::try_merge`.
+    fn try_merge(&mut self, globals: &[Global], textures: &[Texture]) -> bool {
+        if globals.is_empty() && textures.is_empty() {
+            return true;
+        }
+        if !self.is_empty() {
+            if self.textures.is_empty()
+                && self.globals == [FULL]
+                && globals == [FULL]
+                && textures.is_empty()
+            {
+                return true;
+            }
+            if (!self.textures.is_empty() && !globals.is_empty())
+                || ordering_boundary(&self.globals, &self.textures)
+                || ordering_boundary(globals, textures)
+                || textures.iter().any(|b| {
+                    self.textures
+                        .iter()
+                        .any(|a| a.resource == b.resource && subresources_overlap(a.sub, b.sub))
+                })
+            {
+                return false;
+            }
+        }
+        for &g in globals {
+            if !self.globals.contains(&g) {
+                self.globals.push(g);
+            }
+        }
+        self.textures.extend_from_slice(textures);
+        true
+    }
+
+    /// Records the batch on `list` and empties it.
+    fn flush(&mut self, list: &HostList) {
+        if self.is_empty() {
+            return;
+        }
+        #[cfg(feature = "diagnostics")]
+        crate::passes::by(stats::SITE_TITLE);
+        record(&list.list7, &self.globals, &self.textures);
+        #[cfg(feature = "diagnostics")]
+        recorded(list, stats::SITE_TITLE);
+        self.globals.clear();
+        self.textures.clear();
+    }
+}
+
 /// One `Barrier` call of the global barriers `globals` and the texture
 /// barriers `textures` (not both empty), a group of each kind there is.
 fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
+    let runs = transition_runs(textures);
+    let textures = runs.as_ref();
     let mut groups = [
         D3D12_BARRIER_GROUP::default(),
         D3D12_BARRIER_GROUP::default(),
@@ -1337,6 +1534,39 @@ fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Te
 /// say of each texture (`HostList::stated`). Whether an entry orders
 /// execute-indirect after it.
 pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bool {
+    title_call(list, count, groups, None)
+}
+
+/// Consecutive title calls `(count, groups)` on `list`, nothing between
+/// them, as [`title_groups`] each, but recorded together as one `Barrier`
+/// call where their entries allow ([`Batch::try_merge`]; with
+/// [`batch_on`]). A call that copies depth textures' twins around its
+/// barriers keeps its own. Whether an entry orders execute-indirect after
+/// it.
+pub(crate) fn title_run(list: &HostList, calls: &[(u32, *const u8)]) -> bool {
+    if !batch_on() {
+        return calls.iter().fold(false, |any, &(count, groups)| {
+            title_groups(list, count, groups) | any
+        });
+    }
+    let mut batch = Batch::default();
+    let mut orders = false;
+    for &(count, groups) in calls {
+        orders |= title_call(list, count, groups, Some(&mut batch));
+    }
+    batch.flush(list);
+    orders
+}
+
+/// [`title_groups`], the call's barriers added to `batch` where it has one
+/// and the call copies no twin (the batch recorded first where they do not
+/// go together).
+fn title_call(
+    list: &HostList,
+    count: u32,
+    groups: *const u8,
+    mut batch: Option<&mut Batch>,
+) -> bool {
     thread_local! {
         static READ: std::cell::RefCell<Read> = Default::default();
     }
@@ -1345,10 +1575,23 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         read.widen();
         read.host_access();
         read.dedup_globals();
+        // (a call that copies twins keeps its place: the batch goes first)
+        if let Some(b) = batch.as_deref_mut()
+            && !read.twins.is_empty()
+        {
+            b.flush(list);
+        }
+        let batched = batch.is_some() && read.twins.is_empty();
         #[cfg(feature = "diagnostics")]
         list.note_op(|| {
             let recorded = if read.kept.is_empty() && read.textures.is_empty() {
                 "nothing recorded".to_owned()
+            } else if batched {
+                format!(
+                    "{} global and {} texture barriers, batched with the calls next to it",
+                    read.kept.len(),
+                    read.textures.len(),
+                )
             } else {
                 format!(
                     "one Barrier call of {} global and {} texture barriers ({} twins given their depth textures, {} depth textures their twins)",
@@ -1368,7 +1611,18 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         for (_, at, twin, sub) in read.twins.iter().filter(|t| !t.0) {
             list.twin_out(&read.copies[*at], twin, *sub);
         }
-        if !(read.kept.is_empty() && read.textures.is_empty()) {
+        if let Some(b) = batch.filter(|_| batched) {
+            let had = !b.is_empty();
+            if b.try_merge(&read.kept, &read.textures) {
+                if had && !(read.kept.is_empty() && read.textures.is_empty()) {
+                    crate::host::BARRIER_BATCHES[0].add(1);
+                }
+            } else {
+                b.flush(list);
+                let merged = b.try_merge(&read.kept, &read.textures);
+                debug_assert!(merged, "an empty batch takes any call");
+            }
+        } else if !(read.kept.is_empty() && read.textures.is_empty()) {
             #[cfg(feature = "diagnostics")]
             crate::passes::by(stats::SITE_TITLE);
             record(&list.list7, &read.kept, &read.textures);
@@ -2038,6 +2292,189 @@ pub(crate) mod stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn transition(mip: u32, slice: u32) -> Texture {
+        Texture {
+            sync: [SYNC_COMPUTE_SHADING; 2],
+            access: [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE],
+            layout: [20, 21],
+            resource: std::ptr::null_mut(),
+            sub: [mip, 1, slice, 1, 0, 1],
+            flags: 0,
+        }
+    }
+
+    /// Consecutive calls through one batch, as `title_run` takes them: the
+    /// `Barrier` calls recorded.
+    fn folded(calls: &[(&[Global], &[Texture])]) -> Vec<(Vec<Global>, Vec<Texture>)> {
+        let mut out = Vec::new();
+        let mut batch = Batch::default();
+        for &(globals, textures) in calls {
+            if !batch.try_merge(globals, textures) {
+                out.push((
+                    std::mem::take(&mut batch.globals),
+                    std::mem::take(&mut batch.textures),
+                ));
+                assert!(batch.try_merge(globals, textures));
+            }
+        }
+        if !batch.is_empty() {
+            out.push((batch.globals, batch.textures));
+        }
+        out
+    }
+
+    /// After vodka's `transition_runs_join_only_complete_mip_and_slice_rectangles`.
+    #[test]
+    fn transition_runs_join_neighbouring_mips_and_slices() {
+        let input = [
+            transition(1, 2),
+            transition(2, 2),
+            transition(1, 3),
+            transition(2, 3),
+            transition(1, 4),
+        ];
+        let runs = transition_runs(&input);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].sub, [1, 2, 2, 2, 0, 1]);
+        assert_eq!(runs[1].sub, input[4].sub);
+        let slices = [transition(2, 3), transition(2, 4), transition(2, 5)];
+        assert_eq!(transition_runs(&slices)[0].sub, [2, 1, 3, 3, 0, 1]);
+    }
+
+    /// After vodka's `transition_runs_never_bridge_gaps_scopes_or_ambiguous_ranges`.
+    #[test]
+    fn transition_runs_join_nothing_else() {
+        let first = transition(0, 0);
+        let next = transition(1, 0);
+        for other in [
+            first,
+            transition(2, 0),
+            transition(1, 1),
+            Texture {
+                layout: [20, 22],
+                ..next
+            },
+            Texture {
+                access: [ACCESS_COMMON; 2],
+                ..next
+            },
+            Texture {
+                sync: [SYNC_ALL; 2],
+                ..next
+            },
+            Texture {
+                resource: std::ptr::dangling_mut(),
+                ..next
+            },
+            Texture { flags: 1, ..next },
+            Texture { sub: WHOLE, ..next },
+            Texture {
+                sub: [1, 0, 0, 0, 0, 0],
+                ..next
+            },
+            Texture {
+                sub: [1, 1, 0, 1, 1, 1],
+                ..next
+            },
+            Texture {
+                sub: [1, u32::MAX, 0, 1, 0, 1],
+                ..next
+            },
+        ] {
+            let input = [first, other];
+            assert_eq!(transition_runs(&input).as_ptr(), input.as_ptr());
+        }
+        let split = [first, next].map(|t| Texture {
+            sync: [SYNC_COMPUTE_SHADING, SYNC_SPLIT],
+            ..t
+        });
+        assert_eq!(transition_runs(&split).len(), 2);
+    }
+
+    /// After vodka's `consecutive_batches_split_at_any_overlapping_transition_and_keep_order`
+    /// and `split_discard_and_explicit_ordering_boundaries_survive_coalescing`.
+    #[test]
+    fn calls_batch_until_a_range_overlaps_or_an_order_must_hold() {
+        let first = transition(0, 0);
+        let other = Texture {
+            resource: std::ptr::dangling_mut(),
+            ..first
+        };
+        let chained = Texture {
+            layout: [21, 22],
+            ..first
+        };
+        let out = folded(&[
+            (&[], &[first]),
+            (&[], &[]),
+            (&[], &[transition(1, 0), other]),
+            (&[], &[chained]),
+            (&[], &[transition(0, 1)]),
+        ]);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].1.len(), 3);
+        assert_eq!(out[0].1[2].resource, other.resource);
+        assert_eq!(out[1].1.len(), 2);
+        assert_eq!(out[1].1[0].layout, chained.layout);
+        let range = [2, 3, 1, 2, 0, 1];
+        for sub in [WHOLE, [0; 6], [4, 2, 2, 2, 0, 1], [7, 1, 5, 0, 0, 1]] {
+            assert!(subresources_overlap(range, sub));
+            assert!(subresources_overlap(sub, range));
+        }
+        for sub in [[5, 1, 1, 2, 0, 1], [2, 3, 3, 1, 0, 1], [2, 3, 1, 2, 1, 1]] {
+            assert!(!subresources_overlap(range, sub));
+        }
+        let b = transition(1, 0);
+        let global = Global {
+            sync: [SYNC_COMPUTE_SHADING; 2],
+            access: [ACCESS_UNORDERED_ACCESS; 2],
+        };
+        let split = Global {
+            sync: [SYNC_COMPUTE_SHADING, SYNC_SPLIT],
+            ..global
+        };
+        let fences: [(&[Global], &[Texture]); 6] = [
+            (&[FULL], &[]),
+            (&[split], &[]),
+            (
+                &[],
+                &[Texture {
+                    sync: split.sync,
+                    ..b
+                }],
+            ),
+            (&[], &[Texture { flags: 1, ..b }]),
+            (
+                &[],
+                &[Texture {
+                    layout: [LAYOUT_UNDEFINED, 21],
+                    ..b
+                }],
+            ),
+            (
+                &[],
+                &[Texture {
+                    access: [ACCESS_NO_ACCESS, ACCESS_SHADER_RESOURCE],
+                    ..b
+                }],
+            ),
+        ];
+        for fence in fences {
+            assert_eq!(folded(&[(&[], &[first]), fence, (&[], &[first])]).len(), 3);
+        }
+        // A global after a texture barrier would be recorded before it.
+        let mut batch = Batch::default();
+        assert!(batch.try_merge(&[], &[first]));
+        assert!(!batch.try_merge(&[global], &[b]));
+        assert_eq!((batch.globals.len(), batch.textures.len()), (0, 1));
+        // Globals before textures go together, once each; two of everything are one.
+        let out = folded(&[(&[global], &[]), (&[global], &[b])]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, [global]);
+        assert_eq!(out[0].1.len(), 1);
+        assert_eq!(folded(&[(&[FULL], &[]), (&[FULL], &[])]).len(), 1);
+    }
 
     #[test]
     fn sync_none_is_kept_only_with_no_access() {

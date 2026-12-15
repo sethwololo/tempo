@@ -394,6 +394,8 @@ pub(crate) fn replay(this: This, n: &crate::defer::Notes) {
         return replay_lean(this, n);
     }
     use crate::defer::Note as N;
+    // (consecutive barrier-group calls, run together: `barrier_notes`)
+    let mut run: Vec<(u32, u32)> = Vec::new();
     for (at, note) in n.notes.iter().enumerate() {
         if crate::parwaits::on() {
             note_counted(note);
@@ -500,20 +502,12 @@ pub(crate) fn replay(this: This, n: &crate::defer::Notes) {
                 count as This,
                 count_offset,
             ),
-            N::BarrierGroups { at, count } => {
-                let at = at as usize;
-                let groups: Vec<[u64; 2]> = (0..count as usize)
-                    .map(|i| {
-                        [
-                            n.wide[at + 2 * i],
-                            n.wide[at..]
-                                .as_ptr()
-                                .wrapping_add(n.wide[at + 2 * i + 1] as usize)
-                                as u64,
-                        ]
-                    })
-                    .collect();
-                barrier_groups(this, count, groups.as_ptr().cast());
+            N::BarrierGroups { at: from, count } => {
+                run.push((from, count));
+                if !matches!(n.notes.get(at + 1), Some(N::BarrierGroups { .. })) {
+                    barrier_notes(this, n, &run);
+                    run.clear();
+                }
             }
             N::Clear(at) => {
                 let c = &n.clears[at as usize];
@@ -574,6 +568,52 @@ fn note_counted(note: &crate::defer::Note) {
     }
 }
 
+/// Replays barrier-group notes `run` (where each begins in `n.wide`, and
+/// its group count) that follow each other with nothing between them: one
+/// as the title's call ([`barrier_groups`]), several together, which the
+/// host may record as one `Barrier` call (`crate::barriers::title_run`).
+fn barrier_notes(this: This, n: &crate::defer::Notes, run: &[(u32, u32)]) {
+    let groups: Vec<Vec<[u64; 2]>> = run
+        .iter()
+        .map(|&(at, count)| {
+            let at = at as usize;
+            (0..count as usize)
+                .map(|i| {
+                    [
+                        n.wide[at + 2 * i],
+                        n.wide[at..]
+                            .as_ptr()
+                            .wrapping_add(n.wide[at + 2 * i + 1] as usize)
+                            as u64,
+                    ]
+                })
+                .collect()
+        })
+        .collect();
+    if let [(_, count)] = run {
+        return barrier_groups(this, *count, groups[0].as_ptr().cast());
+    }
+    // Diagnostics: counted, as `barrier_groups` counts each call.
+    #[cfg(feature = "diagnostics")]
+    crate::copystat::add(
+        crate::copystat::C::WaitsForGroups,
+        run.iter().filter(|r| r.1 > 0).count() as u64,
+    );
+    let calls: Vec<(u32, *const u8)> = run
+        .iter()
+        .zip(&groups)
+        .filter(|((_, count), _)| *count > 0)
+        .map(|(&(_, count), g)| (count, g.as_ptr().cast()))
+        .collect();
+    if let Some(list) = host_list(this) {
+        let _orders = crate::barriers::title_run(list, &calls);
+        #[cfg(feature = "diagnostics")]
+        if _orders {
+            crate::barriers::title_ordered_indirect(list);
+        }
+    }
+}
+
 /// bandaid (`TEMPO_REPLAY=lean`, off by default): [`replay`] with the host list and the draw state's
 /// lock taken once for a run of notes that go to the state, not once a note (47,800 notes a frame in the heavy
 /// scene), and the heaps of a note on the stack. The lock is let go before every note whose entry point takes the
@@ -607,6 +647,8 @@ fn replay_lean(this: This, n: &crate::defer::Notes) {
             $body
         }};
     }
+    // (consecutive barrier-group calls, run together: `barrier_notes`)
+    let mut run: Vec<(u32, u32)> = Vec::new();
     for (at, note) in n.notes.iter().enumerate() {
         if crate::parwaits::on() {
             note_counted(note);
@@ -720,21 +762,13 @@ fn replay_lean(this: This, n: &crate::defer::Notes) {
                     count_offset,
                 )
             }
-            N::BarrierGroups { at, count } => {
+            N::BarrierGroups { at: from, count } => {
                 held = None;
-                let at = at as usize;
-                let groups: Vec<[u64; 2]> = (0..count as usize)
-                    .map(|i| {
-                        [
-                            n.wide[at + 2 * i],
-                            n.wide[at..]
-                                .as_ptr()
-                                .wrapping_add(n.wide[at + 2 * i + 1] as usize)
-                                as u64,
-                        ]
-                    })
-                    .collect();
-                barrier_groups(this, count, groups.as_ptr().cast());
+                run.push((from, count));
+                if !matches!(n.notes.get(at + 1), Some(N::BarrierGroups { .. })) {
+                    barrier_notes(this, n, &run);
+                    run.clear();
+                }
             }
             N::Clear(at) => {
                 held = None;
