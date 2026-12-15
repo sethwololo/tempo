@@ -1,6 +1,6 @@
 //! MFG Unlocker (github.com/dashdogy/MFG-Unlocker, a third party's `winmm.dll`; not shipped): loaded before the
 //! D3D12 device, NGX and Streamline are made, for DLSS frame generation on cards NVIDIA does not offer it on
-//! (RTX 20 and 30). `TEMPO_MFG_UNLOCKER=1` (options.ini `mfg_unlocker = on`) looks for it beside bandaid.exe, in
+//! (RTX 20 and 30). `TEMPO_MFG_UNLOCKER=1` (options.ini `mfg_unlocker = on`) looks for it beside tempo.exe, in
 //! `mfg\` there or in the folder above, or in `%LOCALAPPDATA%\tempo\mfg\`; `TEMPO_MFG_UNLOCKER_DLL=<path>` names it.
 //! The game then asks NVIDIA's driver whether frame generation is there, and falls back to FSR frame generation by
 //! itself when it says no. From larp-dilih's `apps/larp/src/mods.rs` (`find_mfg_dll`, `load_mfg`).
@@ -77,7 +77,7 @@ pub fn load() {
     let Some(dll) = find() else {
         if asked() {
             tracing::warn!(
-                "MFG Unlocker asked for (TEMPO_MFG_UNLOCKER=1), but no winmm.dll beside bandaid.exe, in mfg\\ there or above, or in %LOCALAPPDATA%\\tempo\\mfg\\"
+                "MFG Unlocker asked for (TEMPO_MFG_UNLOCKER=1), but no winmm.dll beside tempo.exe, in mfg\\ there or above, or in %LOCALAPPDATA%\\tempo\\mfg\\"
             );
             println!(
                 "mfg unlocker   asked for, but its winmm.dll was not found: running without it"
