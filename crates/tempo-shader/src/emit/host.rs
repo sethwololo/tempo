@@ -61,6 +61,18 @@ fn err(e: windows::core::Error) -> String {
     e.message().to_string()
 }
 
+/// Whether the root view `slot` of `kind` (0 CBV, 1 SRV, 2 UAV) is a
+/// one-view table, as the layer makes it (`tempo-gpu` `pipeline::host`, and
+/// [`super::root_dwords`]): the lists, promoted images, the title's root
+/// UAVs. Everything else is a root descriptor.
+pub(crate) fn one_view_table(slot: u8, kind: u8) -> bool {
+    match kind {
+        1 => slot == super::SLOT_TABLES || super::is_promoted_image(slot),
+        2 => slot < super::sites::SLOT_RTAS,
+        _ => false,
+    }
+}
+
 impl Host {
     /// The default adapter, or WARP with `TEMPO_WARP=1`.
     pub fn new() -> Result<Self, String> {
@@ -167,7 +179,40 @@ impl Host {
             .collect();
         views.sort_unstable();
         views.dedup();
+        // One-view tables ([`one_view_table`]); their ranges live until the
+        // root signature is made.
+        let ranges: Vec<D3D12_DESCRIPTOR_RANGE1> = views
+            .iter()
+            .filter(|&&(slot, kind)| one_view_table(slot, kind))
+            .map(|&(slot, kind)| D3D12_DESCRIPTOR_RANGE1 {
+                RangeType: if kind == 2 {
+                    D3D12_DESCRIPTOR_RANGE_TYPE_UAV
+                } else {
+                    D3D12_DESCRIPTOR_RANGE_TYPE_SRV
+                },
+                NumDescriptors: 1,
+                BaseShaderRegister: u32::from(slot),
+                RegisterSpace: super::ROOT_CBV_SPACE,
+                Flags: D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE
+                    | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE,
+                OffsetInDescriptorsFromTableStart: 0,
+            })
+            .collect();
+        let mut range = ranges.iter();
         for (slot, kind) in views {
+            if one_view_table(slot, kind) {
+                params.push(D3D12_ROOT_PARAMETER1 {
+                    ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                    Anonymous: D3D12_ROOT_PARAMETER1_0 {
+                        DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE1 {
+                            NumDescriptorRanges: 1,
+                            pDescriptorRanges: range.next().expect("a range per table"),
+                        },
+                    },
+                    ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+                });
+                continue;
+            }
             params.push(D3D12_ROOT_PARAMETER1 {
                 ParameterType: match kind {
                     1 => D3D12_ROOT_PARAMETER_TYPE_SRV,
@@ -597,6 +642,7 @@ fn stub(pixel: bool, outputs: Vec<SigElement>) -> HostShader {
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
         promoted_cbvs: Vec::new(),
+        promoted_images: Vec::new(),
         form: Default::default(),
     }
 }

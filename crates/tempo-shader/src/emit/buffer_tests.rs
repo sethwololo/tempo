@@ -129,7 +129,7 @@ mod gpu {
     use windows::Win32::Graphics::Dxgi::*;
     use windows::core::Interface;
 
-    use super::super::host::Host;
+    use super::super::host::{Host, one_view_table};
     use super::super::{HostShader, lower, validator};
     use crate::native::{
         ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
@@ -375,6 +375,7 @@ mod gpu {
             constant_reads: l.constant_reads,
             slot_views: l.slot_views,
             promoted_cbvs: l.promoted_cbvs,
+            promoted_images: l.promoted_images,
             form: Default::default(),
         };
         if let Ok(mut v) =
@@ -542,6 +543,63 @@ mod gpu {
         read: Option<[u32; 2]>,
     }
 
+    /// Points the one-view table at root parameter `param`
+    /// ([`one_view_table`]) at a raw view of the whole of `resource`,
+    /// written at `index` in `heap`: an SRV, or a UAV with `uav`.
+    fn bind_table(
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        heap: &ID3D12DescriptorHeap,
+        index: usize,
+        param: u32,
+        uav: bool,
+        resource: &ID3D12Resource,
+    ) {
+        // SAFETY: D3D12 calls on live objects with valid descriptions;
+        // `index` is inside `heap`.
+        unsafe {
+            let step = device
+                .GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+                as usize;
+            let at = D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: heap.GetCPUDescriptorHandleForHeapStart().ptr + index * step,
+            };
+            let words = (resource.GetDesc().Width / 4) as u32;
+            if uav {
+                let view = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+                    Format: DXGI_FORMAT_R32_TYPELESS,
+                    ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+                    Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                        Buffer: D3D12_BUFFER_UAV {
+                            NumElements: words,
+                            Flags: D3D12_BUFFER_UAV_FLAG_RAW,
+                            ..Default::default()
+                        },
+                    },
+                };
+                device.CreateUnorderedAccessView(resource, None, Some(&view), at);
+            } else {
+                let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                    Format: DXGI_FORMAT_R32_TYPELESS,
+                    ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
+                    Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                    Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                        Buffer: D3D12_BUFFER_SRV {
+                            NumElements: words,
+                            Flags: D3D12_BUFFER_SRV_FLAG_RAW,
+                            ..Default::default()
+                        },
+                    },
+                };
+                device.CreateShaderResourceView(resource, Some(&view), at);
+            }
+            let gpu = D3D12_GPU_DESCRIPTOR_HANDLE {
+                ptr: heap.GetGPUDescriptorHandleForHeapStart().ptr + (index * step) as u64,
+            };
+            list.SetComputeRootDescriptorTable(param, gpu);
+        }
+    }
+
     /// Runs `shader` once per case (the case in its root constants) on
     /// `host`; the dword it stores, per case. The table's list (t252), the
     /// shifts (t253) and every other root view the translation declares
@@ -592,7 +650,7 @@ mod gpu {
             let heap: ID3D12DescriptorHeap = device
                 .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                    NumDescriptors: 16,
+                    NumDescriptors: 32,
                     Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                     NodeMask: 0,
                 })
@@ -698,8 +756,25 @@ mod gpu {
             views.dedup();
             let zero_va = zeros.GetGPUVirtualAddress();
             let mut scratch = Vec::new();
+            assert!(views.len() <= 16, "a heap slot per one-view table");
             for (k, &(slot, kind)) in views.iter().enumerate() {
                 let param = 1 + k as u32;
+                if one_view_table(slot, kind) {
+                    let uav = kind == 2;
+                    let resource = if uav {
+                        buffer(
+                            device,
+                            1 << 16,
+                            D3D12_HEAP_TYPE_DEFAULT,
+                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        )
+                    } else {
+                        zeros.clone()
+                    };
+                    bind_table(device, &list, &heap, 16 + k, param, uav, &resource);
+                    scratch.push(resource);
+                    continue;
+                }
                 match kind {
                     0 => list.SetComputeRootConstantBufferView(param, zero_va),
                     1 if slot == super::super::SLOT_STRIDES => {
@@ -1593,7 +1668,7 @@ mod gpu {
             let heap: ID3D12DescriptorHeap = device
                 .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                    NumDescriptors: 2,
+                    NumDescriptors: 18,
                     Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                     NodeMask: 0,
                 })
@@ -1648,13 +1723,29 @@ mod gpu {
             views.dedup();
             let zero_va = zeros.GetGPUVirtualAddress();
             let mut scratch = Vec::new();
+            assert!(views.len() <= 16, "a heap slot per one-view table");
             for (k, &(slot, kind)) in views.iter().enumerate() {
                 let param = 1 + k as u32;
+                if one_view_table(slot, kind) {
+                    let uav = kind == 2;
+                    let resource = if uav {
+                        buffer(
+                            device,
+                            1 << 16,
+                            D3D12_HEAP_TYPE_DEFAULT,
+                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        )
+                    } else if slot == super::super::SLOT_TABLES {
+                        lists.clone()
+                    } else {
+                        zeros.clone()
+                    };
+                    bind_table(device, &list, &heap, 2 + k, param, uav, &resource);
+                    scratch.push(resource);
+                    continue;
+                }
                 match kind {
                     0 => list.SetComputeRootConstantBufferView(param, zero_va),
-                    1 if slot == super::super::SLOT_TABLES => {
-                        list.SetComputeRootShaderResourceView(param, lists.GetGPUVirtualAddress())
-                    }
                     1 => list.SetComputeRootShaderResourceView(param, zero_va),
                     _ => {
                         let b = buffer(

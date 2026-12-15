@@ -18,6 +18,14 @@
 //! SRVs). A root CBV begins on 256 bytes, a view on 16: the host binds the
 //! 256 bytes before it and says by how many rows of 16 bytes it begins early
 //! ([`USER_PROMOTED_SHIFTS`]), which every row read adds.
+//!
+//! A table's image read at a fixed place is promoted too (vodka's promoted
+//! table SRVs): its handle is made from a one-view table of its own
+//! (`t<PROMOTED_IMAGE_BASE + k>`), which the host points at the heap slot
+//! the image's word in the stage's list names. A sample then waits on no
+//! list word: the slot comes with the root signature. The views and images
+//! share the stage's root signature dwords by vodka's weights (its unified
+//! planner, `crates/larp-shader/src/emit/abi.rs`: `stage_weight`, `plan`).
 
 use super::*;
 
@@ -26,6 +34,15 @@ use super::*;
 pub(super) fn promote_cbvs() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("TEMPO_PROMOTE_CBVS").map_or(true, |v| v.trim() != "0"))
+}
+
+/// Whether tables' images are promoted (`TEMPO_PROMOTE_IMAGES`, on but for
+/// `0`; never without [`promote_cbvs`]).
+pub(super) fn promote_images() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        promote_cbvs() && std::env::var("TEMPO_PROMOTE_IMAGES").map_or(true, |v| v.trim() != "0")
+    })
 }
 
 /// The root signature dwords the host spends on the stage `l` lowers
@@ -51,19 +68,18 @@ impl<'a> Lower<'a> {
         (dword % 8 == 0).then_some((slot, dword / 8))
     }
 
-    /// The tables' views to read through root CBVs, by table place (root
-    /// parameter, entry): their register and reach (the end of the bytes
-    /// read there). A constant view qualifies at the scalar buffer loads
-    /// that read it at offsets the code fixes, within the 64 KiB a constant
-    /// buffer reaches; its other reads keep the list. With bindings that may
-    /// begin early ([`Self::promote_early`]) a buffer view qualifies too, and
-    /// the reach is 240 bytes shorter. The views read most are promoted
-    /// first, at most [`Self::promote_most`].
-    pub(super) fn plan_promoted(&self) -> BTreeMap<(u8, u32), (u8, u32)> {
-        if !promote_cbvs() || self.promote_most == 0 {
-            return BTreeMap::new();
-        }
+    /// The tables' views a stage may read through root CBVs, by table place
+    /// (root parameter, entry): how many scalar loads read each and its reach
+    /// (the end of the bytes read there). A constant view qualifies at the
+    /// scalar buffer loads that read it at offsets the code fixes, within the
+    /// 64 KiB a constant buffer reaches; its other reads keep the list. With
+    /// bindings that may begin early ([`Self::promote_early`]) a buffer view
+    /// qualifies too, and the reach is 240 bytes shorter.
+    fn cbv_candidates(&self) -> BTreeMap<(u8, u32), (u32, u32)> {
         let mut found: BTreeMap<(u8, u32), (u32, u32)> = BTreeMap::new();
+        if !promote_cbvs() {
+            return found;
+        }
         for (b, block) in self.x.p.blocks.iter().enumerate() {
             for (i, inst) in block.insts.iter().enumerate() {
                 let site = (b, i);
@@ -110,14 +126,120 @@ impl<'a> Lower<'a> {
                 e.1 = e.1.max(end);
             }
         }
-        let mut ranked: Vec<_> = found.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(&b.0)));
-        ranked.truncate(self.promote_most.min(usize::from(PROMOTED_CBV_MOST)));
-        ranked
+        found
+    }
+
+    /// The tables' images a stage may read through one-view tables of their
+    /// own, by table place: how many image instructions read each. An image
+    /// qualifies where the code reads it (samples, loads, sizes) from a fixed
+    /// place, as a view it only reads.
+    fn image_candidates(&self) -> BTreeMap<(u8, u32), u32> {
+        let mut found: BTreeMap<(u8, u32), u32> = BTreeMap::new();
+        if !promote_images() {
+            return found;
+        }
+        let mut written = std::collections::BTreeSet::new();
+        for (b, block) in self.x.p.blocks.iter().enumerate() {
+            for (i, inst) in block.insts.iter().enumerate() {
+                let Fields::Image { .. } = &inst.fields else {
+                    continue;
+                };
+                let name = inst.name();
+                let Some(&src) = self.descriptors.get(&((b, i), false)) else {
+                    continue;
+                };
+                let Some(place) = self.promotable_place(src) else {
+                    continue;
+                };
+                if name.starts_with("image_bvh")
+                    || name.starts_with("image_store")
+                    || name.starts_with("image_atomic")
+                    || !self
+                        .used_kind(src)
+                        .is_some_and(|u| u.kind == ResourceType::Srv)
+                {
+                    written.insert(place);
+                    continue;
+                }
+                *found.entry(place).or_insert(0) += 1;
+            }
+        }
+        found.retain(|place, _| !written.contains(place));
+        found
+    }
+
+    /// The tables' views the stage reads through root CBVs of their own, by
+    /// table place: register and reach; and the images it reads through
+    /// one-view tables of their own: register. Chosen together, as vodka's
+    /// planner does, by what a root signature dword spent on each buys: its
+    /// uses times a weight (an image read by a pixel stage 6, any other use
+    /// 4) over its dwords (a root CBV two, a one-view table one), the best
+    /// first while they fit in [`Self::promote_allow`] dwords. A use whose
+    /// view properties differ from an image's first use keeps the list
+    /// ([`Self::promoted_image`]).
+    pub(super) fn plan_promoted(
+        &self,
+    ) -> (BTreeMap<(u8, u32), (u8, u32)>, BTreeMap<(u8, u32), u8>) {
+        let (mut cbvs, mut images) = (BTreeMap::new(), BTreeMap::new());
+        if self.promote_allow == 0 {
+            return (cbvs, images);
+        }
+        let image_weight = if self.s.pixel { 6 } else { 4 };
+        // (place, image, uses times weight, dwords, reach)
+        let mut ranked: Vec<((u8, u32), bool, u64, u64, u32)> = self
+            .cbv_candidates()
             .into_iter()
-            .enumerate()
-            .map(|(k, (place, (_, reach)))| (place, (PROMOTED_CBV_BASE + k as u8, reach)))
-            .collect()
+            .map(|(place, (uses, reach))| (place, false, 4 * u64::from(uses), 2, reach))
+            .chain(
+                self.image_candidates()
+                    .into_iter()
+                    .map(|(place, uses)| (place, true, image_weight * u64::from(uses), 1, 0)),
+            )
+            .collect();
+        // By weight per dword, the best first (w1 / c1 > w2 / c2), then
+        // views before images, then by place.
+        ranked.sort_by(|a, b| {
+            (b.2 * a.3)
+                .cmp(&(a.2 * b.3))
+                .then(a.1.cmp(&b.1))
+                .then(a.0.cmp(&b.0))
+        });
+        let mut left = u64::from(self.promote_allow);
+        for (place, image, _, dwords, reach) in ranked {
+            if dwords > left {
+                continue;
+            }
+            if image {
+                if images.len() >= usize::from(PROMOTED_IMAGE_MOST) {
+                    continue;
+                }
+                images.insert(place, PROMOTED_IMAGE_BASE + images.len() as u8);
+            } else {
+                if cbvs.len() >= usize::from(PROMOTED_CBV_MOST) {
+                    continue;
+                }
+                cbvs.insert(place, (PROMOTED_CBV_BASE + cbvs.len() as u8, reach));
+            }
+            left -= dwords;
+        }
+        (cbvs, images)
+    }
+
+    /// The handle of a read of the table image `src` as a view of `props`
+    /// through its one-view table, if it is promoted
+    /// ([`Self::plan_promoted`]) and its first read took the same
+    /// properties.
+    pub(super) fn promoted_image(&mut self, src: &Source, props: (u32, u32)) -> Option<V> {
+        // (images only: 1 to 9, not written)
+        if !(1..=9).contains(&props.0) {
+            return None;
+        }
+        let place = self.promotable_place(src)?;
+        let &register = self.promoted_images.get(&place)?;
+        if let Some(&(_, h, first)) = self.s.promoted_images.iter().find(|r| r.0 == register) {
+            return (first == props).then_some(h);
+        }
+        Some(self.s.promoted_image_handle(register, props))
     }
 
     /// The rows of 16 bytes the host's binding of root CBV `register` begins
@@ -147,11 +269,12 @@ impl<'a> Lower<'a> {
     }
 }
 
-/// The first estimate of how many views a stage promotes, before its
-/// translation says what else it binds: what is left of its
-/// [`super::super::root_budget`] after its user data and root descriptors as the program
-/// lays them out, and three dwords of ours (vodka's estimate).
-pub(super) fn first_most(native: &NativeProgram) -> usize {
+/// The first estimate of the root signature dwords a stage spends on the
+/// views it promotes, before its translation says what else it binds: what
+/// is left of its [`super::super::root_budget`] after its user data and root
+/// descriptors as the program lays them out, and three dwords of ours
+/// (vodka's estimate).
+pub(super) fn first_allow(native: &NativeProgram) -> u32 {
     let user = native
         .layout
         .iter()
@@ -165,5 +288,5 @@ pub(super) fn first_most(native: &NativeProgram) -> usize {
         .filter(|e| e.root == RootType::Descriptor)
         .count() as u32;
     let base = user + descriptors + 3;
-    (super::super::root_budget(native.stage).saturating_sub(base) / 2) as usize
+    super::super::root_budget(native.stage).saturating_sub(base)
 }

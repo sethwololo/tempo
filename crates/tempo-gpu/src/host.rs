@@ -5642,6 +5642,11 @@ pub(crate) static CONSTANTS_IN_PLACE: crate::hotcount::Counter = crate::hotcount
 /// to copy (zeros).
 pub(crate) static PROMOTED_CONSTANTS: [crate::hotcount::Counter; 13] =
     [const { crate::hotcount::Counter::new() }; 13];
+/// Tables' images read through one-view tables of their own (`crate::draw`
+/// `listed_slot`): bound at the slot of their list's word; at the title's
+/// null slot.
+pub(crate) static PROMOTED_IMAGES: [crate::hotcount::Counter; 2] =
+    [const { crate::hotcount::Counter::new() }; 2];
 /// Constant views whose bytes are in a buffer on the card
 /// (`crate::draw` `table_constants`, `root_view`). Tables' views of what
 /// flights write: bound where they are, copied for not lying on 256 bytes,
@@ -7199,6 +7204,11 @@ fn promoted_line(frames: f64) {
         p[10],
         p[11],
         p[12],
+    );
+    let [bound, null] = PROMOTED_IMAGES.each_ref().map(|c| c.take() as f64 / frames);
+    tracing::debug!(
+        "  tables' images bound as one-view tables of their own, a frame: {bound:.1}, {null:.1} of them at the \
+         null slot"
     );
 }
 

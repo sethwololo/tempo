@@ -546,7 +546,8 @@ impl Plan {
             })
             .collect();
         Plan {
-            lists: host.root_srvs.contains(&SLOT_TABLES),
+            // (a stage whose images are promoted reads their slots from them on the host)
+            lists: host.root_srvs.contains(&SLOT_TABLES) || !host.promoted_images.is_empty(),
             memory: host.root_srvs.contains(&SLOT_MEMORY),
             structures: host.root_srvs.iter().any(|&s| sites::is_rtas_slot(s)),
             biased,
@@ -816,8 +817,10 @@ impl HostPipeline {
                             || slot == tempo_shader::emit::sites::SLOT_RT_COUNTS
                             || crate::rt::is_positions_slot(slot))
                     } else {
+                        // (and the one-view tables of promoted images)
                         kind == D3D12_ROOT_PARAMETER_TYPE_SRV
-                            && slot == tempo_shader::emit::SLOT_TABLES
+                            && (slot == tempo_shader::emit::SLOT_TABLES
+                                || tempo_shader::emit::is_promoted_image(slot))
                     };
                     if tabled {
                         ranges.push(Box::new(D3D12_DESCRIPTOR_RANGE1 {

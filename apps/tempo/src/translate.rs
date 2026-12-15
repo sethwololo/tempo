@@ -89,6 +89,9 @@ struct Tally {
     /// dwords are past their stage's share (`emit::root_budget`), with the
     /// most a program takes.
     promoted: [[usize; 2]; 4],
+    /// Likewise for tables' images read through one-view tables of their own
+    /// (`emit::HostShader::promoted_images`).
+    promoted_images: [[usize; 2]; 4],
     past_budget: [usize; 4],
     most_dwords: [u32; 4],
     /// Reason → programs stopped by it, and the first one.
@@ -185,6 +188,8 @@ impl Tally {
         for k in 0..4 {
             self.promoted[k][0] += other.promoted[k][0];
             self.promoted[k][1] += other.promoted[k][1];
+            self.promoted_images[k][0] += other.promoted_images[k][0];
+            self.promoted_images[k][1] += other.promoted_images[k][1];
             self.past_budget[k] += other.past_budget[k];
             self.most_dwords[k] = self.most_dwords[k].max(other.most_dwords[k]);
         }
@@ -406,8 +411,9 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
     );
     println!(
         "promoted     tables' views read as constants through root CBVs of their own: {} vertex programs ({} views), \
-         {} pixel ({}), {} compute ({}), {} mesh ({}); root signature dwords past the stage's share (28, 36, 64, \
-         28), with or without them: {} {} {} {} programs, the most {} {} {} {}",
+         {} pixel ({}), {} compute ({}), {} mesh ({}); tables' images through one-view tables of their own: {} \
+         vertex ({}), {} pixel ({}), {} compute ({}), {} mesh ({}); root signature dwords past the stage's share \
+         (28, 36, 64, 28), with or without them: {} {} {} {} programs, the most {} {} {} {}",
         t.promoted[0][0],
         t.promoted[0][1],
         t.promoted[1][0],
@@ -416,6 +422,14 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         t.promoted[2][1],
         t.promoted[3][0],
         t.promoted[3][1],
+        t.promoted_images[0][0],
+        t.promoted_images[0][1],
+        t.promoted_images[1][0],
+        t.promoted_images[1][1],
+        t.promoted_images[2][0],
+        t.promoted_images[2][1],
+        t.promoted_images[3][0],
+        t.promoted_images[3][1],
         t.past_budget[0],
         t.past_budget[1],
         t.past_budget[2],
@@ -936,6 +950,10 @@ fn translate_built(
                     if !shader.promoted_cbvs.is_empty() {
                         t.promoted[k][0] += 1;
                         t.promoted[k][1] += shader.promoted_cbvs.len();
+                    }
+                    if !shader.promoted_images.is_empty() {
+                        t.promoted_images[k][0] += 1;
+                        t.promoted_images[k][1] += shader.promoted_images.len();
                     }
                     let dwords = shader.root_dwords();
                     t.past_budget[k] += usize::from(dwords > emit::root_budget(shader.stage));

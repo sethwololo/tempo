@@ -1083,6 +1083,13 @@ impl<'a> Lower<'a> {
                 if let Some(&h) = self.handles.get(&key) {
                     return Ok(h);
                 }
+                // A table's image read through a one-view table of its own
+                // (`promoted`): the host binds the slot its word names, which
+                // the stage's list still holds for it.
+                if !sampler && let Some(h) = self.promoted_image(src, props) {
+                    self.note_slot(src);
+                    return Ok(h);
+                }
                 let index = self.heap_index(*load, *first, sampler)?;
                 let index = self.listed(src, index, sampler, props);
                 // A waterfall loop's load at the first lane's offset reads
