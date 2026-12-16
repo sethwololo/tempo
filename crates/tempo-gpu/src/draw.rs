@@ -4489,6 +4489,7 @@ impl State {
             // The views it reads through root CBVs of their own: where each is
             // bound, before the user data that says the rows it begins early
             // by; with none, zeros.
+            let promoted_part = crate::tparts::part(crate::tparts::PROMOTED);
             let mut promoted = std::mem::take(&mut self.scratch.promoted);
             promoted.clear();
             for place in &t.host.promoted_cbvs {
@@ -4528,6 +4529,7 @@ impl State {
                 }
             }
             self.scratch.images = images;
+            drop(promoted_part);
             self.scratch.uavs = uavs;
             if let Some((param, dwords)) = stage.user_data {
                 let mut values = std::mem::take(&mut self.scratch.values);
