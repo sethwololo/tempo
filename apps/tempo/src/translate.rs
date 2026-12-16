@@ -101,8 +101,15 @@ struct Tally {
     /// Programs whose scalar buffer loads read raw views 4 or 2 dwords at
     /// once, and those loads of 4 and of 2 (`emit::smem_chunks_lowered`).
     smem_chunks: [usize; 3],
+    /// Programs the clean-up's integer bounds changed, the instructions
+    /// whose value they gave, and those made one cast or clamp for two
+    /// (`emit::int_range_done`).
+    int_range: [usize; 3],
     past_budget: [usize; 4],
     most_dwords: [u32; 4],
+    /// Per stage (vertex, pixel, compute, mesh): instructions after the
+    /// clean-up, and raw buffer loads among them (`emit::size_emitted`).
+    size: [[usize; 2]; 4],
     /// Reason → programs stopped by it, and the first one.
     failed: BTreeMap<String, (usize, String)>,
     /// With `--list`: one line per program and outcome.
@@ -198,6 +205,7 @@ impl Tally {
         self.early_depth[1] += other.early_depth[1];
         for k in 0..3 {
             self.smem_chunks[k] += other.smem_chunks[k];
+            self.int_range[k] += other.int_range[k];
         }
         for k in 0..4 {
             self.promoted[k][0] += other.promoted[k][0];
@@ -208,6 +216,8 @@ impl Tally {
             self.promoted_uavs[k][1] += other.promoted_uavs[k][1];
             self.past_budget[k] += other.past_budget[k];
             self.most_dwords[k] = self.most_dwords[k].max(other.most_dwords[k]);
+            self.size[k][0] += other.size[k][0];
+            self.size[k][1] += other.size[k][1];
         }
         for (k, n) in other.exports {
             *self.exports.entry(k).or_default() += n;
@@ -429,6 +439,23 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         "scalar loads {} programs read raw views by loads of 4 dwords ({}) and of 2 ({}) where loads of \
          one did",
         t.smem_chunks[0], t.smem_chunks[1], t.smem_chunks[2]
+    );
+    println!(
+        "integer bounds {} programs: {} clamps, masks, maxima or tests of wrapping the bounds of their \
+         operands make needless, {} casts or clamps made one of two",
+        t.int_range[0], t.int_range[1], t.int_range[2]
+    );
+    println!(
+        "code         instructions after the clean-up (raw buffer loads among them): {} ({}) vertex, {} ({}) \
+         pixel, {} ({}) compute, {} ({}) mesh",
+        t.size[0][0],
+        t.size[0][1],
+        t.size[1][0],
+        t.size[1][1],
+        t.size[2][0],
+        t.size[2][1],
+        t.size[3][0],
+        t.size[3][1]
     );
     println!(
         "LDS meetings {} compute programs whose console waves are two host waves meeting around their \
@@ -967,6 +994,12 @@ fn translate_built(
                     t.smem_chunks[1] += fours as usize;
                     t.smem_chunks[2] += twos as usize;
                 }
+                let [given, simpler] = emit::int_range_done();
+                if given + simpler > 0 {
+                    t.int_range[0] += 1;
+                    t.int_range[1] += given as usize;
+                    t.int_range[2] += simpler as usize;
+                }
                 // Kills whose killed lanes go on with their quad.
                 let [by_quad, on] = emit::live_quads_lowered();
                 if by_quad + on > 0 {
@@ -1013,6 +1046,9 @@ fn translate_built(
                     let dwords = shader.root_dwords();
                     t.past_budget[k] += usize::from(dwords > emit::root_budget(shader.stage));
                     t.most_dwords[k] = t.most_dwords[k].max(dwords);
+                    let [insts, raw] = emit::size_emitted();
+                    t.size[k][0] += insts as usize;
+                    t.size[k][1] += raw as usize;
                 }
                 let [made, left] = shader.lds_meetings;
                 if made + left > 0 {
