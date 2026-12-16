@@ -1,2 +1,44 @@
+// The launcher's resources: its icon, its manifest and its version. `build.rs` defines the
+// version's macros (TEMPO_MAJOR, TEMPO_MINOR, TEMPO_PATCH, TEMPO_VERSION) from the package's.
+
 // The launcher's icon: the first icon of the executable is the one Windows shows for it.
 1 ICON "../../crates/tempo-theme/assets/tempo.ico"
+
+// The application manifest Windows reads as it starts the program: resource 1 of type 24
+// (RT_MANIFEST).
+1 24 "launcher.manifest"
+
+#define TEMPO_TEXT2(x) #x
+#define TEMPO_TEXT(x) TEMPO_TEXT2(x)
+
+// The version Explorer shows in the file's properties. FILEOS 0x40004 is VOS_NT_WINDOWS32 and
+// FILETYPE 1 is VFT_APP; the strings are in US English (0x409), in Unicode (1200, 0x4B0).
+1 VERSIONINFO
+FILEVERSION TEMPO_MAJOR, TEMPO_MINOR, TEMPO_PATCH, 0
+PRODUCTVERSION TEMPO_MAJOR, TEMPO_MINOR, TEMPO_PATCH, 0
+FILEFLAGSMASK 0x3F
+FILEFLAGS 0
+FILEOS 0x40004
+FILETYPE 1
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "tempo contributors"
+            VALUE "FileDescription", "tempo launcher"
+            VALUE "FileVersion", TEMPO_TEXT(TEMPO_VERSION)
+            VALUE "InternalName", "tempo-launcher"
+            VALUE "LegalCopyright", "Copyright (C) the tempo contributors and the projects CREDITS.md names. Licensed under GPL-3.0-or-later."
+            VALUE "OriginalFilename", "tempo-launcher.exe"
+            VALUE "ProductName", "tempo"
+            VALUE "ProductVersion", TEMPO_TEXT(TEMPO_VERSION)
+            VALUE "Comments", "Source code: https://github.com/sethwololo/tempo"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

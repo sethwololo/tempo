@@ -379,7 +379,8 @@ fn step(job: &Install, what: &str, repaint: &dyn Fn()) {
     repaint();
 }
 
-/// Windows' own TLS and certificate store.
+/// Windows' own TLS and certificate store, over HTTPS only: a redirect to
+/// plain HTTP is refused.
 fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder()
@@ -388,6 +389,7 @@ fn agent() -> ureq::Agent {
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)
+        .https_only(true)
         .user_agent("tempo-launcher")
         .build()
         .into()
@@ -496,14 +498,15 @@ mod tests {
     }
 
     #[test]
-    fn files_downloaded_on_their_own_are_urls() {
+    fn every_download_is_an_https_url() {
         for c in &ALL {
-            if let Source::Files { .. } = c.source {
-                assert!(
+            match c.source {
+                Source::Archive { url, .. } => assert!(url.starts_with("https://"), "{url}"),
+                Source::Files { .. } => assert!(
                     c.files.iter().all(|f| f.from.starts_with("https://")),
                     "{}",
                     c.label
-                );
+                ),
             }
         }
         assert_eq!(ALL[2].host(), "raw.githubusercontent.com");
