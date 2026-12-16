@@ -92,6 +92,41 @@
 //!   few, and raw reads are joined over a view's shift guard as well. From
 //!   vodka (`OptProfile`, `opt_config_for`), adapted there from
 //!   @frizzynero's nerofrizzy/Whiskey v0.1.1.
+//! - [`GUARDS`]: the lowering writes a register under its lane's condition
+//!   as a select between the new value and the old. A select whose every
+//!   use sits behind the same condition is one of its sides
+//!   ([`Module::remove_guarded_selects`],
+//!   [`Module::narrow_guarded_selects`]), trees of selects on one condition
+//!   are one ([`Module::simplify_select_trees`]), two branches on one
+//!   condition are one and a small one is selects
+//!   ([`Module::fuse_same_cond_diamonds`],
+//!   [`Module::fold_simple_diamonds`]), a block one branch alone leads to
+//!   goes on in the block before it ([`Module::simplify_cfg`],
+//!   [`Module::merge_linear_blocks`]), a vote of the wave asked again is
+//!   the first answer ([`Module::fold_exec_masks`]), the integer rules of
+//!   [`Module::simplify_further`] apply, and in a program that is not a
+//!   pixel program the private work behind a group of selects runs only
+//!   where a lane takes it ([`Module::guard_material_work`]). From vodka
+//!   (`GUARDS` and what its `FOLD` runs of these); `opt/guards.rs`,
+//!   `opt/folds.rs`, `opt/guarded.rs`.
+//! - [`IDIOMS`]: a field of a dword taken by a mask and shifts is one
+//!   bitfield extract, a lane count clamped by hand one minimum, a read of
+//!   the lane a ballot names first a first-lane read, a read of a lane of
+//!   the thread's quad a quad read and the difference of two a derivative,
+//!   a ballot compared with zero a vote; a first-lane read of a value every
+//!   lane computes alike is the value; a register that carries float bits
+//!   from join to join is a float ([`Module::fold_idiom`],
+//!   [`Module::retype_float_joins`], [`Module::fold_quad_derivatives`]).
+//!   From vodka (`IDIOMS`); `opt/idioms.rs`.
+//! - [`WAVES`]: what the lanes of a wave share
+//!   ([`Module::wave_uniformity`]): a first-lane read or a vote of a value
+//!   every lane has is the value, a handle every lane indexes alike is not
+//!   marked as indexed apart ([`Module::fold_uniform_wave_reads`]), a loop
+//!   that takes one lane's turn at a time over values no turn changes runs
+//!   once ([`Module::collapse_invariant_wave_waterfalls`]), and a barrier
+//!   next to one that covers it, or fencing writes no path makes, goes
+//!   ([`Module::dedup_barriers`], [`Module::narrow_barrier_modes`]). From
+//!   vodka (what its `FOLD` and `DEAD` run of these); `opt/waves.rs`.
 //!
 //! Which passes run is `emit::shader_opt()` (`TEMPO_SHADER_OPT`), part of
 //! the translation and so of the shader cache's key.
@@ -108,9 +143,16 @@ use crate::emit::shader::{
     SLOT_TABLES, USER_DATA_SPACE,
 };
 
+#[cfg(test)]
+mod exact_tests;
+mod folds;
+mod guarded;
+mod guards;
+mod idioms;
 mod pressure;
 #[cfg(test)]
 mod random_tests;
+mod waves;
 use pressure::{CseScope, DescMode, LicmMode, OptConfig, SinkRematMode};
 
 /// Dead-code elimination.
@@ -147,6 +189,16 @@ pub const REGISTERS: u32 = 512;
 pub const DOM_LOADS: u32 = 8192;
 /// The passes run as the program's profile says (`by_hash::OptProfile`).
 pub const PROFILES: u32 = 32768;
+/// Bitfield, lane-count, first-lane, quad and vote idioms as the host's
+/// own instructions, and float bits kept floats from join to join.
+pub const IDIOMS: u32 = 1024;
+/// Selects, branches and blocks that guard what their uses already guard,
+/// the exact integer folds, and private work gated by the lanes that take
+/// it.
+pub const GUARDS: u32 = 2048;
+/// What the lanes of a wave share: reads of another lane's value, turns of
+/// a loop and barriers it makes needless.
+pub const WAVES: u32 = 16384;
 /// The passes over the module.
 pub const MODULE: u32 = DEAD
     | FOLD
@@ -157,8 +209,11 @@ pub const MODULE: u32 = DEAD
     | INT_RANGE
     | HOIST
     | REGISTERS
+    | IDIOMS
+    | GUARDS
     | WIDE
     | DOM_LOADS
+    | WAVES
     | PROFILES;
 /// Every pass.
 pub const ALL: u32 = MODULE | FIRST;
@@ -472,17 +527,49 @@ impl Module {
     pub(crate) fn optimise_with_profile(&mut self, passes: u32, profile: OptProfile) {
         self.gfx_reg = passes & REGISTERS != 0;
         let cfg = self.opt_config_for(passes, profile);
-        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED | INT_RANGE | HOIST | DOM_LOADS) != 0 {
+        if passes
+            & (FOLD
+                | REUSE
+                | FACTS
+                | LOADS
+                | FIXED
+                | INT_RANGE
+                | HOIST
+                | DOM_LOADS
+                | IDIOMS
+                | GUARDS
+                | WAVES)
+            != 0
+        {
             // Values merged in one round can make two joins the same in
             // the next (a loop's registers that only go round), and a
             // branch that goes one way leaves blocks with one way in.
-            for _ in 0..4 {
+            // (vodka goes round six times: so with what came from its rounds)
+            let rounds = if passes & (GUARDS | IDIOMS | WAVES) != 0 {
+                6
+            } else {
+                4
+            };
+            for _ in 0..rounds {
                 let mut changed = self.merge(passes, cfg);
                 if passes & WIDE != 0 {
                     changed |= self.fuse_cbuffer_rows(cfg.cse == CseScope::AllCrossBlock);
                 }
                 if passes & FOLD != 0 {
+                    if passes & GUARDS != 0 {
+                        changed |= self.simplify_select_trees();
+                        changed |= self.narrow_guarded_selects();
+                    }
                     changed |= self.prune();
+                    if passes & GUARDS != 0 {
+                        let reached = if passes & DEAD != 0 {
+                            let effects = self.effects();
+                            Some(self.drop_dead_insts(&effects))
+                        } else {
+                            None
+                        };
+                        changed |= self.simplify_cfg(reached);
+                    }
                 }
                 if passes & WIDE != 0 {
                     if cfg.wide_shifted_loads {
@@ -498,6 +585,10 @@ impl Module {
                         changed |= self.hoist_heap_handles();
                     }
                 }
+                if passes & (FOLD | WAVES) == (FOLD | WAVES) {
+                    changed |= self.fold_uniform_wave_reads();
+                    changed |= self.collapse_invariant_wave_waterfalls();
+                }
                 if !changed {
                     break;
                 }
@@ -509,8 +600,45 @@ impl Module {
             self.fuse_cbuffer_rows(cfg.cse == CseScope::AllCrossBlock);
             self.widen_regions(cfg.wide_shifted_loads);
         }
+        let guards = passes & (GUARDS | FOLD | DEAD) == (GUARDS | FOLD | DEAD);
+        if guards && !self.blocks.is_empty() {
+            if !self.pixel_stage && self.fold_exec_masks() {
+                self.prune();
+                self.merge_linear_blocks();
+            }
+            if self.fuse_same_cond_diamonds() {
+                self.merge_linear_blocks();
+                self.merge(passes, cfg);
+            }
+        }
+        if passes & (GUARDS | DEAD) == (GUARDS | DEAD) && !self.blocks.is_empty() {
+            self.drop_dead();
+            let mut guards_changed = false;
+            for _ in 0..3 {
+                if !self.remove_guarded_selects() {
+                    break;
+                }
+                guards_changed = true;
+            }
+            if guards_changed {
+                self.merge(passes, cfg);
+            }
+        }
         if passes & HOIST != 0 && cfg.descriptors != DescMode::None && !self.blocks.is_empty() {
             self.place_descriptors(cfg.descriptors);
+        }
+        if guards && passes & FIXED != 0 && !self.blocks.is_empty() {
+            self.fold_simple_diamonds();
+        }
+        if passes & (IDIOMS | DEAD) == (IDIOMS | DEAD) {
+            self.retype_float_joins();
+            if !self.whole_quad.is_empty() {
+                self.fold_quad_derivatives();
+            }
+        }
+        if guards {
+            self.fold_scaled_integer_guards();
+            self.merge_linear_blocks();
         }
         if passes & WIDE != 0 {
             self.reassociate_aligned_add_or();
@@ -523,8 +651,16 @@ impl Module {
                 self.narrow_raw_loads();
             }
         }
+        if passes & GUARDS != 0 && passes & (REUSE | FIXED) != 0 {
+            // Retyping and widening can expose matches after the first walk.
+            self.merge(passes & (REUSE | FIXED), cfg);
+        }
         if passes & DEAD != 0 {
             self.drop_dead();
+            if passes & WAVES != 0 {
+                self.dedup_barriers();
+                self.narrow_barrier_modes();
+            }
             if passes & (REUSE | REGISTERS) == (REUSE | REGISTERS)
                 && cfg.sink_remat != SinkRematMode::None
                 && !self.blocks.is_empty()
@@ -548,7 +684,10 @@ impl Module {
                     c.set([ran, before, held]);
                 });
             }
-        } else if passes & (FOLD | LOADS | FIXED | INT_RANGE | WIDE | DOM_LOADS) != 0 {
+        } else if passes
+            & (FOLD | LOADS | FIXED | INT_RANGE | WIDE | DOM_LOADS | IDIOMS | GUARDS | WAVES)
+            != 0
+        {
             // A call folded or merged away can be an intrinsic's last: its
             // declaration alone is invalid.
             self.drop_unused_functions();
@@ -1011,7 +1150,12 @@ impl Module {
             }
             Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..) => Effect::Writes,
             Op::Phi(_) => Effect::Lanes,
-            Op::Call(f, _) => effects[*f as usize],
+            // (a fold of this walk can have declared the function after the
+            // table was made)
+            Op::Call(f, _) => effects
+                .get(*f as usize)
+                .copied()
+                .unwrap_or_else(|| effect(&self.funcs[*f as usize])),
         }
     }
 
@@ -1117,7 +1261,11 @@ impl Module {
         }
         let effects = self.effects();
         let tree = self.dominator_tree();
-        let fixed = (passes & FIXED != 0).then(|| !self.stores_to_buffers());
+        let immutable_reads = passes & (FIXED | IDIOMS) != 0 && !self.stores_to_buffers();
+        let fixed = (passes & FIXED != 0).then_some(immutable_reads);
+        // [`IDIOMS`]: by instruction, one value in every lane (the block's
+        // instructions so far; a join is not followed).
+        let mut uniform = (passes & IDIOMS != 0).then(|| vec![false; self.insts.len()]);
         let regions = (passes & DOM_LOADS != 0 && cfg.dom_loads)
             .then(|| self.memory_regions(&tree, &effects));
         let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
@@ -1260,7 +1408,11 @@ impl Module {
                     continue;
                 }
                 if passes & FOLD != 0
-                    && let Some(v) = self.simplify(i, &mut changed)
+                    && let Some(v) = if passes & GUARDS != 0 {
+                        self.simplify_further(i, &mut changed)
+                    } else {
+                        self.simplify(i, &mut changed)
+                    }
                 {
                     repl[i as usize] = Some(v);
                     changed = true;
@@ -1272,6 +1424,14 @@ impl Module {
                     repl[i as usize] = Some(v);
                     changed = true;
                     continue;
+                }
+                if let Some(uniform) = &mut uniform {
+                    if let Some(v) = self.fold_idiom(i, uniform, &mut changed) {
+                        repl[i as usize] = Some(v);
+                        changed = true;
+                        continue;
+                    }
+                    uniform[i as usize] = self.uniform_inst(i, uniform, immutable_reads);
                 }
                 let class = self.class(&effects, i);
                 let unchanging = match class {
@@ -1425,6 +1585,13 @@ impl Module {
     /// blocks. Blocks no branch reaches are emptied (they are not written).
     fn drop_dead(&mut self) {
         let effects = self.effects();
+        self.drop_dead_insts(&effects);
+        self.drop_unused_functions();
+        self.drop_unused_tables();
+    }
+
+    /// [`Self::drop_dead`]'s instructions; the blocks reached.
+    fn drop_dead_insts(&mut self, effects: &[Effect]) -> Vec<bool> {
         let reached = self.reached();
         let mut live = vec![false; self.insts.len()];
         let mut work: Vec<u32> = Vec::new();
@@ -1441,7 +1608,7 @@ impl Module {
                 continue;
             }
             for &i in &blk.body {
-                if self.has_effect(&effects, i) {
+                if self.has_effect(effects, i) {
                     mark(&mut live, &mut work, V::Inst(i));
                 }
             }
@@ -1463,8 +1630,7 @@ impl Module {
                 blk.phis.clear();
             }
         }
-        self.drop_unused_functions();
-        self.drop_unused_tables();
+        reached
     }
 
     fn op_of(&self, v: V) -> Option<&Op> {
@@ -3830,7 +3996,7 @@ mod tests {
     use super::*;
     use crate::emit::shader::Shader;
 
-    fn instruction(m: &Module, v: V) -> &Op {
+    pub(super) fn instruction(m: &Module, v: V) -> &Op {
         let V::Inst(i) = v else {
             panic!("expected an instruction")
         };
@@ -3848,7 +4014,7 @@ mod tests {
             .collect()
     }
 
-    fn calls(m: &Module, b: usize, name: &str) -> Vec<V> {
+    pub(super) fn calls(m: &Module, b: usize, name: &str) -> Vec<V> {
         m.blocks[b]
             .body
             .iter()
@@ -3859,7 +4025,7 @@ mod tests {
     }
 
     /// A raw read of one dword at `address` (`float`: as `f32`).
-    fn raw(s: &mut Shader, b: usize, handle: V, address: V, float: bool) -> V {
+    pub(super) fn raw(s: &mut Shader, b: usize, handle: V, address: V, float: bool) -> V {
         let unused = s.m.undef(s.t.i32);
         let one = s.m.i8(1);
         let four = s.m.i32(4);

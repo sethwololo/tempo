@@ -995,6 +995,17 @@ impl Shader {
         super::bitcode::opt::take_pressure();
         if passes != 0 {
             self.m.optimise(passes);
+            // A compute program's private work behind groups of selects,
+            // gated by the lanes that take it: after the clean-up, which
+            // would undo the branch.
+            let gated = self.threads.is_some()
+                && !self.pixel
+                && self.mesh.is_none()
+                && self.geometry.is_none()
+                && passes & super::bitcode::opt::GUARDS != 0;
+            if gated {
+                self.m.guard_material_work();
+            }
             let used = self.m.usage();
             for (flag, used) in [
                 (flags::WAVE_OPS, used.wave_ops),
@@ -1007,6 +1018,10 @@ impl Shader {
                 if !used {
                     self.flags &= !flag;
                 }
+            }
+            // (a gate asks the wave whether any lane takes it)
+            if gated && used.wave_ops {
+                self.flags |= flags::WAVE_OPS;
             }
             if self.pixel {
                 let console = self.flags & flags::EARLY_DEPTH != 0;

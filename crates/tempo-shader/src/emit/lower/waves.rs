@@ -1247,6 +1247,20 @@ impl<'a> Lower<'a> {
         let c = self.cur;
         let i32t = self.s.t.i32;
         if pick.iter().all(|&q| q == pick[0]) {
+            // For `opt::IDIOMS` (a derivative of the difference of two such reads): the
+            // block, where the lanes of a quad are in it together. A block the lowering
+            // split off an IR block can have lanes apart where the IR block has not.
+            if self.s.pixel
+                && self.block[self.cur_ir] == Some(c)
+                && crate::emit::shader_opt() & crate::emit::bitcode::opt::IDIOMS != 0
+                && self
+                    .quad_whole
+                    .get_or_insert_with(|| quad_blocks(self.x.st))
+                    .as_ref()
+                    .is_some_and(|blocks| blocks[self.cur_ir])
+            {
+                self.s.m.mark_whole_quad(c);
+            }
             let k = self.s.m.i32(pick[0]);
             return self
                 .s

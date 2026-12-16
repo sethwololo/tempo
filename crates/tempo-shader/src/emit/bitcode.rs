@@ -5,7 +5,7 @@
 //! it is written: functions, then constants (all at module level), then the
 //! instructions of `main` in block order.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub mod opt;
 mod pairs;
@@ -221,12 +221,31 @@ pub(crate) struct Module {
     pixel_stage: bool,
     /// Whether `opt::REGISTERS` runs on this module (`optimise` sets it).
     gfx_reg: bool,
+    /// The blocks whose quad reads see their whole quad
+    /// ([`Self::mark_whole_quad`]): where `opt::IDIOMS` may make a
+    /// derivative of the difference of two.
+    whole_quad: HashSet<usize>,
+    /// For a test: [`Self::wave_uniform_mode`]'s answer, whatever the host.
+    wave_uniform: Option<(bool, bool)>,
 }
 
 impl Module {
     /// Says the module is a pixel program's.
     pub fn set_pixel_stage(&mut self) {
         self.pixel_stage = true;
+    }
+
+    /// Says the lanes of a quad are in `block` together, all of them or
+    /// none (the lowering's `quad_blocks`).
+    pub fn mark_whole_quad(&mut self, block: usize) {
+        self.whole_quad.insert(block);
+    }
+
+    /// For a test: whether `opt::WAVES` follows loops, and whether the host
+    /// is NVIDIA's.
+    #[cfg(test)]
+    pub(crate) fn set_wave_uniform(&mut self, on: bool, nvidia: bool) {
+        self.wave_uniform = Some((on, nvidia));
     }
 
     fn ty(&mut self, def: TypeDef) -> Ty {
@@ -320,6 +339,17 @@ impl Module {
         match v {
             V::Const(i) => match self.consts[i as usize].1 {
                 Const::Int(x) => Some(x),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The value of an f32 constant; `None` for anything else.
+    pub fn f32_value(&self, v: V) -> Option<f32> {
+        match v {
+            V::Const(i) => match self.consts[i as usize].1 {
+                Const::Float(bits) => Some(f32::from_bits(bits)),
                 _ => None,
             },
             _ => None,
