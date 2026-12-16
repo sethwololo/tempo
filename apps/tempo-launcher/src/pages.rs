@@ -1,5 +1,5 @@
 //! The launcher's pages, and the pieces of the look they share: cards,
-//! captions, tabs, toggles and rows across the whole width.
+//! captions, tabs, the switch, a toolbar's chips and rows across the whole width.
 
 pub mod components;
 pub mod logs;
@@ -7,6 +7,7 @@ pub mod play;
 pub mod profiles;
 pub mod settings;
 pub mod shaders;
+pub mod system;
 
 use eframe::egui;
 use egui::{RichText, Stroke};
@@ -69,8 +70,56 @@ pub fn tabs(ui: &mut egui::Ui, shown: &mut usize, labels: &[&str]) {
     });
 }
 
-/// A toggle drawn as a chip: lit in `tone` when on, outlined when off.
-pub fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, tone: egui::Color32) -> bool {
+/// The switch, the one control for what is on or off: a rail with a knob, amber when on, and
+/// "On" or "Off" written beside it. True when it was pressed (`on` is then the new state).
+pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> bool {
+    const SIZE: egui::Vec2 = egui::vec2(38.0, 20.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (rect, rail) = ui.allocate_exact_size(SIZE, egui::Sense::click());
+        let said = if *on { "On" } else { "Off" };
+        rail.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, said)
+        });
+        if ui.is_rect_visible(rect) {
+            let at = ui.ctx().animate_bool_responsive(rail.id, *on);
+            let (fill, knob) = if *on {
+                (colour::AMBER, colour::BLACK)
+            } else {
+                (colour::LINE_STRONG, colour::TEXT)
+            };
+            let radius = rect.height() / 2.0;
+            ui.painter().rect_filled(rect, radius, fill);
+            let x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), at);
+            ui.painter()
+                .circle_filled(egui::pos2(x, rect.center().y), radius - 3.5, knob);
+        }
+        let tone = if *on { colour::AMBER } else { colour::DIM };
+        let word = ui.add(
+            egui::Label::new(
+                RichText::new(said)
+                    .font(tempo_theme::semibold(13.5))
+                    .color(tone),
+            )
+            .selectable(false)
+            .sense(egui::Sense::click()),
+        );
+        if rail.hovered() || word.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let pressed = rail.clicked() || word.clicked();
+        if pressed {
+            *on = !*on;
+        }
+        pressed
+    })
+    .inner
+}
+
+/// A chip of a toolbar that shows or hides something of a view (a kind of log line, its
+/// following of the last line): lit in `tone` when on, outlined when off. What is on or off for
+/// the game or the launcher is a [`switch`].
+pub fn filter(ui: &mut egui::Ui, on: &mut bool, label: &str, tone: egui::Color32) -> bool {
     let text = RichText::new(label).size(13.5);
     let button = if *on {
         egui::Button::new(text.color(tone))
@@ -86,6 +135,11 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, tone: egui::Color32
         *on = !*on;
     }
     clicked
+}
+
+/// A line of text in the dim colour that wraps at the width there is.
+pub fn dim(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).color(colour::DIM)).wrap());
 }
 
 /// A row `height` points high across the whole width, every other one

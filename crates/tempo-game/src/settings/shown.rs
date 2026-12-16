@@ -56,6 +56,9 @@ pub fn shown(text: &str) -> String {
         "dittosr" => "DittoSR".to_owned(),
         "playstation" => "PlayStation".to_owned(),
         "streamline" => "Streamline".to_owned(),
+        "series x" => "Series X".to_owned(),
+        "series s" => "Series S".to_owned(),
+        "pc (experimental)" => "PC (experimental)".to_owned(),
         t if t.len() == 1 => t.to_uppercase(),
         t => capital(t),
     }
@@ -67,6 +70,8 @@ pub fn shown(text: &str) -> String {
 pub struct Needs {
     pub key: &'static str,
     pub any_of: &'static [&'static str],
+    /// What to choose for it, said to the player: "Needs DLSS as the upscaler".
+    pub reason: &'static str,
 }
 
 /// Every upscaler of the layer's (the default is the title's own, off).
@@ -76,16 +81,30 @@ impl Setting {
     /// What it needs to be listed, in the launcher and the menu alike: an option that only
     /// does something with another one's choice is not shown without it.
     pub fn needs(&self) -> Option<Needs> {
-        let (key, any_of): (_, &'static [&'static str]) = match self.key {
-            "ray_reconstruction" => ("upscaler", &["dlss"]),
-            "rr_model" => ("ray_reconstruction", &["on"]),
-            "sr_model" => ("upscaler", &["dlss"]),
-            "upscaler_mode" | "upscaler_sharpening" => ("upscaler", AN_UPSCALER),
-            "frame_generator" => ("frame_generation", &["2x", "3x", "4x"]),
-            "fg_backend" => ("frame_generator", &["default", "dlss"]),
+        let (key, any_of, reason): (_, &'static [&'static str], _) = match self.key {
+            "ray_reconstruction" => ("upscaler", &["dlss"], "Needs DLSS as the upscaler"),
+            "rr_model" => ("ray_reconstruction", &["on"], "Needs Ray Reconstruction on"),
+            "sr_model" => ("upscaler", &["dlss"], "Needs DLSS as the upscaler"),
+            "upscaler_mode" | "upscaler_sharpening" => {
+                ("upscaler", AN_UPSCALER, "Needs an upscaler chosen")
+            }
+            "frame_generator" => (
+                "frame_generation",
+                &["2x", "3x", "4x"],
+                "Needs frame generation on",
+            ),
+            "fg_backend" => (
+                "frame_generator",
+                &["default", "dlss"],
+                "Needs DLSS as the frame generator",
+            ),
             _ => return None,
         };
-        Some(Needs { key, any_of })
+        Some(Needs {
+            key,
+            any_of,
+            reason,
+        })
     }
 
     /// Whether it is listed: what it needs is chosen, and the option it needs is listed
@@ -174,8 +193,10 @@ impl Page {
             Page::Effects => {
                 "The finished picture: its brightness and colour, sharpening, and the title's own screen effects."
             }
-            Page::Game => "How the game starts, and its view.",
-            Page::Controls => "The prompts, the mouse, and PlayStation pads.",
+            Page::Controls => "The view, the prompts, the mouse, and PlayStation pads.",
+            Page::Launch => {
+                "How the game starts: the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log."
+            }
             _ => {
                 "Settings the title reads whose effect on this host is not known: each may change the picture, or nothing."
             }

@@ -1,10 +1,9 @@
-//! Shaders: the caches a run fills (under the cache directory), their
-//! sizes, the precompile of the pipelines earlier runs listed (`tempo
-//! precompile`), and the clearing of a cache. Neither runs while the game
-//! does: it reads and writes the same folders. Also whether tempo uses our
-//! replacement shaders (`tempo_core::replacements`), and their folder.
+//! Shaders, a tab of the System page: the caches a run fills (under the
+//! cache directory), their sizes, the precompile of the pipelines earlier
+//! runs listed (`tempo precompile`), and the clearing of a cache. Neither
+//! runs while the game does: it reads and writes the same folders.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
@@ -13,8 +12,7 @@ use tempo_theme::colour;
 
 use crate::App;
 use crate::jobs::{self, State};
-use crate::pages::{caption, card, cell, row, title, toggle};
-use tempo_core::replacements;
+use crate::pages::{caption, card, cell, dim, row};
 
 /// A cache a run fills, by its folder under the cache directory.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -105,38 +103,6 @@ pub struct ShadersPage {
     precompiling: bool,
     /// A clearing ran at the last frame.
     was_clearing: bool,
-    /// The replacement shaders' folder, found when the page is first shown.
-    replacements: Option<Replacements>,
-}
-
-/// The replacement shaders' folder as `tempo.exe` finds it, and what it holds.
-struct Replacements {
-    /// The folder, or the folders looked for.
-    folder: Result<PathBuf, Vec<PathBuf>>,
-    /// Its replacements: the `.dxil` files.
-    count: usize,
-    /// Why the last turning on or off failed.
-    failed: Option<String>,
-}
-
-impl Replacements {
-    /// The folder for `tempo.exe` in `dir`.
-    fn find(dir: &Path) -> Replacements {
-        let folder = replacements::folder(dir);
-        let count = folder.as_ref().map_or(0, |f| {
-            std::fs::read_dir(f).map_or(0, |entries| {
-                entries
-                    .flatten()
-                    .filter(|e| e.path().extension().is_some_and(|x| x == "dxil"))
-                    .count()
-            })
-        });
-        Replacements {
-            folder,
-            count,
-            failed: None,
-        }
-    }
 }
 
 /// Counts the caches' sizes on a thread: the pipelines are tens of
@@ -174,11 +140,11 @@ fn size(dir: &Path) -> (u64, u64) {
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    title(
+    dim(
         ui,
-        "Shaders",
-        "The title's shaders are translated and their pipelines compiled the first time, and kept in the cache. After a driver update, or once cleared, they are made again while the title's menu shows, which takes minutes: the precompile makes them beforehand.",
+        "The game's shaders are translated and compiled the first time, and kept. After a driver or tempo update, or once cleared, they are made again while the game's menu shows, which takes minutes: the precompile makes them beforehand.",
     );
+    ui.add_space(10.0);
     let Some(cache) = app.cache.clone() else {
         ui.colored_label(colour::ERROR, "No cache directory.");
         return;
@@ -189,8 +155,6 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             card(ui, |ui| precompile(app, ui, &ctx));
             ui.add_space(16.0);
             card(ui, |ui| caches(app, ui, &ctx, &cache));
-            ui.add_space(16.0);
-            card(ui, |ui| replacement_shaders(app, ui));
         });
     if let Some(c) = app.shaders.asked {
         confirm(app, &ctx, &cache, c);
@@ -336,70 +300,6 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
         );
         if ui.small_button("Open its folder").clicked() {
             crate::open_folder(cache);
-        }
-    });
-}
-
-/// Whether tempo uses the replacement shaders, a toggle that writes or
-/// removes the folder's `.disable` file, and the folder under it.
-fn replacement_shaders(app: &mut App, ui: &mut egui::Ui) {
-    let dir = app.tempo.parent().unwrap_or(Path::new("."));
-    let found = app
-        .shaders
-        .replacements
-        .get_or_insert_with(|| Replacements::find(dir));
-    caption(ui, "Replacement shaders", colour::DIM);
-    ui.add_space(4.0);
-    ui.add(
-        egui::Label::new(
-            RichText::new(
-                "Shaders of our own in place of the translation of some of the title's programs. Turned off, tempo translates every program itself. A change applies at the next start.",
-            )
-            .color(colour::DIM),
-        )
-        .wrap(),
-    );
-    ui.add_space(10.0);
-    let folder = match &found.folder {
-        Ok(folder) => folder.clone(),
-        Err(looked) => {
-            let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
-            ui.colored_label(
-                colour::ERROR,
-                format!(
-                    "No folder of replacement shaders, and tempo will not start without one: none of these exists: {}",
-                    looked.join(", ")
-                ),
-            );
-            return;
-        }
-    };
-    let mut on = !replacements::disabled(&folder);
-    ui.horizontal(|ui| {
-        if toggle(ui, &mut on, "Use replacement shaders", colour::AMBER) {
-            found.failed = replacements::set_disabled(&folder, !on)
-                .err()
-                .map(|e| format!("{}: {e}", folder.join(replacements::DISABLE).display()));
-        }
-        let held = match found.count {
-            0 => "The folder holds none: tempo translates every program either way.".to_owned(),
-            1 => "1 replacement in the folder.".to_owned(),
-            n => format!("{n} replacements in the folder."),
-        };
-        ui.label(RichText::new(held).color(colour::TEXT));
-    });
-    if let Some(why) = &found.failed {
-        ui.colored_label(colour::ERROR, why);
-    }
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(folder.display().to_string())
-                .monospace()
-                .color(colour::DIM),
-        );
-        if ui.small_button("Open its folder").clicked() {
-            crate::open_folder(&folder);
         }
     });
 }

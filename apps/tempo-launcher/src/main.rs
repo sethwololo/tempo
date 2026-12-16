@@ -107,34 +107,30 @@ fn message_box(text: &str) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Play,
-    Profiles,
     Settings,
-    Shaders,
-    Components,
+    System,
     Logs,
+    /// Not in the bar: opened from the profile on Play.
+    Profiles,
 }
 
 impl Page {
-    const ALL: [Page; 6] = [
-        Page::Play,
-        Page::Profiles,
-        Page::Settings,
-        Page::Shaders,
-        Page::Components,
-        Page::Logs,
-    ];
+    /// The pages of the bar, in its order.
+    const BAR: [Page; 4] = [Page::Play, Page::Settings, Page::System, Page::Logs];
 
     fn label(self) -> &'static str {
         match self {
             Page::Play => "Play",
             Page::Profiles => "Profiles",
             Page::Settings => "Settings",
-            Page::Shaders => "Shaders",
-            Page::Components => "Components",
+            Page::System => "System",
             Page::Logs => "Logs",
         }
     }
 }
+
+/// The launcher's version, as the bar and the System page show it.
+pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 pub struct App {
     /// The data directory, or why there is none.
@@ -143,7 +139,7 @@ pub struct App {
     tempo: PathBuf,
     choices: Choices,
     game: Job,
-    /// `tempo precompile`, from the Shaders page.
+    /// `tempo precompile`, from the System page's Shaders tab.
     precompile: Job,
     /// The precompile ran at the last frame: its end is seen once.
     precompiling: bool,
@@ -156,6 +152,9 @@ pub struct App {
     settings_tab: usize,
     settings_advanced: usize,
     logs: pages::logs::LogsPage,
+    /// The System page's tab, and what its tabs keep.
+    system_tab: pages::system::Tab,
+    system_page: pages::system::SystemPage,
     shaders: pages::shaders::ShadersPage,
     components: pages::components::ComponentsPage,
     /// The cache directory, if there is one.
@@ -191,6 +190,8 @@ impl App {
             settings_tab: 0,
             settings_advanced: 0,
             logs: Default::default(),
+            system_tab: pages::system::Tab::Shaders,
+            system_page: Default::default(),
             shaders: Default::default(),
             components: Default::default(),
             cache,
@@ -244,6 +245,12 @@ impl App {
         }
     }
 
+    /// Shows the System page at `tab`.
+    fn open_system(&mut self, tab: pages::system::Tab) {
+        self.page = Page::System;
+        self.system_tab = tab;
+    }
+
     /// The title's folder under the data directory, if a game is chosen.
     fn title_folder(&self) -> Option<PathBuf> {
         let data = self.data.as_ref().ok()?;
@@ -273,8 +280,8 @@ impl App {
         }
     }
 
-    /// The bar across the top: the mark, the name and how the run stands
-    /// on the left, the pages on the right, the one shown in ivory.
+    /// The bar across the top: the mark, the name, the version and how the run
+    /// stands on the left, the pages on the right, the one shown in ivory.
     fn bar(&mut self, ui: &mut egui::Ui) {
         use tempo_theme::colour;
         ui.horizontal_centered(|ui| {
@@ -286,6 +293,7 @@ impl App {
                     .font(tempo_theme::bold(19.0))
                     .color(colour::IVORY),
             );
+            ui.label(egui::RichText::new(VERSION).size(12.5).color(colour::DIM));
             ui.add_space(10.0);
             let tone = if self.game.running() {
                 colour::AMBER
@@ -312,13 +320,15 @@ impl App {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if link.clicked() {
-                    self.page = Page::Shaders;
+                    self.open_system(pages::system::Tab::Shaders);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 22.0;
-                for page in Page::ALL.into_iter().rev() {
-                    let shown = self.page == page;
+                for page in Page::BAR.into_iter().rev() {
+                    // The profiles are Play's.
+                    let shown =
+                        self.page == page || (page == Page::Play && self.page == Page::Profiles);
                     let text = egui::RichText::new(page.label());
                     let text = if shown {
                         text.font(tempo_theme::semibold(15.0)).color(colour::IVORY)
@@ -326,7 +336,7 @@ impl App {
                         text.size(15.0).color(colour::DIM)
                     };
                     let tab = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
-                    if tab.hovered() && !shown {
+                    if tab.hovered() && self.page != page {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     if tab.clicked() {
@@ -447,8 +457,7 @@ impl eframe::App for App {
                     Page::Play => pages::play::ui(self, ui),
                     Page::Profiles => pages::profiles::ui(self, ui),
                     Page::Settings => pages::settings::ui(self, ui),
-                    Page::Shaders => pages::shaders::ui(self, ui),
-                    Page::Components => pages::components::ui(self, ui),
+                    Page::System => pages::system::ui(self, ui),
                     Page::Logs => pages::logs::ui(self, ui),
                 }
                 if let Some(note) = &self.note {

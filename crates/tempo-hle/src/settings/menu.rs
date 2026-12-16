@@ -1401,7 +1401,7 @@ mod tests {
         let line = |at, label, value, selected| Line {
             at,
             label,
-            default: "Default \u{2013} 60 (title)".to_owned(),
+            default: "Default: 60".to_owned(),
             value,
             selected,
         };

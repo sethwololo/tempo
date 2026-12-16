@@ -145,18 +145,21 @@ enum Command {
         /// Actually start the title. Without it, stop after binding.
         #[arg(long)]
         execute: bool,
-        /// The console model the title sees (device type, memory).
-        #[arg(long, value_enum, default_value_t = Console::SeriesX)]
-        console: Console,
+        /// The console model the title sees (device type, memory). Without it, what
+        /// `TEMPO_CONSOLE` says (the settings file's `console` gives it), else Series X.
+        #[arg(long, value_enum)]
+        console: Option<Console>,
         /// The title's budget for streamed memory (texture levels and
         /// geometry) in MB, in place of the one it sets for the console it
         /// sees: for a card with less memory than that console. Lower
-        /// only; the title drops levels to fit.
+        /// only; the title drops levels to fit. Without it, what `TEMPO_STREAM_BUDGET` says
+        /// (the settings file's `stream_budget` gives it).
         #[arg(long, value_name = "MB")]
         stream_budget: Option<u64>,
         /// The budget of the card's memory the layer goes by, in MB, in
         /// place of the system's where it is lower: for a card other
-        /// programs share, or to run as a smaller card.
+        /// programs share, or to run as a smaller card. Without it, what `TEMPO_CARD_BUDGET`
+        /// says (the settings file's `card_budget` gives it).
         #[arg(long, value_name = "MB")]
         card_budget: Option<u64>,
         /// The player the title sees: a profile with its own XUID, gamertag
@@ -385,6 +388,34 @@ fn launch_settings(exe: &Path) -> Vec<(&'static str, String)> {
     given
 }
 
+/// Safe mode (`TEMPO_SAFE_MODE`, which the settings file's `safe_mode` gives): the layer's own
+/// picture options off for this run, each in the variable that wins over the settings file
+/// (`tempo_game::settings::SAFE_MODE`). Whether it is on.
+fn safe_mode() -> bool {
+    use tempo_game::settings::{SAFE_MODE, SAFE_MODE_VAR};
+    let on =
+        std::env::var(SAFE_MODE_VAR).is_ok_and(|v| !matches!(v.trim(), "" | "0" | "off" | "false"));
+    if on {
+        for (var, value) in SAFE_MODE {
+            // SAFETY: called first thing in `main`, before any thread of this process is started
+            // and before anything reads the environment (as `default_switches`).
+            unsafe { std::env::set_var(var, value) };
+        }
+    }
+    on
+}
+
+/// What the variable `name` says, as `read` takes it; nothing where it is unset or empty. A value
+/// `read` does not take stops the run, named.
+fn asked<T>(name: &str, read: impl Fn(&str) -> Option<T>) -> Result<Option<T>> {
+    match std::env::var(name) {
+        Ok(v) if !v.trim().is_empty() => read(v.trim())
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("{name}={v}: not a value it takes")),
+        _ => Ok(None),
+    }
+}
+
 /// Makes the process per-monitor DPI aware (v2), before any window is made or any display
 /// is asked about: Windows then gives it every size in the monitor's own pixels, so the
 /// default output size is the display's real one (a 3840x2160 display scaled to 150% is not
@@ -408,9 +439,15 @@ fn main() -> Result<()> {
         Command::Run { exe, .. } => launch_settings(exe),
         _ => Vec::new(),
     };
+    let safe = safe_mode();
     default_switches();
     agility::choose();
     tempo_core::logging::init();
+    if safe {
+        tracing::info!(
+            "safe mode: the upscaler, frame generation and Reflex are off for this run, whatever the settings say"
+        );
+    }
     if let Err(why) = dpi {
         tracing::warn!(
             "the process is not per-monitor DPI aware ({why}): Windows' display scaling may shrink the default output size and stretch the window"
@@ -478,6 +515,25 @@ fn main() -> Result<()> {
             profile,
             title_args,
         } => {
+            // What the command line leaves out, the variables say: the settings file's rows
+            // (`launch_settings`), or the environment.
+            let console = match console {
+                Some(console) => console,
+                None => asked("TEMPO_CONSOLE", |v| Console::from_str(v, true).ok())?
+                    .unwrap_or(Console::SeriesX),
+            };
+            let megabytes = |v: &str| match v {
+                "0" | "off" => Some(None),
+                v => v.parse::<u64>().ok().map(Some),
+            };
+            let stream_budget = match stream_budget {
+                Some(mb) => Some(mb),
+                None => asked("TEMPO_STREAM_BUDGET", megabytes)?.flatten(),
+            };
+            let card_budget = match card_budget {
+                Some(mb) => Some(mb),
+                None => asked("TEMPO_CARD_BUDGET", megabytes)?.flatten(),
+            };
             if execute {
                 // Before the D3D12 device, NGX and Streamline are made in `run`.
                 mfg::load();
