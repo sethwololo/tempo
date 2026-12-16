@@ -746,6 +746,7 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut said = Duration::from_secs(60);
         while p.made.get().is_none() {
+            hand_priority(p, ABOVE_NORMAL);
             held = done
                 .wait_timeout(held, Duration::from_secs(1))
                 .unwrap_or_else(|e| e.into_inner())
@@ -915,6 +916,9 @@ fn bump(p: &Arc<Pending>) {
         // The entry further back is passed over once a worker has taken it.
         queue.requested.push_front(p.clone());
     }
+    drop(queue);
+    // A worker that took it before the draw asked makes it at normal priority from here.
+    hand_priority(p, NORMAL);
 }
 
 /// A draw or dispatch keeps what it would write when its pipeline is still
@@ -1055,6 +1059,7 @@ static KEPT_MS: AtomicU64 = AtomicU64::new(0);
 /// Waits until `p` is made or `left` has passed.
 fn until_made(p: &Pending, left: Duration) {
     let started = Instant::now();
+    hand_priority(p, ABOVE_NORMAL);
     let (lock, done) = &DONE;
     let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
     while p.made.get().is_none() {
@@ -1550,17 +1555,19 @@ impl Queue {
         Some(prev == NOT_QUEUED)
     }
 
-    fn pop(&mut self) -> Option<Arc<Pending>> {
+    /// The next pipeline to make, and whether a draw or dispatch asked for it.
+    fn pop(&mut self) -> Option<(Arc<Pending>, bool)> {
         // A requested entry can have been claimed by a title thread ([`claim`]).
         let requested = std::iter::from_fn(|| self.requested.pop_front())
             .find(|p| p.queue_state.load(Ordering::Relaxed) == REQUESTED);
+        let asked = requested.is_some();
         // A queued entry can have been asked for since, and claimed.
         let p = requested.or_else(|| {
             std::iter::from_fn(|| self.queued.pop_front())
                 .find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)
         })?;
         p.queue_state.store(MAKING, Ordering::Relaxed);
-        Some(p)
+        Some((p, asked))
     }
 }
 
@@ -1593,13 +1600,147 @@ fn start(p: &Arc<Pending>, priority: u8) {
     }
 }
 
-fn next() -> Arc<Pending> {
+fn next() -> (Arc<Pending>, bool) {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        if let Some(p) = queue.pop() {
-            return p;
+        if let Some(popped) = queue.pop() {
+            return popped;
         }
         queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+// ---------------------------------------------------------------- the priority a worker makes a pipeline at
+//
+// The workers run below the title's threads ([`workers`]). In play that is the wrong way round for a
+// pipeline a draw or dispatch asked for: the draw is skipped, or its thread stands in [`wait_for`] or
+// [`until_made`], while the worker that makes its pipeline gets a processor only when no thread of normal
+// priority wants one (the title, the translating threads and the streaming workers take nine cores'
+// worth of a frame here). So:
+// - a pipeline taken from the asked line is made at normal priority, outside the start's bulk compile;
+// - a thread that waits for a pipeline a worker is making hands that worker its own standing: above
+//   normal until the pipeline is made ([`hand_priority`]); a skipped draw hands it normal.
+// The worker goes back to its own priority when the pipeline is made. `TEMPO_PIPE_INHERIT=0`: neither.
+//
+// After vodka v0.7.6 (`crates/larp-gpu/src/pipeline/make.rs`: `boost_pipeline_owner`, `donate_priority`
+// and `PipelineOwnerGuard`, its commit 19c68e6 for stalls while driving; GPL-3.0-or-later), written for
+// this queue: one table of the workers under one lock in place of its slots with epochs.
+
+const BELOW_NORMAL: i32 = -1;
+const NORMAL: i32 = 0;
+const ABOVE_NORMAL: i32 = 1;
+
+/// A worker as [`hand_priority`] finds it.
+struct WorkerSlot {
+    /// The worker's thread (a handle that may set its priority), 0 before it registers.
+    thread: isize,
+    /// The pipeline it is making (its address), 0 between pipelines.
+    making: usize,
+    /// The worker's own priority, and the one it runs at now.
+    own: i32,
+    now: i32,
+}
+
+static SLOTS: Mutex<Vec<WorkerSlot>> = Mutex::new(Vec::new());
+
+fn inherits() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_PIPE_INHERIT").map_or(true, |v| v.trim() != "0"))
+}
+
+/// The priority a worker whose own is `own` makes a pipeline at: normal at least for one a draw or
+/// dispatch asked for, outside the start's bulk compile (where every worker makes what the title waits
+/// for, and the compiles beside each other are held by memory, [`wait_for_memory_headroom`]).
+fn making_level(own: i32, asked: bool, bulk: bool) -> i32 {
+    if asked && !bulk { own.max(NORMAL) } else { own }
+}
+
+fn set_priority(thread: isize, level: i32) {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Threading::{SetThreadPriority, THREAD_PRIORITY};
+    // SAFETY: a live thread handle of this process that may set its priority.
+    let _ = unsafe { SetThreadPriority(HANDLE(thread as *mut _), THREAD_PRIORITY(level)) };
+}
+
+/// Registers the calling worker as slot `i`, running at `own`.
+fn slot_register(slots: &Mutex<Vec<WorkerSlot>>, i: usize, own: i32) {
+    use windows::Win32::System::Threading::{
+        GetCurrentThreadId, OpenThread, THREAD_QUERY_INFORMATION, THREAD_SET_INFORMATION,
+    };
+    // SAFETY: plain calls; the handle is kept for the process's life (workers never end).
+    let thread = unsafe {
+        OpenThread(
+            THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION,
+            false,
+            GetCurrentThreadId(),
+        )
+    }
+    .map_or(0, |h| h.0 as isize);
+    let mut slots = slots.lock().unwrap_or_else(|e| e.into_inner());
+    if slots.len() <= i {
+        slots.resize_with(i + 1, || WorkerSlot {
+            thread: 0,
+            making: 0,
+            own: BELOW_NORMAL,
+            now: BELOW_NORMAL,
+        });
+    }
+    slots[i] = WorkerSlot {
+        thread,
+        making: 0,
+        own,
+        now: own,
+    };
+}
+
+/// Worker `i`'s own priority is `own` from now on (between pipelines).
+fn slot_own(slots: &Mutex<Vec<WorkerSlot>>, i: usize, own: i32) {
+    let mut slots = slots.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(slot) = slots.get_mut(i) {
+        slot.own = own;
+        slot.now = own;
+    }
+}
+
+/// Worker `i` begins to make `p` at `level` (its own priority or more).
+fn slot_begin(slots: &Mutex<Vec<WorkerSlot>>, i: usize, p: &Pending, level: i32) {
+    let mut slots = slots.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(slot) = slots.get_mut(i) else { return };
+    slot.making = std::ptr::from_ref(p) as usize;
+    if slot.thread != 0 && level != slot.now {
+        set_priority(slot.thread, level);
+        slot.now = level;
+    }
+}
+
+/// Worker `i` has made its pipeline: back to its own priority.
+fn slot_end(slots: &Mutex<Vec<WorkerSlot>>, i: usize) {
+    let mut slots = slots.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(slot) = slots.get_mut(i) else { return };
+    slot.making = 0;
+    if slot.thread != 0 && slot.now != slot.own {
+        set_priority(slot.thread, slot.own);
+        slot.now = slot.own;
+    }
+}
+
+/// The worker that is making `p`, if one is, runs at `level` at least until `p` is made.
+fn hand_priority_in(slots: &Mutex<Vec<WorkerSlot>>, p: &Pending, level: i32) {
+    let p = std::ptr::from_ref(p) as usize;
+    let mut slots = slots.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(slot) = slots.iter_mut().find(|s| s.making == p)
+        && slot.thread != 0
+        && slot.now < level
+    {
+        set_priority(slot.thread, level);
+        slot.now = level;
+    }
+}
+
+/// [`hand_priority_in`] for the workers, where `p` is still being made (`TEMPO_PIPE_INHERIT`).
+fn hand_priority(p: &Pending, level: i32) {
+    if inherits() && p.queue_state.load(Ordering::Relaxed) == MAKING {
+        hand_priority_in(&SLOTS, p, level);
     }
 }
 
@@ -1835,12 +1976,16 @@ fn workers() -> bool {
                     let mut yielded = false;
                     let mut raised = false;
                     WORKER_THREAD.set(true);
+                    let inherits = inherits();
+                    if inherits {
+                        slot_register(&SLOTS, i, BELOW_NORMAL);
+                    }
                     loop {
                         if bulk_building() {
                             wait_for_memory_headroom(i);
                         }
                         let asked = Instant::now();
-                        let p = next();
+                        let (p, asked_for) = next();
                         if yield_pipes && !yielded && !HOLD.load(Ordering::Relaxed) {
                             yielded = true;
                             crate::front::background_thread_anyway();
@@ -1857,10 +2002,21 @@ fn workers() -> bool {
                                 let _ =
                                     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
                             }
+                            if inherits {
+                                slot_own(&SLOTS, i, NORMAL);
+                            }
                         }
                         let began = Instant::now();
                         BUSY.fetch_add(1, Ordering::Relaxed);
+                        if inherits {
+                            let own = if raised { NORMAL } else { BELOW_NORMAL };
+                            let level = making_level(own, asked_for, bulk_building());
+                            slot_begin(&SLOTS, i, &p, level);
+                        }
                         p.make();
+                        if inherits {
+                            slot_end(&SLOTS, i);
+                        }
                         BUSY.fetch_sub(1, Ordering::Relaxed);
                         let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
                         WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
@@ -1922,4 +2078,80 @@ fn say_drained() {
 /// Whether the host refused `p` for good (no host pipeline will be made).
 pub(crate) fn refused(p: &Pending) -> bool {
     matches!(p.made.get(), Some(None))
+}
+
+#[cfg(test)]
+mod priority_tests {
+    use super::*;
+
+    #[test]
+    fn a_pipeline_asked_for_in_play_is_made_at_normal_priority_at_least() {
+        // (own, asked, bulk) -> level
+        assert_eq!(making_level(BELOW_NORMAL, false, false), BELOW_NORMAL);
+        assert_eq!(making_level(BELOW_NORMAL, true, false), NORMAL);
+        assert_eq!(making_level(BELOW_NORMAL, true, true), BELOW_NORMAL);
+        assert_eq!(making_level(BELOW_NORMAL, false, true), BELOW_NORMAL);
+        assert_eq!(making_level(NORMAL, true, false), NORMAL);
+        assert_eq!(making_level(NORMAL, false, false), NORMAL);
+    }
+
+    /// A worker is raised only while it makes the pipeline someone waits for, by that pipeline alone,
+    /// never lowered by a hand-over, and is back at its own priority when the pipeline is made.
+    #[test]
+    fn a_waiter_hands_its_standing_to_the_worker_that_makes_its_pipeline() {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        std::thread::spawn(|| {
+            // SAFETY: a plain query of this thread.
+            let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
+            // As a worker starts: below normal.
+            // SAFETY: a plain call on this thread.
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) }.unwrap();
+            let slots = Mutex::new(Vec::new());
+            let hand = |p: &Pending, level| {
+                std::thread::scope(|s| {
+                    s.spawn(|| hand_priority_in(&slots, p, level))
+                        .join()
+                        .unwrap();
+                });
+            };
+            let mine = Pending::new(Vec::new(), None);
+            let other = Pending::new(Vec::new(), None);
+            slot_register(&slots, 1, BELOW_NORMAL);
+            // Between pipelines nothing is handed over.
+            hand(&mine, ABOVE_NORMAL);
+            assert_eq!(slots.lock().unwrap()[1].now, BELOW_NORMAL);
+
+            slot_begin(&slots, 1, &mine, BELOW_NORMAL);
+            assert_eq!(priority(), BELOW_NORMAL);
+            hand(&other, ABOVE_NORMAL);
+            assert_eq!(priority(), BELOW_NORMAL);
+            hand(&mine, NORMAL);
+            assert_eq!(priority(), NORMAL);
+            hand(&mine, ABOVE_NORMAL);
+            assert_eq!(priority(), ABOVE_NORMAL);
+            hand(&mine, NORMAL);
+            assert_eq!(priority(), ABOVE_NORMAL);
+            slot_end(&slots, 1);
+            assert_eq!(priority(), BELOW_NORMAL);
+            hand(&mine, ABOVE_NORMAL);
+            assert_eq!(priority(), BELOW_NORMAL);
+
+            // One asked for in play: normal while it is made, the worker's own after.
+            slot_begin(&slots, 1, &mine, making_level(BELOW_NORMAL, true, false));
+            assert_eq!(priority(), NORMAL);
+            slot_end(&slots, 1);
+            assert_eq!(priority(), BELOW_NORMAL);
+
+            // A worker whose own priority is normal stays there.
+            slot_own(&slots, 1, NORMAL);
+            slot_begin(&slots, 1, &mine, making_level(NORMAL, false, false));
+            hand(&mine, ABOVE_NORMAL);
+            slot_end(&slots, 1);
+            assert_eq!(slots.lock().unwrap()[1].now, NORMAL);
+        })
+        .join()
+        .unwrap();
+    }
 }

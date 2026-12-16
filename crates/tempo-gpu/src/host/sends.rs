@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// The leases of the entries whose submission has finished (numbered `finished` or before), taken out
+/// of them while their pool is locked. The caller lets them go once the lock is released: a lease's
+/// end may reset its allocator and put it back among the free ones, and every thread that sends
+/// stands at that lock meanwhile.
+///
+/// From vodka v0.7.6 `crates/larp-gpu/src/host.rs` (`completed_leases`, its commit 19c68e6, after
+/// its pull requests #2329 and #2327; GPL-3.0-or-later).
+fn completed_leases<'a, L: 'a>(
+    entries: impl Iterator<Item = (u64, &'a mut Option<L>)>,
+    finished: u64,
+) -> Vec<L> {
+    entries
+        .filter_map(|(n, lease)| if n <= finished { lease.take() } else { None })
+        .collect()
+}
+
 impl Host {
     /// A list for the sends ahead of a submission ([`Host::small_send`]
     /// and the others), open on one of this thread's allocators: one whose
@@ -9,18 +25,25 @@ impl Host {
     /// it is closed and sent.
     pub(super) fn small_list(&self) -> Option<Small> {
         let finished = FINISHED.load(Ordering::Acquire);
-        let kept = {
+        let (leases, kept) = {
             let mut pool = SMALL_LISTS.lock().unwrap_or_else(|e| e.into_inner());
             // Those whose submission has finished give their allocators back.
-            for (_, lease, ..) in pool.iter_mut().filter(|(n, ..)| *n <= finished) {
-                *lease = None;
-            }
-            pool.iter()
+            let leases =
+                completed_leases(pool.iter_mut().map(|(n, lease, ..)| (*n, lease)), finished);
+            let kept = pool
+                .iter()
                 .position(|(n, ..)| *n <= finished)
-                .map(|i| pool.swap_remove(i).2)
+                .map(|i| pool.swap_remove(i));
+            (leases, kept)
         };
+        // (Outside the pool's lock: a lease's end may reset its allocator, and the copies a
+        // list named are let go.)
+        drop(leases);
         let list = match kept {
-            Some(list) => list,
+            Some((_, _, list, held)) => {
+                drop(held);
+                list
+            }
             None => self.closed_list(crate::allocators::DIRECT)?,
         };
         match crate::submitzones::host(|| crate::allocators::open(crate::allocators::DIRECT, &list))
@@ -210,16 +233,18 @@ impl Host {
     /// a new one. [`keep_copy`] keeps it once it is closed and sent.
     pub(super) fn copy_list(&self) -> Option<Small> {
         let finished = FINISHED.load(Ordering::Acquire);
-        let kept = {
+        let (leases, kept) = {
             let mut pool = COPY_LISTS.lock().unwrap_or_else(|e| e.into_inner());
             // Those whose submission has finished give their allocators back.
-            for (_, lease, _) in pool.iter_mut().filter(|(n, ..)| *n <= finished) {
-                *lease = None;
-            }
-            pool.iter()
+            let leases =
+                completed_leases(pool.iter_mut().map(|(n, lease, _)| (*n, lease)), finished);
+            let kept = pool
+                .iter()
                 .position(|(n, ..)| *n <= finished)
-                .map(|i| pool.swap_remove(i).2)
+                .map(|i| pool.swap_remove(i).2);
+            (leases, kept)
         };
+        drop(leases);
         let list = match kept {
             Some(list) => list,
             None => self.closed_list(crate::allocators::COPY)?,
@@ -1071,5 +1096,19 @@ impl Host {
             retire(u.buffer);
             retire(u.host);
         }
+    }
+}
+
+#[cfg(test)]
+mod lease_tests {
+    use super::completed_leases;
+
+    #[test]
+    fn finished_entries_give_their_leases_once_and_the_others_keep_theirs() {
+        let mut pool = vec![(3u64, Some("a")), (7, Some("b")), (5, None), (4, Some("c"))];
+        let taken = completed_leases(pool.iter_mut().map(|(n, l)| (*n, l)), 5);
+        assert_eq!(taken, ["a", "c"]);
+        assert_eq!(pool, [(3, None), (7, Some("b")), (5, None), (4, None)]);
+        assert!(completed_leases(pool.iter_mut().map(|(n, l)| (*n, l)), 5).is_empty());
     }
 }
