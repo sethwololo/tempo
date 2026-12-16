@@ -44,7 +44,10 @@ pub(crate) const HOOK_MIRROR: usize = 26;
 pub(crate) const HOOK_ALLOC: usize = 27;
 pub(crate) const HOOK_COPYDESC: usize = 28;
 pub(crate) const HOOK_VIEW: usize = 29;
-const PARTS: usize = 30;
+/// Inside `State::bind`: where a stage's promoted views are found (its root CBVs' addresses with their
+/// copies on the card, the heap slots of its one-view tables).
+pub(crate) const PROMOTED: usize = 30;
+const PARTS: usize = 31;
 const NAMES: [&str; PARTS] = [
     "State::bind",
     "table walk (table_lists)",
@@ -76,6 +79,7 @@ const NAMES: [&str; PARTS] = [
     "hook: allocate_upload",
     "hook: descriptor copies (CopyDescriptorsSimple)",
     "hook: views created (CreateConstantBufferView/ShaderResourceView/UnorderedAccessView)",
+    "of State::bind the promoted views found (root constants' addresses and copies, one-view tables' slots)",
 ];
 
 /// Entries built by stand's build branch; `list_entry` lookups; of them keys seen before in the same host list.

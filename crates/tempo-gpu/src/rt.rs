@@ -4081,6 +4081,8 @@ fn give_sizes(
         }
         l.keep(&post.resource);
     }
+    // The buffers copied into, each once and held (a few).
+    let mut copied: Vec<ID3D12Resource> = Vec::new();
     for (_, k, slot) in descs {
         let job = &jobs[*k];
         if job.posts.is_empty() {
@@ -4137,10 +4139,21 @@ fn give_sizes(
                 )
             };
             C[C_POST_GIVEN].fetch_add(1, Ordering::Relaxed);
+            if copied.iter().all(|b| b.as_raw() != copy.buffer.as_raw()) {
+                copied.push(copy.buffer.clone());
+            }
         }
     }
-    // SAFETY: an open list.
-    unsafe { l.list.ResourceBarrier(&[uav_barrier()]) };
+    // Later work on the buffers copied into stands behind the copies: a barrier for each of
+    // those buffers, none without a copy, where one for all unordered access stood whether or
+    // not anything was copied. (The builds were put before what follows by `record_jobs`' own
+    // barrier.) From LarpCity #6757 as vodka carries it (`crates/larp-gpu/src/rt.rs`,
+    // `PostCopyBarriers` in `give_sizes`).
+    if !copied.is_empty() {
+        let barriers: Vec<_> = copied.iter().map(uav_barrier_for).collect();
+        // SAFETY: an open list; `copied` holds the buffers through the call.
+        unsafe { l.list.ResourceBarrier(&barriers) };
+    }
 }
 
 /// Thread groups a pass of ours dispatches at most in x; its threads step by the threads
