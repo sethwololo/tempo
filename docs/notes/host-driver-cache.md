@@ -51,3 +51,20 @@ frame longer than in them. Four runs of the build before it, without the pipelin
 Source: measured — 2026-12-16, an RTX card at 4K, runs to the world and 45 s standing in it, the
 "driver shader cache" lines.
 Used by: `tempo_gpu::drivercache::warm`, `compile_probe`.
+
+## The view is as large as the cache's file: a cache the driver made anew is 64 KB, and the probe then takes milliseconds
+
+The driver's views are of two files of the same key (the last eight digits of their names): one
+whose name begins `7c2a`, of 1 MB, mapped from the first pipeline on, and one whose name begins
+`0002`, mapped at the first compile. The second is the large one, and its size is not fixed: its
+view was 8 GB in some runs, 16 GB in later ones, 2 GB in one after them, and in
+the run after that the driver made the file anew (its creation time is that run's probe, to the
+second) with 64 KB. In that run and the eight after it the probe took 13 to 30 ms (698 ms once) and the views
+after it were the 1 MB file and the 64 KB one; nothing was left to take out of the working set
+(10,371 MB before and after, in one). What made the driver drop its 16 GB file was not seen; the eight runs
+that followed, each with the probe, kept the new file.
+
+Source: observed — 2026-12-16, the "driver shader cache" lines of the runs of two days (the views'
+sizes at their look) and, in the last three, the files' names in the probe's line; the files' sizes
+and creation times in `%LOCALAPPDATA%\NVIDIA\DXCache`.
+Used by: `tempo_gpu::drivercache::warm` (its line names the files and says when none is a gigabyte).
