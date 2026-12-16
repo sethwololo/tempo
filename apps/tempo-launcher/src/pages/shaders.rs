@@ -186,6 +186,10 @@ fn busy(app: &App) -> Option<&'static str> {
         ))
     } else if !app.tempo.is_file() {
         Some(tr("No tempo.exe beside the launcher"))
+    } else if app.updates.running() {
+        Some(tr(
+            "tempo is being updated: the precompile and the clearing wait for it to end.",
+        ))
     } else {
         None
     }

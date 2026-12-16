@@ -8,6 +8,7 @@ pub mod profiles;
 pub mod settings;
 pub mod shaders;
 pub mod system;
+pub mod updates;
 
 use eframe::egui;
 use egui::{RichText, Stroke};

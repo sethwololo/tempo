@@ -197,6 +197,7 @@ fn chip(ui: &mut egui::Ui, text: impl Into<String>, tone: egui::Color32) {
 fn ready(app: &App) -> bool {
     app.tempo.is_file()
         && !app.precompile.running()
+        && !app.updates.running()
         && app.choices.game.as_deref().is_some_and(Path::is_file)
 }
 
@@ -260,6 +261,10 @@ fn standing(app: &App) -> (String, egui::Color32, Option<String>) {
             "The precompile and the game would compile the same shaders: stop it on the System page to play now.",
         );
         return (said, colour::AMBER, Some(about.to_owned()));
+    }
+    if app.updates.running() {
+        let said = tr("Updating tempo: Play waits for it").to_owned();
+        return (said, colour::AMBER, None);
     }
     match app.choices.game.as_deref() {
         None => (tr("Choose the game to play").to_owned(), colour::SAND, None),

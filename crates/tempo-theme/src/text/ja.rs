@@ -37,6 +37,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "{0} 個すべてのシェーダーは{1}に、このドライバーとこのビルドの tempo で作成されました。",
     ),
     ("Amber", "アンバー"),
+    (
+        "An update is downloaded from github.com only when you ask, checked against the SHA-256 GitHub publishes for it, and put in the place of the programs here; the launcher then starts again. The programs are not signed: the hash shows the download arrived whole, not who made it. Your settings, saves and components stay, and the version replaced is kept for a roll back.",
+        "アップデートは、あなたが求めたときにだけ github.com からダウンロードされ、GitHub が公開している SHA-256 と照合してから、ここにあるプログラムと置き換えられます。その後、ランチャーが再起動します。プログラムは署名されていません：ハッシュが示すのはダウンロードが完全に届いたことであり、誰が作ったかではありません。設定、セーブ、コンポーネントはそのまま残り、置き換えられたバージョンは元に戻せるよう保存されます。",
+    ),
     ("Another version", "別のバージョン"),
     ("At the start", "起動時"),
     ("Auto", "自動"),
@@ -60,6 +64,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Centered", "中央"),
     ("change", "変更"),
     ("Change profile", "プロファイルを変更"),
+    ("Check for updates", "アップデートを確認"),
     ("Checking the build…", "ビルドを確認中…"),
     ("Checking the signatures", "署名を確認中"),
     ("Checking…", "確認中…"),
@@ -376,6 +381,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "No tempo.exe beside the launcher",
         "ランチャーと同じ場所に tempo.exe がありません",
     ),
+    (
+        "Not checked for updates yet.",
+        "アップデートはまだ確認していません。",
+    ),
     ("Not checked: {0}", "未確認：{0}"),
     ("Not installed", "未インストール"),
     (
@@ -447,6 +456,19 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Processor", "プロセッサ"),
     ("Profiles", "プロファイル"),
     ("Program", "プログラム"),
+    (
+        "Published on {0}, a download of {1} MB. {2}",
+        "{0} 公開、ダウンロードは {1} MB。{2}",
+    ),
+    (
+        "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
+        "{0} のプログラムをこのバージョンのものと置き換えて元に戻し、ランチャーを再起動します。このバージョンをもう一度使うには、再度アップデートしてください。",
+    ),
+    (
+        "Putting the earlier version back",
+        "前のバージョンに戻しています",
+    ),
+    ("Putting the new version in", "新しいバージョンを配置中"),
     ("Quality", "クオリティ"),
     ("Ray Reconstruction", "Ray Reconstruction"),
     ("Ray Reconstruction model", "Ray Reconstruction モデル"),
@@ -480,6 +502,12 @@ pub const TEXT: &[(&str, &str)] = &[
     ("reset page", "ページをリセット"),
     ("Reset {0} to default", "「{0}」を既定に戻す"),
     ("Resolution", "解像度"),
+    ("Roll back to {0}", "{0} に戻す"),
+    ("Roll back to {0}?", "{0} に戻しますか？"),
+    (
+        "Rolled back from {0} to {1}.",
+        "{0} から {1} に戻しました。",
+    ),
     ("Running · {0}", "実行中 · {0}"),
     ("Running, {0}", "実行中、{0}"),
     (
@@ -556,6 +584,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "次回起動時に反映されます。",
     ),
     (
+        "tempo is being updated: the precompile and the clearing wait for it to end.",
+        "tempo をアップデート中です：プリコンパイルと消去は終了を待ちます。",
+    ),
+    (
         "tempo is made for NVIDIA cards: this one is untested.",
         "tempo は NVIDIA のカード向けに作られています：このカードは未検証です。",
     ),
@@ -563,6 +595,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo is made for Windows 11; this is Windows build {0}.",
         "tempo は Windows 11 向けに作られています。これは Windows ビルド {0} です。",
     ),
+    ("tempo is up to date", "tempo は最新です"),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "前回のプリコンパイル以降に tempo が更新されました：変換が変わったシェーダーは次回起動時に再コンパイルされます。",
@@ -571,6 +604,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo {0} ended with {1}: run it from an administrator prompt to see why.",
         "tempo {0} は {1} で終了しました：理由を見るには管理者のコマンドプロンプトから実行してください。",
     ),
+    ("tempo {0} is out", "tempo {0} が公開されました"),
     ("Temporal anti-aliasing", "テンポラルアンチエイリアシング"),
     ("Texture detail", "テクスチャのディテール"),
     ("Texture distance", "テクスチャの距離"),
@@ -688,6 +722,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "前回のプリコンパイルは失敗しました",
     ),
     (
+        "The launcher asks github.com which is tempo's latest release. Off, it asks only when you click Check for updates.",
+        "ランチャーが github.com に tempo の最新リリースを問い合わせます。オフの場合、「アップデートを確認」をクリックしたときだけ問い合わせます。",
+    ),
+    (
         "The launcher's environment sets this; the game inherits it, and it wins over the file.",
         "ランチャーの環境変数で設定されています。ゲームはそれを引き継ぎ、ファイルより優先されます。",
     ),
@@ -721,6 +759,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
         "起動時のムービー：すべて再生、ロゴとイントロをスキップ、またはすべてのムービーをスキップ。",
     ),
+    (
+        "The other version is in place, but the launcher did not start again ({0}): close it and open it again.",
+        "別のバージョンは配置されましたが、ランチャーを再起動できませんでした（{0}）：一度閉じて、開き直してください。",
+    ),
     ("The performance overlay.", "パフォーマンスオーバーレイ。"),
     (
         "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).",
@@ -738,6 +780,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The radar's size on a native ultrawide output, held at the bottom left. Nothing on a 16:9 output.",
         "ネイティブのウルトラワイド出力でのレーダーの大きさ。左下に固定されます。16:9 出力では効果がありません。",
     ),
+    ("The release's page", "リリースのページ"),
     (
         "The settings menu over the game: these options, changed while it runs.",
         "ゲーム画面上の設定メニュー：これらの項目を、ゲームの実行中に変更できます。",
@@ -797,6 +840,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "This computer, on the System page",
         "このコンピューター（「システム」ページ）",
     ),
+    ("This is tempo {0}.", "これは tempo {0} です。"),
     (
         "This processor lacks some of the console's instructions ({0}): tempo does them in software, more slowly.",
         "このプロセッサにはコンソールの一部の命令（{0}）がありません：tempo がソフトウェアで実行するため、遅くなります。",
@@ -815,6 +859,18 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra quality", "ウルトラクオリティ"),
     ("Unknown build", "不明なビルド"),
     ("Unpacking", "展開中"),
+    ("Update available: {0}", "アップデートあり：{0}"),
+    ("Update to {0}", "{0} にアップデート"),
+    (
+        "Updated from {0} to {1}.",
+        "{0} から {1} にアップデートしました。",
+    ),
+    ("Updated to {0}", "{0} にアップデート済み"),
+    ("Updates", "アップデート"),
+    (
+        "Updating tempo: Play waits for it",
+        "tempo をアップデート中：終わるまでプレイできません",
+    ),
     ("Upscaler", "アップスケーラー"),
     ("Upscaler sharpening", "アップスケーラーのシャープ化"),
     (
@@ -846,6 +902,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "What generates them: DLSS (RTX 40 and 50; 3x and 4x on RTX 50), FSR (any card), MVFG (tempo's own, any card, up to 4x), XeSS (any card; the launcher's System page installs it), Ditto (not included) or Skodar (DLSS through NVIDIA Streamline). Skodar and XeSS are taken at the next start. DLSS on an AMD or Intel card gives FSR.",
         "フレームを生成する技術：DLSS（RTX 40 と 50。3x と 4x は RTX 50）、FSR（どのカードでも）、MVFG（tempo 独自、どのカードでも、最大 4x）、XeSS（どのカードでも。ランチャーの「システム」ページでインストール）、Ditto（同梱されていません）、または Skodar（NVIDIA Streamline 経由の DLSS）。Skodar と XeSS は次回起動時に反映されます。AMD や Intel のカードで DLSS を選ぶと FSR になります。",
     ),
+    ("What is new in {0}", "{0} の新機能"),
     (
         "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
         "実行ログに残す内容：すべて（不具合報告用）、または警告とエラーのみ。",
@@ -854,6 +911,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "What was made is kept; the precompile goes on from there.",
         "作成済みの分は残ります。プリコンパイルはそこから再開します。",
     ),
+    ("When the launcher starts", "ランチャーの起動時"),
     (
         "Where the radar goes on a native ultrawide output: centered with the rest of the HUD, or at the screen's left edge. Nothing on a 16:9 output.",
         "ネイティブのウルトラワイド出力でのレーダーの位置：HUD のほかの部分と一緒に中央、または画面の左端。16:9 出力では効果がありません。",
@@ -892,6 +950,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "「{0}」はすでに既定値です。",
     ),
     ("{0} is back to its default.", "「{0}」を既定に戻しました。"),
+    ("{0} It is the latest release.", "{0}最新のリリースです。"),
     ("{0} min ago", "{0} 分前"),
     (
         "{0} names {1}: the game uses that folder, not this one.",

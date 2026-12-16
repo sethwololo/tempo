@@ -37,6 +37,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Tutti i {0} shader sono stati creati {1}, con questo driver e questa versione di tempo.",
     ),
     ("Amber", "Ambra"),
+    (
+        "An update is downloaded from github.com only when you ask, checked against the SHA-256 GitHub publishes for it, and put in the place of the programs here; the launcher then starts again. The programs are not signed: the hash shows the download arrived whole, not who made it. Your settings, saves and components stay, and the version replaced is kept for a roll back.",
+        "Un aggiornamento viene scaricato da github.com solo quando lo chiedi, verificato rispetto allo SHA-256 che GitHub pubblica per esso e messo al posto dei programmi presenti qui; poi il launcher si riavvia. I programmi non sono firmati: l'hash mostra che il download è arrivato intero, non chi lo ha creato. Le tue impostazioni, i salvataggi e i componenti restano, e la versione sostituita viene conservata per poterci tornare.",
+    ),
     ("Another version", "Altra versione"),
     ("At the start", "All'avvio"),
     ("Auto", "Auto"),
@@ -60,6 +64,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Centered", "Centrato"),
     ("change", "modifica"),
     ("Change profile", "Cambia profilo"),
+    ("Check for updates", "Cerca aggiornamenti"),
     ("Checking the build…", "Verifica della versione…"),
     ("Checking the signatures", "Verifica delle firme"),
     ("Checking…", "Verifica…"),
@@ -370,6 +375,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "No tempo.exe beside the launcher",
         "Nessun tempo.exe accanto al launcher",
     ),
+    (
+        "Not checked for updates yet.",
+        "Aggiornamenti non ancora cercati.",
+    ),
     ("Not checked: {0}", "Non verificato: {0}"),
     ("Not installed", "Non installato"),
     (
@@ -444,6 +453,22 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Processor", "Processore"),
     ("Profiles", "Profili"),
     ("Program", "Programma"),
+    (
+        "Published on {0}, a download of {1} MB. {2}",
+        "Pubblicata il {0}, download di {1} MB. {2}",
+    ),
+    (
+        "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
+        "Rimette i programmi della {0} al posto di quelli di questa versione e riavvia il launcher. Per riavere questa versione, aggiorna di nuovo.",
+    ),
+    (
+        "Putting the earlier version back",
+        "Ripristino della versione precedente",
+    ),
+    (
+        "Putting the new version in",
+        "Installazione della nuova versione",
+    ),
     ("Quality", "Qualità"),
     ("Ray Reconstruction", "Ray Reconstruction"),
     ("Ray Reconstruction model", "Modello Ray Reconstruction"),
@@ -477,6 +502,12 @@ pub const TEXT: &[(&str, &str)] = &[
     ("reset page", "ripristina pagina"),
     ("Reset {0} to default", "Ripristina {0}"),
     ("Resolution", "Risoluzione"),
+    ("Roll back to {0}", "Torna alla {0}"),
+    ("Roll back to {0}?", "Tornare alla {0}?"),
+    (
+        "Rolled back from {0} to {1}.",
+        "Tornato dalla {0} alla {1}.",
+    ),
     ("Running · {0}", "In esecuzione · {0}"),
     ("Running, {0}", "In esecuzione, {0}"),
     (
@@ -556,6 +587,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Ha effetto al prossimo avvio.",
     ),
     (
+        "tempo is being updated: the precompile and the clearing wait for it to end.",
+        "tempo è in aggiornamento: la precompilazione e lo svuotamento attendono la fine.",
+    ),
+    (
         "tempo is made for NVIDIA cards: this one is untested.",
         "tempo è fatto per le schede NVIDIA: questa non è stata provata.",
     ),
@@ -563,6 +598,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo is made for Windows 11; this is Windows build {0}.",
         "tempo è fatto per Windows 11; questa è la build {0} di Windows.",
     ),
+    ("tempo is up to date", "tempo è aggiornato"),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "tempo è stato aggiornato dopo l'ultima precompilazione: gli shader la cui traduzione è cambiata vengono ricompilati al prossimo avvio.",
@@ -571,6 +607,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo {0} ended with {1}: run it from an administrator prompt to see why.",
         "tempo {0} è terminato con {1}: eseguilo da un prompt di amministratore per vedere perché.",
     ),
+    ("tempo {0} is out", "È uscito tempo {0}"),
     ("Temporal anti-aliasing", "Anti-aliasing temporale"),
     ("Texture detail", "Dettaglio delle texture"),
     ("Texture distance", "Distanza delle texture"),
@@ -685,6 +722,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "L'ultima precompilazione non è riuscita",
     ),
     (
+        "The launcher asks github.com which is tempo's latest release. Off, it asks only when you click Check for updates.",
+        "Il launcher chiede a github.com qual è l'ultima versione di tempo. Se disattivato, lo chiede solo quando fai clic su Cerca aggiornamenti.",
+    ),
+    (
         "The launcher's environment sets this; the game inherits it, and it wins over the file.",
         "L'ambiente del launcher imposta questo valore; il gioco lo eredita, e ha la precedenza sul file.",
     ),
@@ -718,6 +759,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
         "I video all'avvio: tutti riprodotti, loghi e intro saltati, oppure tutti i video saltati.",
     ),
+    (
+        "The other version is in place, but the launcher did not start again ({0}): close it and open it again.",
+        "L'altra versione è al suo posto, ma il launcher non si è riavviato ({0}): chiudilo e riaprilo.",
+    ),
     ("The performance overlay.", "L'overlay delle prestazioni."),
     (
         "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).",
@@ -735,6 +780,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The radar's size on a native ultrawide output, held at the bottom left. Nothing on a 16:9 output.",
         "La dimensione del radar su un'uscita ultrawide nativa, ancorato in basso a sinistra. Nessun effetto su un'uscita 16:9.",
     ),
+    ("The release's page", "Pagina della versione"),
     (
         "The settings menu over the game: these options, changed while it runs.",
         "Il menu delle impostazioni sopra il gioco: queste opzioni, modificate mentre è in esecuzione.",
@@ -797,6 +843,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "This computer, on the System page",
         "Questo computer, nella pagina Sistema",
     ),
+    ("This is tempo {0}.", "Questo è tempo {0}."),
     (
         "This processor lacks some of the console's instructions ({0}): tempo does them in software, more slowly.",
         "A questo processore mancano alcune istruzioni della console ({0}): tempo le esegue via software, più lentamente.",
@@ -818,6 +865,15 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra quality", "Ultra qualità"),
     ("Unknown build", "Versione sconosciuta"),
     ("Unpacking", "Estrazione"),
+    ("Update available: {0}", "Aggiornamento disponibile: {0}"),
+    ("Update to {0}", "Aggiorna alla {0}"),
+    ("Updated from {0} to {1}.", "Aggiornato dalla {0} alla {1}."),
+    ("Updated to {0}", "Aggiornato alla {0}"),
+    ("Updates", "Aggiornamenti"),
+    (
+        "Updating tempo: Play waits for it",
+        "Aggiornamento di tempo: Gioca attende la fine",
+    ),
     ("Upscaler", "Upscaler"),
     ("Upscaler sharpening", "Nitidezza dell'upscaler"),
     (
@@ -849,6 +905,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "What generates them: DLSS (RTX 40 and 50; 3x and 4x on RTX 50), FSR (any card), MVFG (tempo's own, any card, up to 4x), XeSS (any card; the launcher's System page installs it), Ditto (not included) or Skodar (DLSS through NVIDIA Streamline). Skodar and XeSS are taken at the next start. DLSS on an AMD or Intel card gives FSR.",
         "Ciò che li genera: DLSS (RTX 40 e 50; 3x e 4x su RTX 50), FSR (qualsiasi scheda), MVFG (proprio di tempo, qualsiasi scheda, fino a 4x), XeSS (qualsiasi scheda; lo installa la pagina Sistema del launcher), Ditto (non incluso) o Skodar (DLSS tramite NVIDIA Streamline). Skodar e XeSS valgono dal prossimo avvio. DLSS su una scheda AMD o Intel dà FSR.",
     ),
+    ("What is new in {0}", "Novità della {0}"),
     (
         "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
         "Ciò che conserva il log dell'esecuzione: tutto (per le segnalazioni di bug), oppure solo avvisi ed errori.",
@@ -857,6 +914,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "What was made is kept; the precompile goes on from there.",
         "Ciò che è stato creato resta; la precompilazione riprende da lì.",
     ),
+    ("When the launcher starts", "All'avvio del launcher"),
     (
         "Where the radar goes on a native ultrawide output: centered with the rest of the HUD, or at the screen's left edge. Nothing on a 16:9 output.",
         "Dove va il radar su un'uscita ultrawide nativa: centrato con il resto dell'HUD, o al bordo sinistro dello schermo. Nessun effetto su un'uscita 16:9.",
@@ -898,6 +956,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "{0} is back to its default.",
         "{0} è tornato al valore predefinito.",
     ),
+    ("{0} It is the latest release.", "{0} È l'ultima versione."),
     ("{0} min ago", "{0} min fa"),
     (
         "{0} names {1}: the game uses that folder, not this one.",

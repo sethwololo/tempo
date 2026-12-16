@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choices {
     /// The title's executable.
     pub game: Option<PathBuf>,
@@ -14,11 +14,26 @@ pub struct Choices {
     /// The easter egg (`tempo_theme::easter_egg`): here, and given to the
     /// run.
     pub easter_egg: bool,
+    /// The launcher asks, when it starts, whether a newer tempo is out (`crate::update`); on
+    /// unless turned off.
+    pub check_updates: bool,
     /// The options of the title's settings file as an earlier launcher kept them here, by their
     /// keys there: the `launch.<key>` lines, and the console, safe mode and the two memory limits
     /// ([`earlier`]). Moved into the title's settings file, where they are now kept
     /// ([`Choices::move_launch_options`]), and written here only until then.
     pub at_launch: std::collections::BTreeMap<String, String>,
+}
+
+impl Default for Choices {
+    fn default() -> Choices {
+        Choices {
+            game: None,
+            profile: None,
+            easter_egg: false,
+            check_updates: true,
+            at_launch: Default::default(),
+        }
+    }
 }
 
 /// The file under the data directory.
@@ -85,6 +100,7 @@ impl Choices {
                 "game" => c.game = Some(PathBuf::from(value)),
                 "profile" => c.profile = Some(value.to_owned()),
                 "easter_egg" => c.easter_egg = value == "on",
+                "check_updates" => c.check_updates = value != "off",
                 key => {
                     if let Some(key) = key.strip_prefix(LAUNCH) {
                         c.at_launch.insert(key.to_owned(), value.to_owned());
@@ -107,6 +123,10 @@ impl Choices {
         put(
             "easter_egg",
             Some(if self.easter_egg { "on" } else { "off" }.to_owned()),
+        );
+        put(
+            "check_updates",
+            Some(if self.check_updates { "on" } else { "off" }.to_owned()),
         );
         // Not moved yet (no game chosen): kept for the move.
         for (key, value) in &self.at_launch {
@@ -154,9 +174,12 @@ mod tests {
             game: Some(PathBuf::from(r"C:\Games\title\game.exe")),
             profile: Some("Ana Bia".to_owned()),
             easter_egg: true,
+            check_updates: false,
             at_launch: [("resolution".to_owned(), "2560x1440".to_owned())].into(),
         };
         assert_eq!(Choices::parse(&c.text()), c);
+        // A file written before the check was a choice leaves it on.
+        assert!(Choices::parse("easter_egg = on\n").check_updates);
         assert_eq!(
             Choices::parse(&Choices::default().text()),
             Choices::default()

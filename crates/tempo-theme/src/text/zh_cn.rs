@@ -34,6 +34,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "全部 {0} 个着色器已于{1}生成，使用当前驱动和当前版本的 tempo。",
     ),
     ("Amber", "琥珀色"),
+    (
+        "An update is downloaded from github.com only when you ask, checked against the SHA-256 GitHub publishes for it, and put in the place of the programs here; the launcher then starts again. The programs are not signed: the hash shows the download arrived whole, not who made it. Your settings, saves and components stay, and the version replaced is kept for a roll back.",
+        "更新只在你要求时才从 github.com 下载，与 GitHub 为其公布的 SHA-256 核对后，替换此处的程序；随后启动器会重新启动。这些程序没有签名：哈希值只能说明下载完整，不能说明由谁制作。你的设置、存档和组件都会保留，被替换的版本会保存下来以便回退。",
+    ),
     ("Another version", "其他版本"),
     ("At the start", "启动时"),
     ("Auto", "自动"),
@@ -57,6 +61,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Centered", "居中"),
     ("change", "更改"),
     ("Change profile", "切换档案"),
+    ("Check for updates", "检查更新"),
     ("Checking the build…", "正在检查版本…"),
     ("Checking the signatures", "正在检查签名"),
     ("Checking…", "正在检查…"),
@@ -334,6 +339,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "尚未列出着色器：首次启动时会列出。",
     ),
     ("No tempo.exe beside the launcher", "启动器旁没有 tempo.exe"),
+    ("Not checked for updates yet.", "尚未检查更新。"),
     ("Not checked: {0}", "未检查：{0}"),
     ("Not installed", "未安装"),
     (
@@ -399,6 +405,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Processor", "处理器"),
     ("Profiles", "档案"),
     ("Program", "程序"),
+    (
+        "Published on {0}, a download of {1} MB. {2}",
+        "发布于 {0}，下载大小 {1} MB。{2}",
+    ),
+    (
+        "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
+        "把 {0} 的程序放回来替换当前版本的程序，并重新启动启动器。要再次使用当前版本，请重新更新。",
+    ),
+    ("Putting the earlier version back", "正在恢复之前的版本"),
+    ("Putting the new version in", "正在放入新版本"),
     ("Quality", "质量"),
     ("Ray Reconstruction", "Ray Reconstruction"),
     ("Ray Reconstruction model", "Ray Reconstruction 模型"),
@@ -429,6 +445,9 @@ pub const TEXT: &[(&str, &str)] = &[
     ("reset page", "重置本页"),
     ("Reset {0} to default", "将“{0}”恢复默认"),
     ("Resolution", "分辨率"),
+    ("Roll back to {0}", "回退到 {0}"),
+    ("Roll back to {0}?", "回退到 {0}？"),
+    ("Rolled back from {0} to {1}.", "已从 {0} 回退到 {1}。"),
     ("Running · {0}", "运行中 · {0}"),
     ("Running, {0}", "运行中，{0}"),
     (
@@ -499,6 +518,10 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Takes effect at the next start.", "下次启动时生效。"),
     (
+        "tempo is being updated: the precompile and the clearing wait for it to end.",
+        "tempo 正在更新：预编译和清除要等它结束。",
+    ),
+    (
         "tempo is made for NVIDIA cards: this one is untested.",
         "tempo 为 NVIDIA 显卡开发：这块显卡未经测试。",
     ),
@@ -506,6 +529,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo is made for Windows 11; this is Windows build {0}.",
         "tempo 为 Windows 11 开发；当前为 Windows 版本 {0}。",
     ),
+    ("tempo is up to date", "tempo 已是最新版本"),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "上次预编译之后 tempo 已更新：转译发生变化的着色器会在下次启动时重新编译。",
@@ -514,6 +538,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo {0} ended with {1}: run it from an administrator prompt to see why.",
         "tempo {0} 以 {1} 结束：请在管理员命令提示符中运行以查看原因。",
     ),
+    ("tempo {0} is out", "tempo {0} 已发布"),
     ("Temporal anti-aliasing", "时间抗锯齿"),
     ("Texture detail", "纹理细节"),
     ("Texture distance", "纹理距离"),
@@ -622,6 +647,10 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("The last precompile failed", "上次预编译失败"),
     (
+        "The launcher asks github.com which is tempo's latest release. Off, it asks only when you click Check for updates.",
+        "启动器会向 github.com 询问 tempo 的最新版本。关闭后，只有在你点击“检查更新”时才会询问。",
+    ),
+    (
         "The launcher's environment sets this; the game inherits it, and it wins over the file.",
         "此项由启动器的环境变量设定；游戏会继承它，并且它优先于文件。",
     ),
@@ -655,6 +684,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
         "启动时的影片：全部播放、跳过标志和片头，或跳过所有影片。",
     ),
+    (
+        "The other version is in place, but the launcher did not start again ({0}): close it and open it again.",
+        "另一个版本已就位，但启动器未能重新启动（{0}）：请关闭后再打开。",
+    ),
     ("The performance overlay.", "性能叠加层。"),
     (
         "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).",
@@ -669,6 +702,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The radar's size on a native ultrawide output, held at the bottom left. Nothing on a 16:9 output.",
         "原生超宽屏输出时雷达的大小，固定在左下角。16:9 输出时无效。",
     ),
+    ("The release's page", "版本页面"),
     (
         "The settings menu over the game: these options, changed while it runs.",
         "游戏画面上的设置菜单：即这些选项，可在游戏运行时更改。",
@@ -728,6 +762,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "This computer, on the System page",
         "这台电脑（在“系统”页面）",
     ),
+    ("This is tempo {0}.", "当前为 tempo {0}。"),
     (
         "This processor lacks some of the console's instructions ({0}): tempo does them in software, more slowly.",
         "此处理器缺少主机的部分指令（{0}）：tempo 以软件方式执行，速度较慢。",
@@ -746,6 +781,15 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra quality", "超高质量"),
     ("Unknown build", "未知版本"),
     ("Unpacking", "正在解压"),
+    ("Update available: {0}", "有可用更新：{0}"),
+    ("Update to {0}", "更新到 {0}"),
+    ("Updated from {0} to {1}.", "已从 {0} 更新到 {1}。"),
+    ("Updated to {0}", "已更新到 {0}"),
+    ("Updates", "更新"),
+    (
+        "Updating tempo: Play waits for it",
+        "正在更新 tempo：完成后才能开始游戏",
+    ),
     ("Upscaler", "超分辨率器"),
     ("Upscaler sharpening", "超分辨率锐化"),
     (
@@ -777,6 +821,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "What generates them: DLSS (RTX 40 and 50; 3x and 4x on RTX 50), FSR (any card), MVFG (tempo's own, any card, up to 4x), XeSS (any card; the launcher's System page installs it), Ditto (not included) or Skodar (DLSS through NVIDIA Streamline). Skodar and XeSS are taken at the next start. DLSS on an AMD or Intel card gives FSR.",
         "生成这些帧的技术：DLSS（RTX 40 和 50；RTX 50 支持 3x 和 4x）、FSR（任意显卡）、MVFG（tempo 自带，任意显卡，最高 4x）、XeSS（任意显卡；可在启动器的“系统”页面安装）、Ditto（未随附）或 Skodar（通过 NVIDIA Streamline 的 DLSS）。Skodar 和 XeSS 在下次启动时生效。在 AMD 或 Intel 显卡上选择 DLSS 会改用 FSR。",
     ),
+    ("What is new in {0}", "{0} 的新内容"),
     (
         "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
         "运行日志保留的内容：全部（用于提交问题报告），或仅警告和错误。",
@@ -785,6 +830,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "What was made is kept; the precompile goes on from there.",
         "已生成的部分会保留；预编译将从那里继续。",
     ),
+    ("When the launcher starts", "启动器启动时"),
     (
         "Where the radar goes on a native ultrawide output: centered with the rest of the HUD, or at the screen's left edge. Nothing on a 16:9 output.",
         "原生超宽屏输出时雷达的位置：与 HUD 其余部分一起居中，或位于屏幕左边缘。16:9 输出时无效。",
@@ -820,6 +866,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("{0} h ago", "{0} 小时前"),
     ("{0} is at its default already.", "“{0}”已是默认值。"),
     ("{0} is back to its default.", "“{0}”已恢复默认。"),
+    ("{0} It is the latest release.", "{0}这是最新版本。"),
     ("{0} min ago", "{0} 分钟前"),
     (
         "{0} names {1}: the game uses that folder, not this one.",
