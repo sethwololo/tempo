@@ -221,6 +221,8 @@ pub(crate) struct Module {
     pixel_stage: bool,
     /// Whether `opt::REGISTERS` runs on this module (`optimise` sets it).
     gfx_reg: bool,
+    /// Whether `opt::HEAPS` runs on this module (`optimise` sets it).
+    heaps: bool,
     /// The blocks whose quad reads see their whole quad
     /// ([`Self::mark_whole_quad`]): where `opt::IDIOMS` may make a
     /// derivative of the difference of two.

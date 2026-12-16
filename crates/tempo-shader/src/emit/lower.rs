@@ -50,6 +50,8 @@ mod operands;
 mod promoted;
 mod scalar;
 mod valu;
+#[cfg(test)]
+pub(in crate::emit) use valu::emit_float_class;
 mod waves;
 
 type Why = &'static str;

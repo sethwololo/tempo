@@ -326,7 +326,15 @@ fn amd_switches_default_on_amd_windows_only() {
 ///   uses already guard, the exact integer folds, and a compute program's
 ///   private work gated by the lanes that take it, 16384 the reads of
 ///   another lane's value, turns of a loop and barriers that what the
-///   lanes of a wave share makes needless.
+///   lanes of a wave share makes needless, 65536 float maxima, minima and
+///   multiply-adds folded where the fold holds for every operand, 131072
+///   what a branch taken says about a select of bits and about the two
+///   terms of an `or` (with 8), 262144 a float class test with a constant
+///   mask as the host's test of a special float or a compare of the bits,
+///   524288 reads through views taken from the heap joined by the terms of
+///   their address (with 4096),
+///   1048576 the outputs each input of a vertex or pixel program reaches in
+///   its view-id state and `PSV0` part, not every output for every input.
 ///
 /// Part of the translation: the shader cache keys on it (`tempo-gpu`'s
 /// does).
