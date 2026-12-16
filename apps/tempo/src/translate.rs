@@ -110,6 +110,12 @@ struct Tally {
     /// Per stage (vertex, pixel, compute, mesh): instructions after the
     /// clean-up, and raw buffer loads among them (`emit::size_emitted`).
     size: [[usize; 2]; 4],
+    /// Per stage: the programs whose clean-up ran as `Standard`, `WideLoads`,
+    /// `Balanced` and a profile named for them; then, of the values a thread
+    /// holds at once after the clean-up, their sum over the programs, the
+    /// most, the programs with 64 or more, and the programs
+    /// (`emit::pressure_seen`).
+    pressure: [[usize; 8]; 4],
     /// Reason → programs stopped by it, and the first one.
     failed: BTreeMap<String, (usize, String)>,
     /// With `--list`: one line per program and outcome.
@@ -218,6 +224,10 @@ impl Tally {
             self.most_dwords[k] = self.most_dwords[k].max(other.most_dwords[k]);
             self.size[k][0] += other.size[k][0];
             self.size[k][1] += other.size[k][1];
+            for n in [0, 1, 2, 3, 4, 6, 7] {
+                self.pressure[k][n] += other.pressure[k][n];
+            }
+            self.pressure[k][5] = self.pressure[k][5].max(other.pressure[k][5]);
         }
         for (k, n) in other.exports {
             *self.exports.entry(k).or_default() += n;
@@ -274,6 +284,8 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
     {
         tempo_shader::emit::set_host_max_wave(n);
     }
+    // (the census counts the values a thread holds at once)
+    tempo_shader::emit::measure_pressure(true);
     let dll = validate.then(Validator::default_path).flatten();
     if validate {
         Validator::load(dll.as_deref()).map_err(anyhow::Error::msg)?;
@@ -457,6 +469,16 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         t.size[3][0],
         t.size[3][1]
     );
+    for (k, stage) in ["vertex", "pixel", "compute", "mesh"].iter().enumerate() {
+        let [standard, wide, balanced, named, held, most, many, programs] = t.pressure[k];
+        let programs = programs.max(1);
+        println!(
+            "code         {stage} profiles: {standard} standard, {wide} wide loads, {balanced} balanced, \
+             {named} named; values a thread holds at once after the clean-up: {:.1} a program, {most} at \
+             most, 64 or more in {many}",
+            held as f64 / programs as f64
+        );
+    }
     println!(
         "LDS meetings {} compute programs whose console waves are two host waves meeting around their \
          LDS accesses: {} meetings made, {} left out where no LDS write lies since they met (listed with --list)",
@@ -1049,6 +1071,14 @@ fn translate_built(
                     let [insts, raw] = emit::size_emitted();
                     t.size[k][0] += insts as usize;
                     t.size[k][1] += raw as usize;
+                    let [ran, _, held] = emit::pressure_seen();
+                    if let Some(n) = (ran as usize).checked_sub(1) {
+                        t.pressure[k][n] += 1;
+                    }
+                    t.pressure[k][4] += held as usize;
+                    t.pressure[k][5] = t.pressure[k][5].max(held as usize);
+                    t.pressure[k][6] += usize::from(held >= 64);
+                    t.pressure[k][7] += 1;
                 }
                 let [made, left] = shader.lds_meetings;
                 if made + left > 0 {
