@@ -309,7 +309,9 @@ fn amd_switches_default_on_amd_windows_only() {
 ///   64 one read for one place of a buffer the program cannot change,
 ///   over the blocks above it, 128 a clamp, mask or test of wrapping the
 ///   bounds of an integer make needless, and one cast for a chain of
-///   integer casts.
+///   integer casts, 4096 reads of a raw view next to each other as one
+///   wider read, constant reads of one row as one, and a view's shift added
+///   as `UMax(offset, offset + shift)`.
 ///
 /// Part of the translation: the shader cache keys on it (`tempo-gpu`'s
 /// does).

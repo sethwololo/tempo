@@ -1849,9 +1849,21 @@ impl<'a> Lower<'a> {
     /// sum passes 2^32. An offset of 2^32 - 4, say (an element below index
     /// 0), lies outside the console's view and outside the host's, and must
     /// not wrap onto the bytes the host's view has before the console's.
+    ///
+    /// With the clean-up's [`WIDE`](crate::emit::bitcode::opt::WIDE) pass,
+    /// as `UMax(off, off + shift)` (a sum that passes 2^32 is below `off`),
+    /// whose terms the pass reads (after vodka's `shifted`, `crates/
+    /// larp-shader/src/emit/lower.rs`); else as a test of the wrap and a
+    /// select.
     pub(super) fn shifted(&mut self, off: V, shift: V) -> V {
         let c = self.cur;
         let biased = self.s.m.bin(c, Bin::Add, off, shift);
+        if crate::emit::shader_opt() & crate::emit::bitcode::opt::WIDE != 0 {
+            let t = self.s.t.i32;
+            return self
+                .s
+                .op(c, "binary.i32", Attr::ReadNone, t, 39, &[off, biased]);
+        }
         let wrapped = self.s.m.cmp(c, pred::IULT, biased, shift);
         self.s.m.select(c, wrapped, off, biased)
     }
