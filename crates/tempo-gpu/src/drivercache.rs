@@ -27,8 +27,22 @@
 //! `TEMPO_DRIVER_CACHE_TRIM`: seconds between looks; `1` for larp-dilih's
 //! [`DEFAULT_EVERY`]; unset or 0 for none (bandaid: off by default).
 //! bandaid: from larp-dilih 1.1 (`crates/larp-gpu/src/drivercache.rs`, its own work, GPL-3.0-or-later).
+//!
+//! The driver maps the large view at the first pipeline it compiles, not at
+//! the first it makes: a start whose pipelines all come back from their
+//! stored blobs leaves it unmapped, and the first pipeline of the world with
+//! no blob then waits while the driver maps it
+//! (docs/notes/host-driver-cache.md). So before its looks the thread has the
+//! driver compile one pipeline of ours that no cache holds ([`compile_probe`]),
+//! once the start's pipelines are made ([`startup_made`]): the map is paid on
+//! this thread while the title loads, and the first look finds the view.
+//! `TEMPO_DRIVER_CACHE_PROBE=0` leaves the probe out.
+//! The probe: vodka v0.7.6 (`crates/larp-gpu/src/drivercache.rs`,
+//! `compile_probe`, `needs_probe` and `warm_at_startup`, GPL-3.0-or-later),
+//! run here on the trimming thread instead of holding the title.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 const DEFAULT_EVERY: u64 = 60;
 /// Looks for views not yet taken out, then the thread ends.
@@ -45,6 +59,109 @@ fn every() -> u64 {
         Some(n) => n,
         None => 0,
     }
+}
+
+/// Whether the probe runs (`TEMPO_DRIVER_CACHE_PROBE=0` leaves it out).
+fn probes() -> bool {
+    std::env::var("TEMPO_DRIVER_CACHE_PROBE").map_or(true, |v| v.trim() != "0")
+}
+
+/// Whether the start's pipelines are made ([`startup_made`]).
+static STARTUP_MADE: AtomicBool = AtomicBool::new(false);
+
+/// How long the probe waits for [`startup_made`]: a start that compiles for
+/// longer has had the driver map its cache already.
+const STARTUP_WAIT: Duration = Duration::from_secs(120);
+
+/// The start's pipelines are made (`pipeline::make`: the title gets its
+/// input, or its render phases are built): the probe may run beside nothing.
+pub(crate) fn startup_made() {
+    STARTUP_MADE.store(true, Ordering::Relaxed);
+}
+
+/// Whether the driver has yet to map its cache: none of its views is a
+/// gigabyte or more (the small ones are mapped from the first pipeline on).
+fn needs_probe(views: &[(usize, usize)]) -> bool {
+    !views.iter().any(|v| v.1 >= 1 << 30)
+}
+
+/// Has the driver compile a compute pipeline of ours that is never
+/// dispatched. The number it stores changes with every start, so no cache
+/// holds it, and it survives the compiler since the program writes it out.
+fn compile_probe() -> windows::core::Result<()> {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_COMPUTE_PIPELINE_STATE_DESC, D3D12_ROOT_PARAMETER_TYPE_UAV, D3D12_SHADER_BYTECODE,
+        ID3D12PipelineState,
+    };
+    use windows::core::s;
+    let device = &crate::host::host()
+        .ok_or_else(windows::core::Error::empty)?
+        .device;
+    let number = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_millis() as u32;
+    let source = format!(
+        "RWByteAddressBuffer u : register(u0); [numthreads(1, 1, 1)] void main() {{ u.Store(0, {number}u); }}"
+    );
+    let code = crate::host::compile(&source, s!("main"), s!("cs_5_1"))?;
+    let params = [crate::host::root_param_descriptor(
+        D3D12_ROOT_PARAMETER_TYPE_UAV,
+        0,
+    )];
+    let root = crate::host::root_signature_from_params(device, &params)?;
+    // SAFETY: the description points at the live code and root signature through the call.
+    let made: ID3D12PipelineState = unsafe {
+        device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            pRootSignature: std::mem::transmute_copy(&root),
+            CS: D3D12_SHADER_BYTECODE {
+                pShaderBytecode: code.as_ptr().cast(),
+                BytecodeLength: code.len(),
+            },
+            ..Default::default()
+        })
+    }?;
+    drop(made);
+    Ok(())
+}
+
+/// Has the driver map its cache on this thread, if it has not yet: waits
+/// for the start's pipelines, then compiles the probe and says what it found.
+fn warm() {
+    let waited = Instant::now();
+    while !STARTUP_MADE.load(Ordering::Relaxed) && waited.elapsed() < STARTUP_WAIT {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let mb = |views: &[(usize, usize)]| views.iter().map(|v| v.1 as u64).sum::<u64>() >> 20;
+    let before = find();
+    if !needs_probe(&before) {
+        tracing::info!(
+            "driver shader cache: mapped already ({} views of {} MB), no probe",
+            before.len(),
+            mb(&before)
+        );
+        return;
+    }
+    let started = Instant::now();
+    let made = compile_probe();
+    let ms = started.elapsed().as_millis();
+    let after = find();
+    tracing::info!(
+        "driver shader cache: a probe pipeline compiled in {ms} ms ({}); views {} of {} MB before, {} of {} MB after{} (TEMPO_DRIVER_CACHE_PROBE)",
+        match &made {
+            Ok(()) => "made".to_string(),
+            Err(e) => format!("not made: {e}"),
+        },
+        before.len(),
+        mb(&before),
+        after.len(),
+        mb(&after),
+        if needs_probe(&after) {
+            "; the large view is still not mapped"
+        } else {
+            ""
+        },
+    );
 }
 
 /// Whether a mapped file is the driver's shader cache, by its path as the
@@ -70,6 +187,9 @@ pub(crate) fn second() {
 
 fn run(every: u64) {
     let mut done = Vec::new();
+    if probes() {
+        warm();
+    }
     for _ in 0..LOOKS {
         std::thread::sleep(Duration::from_secs(every));
         let views = fresh(find(), &done);
@@ -198,6 +318,18 @@ mod tests {
             vec![(0x9000_0000, 2 << 30)]
         );
         assert!(fresh(found, &[0x1000_0000, 0x9000_0000]).is_empty());
+    }
+
+    #[test]
+    fn a_probe_is_needed_until_a_view_of_a_gigabyte_is_mapped() {
+        assert!(needs_probe(&[]));
+        assert!(needs_probe(&[(0x1000, 16 << 20)]));
+        assert!(needs_probe(&[
+            (0x1000, 16 << 20),
+            (0x9000_0000, (1 << 30) - 4096)
+        ]));
+        assert!(!needs_probe(&[(0x1000, 16 << 20), (0x9000_0000, 1 << 30)]));
+        assert!(!needs_probe(&[(0x9000_0000, 16 << 30)]));
     }
 
     #[test]

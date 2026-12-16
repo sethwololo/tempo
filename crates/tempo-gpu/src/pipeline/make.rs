@@ -1356,6 +1356,7 @@ pub fn wait_until_all_made() {
         std::thread::sleep(Duration::from_millis(50));
     }
     AT_PHASES.store(false, Ordering::Relaxed);
+    crate::drivercache::startup_made();
     tracing::info!(
         queued_at_its_start = waiting,
         ms = began.elapsed().as_millis() as u64,
@@ -1423,6 +1424,7 @@ fn progress() {
                         && since.elapsed() >= HOLD_EMPTY
                     {
                         HOLD.store(false, Ordering::Relaxed);
+                        crate::drivercache::startup_made();
                         tracing::info!(
                             made,
                             "pipelines: every queued one is made, the title gets its input"
