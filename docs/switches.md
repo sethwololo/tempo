@@ -125,7 +125,7 @@ start.
 | `TEMPO_RECORD_FIRST`, `TEMPO_RECORD_COPIES`, `TEMPO_RECORD_CONSTANTS` | Executions recorded in full a frame (4), texture copies (64) and constant ranges (512) a frame. |
 | `TEMPO_RECORD_RING_MB`, `TEMPO_RECORD_POOL_MB`, `TEMPO_RECORD_CHUNK_MB`, `TEMPO_RECORD_BACKLOG_MB`, `TEMPO_RECORD_TOGGLE_GB` | The recorder's ring (2048), the F8 toggle's read-back pool (1024), chunk (128) and unsaved backlog (1536), and the most a toggle session saves (40 GB). |
 | `TEMPO_SHADER_SAVE=<folder>` | Each shader as the title gave it and as translated, by hash. |
-| `TEMPO_SHADER_OPT` | Which clean-up passes run on a translation (unset: all; `0`: none; a bit set). |
+| `TEMPO_SHADER_OPT` | Which clean-up passes run on a translation (unset: all, and on an AMD host all but the plain legacy product and fast float math, which are not exact; `0`: none; a bit set). |
 | `TEMPO_SHADER_PROFILES` | Clean-up profiles by program, over the table's (`by_hash/profiles.rs`): `hash=profile` entries split by commas, semicolons or lines, `*=profile` for every program, `@path` to read them from a file (`auto`, `standard`, `balanced`, `aggressive`, `wideloads`, `nohoist`, `nofixed`, ...; `OptProfile::parse`). For measuring a profile on a program. |
 | `TEMPO_SHADER_LOOP_LIMIT` | Iterations after which a translated loop is left (diagnostics). |
 | `TEMPO_LOOP_REPORT=1` | Which translated loops end at that limit (diagnostics). |

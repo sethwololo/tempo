@@ -96,7 +96,7 @@ impl Module {
         }
     }
 
-    fn and_mask(&self, v: V, k: u32) -> Option<V> {
+    pub(super) fn and_mask(&self, v: V, k: u32) -> Option<V> {
         let &Op::Bin(Bin::And, a, b) = self.op_of(v)? else {
             return None;
         };
@@ -105,7 +105,7 @@ impl Module {
             .find_map(|(a, b)| (self.int_k(b) == Some((32, k.into()))).then_some(a))
     }
 
-    fn unary_arg(&self, v: V, name: &str, opcode: i64) -> Option<V> {
+    pub(super) fn unary_arg(&self, v: V, name: &str, opcode: i64) -> Option<V> {
         let &[code, x] = self.call_args(v, name)? else {
             return None;
         };

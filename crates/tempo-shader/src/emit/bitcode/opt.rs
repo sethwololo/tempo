@@ -166,6 +166,7 @@ use crate::emit::shader::{
 
 #[cfg(test)]
 mod exact_tests;
+mod fast;
 mod finite;
 mod floats;
 mod folds;
@@ -272,8 +273,26 @@ pub const MODULE: u32 = DEAD
 /// way, beside a zero, gives a NaN where the console gives 0, and a zero
 /// product may be -0.
 pub const MUL: u32 = 2097152;
+/// Fast float math, in the lowering, the clean-up and the writer
+/// (`opt/fast.rs`; from vodka's `FAST_FP`). The lowering makes a maximum or
+/// minimum without the test of two zeros, a median of two constants a clamp,
+/// a narrowing to a half the host's own conversion, and a sine or cosine
+/// without the selects for a zero and an exact quarter turn
+/// (`lower/operands.rs`). The clean-up folds float identities
+/// ([`Module::simplify_fast`], with [`FOLD`]), merges float sums and
+/// products whichever way round (with [`REUSE`]), makes a product and a sum
+/// one multiply-add, and takes the plain product for a legacy one whose
+/// factors have a bound (with [`FOLD`], [`DEAD`] and [`MUL`]). The writer
+/// flags float sums, differences, products and quotients `fast`. Outside all
+/// but the folds stay the instructions a position, a depth or a clip or cull
+/// distance is computed from, those a float class test reads, and those with
+/// an operand that comes straight from an operation that makes infinities or
+/// NaNs ([`Module::strict_fp_insts`]). Not exact: a zero's sign, the last
+/// place of a result, and what an infinity or a NaN gives may differ from the
+/// console's.
+pub const FAST: u32 = 4194304;
 /// Every pass.
-pub const ALL: u32 = MODULE | FIRST | CLASSES | VIEW_ID | MUL;
+pub const ALL: u32 = MODULE | FIRST | CLASSES | VIEW_ID | MUL | FAST;
 
 thread_local! {
     /// [`take_int_range`].
@@ -721,6 +740,35 @@ impl Module {
             self.retype_float_joins();
             if !self.whole_quad.is_empty() {
                 self.fold_quad_derivatives();
+            }
+        }
+        if self.fast_fp && passes & (FOLD | DEAD) == (FOLD | DEAD) {
+            // [`FAST`], as vodka orders it: products and sums as
+            // multiply-adds, then the legacy products that the bounds of
+            // their factors make plain, and the guards that leaves needless.
+            self.contract_non_strict_fmad();
+            if self.simplify_nextgen_idioms() {
+                self.drop_dead();
+            }
+            let mut plain = false;
+            for _ in 0..3 {
+                if !self.simplify_legacy_muls() {
+                    break;
+                }
+                plain = true;
+                self.drop_dead();
+            }
+            if plain && passes & GUARDS != 0 && !self.blocks.is_empty() {
+                let mut fewer = false;
+                for _ in 0..2 {
+                    if !self.remove_guarded_selects() {
+                        break;
+                    }
+                    fewer = true;
+                }
+                if fewer {
+                    self.simplify_select_trees();
+                }
             }
         }
         if guards {
@@ -1375,8 +1423,12 @@ impl Module {
                 // Integer sums, products and bit operations whichever way
                 // round; float ones as written (which NaN an operation of
                 // two NaNs gives is the hardware's choice by operand).
+                // ([`FAST`]: float sums and products too.)
                 let commutes = matches!(op, Bin::Add | Bin::Mul | Bin::And | Bin::Or | Bin::Xor)
-                    && self.int_bits(inst.ty).is_some();
+                    && (self.int_bits(inst.ty).is_some()
+                        || (self.fast_fp
+                            && matches!(op, Bin::Add | Bin::Mul)
+                            && matches!(self.types[inst.ty.0 as usize], TypeDef::Float)));
                 let (a, b) = if commutes && b < a {
                     (*b, *a)
                 } else {
@@ -1388,7 +1440,23 @@ impl Module {
             Op::Cmp(p, a, b) => Key::Cmp(*p, *a, *b),
             Op::Select(c, t, f) => Key::Select(*c, *t, *f),
             Op::Extract(a, n) => Key::Extract(*a, *n),
-            Op::Call(f, args) => Key::Call(*f, args.clone()),
+            Op::Call(f, args) => {
+                let mut args = args.clone();
+                // [`FAST`]: a float maximum, minimum or multiply-add with its
+                // first two operands whichever way round (vodka's `key_of`).
+                if self.fast_fp && args.len() >= 3 && args[2] < args[1] {
+                    let name = self.funcs[*f as usize].name.as_str();
+                    let opcode = self.int_value(args[0]);
+                    if matches!(
+                        (name, args.len(), opcode),
+                        ("dx.op.binary.f32", 3, Some(35 | 36))
+                            | ("dx.op.tertiary.f32", 4, Some(46))
+                    ) {
+                        args.swap(1, 2);
+                    }
+                }
+                Key::Call(*f, args)
+            }
             Op::Gep(ty, p, idx) => Key::Gep(*ty, *p, idx.clone()),
             Op::Load(p) => Key::Load(*p),
             _ => return None,
@@ -1553,6 +1621,14 @@ impl Module {
                     && let Some(&holds) = facts.compares.get(&(p, x, y))
                 {
                     repl[i as usize] = Some(if holds { yes } else { no });
+                    changed = true;
+                    continue;
+                }
+                if passes & FOLD != 0
+                    && self.fast_fp
+                    && let Some(v) = self.simplify_fast(i, &mut changed)
+                {
+                    repl[i as usize] = Some(v);
                     changed = true;
                     continue;
                 }
@@ -4233,10 +4309,11 @@ impl Module {
             .map(|(i, f)| (f.name.clone(), i as u32))
             .collect();
         // Instructions that left their block keep a stale number: nothing
-        // reads them again.
+        // reads them again. (One left by an earlier call of this may name a
+        // function past the ones there are now.)
         for inst in &mut self.insts {
             if let Op::Call(f, _) = &mut inst.op
-                && used[*f as usize]
+                && used.get(*f as usize) == Some(&true)
             {
                 *f = new[*f as usize];
             }

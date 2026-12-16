@@ -471,7 +471,7 @@ impl Module {
     /// Marks in `cone` every instruction `seeds` are computed from, through
     /// joins, and through the program's stores once a load is among them
     /// (as [`Self::strict_fp_insts`] follows its seeds).
-    fn backward_cone(&self, seeds: &[V], cone: &mut [bool]) {
+    pub(super) fn backward_cone(&self, seeds: &[V], cone: &mut [bool]) {
         let mut work: Vec<u32> = Vec::new();
         let mark = |v: V, cone: &mut [bool], work: &mut Vec<u32>| {
             if let V::Inst(idx) = v
@@ -504,7 +504,7 @@ impl Module {
 
     /// Protect both the strict dataflow cone and local operations that can
     /// produce or consume non-finite values from `fast` and `FMad` contraction.
-    fn strict_fp_insts(&self) -> Vec<bool> {
+    pub(crate) fn strict_fp_insts(&self) -> Vec<bool> {
         // Cone split adapted from Arkenoz's vodka PR #1141 (1dad346e).
         // The walk uses the strict bit as its visited marker. Setting it for
         // local guards first would stop the walk before their operands.
@@ -537,7 +537,7 @@ impl Module {
     /// - The full backward dataflow cone of `dx.op.isSpecialFloat.*` and
     ///   `fcmp ord` / `uno` so `nnan`/`ninf` never eliminates NaN/Inf checks
     ///   in iterative simulations (`ShallowWaterSim`, `PS_InteractionFoam`).
-    fn strict_fp_cone(&self) -> Vec<bool> {
+    pub(super) fn strict_fp_cone(&self) -> Vec<bool> {
         let mut strict = vec![false; self.insts.len()];
         let mut work: Vec<u32> = Vec::new();
         let mark = |v: V, strict: &mut [bool], work: &mut Vec<u32>| {

@@ -5921,6 +5921,26 @@ mod int_image_load_tests {
         n
     }
 
+    /// Fast float math (`bitcode::opt::FAST`) writes a float product of plain
+    /// operands with LLVM's `fast` flags, a fourth operand of its record; the
+    /// exact translation writes none.
+    #[test]
+    fn a_float_product_carries_the_fast_flags_only_with_fast_math() {
+        const V: u16 = 256;
+        let mul = vop2(0x08, 6, 2, V + 1); // v6 = v1 * v2
+        let mov = vop1(0x01, 0, V + 6); // v0 = v6
+        let flagged = |dxil: &[u8]| {
+            let mut n = 0;
+            dxil_records(dxil, |blk, code, ops| {
+                n += usize::from(blk == Some(12) && code == 2 && ops.len() == 4 && ops[3] == 0x1f)
+            });
+            n
+        };
+        assert_eq!(flagged(&emit_image_load_cs(&[mul, mov])), 0);
+        let fast = crate::emit::with_fast(|| emit_image_load_cs(&[mul, mov]));
+        assert_eq!(flagged(&fast), 1);
+    }
+
     #[test]
     fn a_reciprocal_is_corrected_only_where_a_rounding_reads_it_soon() {
         const V: u16 = 256;
