@@ -307,7 +307,9 @@ fn amd_switches_default_on_amd_windows_only() {
 ///   32 a first-lane read of two host waves without the round that asks
 ///   which half has a lane (where every lane has one).
 ///   64 one read for one place of a buffer the program cannot change,
-///   over the blocks above it.
+///   over the blocks above it, 128 a clamp, mask or test of wrapping the
+///   bounds of an integer make needless, and one cast for a chain of
+///   integer casts.
 ///
 /// Part of the translation: the shader cache keys on it (`tempo-gpu`'s
 /// does).
@@ -766,6 +768,20 @@ pub fn live_quads_fell_back() -> Option<ShaderError> {
 /// (`TEMPO_EARLY_DEPTH`).
 pub fn early_depth_lowered() -> [bool; 2] {
     shader::take_early_depth()
+}
+
+/// The instructions of the last program emitted on this thread ([`emit`])
+/// after the clean-up, and its raw buffer loads among them.
+pub fn size_emitted() -> [u32; 2] {
+    shader::take_size()
+}
+
+/// What the clean-up's integer bounds (`bitcode::opt::INT_RANGE`) did in
+/// the last program emitted on this thread ([`emit`]): the instructions
+/// whose value they gave (a clamp, mask, maximum or test of wrapping made
+/// needless), and those made one cast or clamp for two.
+pub fn int_range_done() -> [u32; 2] {
+    shader::take_int_range()
 }
 
 /// The raw loads of 4 and of 2 dwords the last emission on this thread

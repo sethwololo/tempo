@@ -271,6 +271,26 @@ pub(crate) fn take_early_depth() -> [bool; 2] {
     EARLY_DEPTH_MADE.take()
 }
 
+thread_local! {
+    /// [`take_size`].
+    static SIZE: std::cell::Cell<[u32; 2]> = const { std::cell::Cell::new([0; 2]) };
+    /// [`take_int_range`].
+    static INT_RANGE_DONE: std::cell::Cell<[u32; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+/// Of the last program finished on this thread since the last call: its
+/// instructions after the clean-up, and its raw buffer loads among them
+/// (`Module::size`).
+pub(crate) fn take_size() -> [u32; 2] {
+    SIZE.take()
+}
+
+/// Of the last program finished on this thread since the last call: what
+/// its clean-up's integer bounds did (`bitcode::opt::take_int_range`).
+pub(crate) fn take_int_range() -> [u32; 2] {
+    INT_RANGE_DONE.take()
+}
+
 /// `ShaderFlags` bits (metadata) and their `SFI0` feature bits.
 pub(crate) mod flags {
     pub const RAW_BUFFERS: u64 = 1 << 4;
@@ -958,6 +978,8 @@ impl Shader {
         // feature whose last use it removed must not be declared (the
         // validator compares the flags with what the code uses).
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
+        // (what an earlier module's clean-up on this thread left)
+        super::bitcode::opt::take_int_range();
         if passes != 0 {
             self.m.optimise(passes);
             let used = self.m.usage();
@@ -983,6 +1005,8 @@ impl Shader {
                 EARLY_DEPTH_MADE.set([console, recovered]);
             }
         }
+        SIZE.set(self.m.size());
+        INT_RANGE_DONE.set(super::bitcode::opt::take_int_range());
         let mut resources = None;
         let mut bindings = Vec::new();
         let i32c = |s: &mut Self, v: u32| {

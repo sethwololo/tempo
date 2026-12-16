@@ -36,6 +36,16 @@
 //!   stays there. Not by the view's kind alone: a program can hold a
 //!   writable view of memory its read-only views lie in (one of the whole
 //!   graphics heap, where its constants are).
+//! - [`INT_RANGE`]: an unsigned clamp (`UMin`) or a mask (`and`) the
+//!   value's bounds already keep, a `UMax` of a sum that cannot wrap and one
+//!   of its terms, and an unsigned test of whether such a sum wrapped give
+//!   their operand or their constant; a chain of integer casts becomes one
+//!   cast. The bounds follow constants, masks, shifts, sums and products
+//!   that cannot wrap, clamps, bit-field extracts, the bytes a view's shift
+//!   adds (12 at most, `SLOT_SHIFTS`) and an offset in the heap view
+//!   ([`CONSTANTS_REACH`] at most). From vodka
+//!   `crates/larp-shader/src/emit/bitcode/opt.rs` (`INT_RANGE`,
+//!   `simplify_integer`, `unsigned_max`).
 //!
 //! Which passes run is `emit::shader_opt()` (`TEMPO_SHADER_OPT`), part of
 //! the translation and so of the shader cache's key.
@@ -46,7 +56,9 @@ use super::{
     Attr, Bin, Cast, Const, Func, MdDef, Module, Op, Term, Ty, TypeDef, V, for_each_operand, pred,
     successors,
 };
-use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES};
+use crate::emit::shader::{
+    CONSTANTS_REACH, ROOT_CBV_SPACE, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES,
+};
 
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
@@ -66,10 +78,25 @@ pub const FIXED: u32 = 64;
 /// half has a lane where every lane is in EXEC (`lower.rs`,
 /// `v_readfirstlane_b32`).
 pub const FIRST: u32 = 32;
+/// Unsigned bounds of integers, and chains of integer casts.
+pub const INT_RANGE: u32 = 128;
 /// The passes over the module.
-pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED;
+pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | INT_RANGE;
 /// Every pass.
 pub const ALL: u32 = MODULE | FIRST;
+
+thread_local! {
+    /// [`take_int_range`].
+    static INT_RANGE_DONE: std::cell::Cell<[u32; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+/// What [`INT_RANGE`] did on this thread since the last call: the
+/// instructions whose value their operands' bounds gave (a clamp, mask,
+/// maximum or test of wrapping they make needless), and those it gave one
+/// cast or clamp for two.
+pub(crate) fn take_int_range() -> [u32; 2] {
+    INT_RANGE_DONE.take()
+}
 
 /// What the instructions a module writes use, of the features a shader
 /// declares by flag (the validator's "flags must match usage").
@@ -233,7 +260,7 @@ pub(super) fn effect(f: &Func) -> Effect {
 impl Module {
     /// Runs the clean-up passes named in `passes` ([`ALL`]: every one).
     pub(crate) fn optimise(&mut self, passes: u32) {
-        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED) != 0 {
+        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED | INT_RANGE) != 0 {
             // Values merged in one round can make two joins the same in
             // the next (a loop's registers that only go round), and a
             // branch that goes one way leaves blocks with one way in.
@@ -249,6 +276,10 @@ impl Module {
         }
         if passes & DEAD != 0 {
             self.drop_dead();
+        } else if passes & (FOLD | LOADS | FIXED | INT_RANGE) != 0 {
+            // A call folded or merged away can be an intrinsic's last: its
+            // declaration alone is invalid.
+            self.drop_unused_functions();
         }
     }
 
@@ -942,6 +973,13 @@ impl Module {
                     changed = true;
                     continue;
                 }
+                if passes & INT_RANGE != 0
+                    && let Some(v) = self.simplify_integer(i, &mut changed)
+                {
+                    repl[i as usize] = Some(v);
+                    changed = true;
+                    continue;
+                }
                 let class = self.class(&effects, i);
                 let unchanging = match class {
                     Effect::Pure => passes & REUSE != 0,
@@ -1111,8 +1149,7 @@ impl Module {
     /// A bound on the unsigned value of the integer `v` of `bits` bits,
     /// looking `depth` instructions back: the full range where an operation
     /// could wrap at the width or a value is not known. From vodka
-    /// `crates/larp-shader/src/emit/bitcode/opt.rs` `unsigned_max`, without
-    /// its bounds for the host's tables (they come with the range pass).
+    /// `crates/larp-shader/src/emit/bitcode/opt.rs` `unsigned_max`.
     fn unsigned_max(&self, v: V, bits: u32, depth: u32) -> u64 {
         if let Some((_, k)) = self.int_k(v) {
             return k;
@@ -1163,8 +1200,13 @@ impl Module {
                 Some(from) => self.unsigned_max(x, from, depth - 1),
                 None => full,
             },
-            Op::Select(_, a, b) => {
-                let a = bound(a);
+            Op::Select(c, a, b) => {
+                // (an offset in the heap view lies below its reach)
+                let a = if bits == 32 && self.is_heap_view_offset(c, a) {
+                    CONSTANTS_REACH
+                } else {
+                    bound(a)
+                };
                 if a == full { full } else { a.max(bound(b)) }
             }
             Op::Phi(ref incoming) if !incoming.is_empty() => {
@@ -1179,7 +1221,306 @@ impl Module {
                 }
                 max
             }
+            // A view's shift: 0, 4, 8 or 12 bytes.
+            Op::Extract(..) | Op::Cast(Cast::Bitcast, _)
+                if self.int_bits(self.type_of(v)) == Some(32)
+                    && self.host_table_dword(v) == Some(SLOT_SHIFTS) =>
+            {
+                12
+            }
+            Op::Call(f, ref args) => {
+                let name = self.funcs[f as usize].name.as_str();
+                let code = args.first().and_then(|&x| self.int_value(x));
+                if name == "dx.op.legacyF32ToF16" && code == Some(130) {
+                    0xFFFF
+                } else if name == "dx.op.tertiary.i32"
+                    && code == Some(52)
+                    && let Some((_, w)) = args.get(1).and_then(|&w| self.int_k(w))
+                {
+                    // Ubfe: as many bits as its width.
+                    (1u64 << ((w as u32) & 31)) - 1
+                } else if name == "dx.op.tertiary.i32"
+                    && code == Some(49)
+                    && let &[_, a, b, c] = args.as_slice()
+                {
+                    // UMad
+                    bound(a)
+                        .saturating_mul(bound(b))
+                        .saturating_add(bound(c))
+                        .min(full)
+                } else if let Some((a, b)) = self.binary_i32_operands(op, 40) {
+                    bound(a).min(bound(b))
+                } else if let Some((a, b)) = self.binary_i32_operands(op, 39) {
+                    bound(a).max(bound(b))
+                } else {
+                    full
+                }
+            }
             _ => full,
+        }
+    }
+
+    /// Whether `a + b` of `bits` bits cannot wrap.
+    fn add_cannot_wrap(&self, a: V, b: V, bits: u32, depth: u32) -> bool {
+        self.unsigned_max(a, bits, depth)
+            .checked_add(self.unsigned_max(b, bits, depth))
+            .is_some_and(|max| max <= mask(bits))
+    }
+
+    /// The operands of `dx.op.binary.i32` of DXIL opcode `opcode` (39
+    /// UMax, 40 UMin).
+    fn binary_i32_operands(&self, op: &Op, opcode: i64) -> Option<(V, V)> {
+        let Op::Call(f, args) = op else { return None };
+        let [code, a, b] = args[..] else {
+            return None;
+        };
+        (self.int_value(code) == Some(opcode) && self.funcs[*f as usize].name == "dx.op.binary.i32")
+            .then_some((a, b))
+    }
+
+    /// The input and limit of a `UMin` with a constant operand.
+    fn umin_limit(&self, op: &Op) -> Option<(V, u64)> {
+        let (a, b) = self.binary_i32_operands(op, 40)?;
+        self.int_k(b)
+            .map(|(_, limit)| (a, limit))
+            .or_else(|| self.int_k(a).map(|(_, limit)| (b, limit)))
+    }
+
+    /// The arguments of `v`, a call of the function `name`.
+    fn call_args(&self, v: V, name: &str) -> Option<&[V]> {
+        let V::Inst(i) = v else { return None };
+        let Op::Call(f, args) = &self.insts[i as usize].op else {
+            return None;
+        };
+        (self.funcs[*f as usize].name == name).then_some(&args[..])
+    }
+
+    fn undef_value(&self, v: V) -> bool {
+        matches!(v, V::Const(i) if self.consts[i as usize].1 == Const::Undef)
+    }
+
+    /// The register, space and class of an annotated handle made from a
+    /// binding of one register, at that register.
+    fn singleton_binding(&self, handle: V) -> Option<(u64, u64, u64)> {
+        let [_, made, _] = self.call_args(handle, "dx.op.annotateHandle")? else {
+            return None;
+        };
+        let [_, V::Const(bind), index, nonuniform] =
+            self.call_args(*made, "dx.op.createHandleFromBinding")?
+        else {
+            return None;
+        };
+        let Const::Aggregate(fields) = &self.consts[*bind as usize].1 else {
+            return None;
+        };
+        let field = |i: usize| self.int_k(V::Const(*fields.get(i)?)).map(|(_, k)| k);
+        if fields.len() != 4
+            || self.int_k(*nonuniform) != Some((1, 0))
+            || field(0)? != field(1)?
+            || self.int_k(*index)?.1 != field(0)?
+        {
+            return None;
+        }
+        Some((field(0)?, field(2)?, field(3)?))
+    }
+
+    /// Which of the host's own tables (`SLOT_TABLES`, `SLOT_SHIFTS`,
+    /// `SLOT_MEMORY`, `SLOT_STRIDES`: SRVs in [`ROOT_CBV_SPACE`]) `handle`
+    /// reads, if one.
+    fn host_table_slot(&self, handle: V) -> Option<u8> {
+        let (register, space, class) = self.singleton_binding(handle)?;
+        let register = u8::try_from(register).ok()?;
+        (matches!(
+            register,
+            SLOT_TABLES | SLOT_SHIFTS | SLOT_MEMORY | SLOT_STRIDES
+        ) && space == u64::from(ROOT_CBV_SPACE)
+            && class == 0)
+            .then_some(register)
+    }
+
+    /// The host table a dword `v` is read from (as an integer, or as a
+    /// float's bits), if it is one: a channel the load reads.
+    fn host_table_dword(&self, mut v: V) -> Option<u8> {
+        if let Some(&Op::Cast(Cast::Bitcast, bits)) = self.op_of(v) {
+            v = bits;
+        }
+        let &Op::Extract(load, lane @ 0..=3) = self.op_of(v)? else {
+            return None;
+        };
+        let [_, handle, _, unused, mask, _] = self
+            .call_args(load, "dx.op.rawBufferLoad.f32")
+            .or_else(|| self.call_args(load, "dx.op.rawBufferLoad.i32"))?
+        else {
+            return None;
+        };
+        if !self.undef_value(*unused) || self.int_k(*mask)?.1 & (1 << lane) == 0 {
+            return None;
+        }
+        self.host_table_slot(*handle)
+    }
+
+    /// Whether `v` is a word of the stage's lists (`SLOT_TABLES`), or a
+    /// constant one with its top bit clear, or a choice among those.
+    fn is_table_entry(&self, v: V, depth: u32) -> bool {
+        if self.host_table_dword(v) == Some(SLOT_TABLES)
+            || self
+                .int_k(v)
+                .is_some_and(|(bits, value)| bits == 32 && value >> 31 == 0)
+        {
+            return true;
+        }
+        if depth == 0 {
+            return false;
+        }
+        match self.op_of(v) {
+            Some(&Op::Select(_, a, b)) => {
+                self.is_table_entry(a, depth - 1) && self.is_table_entry(b, depth - 1)
+            }
+            Some(Op::Phi(incoming)) => {
+                !incoming.is_empty()
+                    && incoming
+                        .iter()
+                        .all(|&(x, _)| self.is_table_entry(x, depth - 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `offset`, taken where `condition` holds, is a list word's
+    /// offset in the heap view (`lower` `in_heap`: the word times 16 where
+    /// its top bit is set). The host sets that bit only for bytes inside
+    /// the heap view, which [`CONSTANTS_REACH`] bounds.
+    fn is_heap_view_offset(&self, condition: V, offset: V) -> bool {
+        let word = match self.op_of(condition) {
+            Some(&Op::Cmp(pred::SLT, word, zero)) if self.int_k(zero) == Some((32, 0)) => word,
+            Some(&Op::Cmp(pred::NE, tag, zero)) if self.int_k(zero) == Some((32, 0)) => {
+                let Some(&Op::Bin(Bin::LShr, word, top)) = self.op_of(tag) else {
+                    return false;
+                };
+                if self.int_k(top) != Some((32, 31)) {
+                    return false;
+                }
+                word
+            }
+            _ => return false,
+        };
+        let Some(&Op::Bin(Bin::Shl, entry, four)) = self.op_of(offset) else {
+            return false;
+        };
+        word == entry && self.int_k(four) == Some((32, 4)) && self.is_table_entry(word, 4)
+    }
+
+    /// A `UMax` of a sum that cannot wrap and one of its terms: the sum.
+    fn nonwrapping_max_sum(&self, op: &Op) -> Option<V> {
+        let (a, b) = self.binary_i32_operands(op, 39)?;
+        for (sum, term) in [(a, b), (b, a)] {
+            if let Some(&Op::Bin(Bin::Add, x, y)) = self.op_of(sum)
+                && (term == x || term == y)
+                && self.add_cannot_wrap(x, y, 32, 8)
+            {
+                return Some(sum);
+            }
+        }
+        None
+    }
+
+    /// [`INT_RANGE`]: the value instruction `i` is known to have by the
+    /// bounds of its operands, if any; or `i` given a simpler form
+    /// (`changed` says so). From vodka's `simplify_integer`.
+    fn simplify_integer(&mut self, i: u32, changed: &mut bool) -> Option<V> {
+        let mut simpler = false;
+        let v = self.integer_bounds(i, &mut simpler);
+        if v.is_some() || simpler {
+            INT_RANGE_DONE.with(|c| {
+                let mut n = c.get();
+                n[usize::from(v.is_none())] += 1;
+                c.set(n);
+            });
+        }
+        *changed |= simpler;
+        v
+    }
+
+    /// [`Self::simplify_integer`]'s cases.
+    fn integer_bounds(&mut self, i: u32, changed: &mut bool) -> Option<V> {
+        let inst = &self.insts[i as usize];
+        match inst.op {
+            // Whether a sum that cannot wrap wrapped.
+            Op::Cmp(pred::IULT, sum, base) => {
+                let &Op::Bin(Bin::Add, a, b) = self.op_of(sum)? else {
+                    return None;
+                };
+                let bits = self.int_bits(self.type_of(sum))?;
+                if (base == a || base == b) && self.add_cannot_wrap(a, b, bits, 8) {
+                    return Some(self.bool(false));
+                }
+                None
+            }
+            Op::Call(..) => {
+                if let Some(sum) = self.nonwrapping_max_sum(&inst.op) {
+                    return Some(sum);
+                }
+                let (x, limit) = self.umin_limit(&inst.op)?;
+                if self.unsigned_max(x, 32, 6) <= limit {
+                    return Some(x);
+                }
+                if self.int_k(x).is_some() {
+                    return Some(self.k(inst.ty, 32, limit));
+                }
+                // A clamp of a clamp: the outer one is the tighter (were the
+                // inner, the bound above would have kept the clamp's input),
+                // so it clamps the input itself.
+                if let V::Inst(inner) = x
+                    && let Some((input, _)) = self.umin_limit(&self.insts[inner as usize].op)
+                    && let Op::Call(_, args) = &mut self.insts[i as usize].op
+                {
+                    for arg in &mut args[1..] {
+                        if *arg == x {
+                            *arg = input;
+                        }
+                    }
+                    *changed = true;
+                }
+                None
+            }
+            // A mask that clears no bit the value can have.
+            Op::Bin(Bin::And, a, b) => {
+                let (x, bits, k) = self
+                    .int_k(b)
+                    .map(|(w, k)| (a, w, k))
+                    .or_else(|| self.int_k(a).map(|(w, k)| (b, w, k)))?;
+                let max = self.unsigned_max(x, bits, 6);
+                let possible = u64::MAX.checked_shr(max.leading_zeros()).unwrap_or(0);
+                let cleared = possible & !k;
+                let count = u64::BITS - cleared.leading_zeros();
+                self.low_bits_zero(x, count, 4).then_some(x)
+            }
+            // A cast of a widening: one cast.
+            Op::Cast(outer @ (Cast::Trunc | Cast::ZExt | Cast::SExt), V::Inst(inner)) => {
+                let Op::Cast(extension @ (Cast::ZExt | Cast::SExt), x) =
+                    self.insts[inner as usize].op
+                else {
+                    return None;
+                };
+                let cast = match outer {
+                    Cast::Trunc => {
+                        let to = self.int_bits(inst.ty)?;
+                        let from = self.int_bits(self.type_of(x))?;
+                        match to.cmp(&from) {
+                            std::cmp::Ordering::Less => Cast::Trunc,
+                            std::cmp::Ordering::Equal => return Some(x),
+                            std::cmp::Ordering::Greater => extension,
+                        }
+                    }
+                    Cast::SExt => extension,
+                    Cast::ZExt if extension == Cast::ZExt => Cast::ZExt,
+                    _ => return None,
+                };
+                self.insts[i as usize].op = Op::Cast(cast, x);
+                *changed = true;
+                None
+            }
+            _ => None,
         }
     }
 
@@ -1296,6 +1637,27 @@ impl Module {
             }
         }
         false
+    }
+
+    /// The instructions of the blocks reached from the entry, and the raw
+    /// buffer loads among them (`dx.op.rawBufferLoad.*`): what a program's
+    /// clean-up leaves, as the census counts it.
+    pub(crate) fn size(&self) -> [u32; 2] {
+        let reached = self.reached();
+        let mut size = [0; 2];
+        for (blk, _) in self.blocks.iter().zip(&reached).filter(|(_, r)| **r) {
+            for &i in blk.phis.iter().chain(&blk.body) {
+                size[0] += 1;
+                if let Op::Call(f, _) = self.insts[i as usize].op
+                    && self.funcs[f as usize]
+                        .name
+                        .starts_with("dx.op.rawBufferLoad")
+                {
+                    size[1] += 1;
+                }
+            }
+        }
+        size
     }
 
     /// See [`Usage`]: over the blocks reached from the entry.
@@ -1463,5 +1825,236 @@ impl Module {
                 *f = new[*f as usize];
             }
         }
+    }
+}
+
+// From vodka `crates/larp-shader/src/emit/bitcode/opt.rs` (its tests of
+// `INT_RANGE`).
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::emit::shader::Shader;
+
+    fn instruction(m: &Module, v: V) -> &Op {
+        let V::Inst(i) = v else {
+            panic!("expected an instruction")
+        };
+        &m.insts[i as usize].op
+    }
+
+    fn stored(m: &Module, b: usize) -> Vec<V> {
+        m.blocks[b]
+            .body
+            .iter()
+            .filter_map(|&i| match m.insts[i as usize].op {
+                Op::Store(_, v) => Some(v),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_sum_that_cannot_wrap_keeps_no_test_of_wrapping() {
+        let mut s = Shader::new(false);
+        let b = s.entry;
+        let ptr = s.m.global("offset", s.t.i32, 3);
+        let x = s.m.load(b, ptr);
+        let mask = s.m.i32(255);
+        let clipped = s.m.bin(b, Bin::And, x, mask);
+        let bias = s.m.i32(12);
+        let checked = s.m.bin(b, Bin::Add, clipped, bias);
+        let unchecked = s.m.bin(b, Bin::Add, x, bias);
+        let safe = s.op(
+            b,
+            "binary.i32",
+            Attr::ReadNone,
+            s.t.i32,
+            39,
+            &[clipped, checked],
+        );
+        let unsafe_addr = s.op(
+            b,
+            "binary.i32",
+            Attr::ReadNone,
+            s.t.i32,
+            39,
+            &[x, unchecked],
+        );
+        s.m.store(b, ptr, safe);
+        s.m.store(b, ptr, unsafe_addr);
+        // `shifted`: the sum where it did not wrap.
+        let wrapped = s.m.cmp(b, pred::IULT, checked, clipped);
+        let chosen = s.m.select(b, wrapped, clipped, checked);
+        s.m.store(b, ptr, chosen);
+        s.m.terminate(b, Term::Ret);
+
+        s.m.optimise(INT_RANGE | DEAD);
+
+        assert_eq!(stored(&s.m, b), [checked, unsafe_addr, chosen]);
+        assert!(
+            matches!(instruction(&s.m, chosen), Op::Select(c, ..) if s.m.int_k(*c) == Some((1, 0)))
+        );
+    }
+
+    #[test]
+    fn removes_alignment_masks_only_from_aligned_offsets() {
+        let mut m = Module::default();
+        let b = m.new_block();
+        let ty = m.int(32);
+        let ptr = m.global("address", ty, 3);
+        let x = m.load(b, ptr);
+        let four = m.i32(4);
+        let twelve = m.i32(12);
+        let mask = m.i32(!3);
+        let base = m.bin(b, Bin::Shl, x, four);
+        let aligned = m.bin(b, Bin::Add, base, twelve);
+        let unknown = m.bin(b, Bin::Add, x, twelve);
+        let a = m.bin(b, Bin::And, aligned, mask);
+        let u = m.bin(b, Bin::And, unknown, mask);
+        m.store(b, ptr, a);
+        m.store(b, ptr, u);
+        m.terminate(b, Term::Ret);
+
+        m.optimise(INT_RANGE | DEAD);
+
+        assert_eq!(m.blocks[b].body.len(), 7);
+        assert_eq!(stored(&m, b), [aligned, u]);
+        assert!(matches!(instruction(&m, u), Op::Bin(Bin::And, v, _) if *v == unknown));
+    }
+
+    #[test]
+    fn removes_clamps_and_masks_that_cannot_change_the_address() {
+        let mut m = Module::default();
+        let b = m.new_block();
+        let t = m.int(32);
+        let f_ty = m.func_ty(t, vec![t; 3]);
+        let umin = m.function("dx.op.binary.i32", f_ty, Some(Attr::ReadNone), false);
+        let ptr = m.global("address", t, 3);
+        let x = m.load(b, ptr);
+        let opcode = m.i32(40);
+        let tight = m.i32(606_782);
+        let loose = m.i32(999_999);
+        let five = m.i32(5);
+        let two = m.i32(2);
+        let max_byte = m.i32(0x7fff_ffc0);
+        let index = m.bin(b, Bin::LShr, x, five);
+        let byte = m.bin(b, Bin::Shl, index, two);
+        let redundant_byte_clamp = m.call(b, umin, vec![opcode, byte, max_byte]);
+        let loose_clamp = m.call(b, umin, vec![opcode, index, loose]);
+        let tight_clamp = m.call(b, umin, vec![opcode, tight, loose_clamp]);
+        let redundant_slot_clamp = m.call(b, umin, vec![opcode, tight_clamp, loose]);
+        let bounded = m.bin(b, Bin::Shl, redundant_slot_clamp, two);
+        let all_possible_bits = m.i32(0x3f_ffff);
+        let redundant_mask = m.bin(b, Bin::And, bounded, all_possible_bits);
+        m.store(b, ptr, redundant_byte_clamp);
+        m.store(b, ptr, redundant_mask);
+        m.terminate(b, Term::Ret);
+
+        m.optimise(INT_RANGE | DEAD);
+
+        assert!(
+            matches!(instruction(&m, tight_clamp), Op::Call(_, args) if args == &[opcode, tight, index])
+        );
+        assert!(matches!(instruction(&m, bounded), Op::Bin(Bin::Shl, v, _) if *v == tight_clamp));
+        assert_eq!(stored(&m, b), [byte, bounded]);
+        assert_eq!(m.blocks[b].body.len(), 7);
+    }
+
+    #[test]
+    fn keeps_bounds_that_can_change_a_value_and_handles_wrapping_arithmetic() {
+        let mut m = Module::default();
+        let b = m.new_block();
+        let t = m.int(32);
+        let f_ty = m.func_ty(t, vec![t; 3]);
+        let binary = m.function("dx.op.binary.i32", f_ty, Some(Attr::ReadNone), false);
+        let ptr = m.global("address", t, 3);
+        let x = m.load(b, ptr);
+        let umin = m.i32(40);
+        let umax = m.i32(39);
+        let limit = m.i32(255);
+        let mask_with_hole = m.i32(253);
+        let upper = m.i32(1 << 31);
+        let two = m.i32(2);
+        let addend = m.i32(u32::MAX - 127);
+        let clipped = m.bin(b, Bin::And, x, limit);
+        let wrapping = m.bin(b, Bin::Add, clipped, addend);
+        let clamp = m.call(b, binary, vec![umin, wrapping, limit]);
+        let product = m.bin(b, Bin::Mul, clipped, upper);
+        let product_clamp = m.call(b, binary, vec![umin, product, limit]);
+        let unbounded = m.call(b, binary, vec![umax, clipped, upper]);
+        let max_clamp = m.call(b, binary, vec![umin, unbounded, limit]);
+        let mask = m.bin(b, Bin::And, clipped, mask_with_hole);
+        let nonwrapping = m.bin(b, Bin::Mul, clipped, two);
+        let exact_limit = m.i32(510);
+        let redundant = m.call(b, binary, vec![umin, nonwrapping, exact_limit]);
+        let constant_min = m.call(b, binary, vec![umin, exact_limit, limit]);
+
+        for v in [clamp, product_clamp, max_clamp, mask] {
+            let V::Inst(i) = v else { unreachable!() };
+            let mut changed = false;
+            assert_eq!(m.simplify_integer(i, &mut changed), None);
+            assert!(!changed);
+        }
+        for (v, expected) in [(redundant, nonwrapping), (constant_min, limit)] {
+            let V::Inst(i) = v else { unreachable!() };
+            let mut changed = false;
+            assert_eq!(m.simplify_integer(i, &mut changed), Some(expected));
+            assert!(!changed);
+        }
+    }
+
+    #[test]
+    fn drops_an_unused_intrinsic_declaration_with_integer_bounds_alone() {
+        let mut m = Module::default();
+        let b = m.new_block();
+        let t = m.int(32);
+        let ty = m.func_ty(t, vec![t; 3]);
+        let umin = m.function("dx.op.binary.i32", ty, Some(Attr::ReadNone), false);
+        let opcode = m.i32(40);
+        let zero = m.i32(0);
+        let one = m.i32(1);
+        m.call(b, umin, vec![opcode, one, zero]);
+        m.terminate(b, Term::Ret);
+
+        m.optimise(INT_RANGE);
+
+        assert!(m.blocks[b].body.is_empty());
+        assert!(m.funcs.is_empty());
+    }
+
+    #[test]
+    fn composes_integer_casts_without_changing_sign_bits() {
+        let mut m = Module::default();
+        let b = m.new_block();
+        let t8 = m.int(8);
+        let t16 = m.int(16);
+        let t32 = m.int(32);
+        let t64 = m.int(64);
+        let ptr = m.global("word", t16, 3);
+        let x = m.load(b, ptr);
+        let zext = m.cast(b, Cast::ZExt, x, t32);
+        let sext = m.cast(b, Cast::SExt, x, t32);
+        let tests = [
+            (m.cast(b, Cast::SExt, zext, t64), Cast::ZExt, x),
+            (m.cast(b, Cast::ZExt, zext, t64), Cast::ZExt, x),
+            (m.cast(b, Cast::SExt, sext, t64), Cast::SExt, x),
+            (m.cast(b, Cast::ZExt, sext, t64), Cast::ZExt, sext),
+            (m.cast(b, Cast::Trunc, sext, t8), Cast::Trunc, x),
+        ];
+        let wide = m.cast(b, Cast::SExt, x, t64);
+        let narrower = m.cast(b, Cast::Trunc, wide, t32);
+        let original = m.cast(b, Cast::Trunc, wide, t16);
+        m.store(b, ptr, original);
+        m.terminate(b, Term::Ret);
+
+        m.optimise(INT_RANGE);
+
+        for (result, cast, operand) in tests.into_iter().chain([(narrower, Cast::SExt, x)]) {
+            assert!(
+                matches!(instruction(&m, result), Op::Cast(c, v) if *c == cast && *v == operand)
+            );
+        }
+        let last = *m.blocks[b].body.last().unwrap();
+        assert!(matches!(m.insts[last as usize].op, Op::Store(_, v) if v == x));
     }
 }
