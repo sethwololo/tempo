@@ -9,7 +9,7 @@ use super::*;
 
 /// Runs `m` on `inputs`: the stores it makes, in order (and how it
 /// ended). Reads a value before its definition ran: a panic.
-fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>)> {
+pub(super) fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>)> {
     let mut vals: Vec<Option<u64>> = vec![None; m.insts.len()];
     let mut memory = [0u64; 16];
     let mut trace = Vec::new();
@@ -524,6 +524,16 @@ fn every_pass_leaves_what_random_programs_store() {
             FOLD | FACTS,
             FOLD | REUSE | DEAD,
             REUSE | DEAD | REGISTERS,
+            IDIOMS,
+            IDIOMS | DEAD,
+            GUARDS | DEAD,
+            GUARDS | FOLD,
+            GUARDS | FOLD | DEAD,
+            GUARDS | FOLD | DEAD | FIXED | REUSE,
+            WAVES | FOLD,
+            WAVES | DEAD,
+            FOLD | REUSE | DEAD | GUARDS | IDIOMS | WAVES,
+            ALL & !(GUARDS | IDIOMS | WAVES),
             ALL & !PROFILES,
             ALL,
         ] {

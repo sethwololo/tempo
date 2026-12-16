@@ -320,7 +320,13 @@ fn amd_switches_default_on_amd_windows_only() {
 ///   for one place over the blocks above it while no path between writes,
 ///   32768 the passes run as the program's profile says (the table by
 ///   hash, `TEMPO_SHADER_PROFILES`, or by how many values its threads
-///   hold at once).
+///   hold at once), 1024 bitfield, lane-count, first-lane, quad and vote
+///   idioms as the host's own instructions and float bits kept floats from
+///   join to join, 2048 selects, branches and blocks that guard what their
+///   uses already guard, the exact integer folds, and a compute program's
+///   private work gated by the lanes that take it, 16384 the reads of
+///   another lane's value, turns of a loop and barriers that what the
+///   lanes of a wave share makes needless.
 ///
 /// Part of the translation: the shader cache keys on it (`tempo-gpu`'s
 /// does).
