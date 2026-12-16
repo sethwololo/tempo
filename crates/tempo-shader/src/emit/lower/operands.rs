@@ -664,12 +664,53 @@ impl<'a> Lower<'a> {
         if let Some(r) = self.legacy_mul_lever(a, b) {
             return r;
         }
+        // The host's product where it gives the legacy one (`bitcode::opt::MUL`; from vodka
+        // v0.7.6 `crates/larp-shader/src/emit/lower.rs`, `legacy_mul`, its `FAST_MUL_LEGACY`
+        // and `CLASS_CONE_MUL`): the two differ where one factor is a zero and the other an
+        // infinity or a NaN, so with neither factor made by an operation that gives those
+        // the plain product stands, and with one such factor only the other's zero is
+        // tested (a finite factor times a zero is a zero already). A program that tests
+        // float classes keeps the exact form here, and the clean-up takes the plain product
+        // where no such test, and no output that stays exact, reads it
+        // (`Module::note_class_product`).
+        let mul = super::super::shader_opt() & super::super::bitcode::opt::MUL != 0;
+        let (wild_a, wild_b) = if mul {
+            (
+                self.s.m.may_be_non_finite(a, 3),
+                self.s.m.may_be_non_finite(b, 3),
+            )
+        } else {
+            (true, true)
+        };
         let m = self.s.m.bin(c, Bin::Mul, a, b);
+        if !self.class_check {
+            if !wild_a && !wild_b {
+                return m;
+            }
+            if wild_a != wild_b {
+                let tame = if wild_a { b } else { a };
+                if self
+                    .s
+                    .m
+                    .float_k(tame)
+                    .is_some_and(|k| k.is_finite() && k != 0.0)
+                {
+                    return m;
+                }
+                let zero = self.s.m.f32(0);
+                let z = self.s.m.cmp(c, pred::OEQ, tame, zero);
+                return self.s.m.select(c, z, zero, m);
+            }
+        }
         let zero = self.s.m.f32(0);
         let az = self.s.m.cmp(c, pred::OEQ, a, zero);
         let bz = self.s.m.cmp(c, pred::OEQ, b, zero);
         let z = self.s.m.bin(c, Bin::Or, az, bz);
-        self.s.m.select(c, z, zero, m)
+        let product = self.s.m.select(c, z, zero, m);
+        if !wild_a && !wild_b {
+            self.s.m.note_class_product(product);
+        }
+        product
     }
 
     // ---- lane booleans ----

@@ -229,6 +229,15 @@ pub(crate) struct Module {
     whole_quad: HashSet<usize>,
     /// For a test: [`Self::wave_uniform_mode`]'s answer, whatever the host.
     wave_uniform: Option<(bool, bool)>,
+    /// The output elements whose values stay exact
+    /// ([`Self::set_strict_outputs`]).
+    strict_outputs: Vec<u32>,
+    /// The selects of the exact legacy products that `opt::MUL` may make
+    /// plain ([`Self::note_class_product`]).
+    class_products: Vec<u32>,
+    /// The values the program's float class checks test
+    /// ([`Self::note_class_input`]).
+    class_inputs: Vec<V>,
 }
 
 impl Module {
