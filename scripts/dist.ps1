@@ -26,7 +26,8 @@ Copy-Item README.md, LICENSE, CREDITS.md $out
 
 $zip = Join-Path $root "target\dist\$name.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
-# ZipFile, not Compress-Archive, which leaves the empty folder out.
+# ZipFile, not Compress-Archive, which leaves the empty folder out. One folder holding both
+# programs: the launcher's update (apps/tempo-launcher/src/update.rs) refuses any other shape.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory($out, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
 

@@ -3333,6 +3333,7 @@ dependencies = [
  "eframe",
  "embed-resource",
  "rfd",
+ "serde_json",
  "sha2",
  "tempo-core",
  "tempo-game",

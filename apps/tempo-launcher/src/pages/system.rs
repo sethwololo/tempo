@@ -1,8 +1,8 @@
 //! System: what a player visits once in a while, in tabs. The shaders and
 //! their caches (`super::shaders`), the vendors' runtimes
 //! (`super::components`), this computer against what the layer needs
-//! (`crate::system`), the launcher itself (its version, the desktop
-//! shortcut), and, where the folder of replacement shaders holds any, the
+//! (`crate::system`), tempo's updates (`super::updates`), the launcher itself (its version,
+//! the desktop shortcut), and, where the folder of replacement shaders holds any, the
 //! switch that turns them on (`tempo_core::replacements`).
 
 use std::path::{Path, PathBuf};
@@ -23,6 +23,7 @@ pub enum Tab {
     Shaders,
     Components,
     Computer,
+    Updates,
     About,
     /// Shown only where the folder of replacement shaders holds any.
     Developer,
@@ -34,6 +35,7 @@ impl Tab {
             Tab::Shaders => tr("Shaders"),
             Tab::Components => tr("Components"),
             Tab::Computer => tr("This computer"),
+            Tab::Updates => tr("Updates"),
             Tab::About => tr("About"),
             Tab::Developer => tr("Developer"),
         }
@@ -90,7 +92,13 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         .replacements
         .get_or_insert_with(|| Replacements::find(&dir))
         .count;
-    let mut shown = vec![Tab::Shaders, Tab::Components, Tab::Computer, Tab::About];
+    let mut shown = vec![
+        Tab::Shaders,
+        Tab::Components,
+        Tab::Computer,
+        Tab::Updates,
+        Tab::About,
+    ];
     if held > 0 {
         shown.push(Tab::Developer);
     }
@@ -105,6 +113,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         Tab::Computer => scrolled(ui, |ui| {
             card(ui, |ui| computer(app, ui, &ctx, false));
         }),
+        Tab::Updates => scrolled(ui, |ui| super::updates::ui(app, ui)),
         Tab::About => scrolled(ui, |ui| about(app, ui)),
         Tab::Developer => scrolled(ui, |ui| card(ui, |ui| replacement_shaders(app, ui))),
     }

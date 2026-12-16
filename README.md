@@ -38,6 +38,9 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
    anything is missing.
 6. **Click Play.** The first start prepares the shaders while the game's menu shows; this takes a
    few minutes, once. Later starts are quick.
+
+Later versions come through the launcher: it says when one is out, and *System > Updates* puts it
+in ([Updates](#updates)).
 7. **In the game**, press **F10** (or *View* and *Menu* together on a controller) to open tempo's
    settings: graphics, upscaling, frame generation, controls and more. Most changes apply at once.
 
@@ -112,6 +115,19 @@ Authenticode signature (where its maker signs it), and put in a folder beside `t
 | `xess\` | Intel XeSS 3.0.2 (`libxess.dll`, `libxess_fg.dll`, `libxell.dll`) | no XeSS |
 | `sdl\` | SDL 3.4.22 (`SDL3.dll`, not signed: checked by its SHA-256 alone) | PlayStation controllers are not read |
 
+### Updates
+
+When it opens, the launcher asks `api.github.com` which is tempo's latest release; the switch on
+*System > Updates* turns that off, and a button there asks. A newer release is shown with its
+notes, and nothing is downloaded until you click *Update*: its package is then downloaded from
+this project's releases, checked against the SHA-256 GitHub publishes for it, opened in the cache
+folder, and put in the place of the programs. The launcher starts again, and the version replaced
+is kept for *Roll back*. Settings, saves, caches and components are left as they are (the shaders
+are made again, as after any update).
+
+The programs are not signed: the hash shows that the download arrived whole, not who made it.
+`tempo.exe` itself never uses the network.
+
 ### Command line
 
 The launcher runs `tempo.exe` from its own folder, which can also be run by hand:
@@ -158,6 +174,9 @@ Over the code base and the forks it carries, for the player:
   profile is named with the pad or the keyboard.
 - **Components fetched safely**: the vendors' runtimes are downloaded on request from their
   vendors, checked against pinned SHA-256 sums and their signatures; nothing of theirs is shipped.
+- **Updates from the launcher**: it says when a newer tempo is out and, on a click, downloads it,
+  checks it, takes the place of the old one and starts again; *Roll back* returns to the version
+  before.
 
 And in the code:
 

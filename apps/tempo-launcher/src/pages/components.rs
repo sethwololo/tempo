@@ -30,6 +30,16 @@ pub struct ComponentsPage {
     failed_remove: Option<String>,
 }
 
+impl ComponentsPage {
+    /// An install is under way.
+    pub fn installing(&self) -> bool {
+        self.installs
+            .iter()
+            .flatten()
+            .any(|i| i.outcome.get().is_none())
+    }
+}
+
 /// Reads the folders on a thread: hashing them reads some 250 MB.
 fn look(tempo_dir: &Path, ctx: &egui::Context) -> Arc<OnceLock<Vec<Found>>> {
     let out = Arc::new(OnceLock::new());
@@ -57,12 +67,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         ),
     );
     ui.add_space(10.0);
-    let installing = app
-        .components
-        .installs
-        .iter()
-        .flatten()
-        .any(|i| i.outcome.get().is_none());
+    let installing = app.components.installing();
     if app.components.was_installing && !installing {
         app.components.found = None;
         // What a run finds has changed: `tempo check` is asked again.
@@ -73,7 +78,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         app.components.found = Some(look(&tempo_dir, &ctx));
     }
     let found = app.components.found.as_ref().and_then(|f| f.get()).cloned();
-    let busy = app.game.running() || app.precompile.running();
+    let busy = app.game.running() || app.precompile.running() || app.updates.running();
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {

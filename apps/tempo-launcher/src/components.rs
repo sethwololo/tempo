@@ -316,6 +316,20 @@ pub struct Install {
     pub outcome: OnceLock<Result<(), String>>,
 }
 
+impl Install {
+    /// One that downloads `total` bytes, not started.
+    pub fn new(total: u64) -> Install {
+        Install {
+            progress: Mutex::new(Progress {
+                total,
+                ..Default::default()
+            }),
+            cancel: AtomicBool::new(false),
+            outcome: OnceLock::new(),
+        }
+    }
+}
+
 /// Installs `c` into `dir` on a thread: downloads, checks each file's hash
 /// and signature in a folder of its own, then moves them in.
 pub fn install(
@@ -323,14 +337,7 @@ pub fn install(
     dir: PathBuf,
     repaint: impl Fn() + Send + 'static,
 ) -> Arc<Install> {
-    let job = Arc::new(Install {
-        progress: Mutex::new(Progress {
-            total: c.download_bytes(),
-            ..Default::default()
-        }),
-        cancel: AtomicBool::new(false),
-        outcome: OnceLock::new(),
-    });
+    let job = Arc::new(Install::new(c.download_bytes()));
     let out = job.clone();
     std::thread::spawn(move || {
         let staging = dir.join(".download");
@@ -387,14 +394,14 @@ fn run(
     Ok(())
 }
 
-fn step(job: &Install, what: &str, repaint: &dyn Fn()) {
+pub fn step(job: &Install, what: &str, repaint: &dyn Fn()) {
     job.progress.lock().unwrap().step = what.to_owned();
     repaint();
 }
 
 /// Windows' own TLS and certificate store, over HTTPS only: a redirect to
 /// plain HTTP is refused.
-fn agent() -> ureq::Agent {
+pub fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
@@ -409,7 +416,7 @@ fn agent() -> ureq::Agent {
 }
 
 /// Downloads `url` to `to`, refusing it unless its SHA-256 is `sha256`.
-fn download(
+pub fn download(
     agent: &ureq::Agent,
     url: &str,
     to: &Path,
@@ -445,7 +452,7 @@ fn download(
     let got = hex(&hasher.finalize());
     if got != sha256 {
         return Err(format!(
-            "{name} is not the file pinned (SHA-256 {got}, expected {sha256})"
+            "{name} is not the file expected (SHA-256 {got}, not {sha256})"
         ));
     }
     Ok(())

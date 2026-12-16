@@ -118,3 +118,8 @@ A release is cut from `develop`:
 3. Tag it and push both: `git tag vX.Y.Z`, `git push origin main vX.Y.Z`. The tag starts
    `.github/workflows/release.yml`, which builds the package and publishes the release; it refuses
    a tag that differs from the version in `Cargo.toml`.
+
+The launcher updates itself from the release (`apps/tempo-launcher/src/update.rs`), so its shape
+is kept: a tag `vX.Y.Z`, a file `tempo-X.Y.Z.zip` whose one folder holds `tempo.exe` and
+`tempo-launcher.exe`, and the SHA-256 GitHub publishes for that file. `scripts/dist.ps1` makes
+the package so; a launcher already out refuses one made otherwise.

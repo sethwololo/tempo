@@ -37,6 +37,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Все {0} шейдеров были созданы {1}, с этим драйвером и этой версией tempo.",
     ),
     ("Amber", "Янтарный"),
+    (
+        "An update is downloaded from github.com only when you ask, checked against the SHA-256 GitHub publishes for it, and put in the place of the programs here; the launcher then starts again. The programs are not signed: the hash shows the download arrived whole, not who made it. Your settings, saves and components stay, and the version replaced is kept for a roll back.",
+        "Обновление скачивается с github.com только по вашему запросу, сверяется с SHA-256, который GitHub публикует для него, и ставится на место здешних программ; затем лаунчер запускается заново. Программы не подписаны: хеш показывает, что загрузка пришла целиком, а не кто её создал. Ваши настройки, сохранения и компоненты остаются, а заменённая версия сохраняется, чтобы к ней можно было вернуться.",
+    ),
     ("Another version", "Другая версия"),
     ("At the start", "При запуске"),
     ("Auto", "Авто"),
@@ -60,6 +64,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Centered", "По центру"),
     ("change", "изменить"),
     ("Change profile", "Сменить профиль"),
+    ("Check for updates", "Проверить обновления"),
     ("Checking the build…", "Проверка версии…"),
     ("Checking the signatures", "Проверка подписей"),
     ("Checking…", "Проверка…"),
@@ -367,6 +372,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "No tempo.exe beside the launcher",
         "Рядом с лаунчером нет tempo.exe",
     ),
+    (
+        "Not checked for updates yet.",
+        "Обновления ещё не проверялись.",
+    ),
     ("Not checked: {0}", "Не проверено: {0}"),
     ("Not installed", "Не установлено"),
     (
@@ -435,6 +444,19 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Processor", "Процессор"),
     ("Profiles", "Профили"),
     ("Program", "Программа"),
+    (
+        "Published on {0}, a download of {1} MB. {2}",
+        "Опубликовано {0}, загрузка {1} MB. {2}",
+    ),
+    (
+        "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
+        "Возвращает программы версии {0} на место программ этой версии и запускает лаунчер заново. Чтобы снова получить эту версию, обновитесь ещё раз.",
+    ),
+    (
+        "Putting the earlier version back",
+        "Возврат предыдущей версии",
+    ),
+    ("Putting the new version in", "Установка новой версии"),
     ("Quality", "Качество"),
     ("Ray Reconstruction", "Ray Reconstruction"),
     ("Ray Reconstruction model", "Модель Ray Reconstruction"),
@@ -462,6 +484,12 @@ pub const TEXT: &[(&str, &str)] = &[
     ("reset page", "сбросить страницу"),
     ("Reset {0} to default", "Сбросить: {0}"),
     ("Resolution", "Разрешение"),
+    ("Roll back to {0}", "Вернуться к {0}"),
+    ("Roll back to {0}?", "Вернуться к {0}?"),
+    (
+        "Rolled back from {0} to {1}.",
+        "Выполнен возврат с {0} к {1}.",
+    ),
     ("Running · {0}", "Работает · {0}"),
     ("Running, {0}", "Работает, {0}"),
     (
@@ -538,6 +566,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Применяется при следующем запуске.",
     ),
     (
+        "tempo is being updated: the precompile and the clearing wait for it to end.",
+        "tempo обновляется: предкомпиляция и очистка ждут окончания.",
+    ),
+    (
         "tempo is made for NVIDIA cards: this one is untested.",
         "tempo рассчитан на карты NVIDIA: эта не тестировалась.",
     ),
@@ -545,6 +577,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo is made for Windows 11; this is Windows build {0}.",
         "tempo рассчитан на Windows 11; это сборка Windows {0}.",
     ),
+    ("tempo is up to date", "У вас последняя версия tempo"),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "tempo обновился после последней предкомпиляции: шейдеры, перевод которых изменился, будут скомпилированы заново при следующем запуске.",
@@ -553,6 +586,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo {0} ended with {1}: run it from an administrator prompt to see why.",
         "tempo {0} завершился с кодом {1}: запустите его из командной строки администратора, чтобы узнать причину.",
     ),
+    ("tempo {0} is out", "Вышел tempo {0}"),
     ("Temporal anti-aliasing", "Временное сглаживание"),
     ("Texture detail", "Детализация текстур"),
     ("Texture distance", "Дальность текстур"),
@@ -667,6 +701,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Последняя предкомпиляция не удалась",
     ),
     (
+        "The launcher asks github.com which is tempo's latest release. Off, it asks only when you click Check for updates.",
+        "Лаунчер спрашивает у github.com, какая версия tempo последняя. Если выключено, он спрашивает только по нажатию «Проверить обновления».",
+    ),
+    (
         "The launcher's environment sets this; the game inherits it, and it wins over the file.",
         "Это задано окружением лаунчера; игра наследует значение, и оно имеет приоритет над файлом.",
     ),
@@ -700,6 +738,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
         "Ролики при запуске: все воспроизводятся, логотипы и заставки пропускаются либо пропускаются все ролики.",
     ),
+    (
+        "The other version is in place, but the launcher did not start again ({0}): close it and open it again.",
+        "Другая версия установлена, но лаунчер не запустился заново ({0}): закройте его и откройте снова.",
+    ),
     ("The performance overlay.", "Оверлей производительности."),
     (
         "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).",
@@ -717,6 +759,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The radar's size on a native ultrawide output, held at the bottom left. Nothing on a 16:9 output.",
         "Размер радара при нативном ультрашироком выводе, закреплён слева внизу. При выводе 16:9 не действует.",
     ),
+    ("The release's page", "Страница версии"),
     (
         "The settings menu over the game: these options, changed while it runs.",
         "Меню настроек поверх игры: эти параметры, изменяемые во время работы.",
@@ -776,6 +819,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "This computer, on the System page",
         "Этот компьютер, на странице «Система»",
     ),
+    ("This is tempo {0}.", "Это tempo {0}."),
     (
         "This processor lacks some of the console's instructions ({0}): tempo does them in software, more slowly.",
         "У этого процессора нет некоторых инструкций консоли ({0}): tempo выполняет их программно, медленнее.",
@@ -794,6 +838,15 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra quality", "Ультракачество"),
     ("Unknown build", "Неизвестная версия"),
     ("Unpacking", "Распаковка"),
+    ("Update available: {0}", "Доступно обновление: {0}"),
+    ("Update to {0}", "Обновить до {0}"),
+    ("Updated from {0} to {1}.", "Обновлено с {0} до {1}."),
+    ("Updated to {0}", "Обновлено до {0}"),
+    ("Updates", "Обновления"),
+    (
+        "Updating tempo: Play waits for it",
+        "Обновление tempo: «Играть» ждёт его окончания",
+    ),
     ("Upscaler", "Апскейлер"),
     ("Upscaler sharpening", "Резкость апскейлера"),
     (
@@ -825,6 +878,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "What generates them: DLSS (RTX 40 and 50; 3x and 4x on RTX 50), FSR (any card), MVFG (tempo's own, any card, up to 4x), XeSS (any card; the launcher's System page installs it), Ditto (not included) or Skodar (DLSS through NVIDIA Streamline). Skodar and XeSS are taken at the next start. DLSS on an AMD or Intel card gives FSR.",
         "Что их создаёт: DLSS (RTX 40 и 50; 3x и 4x на RTX 50), FSR (любая карта), MVFG (собственный у tempo, любая карта, до 4x), XeSS (любая карта; устанавливается на странице «Система» лаунчера), Ditto (не входит в комплект) или Skodar (DLSS через NVIDIA Streamline). Skodar и XeSS применяются при следующем запуске. DLSS на карте AMD или Intel даёт FSR.",
     ),
+    ("What is new in {0}", "Что нового в {0}"),
     (
         "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
         "Что сохраняется в журнале запуска: всё (для отчётов об ошибках) или только предупреждения и ошибки.",
@@ -833,6 +887,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "What was made is kept; the precompile goes on from there.",
         "Созданное сохраняется; предкомпиляция продолжит с этого места.",
     ),
+    ("When the launcher starts", "При запуске лаунчера"),
     (
         "Where the radar goes on a native ultrawide output: centered with the rest of the HUD, or at the screen's left edge. Nothing on a 16:9 output.",
         "Где находится радар при нативном ультрашироком выводе: по центру вместе с остальным HUD или у левого края экрана. При выводе 16:9 не действует.",
@@ -874,6 +929,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "{0} is back to its default.",
         "«{0}»: возвращено значение по умолчанию.",
     ),
+    ("{0} It is the latest release.", "{0} Это последняя версия."),
     ("{0} min ago", "{0} мин назад"),
     (
         "{0} names {1}: the game uses that folder, not this one.",

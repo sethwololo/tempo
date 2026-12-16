@@ -17,6 +17,7 @@ mod pages;
 mod precompiled;
 mod shortcut;
 mod system;
+mod update;
 
 use std::path::PathBuf;
 
@@ -160,6 +161,7 @@ pub struct App {
     system_page: pages::system::SystemPage,
     shaders: pages::shaders::ShadersPage,
     components: pages::components::ComponentsPage,
+    updates: pages::updates::UpdatesPage,
     /// The cache directory, if there is one.
     cache: Option<PathBuf>,
     /// `tempo check`'s answer, once asked.
@@ -197,11 +199,16 @@ impl App {
             system_page: Default::default(),
             shaders: Default::default(),
             components: Default::default(),
+            updates: pages::updates::UpdatesPage::started_with(std::env::args()),
             cache,
             system: None,
             closing: false,
             note: None,
         };
+        // What an update renamed away, this launcher's earlier program among it.
+        if let Some(install) = app.tempo.parent() {
+            update::clear_old(install.to_owned());
+        }
         app.reload_profiles();
         app.move_launch_options();
         app.read_language();
@@ -350,8 +357,25 @@ impl App {
                     .inner
                 })
             };
-            let stands = egui::RichText::new(status(&self.game.state)).color(tone);
-            cut(ui, egui::Label::new(stands));
+            let notice = pages::updates::notice(self);
+            let stands = status(&self.game.state);
+            // Where there is no room for both, that nothing runs gives its place to the notice.
+            let both = |(said, _): &(String, egui::Color32)| {
+                let body = egui::TextStyle::Body.resolve(ui.style());
+                let gap = ui.spacing().item_spacing.x;
+                pages::text_width(ui, &stands, body.clone())
+                    + pages::text_width(ui, said, body)
+                    + 6.0
+                    + 2.0 * gap
+            };
+            let idle = matches!(self.game.state, State::Idle);
+            let room = ui.available_width() - pages;
+            if !(idle && notice.as_ref().is_some_and(|n| both(n) > room)) {
+                cut(
+                    ui,
+                    egui::Label::new(egui::RichText::new(stands).color(tone)),
+                );
+            }
             // The precompile holds Play back: said on every page.
             if self.precompile.running() && !self.game.running() {
                 let shown = match pages::shaders::progress_now(self) {
@@ -371,6 +395,20 @@ impl App {
                     }
                     if link.clicked() {
                         self.open_system(pages::system::Tab::Shaders);
+                    }
+                }
+            }
+            // A newer version, or the one an update has just put in: its tab says the rest.
+            if let Some((said, tone)) = notice {
+                ui.add_space(6.0);
+                let link = egui::Label::new(egui::RichText::new(said).color(tone))
+                    .sense(egui::Sense::click());
+                if let Some(link) = cut(ui, link) {
+                    if link.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if link.clicked() {
+                        self.open_system(pages::system::Tab::Updates);
                     }
                 }
             }
@@ -478,6 +516,7 @@ impl eframe::App for App {
         self.game.poll();
         self.precompile.poll();
         self.precompile_ended();
+        pages::updates::poll(self, &ctx);
         if self.game.running() || self.precompile.running() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
