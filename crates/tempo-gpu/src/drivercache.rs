@@ -36,6 +36,8 @@
 //! driver compile one pipeline of ours that no cache holds ([`compile_probe`]),
 //! once the start's pipelines are made ([`startup_made`]): the map is paid on
 //! this thread while the title loads, and the first look finds the view.
+//! A cache the driver has just made anew is a file of 64 KB, and the probe
+//! then takes milliseconds.
 //! `TEMPO_DRIVER_CACHE_PROBE=0` leaves the probe out.
 //! The probe: vodka v0.7.6 (`crates/larp-gpu/src/drivercache.rs`,
 //! `compile_probe`, `needs_probe` and `warm_at_startup`, GPL-3.0-or-later),
@@ -132,32 +134,31 @@ fn warm() {
     while !STARTUP_MADE.load(Ordering::Relaxed) && waited.elapsed() < STARTUP_WAIT {
         std::thread::sleep(Duration::from_millis(250));
     }
-    let mb = |views: &[(usize, usize)]| views.iter().map(|v| v.1 as u64).sum::<u64>() >> 20;
-    let before = find();
-    if !needs_probe(&before) {
+    let sizes = |views: &[(usize, usize, String)]| -> Vec<(usize, usize)> {
+        views.iter().map(|v| (v.0, v.1)).collect()
+    };
+    let before = find_named();
+    if !needs_probe(&sizes(&before)) {
         tracing::info!(
-            "driver shader cache: mapped already ({} views of {} MB), no probe",
-            before.len(),
-            mb(&before)
+            "driver shader cache: mapped already ({}), no probe",
+            listing(&before)
         );
         return;
     }
     let started = Instant::now();
     let made = compile_probe();
     let ms = started.elapsed().as_millis();
-    let after = find();
+    let after = find_named();
     tracing::info!(
-        "driver shader cache: a probe pipeline compiled in {ms} ms ({}); views {} of {} MB before, {} of {} MB after{} (TEMPO_DRIVER_CACHE_PROBE)",
+        "driver shader cache: a probe pipeline compiled in {ms} ms ({}); views before: {}; after: {}{} (TEMPO_DRIVER_CACHE_PROBE)",
         match &made {
             Ok(()) => "made".to_string(),
             Err(e) => format!("not made: {e}"),
         },
-        before.len(),
-        mb(&before),
-        after.len(),
-        mb(&after),
-        if needs_probe(&after) {
-            "; the large view is still not mapped"
+        listing(&before),
+        listing(&after),
+        if needs_probe(&sizes(&after)) {
+            "; none of a gigabyte (the cache's files are small, or the driver has not mapped them)"
         } else {
             ""
         },
@@ -192,7 +193,8 @@ fn run(every: u64) {
     }
     for _ in 0..LOOKS {
         std::thread::sleep(Duration::from_secs(every));
-        let views = fresh(find(), &done);
+        let named = find_named();
+        let views = fresh(named.iter().map(|v| (v.0, v.1)).collect(), &done);
         if views.is_empty() {
             continue;
         }
@@ -204,11 +206,12 @@ fn run(every: u64) {
         done.extend(views.iter().map(|v| v.0));
         let mb = |b: u64| b >> 20;
         tracing::info!(
-            "driver shader cache: {} views of {} MB taken out of the working set once; the working set {} -> {} MB",
+            "driver shader cache: {} views of {} MB taken out of the working set once; the working set {} -> {} MB; mapped now: {}",
             views.len(),
             mb(views.iter().map(|v| v.1 as u64).sum()),
             mb(before),
             mb(after),
+            listing(&named),
         );
     }
 }
@@ -218,8 +221,22 @@ fn fresh(found: Vec<(usize, usize)>, done: &[usize]) -> Vec<(usize, usize)> {
     found.into_iter().filter(|v| !done.contains(&v.0)).collect()
 }
 
-/// The views of the driver's shader cache in the process: base and length.
-fn find() -> Vec<(usize, usize)> {
+/// The views as a log line names them: each one's file and megabytes.
+fn listing(views: &[(usize, usize, String)]) -> String {
+    let each: Vec<String> = views
+        .iter()
+        .map(|v| format!("{} of {} MB", v.2, v.1 >> 20))
+        .collect();
+    if each.is_empty() {
+        "none".to_string()
+    } else {
+        each.join(", ")
+    }
+}
+
+/// The views of the driver's shader cache in the process: base, length and
+/// file name (the path's last part).
+fn find_named() -> Vec<(usize, usize, String)> {
     use windows_sys::Win32::System::Memory::{MEM_MAPPED, MEMORY_BASIC_INFORMATION, VirtualQuery};
     use windows_sys::Win32::System::ProcessStatus::K32GetMappedFileNameW;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -245,8 +262,10 @@ fn find() -> Vec<(usize, usize)> {
                     name.len() as u32,
                 )
             };
-            if n > 0 && is_driver_cache(&String::from_utf16_lossy(&name[..n as usize])) {
-                views.push((base, view_len(base)));
+            let path = String::from_utf16_lossy(&name[..n as usize]);
+            if n > 0 && is_driver_cache(&path) {
+                let file = path.rsplit('\\').next().unwrap_or_default().to_string();
+                views.push((base, view_len(base), file));
             }
         }
         match base.checked_add(m.RegionSize) {
