@@ -127,11 +127,32 @@
 //!   next to one that covers it, or fencing writes no path makes, goes
 //!   ([`Module::dedup_barriers`], [`Module::narrow_barrier_modes`]). From
 //!   vodka (what its `FOLD` and `DEAD` run of these); `opt/waves.rs`.
+//! - [`FLOATS`]: the float folds that hold for every operand: a maximum or
+//!   minimum of constants, one taken again with an operand it already took,
+//!   two with constants as one, a multiply-add of constants where rounding
+//!   once and twice agree, and a clamp or absolute value taken twice
+//!   ([`Module::simplify_float`]). From vodka (the float rules its `FOLD`
+//!   runs without fast math); `opt/floats.rs`.
+//! - [`HEAPS`]: the raw reads [`WIDE`] joins through a view the program
+//!   takes from the heap are grouped by the terms of their address'
+//!   wrapping sum, where each is a multiple of 16 or 8 bytes and the reads
+//!   lie in one such stretch, and through a shift chosen between two views
+//!   ([`Module::heap_address`]). From vodka (`LARP_BINDLESS_WIDE`; its
+//!   `local_heap_values` is what [`INT_RANGE`] and [`REUSE`] do here, and
+//!   a read of the host's tables taken as pure by every pass, as its
+//!   `class` has it, changed one program of the census by nothing).
+//! - [`PAIRS`]: more of what a branch taken says ([`FACTS`]): a select of
+//!   bits with a constant side is read as the `and` or `or` it is, and an
+//!   `or` that holds leaves a pair of which one at least holds, so an `or`
+//!   of the pair is true and a select between a value and that value under
+//!   the other of its condition's pair is the value
+//!   ([`Module::fold_with_facts`]). From vodka (the select facts and
+//!   `or_pairs` of its `FACTS`).
 //!
 //! Which passes run is `emit::shader_opt()` (`TEMPO_SHADER_OPT`), part of
 //! the translation and so of the shader cache's key.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{
     Attr, Bin, Cast, Const, Func, Inst, MdDef, Module, Op, Term, Ty, TypeDef, V, for_each_operand,
@@ -145,6 +166,7 @@ use crate::emit::shader::{
 
 #[cfg(test)]
 mod exact_tests;
+mod floats;
 mod folds;
 mod guarded;
 mod guards;
@@ -152,6 +174,7 @@ mod idioms;
 mod pressure;
 #[cfg(test)]
 mod random_tests;
+mod view_id;
 mod waves;
 use pressure::{CseScope, DescMode, LicmMode, OptConfig, SinkRematMode};
 
@@ -199,6 +222,24 @@ pub const GUARDS: u32 = 2048;
 /// What the lanes of a wave share: reads of another lane's value, turns of
 /// a loop and barriers it makes needless.
 pub const WAVES: u32 = 16384;
+/// Float maxima, minima and multiply-adds folded where the fold holds for
+/// every operand.
+pub const FLOATS: u32 = 65536;
+/// What a branch taken says about a select of bits, and the pairs of which
+/// one at least holds that an `or` taken leaves ([`FACTS`] is needed too).
+pub const PAIRS: u32 = 131072;
+/// Not a pass over the module: the lowering of a float class test with a
+/// constant mask is the host's test of a special float, or a compare or two
+/// of the bits, where one is that test (`lower/valu.rs`,
+/// `emit_float_class`).
+pub const CLASSES: u32 = 262144;
+/// Reads through views taken from the heap joined by the terms of their
+/// address ([`WIDE`] is needed too).
+pub const HEAPS: u32 = 524288;
+/// Not a pass over the module: the view-id state and the `PSV0` part of a
+/// vertex or pixel program say which outputs each input reaches, not that
+/// every output depends on every input (`opt/view_id.rs`).
+pub const VIEW_ID: u32 = 1048576;
 /// The passes over the module.
 pub const MODULE: u32 = DEAD
     | FOLD
@@ -214,9 +255,12 @@ pub const MODULE: u32 = DEAD
     | WIDE
     | DOM_LOADS
     | WAVES
-    | PROFILES;
+    | PROFILES
+    | FLOATS
+    | PAIRS
+    | HEAPS;
 /// Every pass.
-pub const ALL: u32 = MODULE | FIRST;
+pub const ALL: u32 = MODULE | FIRST | CLASSES | VIEW_ID;
 
 thread_local! {
     /// [`take_int_range`].
@@ -410,11 +454,15 @@ fn opposite(p: u8) -> u8 {
 }
 
 /// What holds in the block being walked: values that are a known bit there,
-/// and comparisons (by their operands) with a known outcome.
+/// comparisons (by their operands) with a known outcome, and pairs of
+/// values of which one at least holds ([`PAIRS`], which `pairs` says is
+/// on).
 #[derive(Default)]
 struct Facts {
     bits: HashMap<V, bool>,
     compares: HashMap<(u8, V, V), bool>,
+    pairs: bool,
+    or_pairs: HashSet<(V, V)>,
 }
 
 /// The facts a block added, to forget when its part of the tree is done.
@@ -422,6 +470,28 @@ struct Facts {
 struct Learned {
     bits: Vec<V>,
     compares: Vec<(u8, V, V)>,
+    or_pairs: Vec<(V, V)>,
+}
+
+impl Facts {
+    fn pair_key(a: V, b: V) -> (V, V) {
+        if a <= b { (a, b) } else { (b, a) }
+    }
+
+    /// Notes that `a` or `b` holds.
+    fn record_or_pair(&mut self, a: V, b: V, learned: &mut Learned) {
+        if a == b {
+            return;
+        }
+        let key = Self::pair_key(a, b);
+        if self.or_pairs.insert(key) {
+            learned.or_pairs.push(key);
+        }
+    }
+
+    fn has_or_pair(&self, a: V, b: V) -> bool {
+        self.or_pairs.contains(&Self::pair_key(a, b))
+    }
 }
 
 fn mask(bits: u32) -> u64 {
@@ -526,6 +596,7 @@ impl Module {
     /// [`Self::optimise`] with the program's profile given.
     pub(crate) fn optimise_with_profile(&mut self, passes: u32, profile: OptProfile) {
         self.gfx_reg = passes & REGISTERS != 0;
+        self.heaps = passes & HEAPS != 0;
         let cfg = self.opt_config_for(passes, profile);
         if passes
             & (FOLD
@@ -824,6 +895,7 @@ impl Module {
                 self.learn(a, false, facts, learned, depth - 1);
                 self.learn(b, false, facts, learned, depth - 1);
             }
+            Op::Bin(Bin::Or, a, b) if facts.pairs => facts.record_or_pair(a, b, learned),
             Op::Bin(Bin::Xor, a, b) => {
                 let (x, k) = match (self.int_k(a), self.int_k(b)) {
                     (None, Some((1, k))) => (a, k),
@@ -831,6 +903,35 @@ impl Module {
                     _ => return,
                 };
                 self.learn(x, holds != (k != 0), facts, learned, depth - 1);
+            }
+            // A select of bits with a constant side is an `and` or an `or`
+            // of its condition (or its opposite) and the other side.
+            Op::Select(c, t, f)
+                if facts.pairs && self.int_bits(self.insts[i as usize].ty) == Some(1) =>
+            {
+                let kt = self.int_k(t).map(|k| k.1);
+                let kf = self.int_k(f).map(|k| k.1);
+                if holds {
+                    if kt == Some(0) {
+                        self.learn(c, false, facts, learned, depth - 1);
+                        self.learn(f, true, facts, learned, depth - 1);
+                    } else if kf == Some(0) {
+                        self.learn(c, true, facts, learned, depth - 1);
+                        self.learn(t, true, facts, learned, depth - 1);
+                    } else if kt == Some(1) {
+                        facts.record_or_pair(c, f, learned);
+                    }
+                } else if kt == Some(1) {
+                    self.learn(c, false, facts, learned, depth - 1);
+                    self.learn(f, false, facts, learned, depth - 1);
+                } else if kf == Some(1) {
+                    self.learn(c, true, facts, learned, depth - 1);
+                    self.learn(t, false, facts, learned, depth - 1);
+                } else if kt == Some(0)
+                    && let Some(nf) = self.bool_not(f)
+                {
+                    facts.record_or_pair(c, nf, learned);
+                }
             }
             // The opposite comparison of the same operands.
             Op::Cmp(p, a, b) => {
@@ -841,6 +942,32 @@ impl Module {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// What the instruction `i` is where one of each pair of `facts` holds:
+    /// an `or` of a pair is `yes`, and a select between `t` and a value
+    /// that is `t` where the other of the condition's pair holds is `t`.
+    fn fold_with_facts(&self, facts: &Facts, i: u32, yes: V) -> Option<V> {
+        if facts.or_pairs.is_empty() {
+            return None;
+        }
+        match self.insts[i as usize].op {
+            Op::Bin(Bin::Or, a, b) if facts.has_or_pair(a, b) => Some(yes),
+            Op::Select(c, t, f) => {
+                let V::Inst(fi) = f else { return None };
+                match self.insts[fi as usize].op {
+                    Op::Bin(Bin::And, p, q)
+                        if (p == t && facts.has_or_pair(c, q))
+                            || (q == t && facts.has_or_pair(c, p)) =>
+                    {
+                        Some(t)
+                    }
+                    Op::Select(c2, t2, _) if t2 == t && facts.has_or_pair(c, c2) => Some(t),
+                    _ => None,
+                }
+            }
+            _ => None,
         }
     }
 
@@ -1315,7 +1442,10 @@ impl Module {
         let mut known_dom_loads: HashMap<Key, V> = HashMap::new();
         // The reads of the block being walked since its last store.
         let mut read: HashMap<Key, V> = HashMap::new();
-        let mut facts = Facts::default();
+        let mut facts = Facts {
+            pairs: passes & PAIRS != 0,
+            ..Facts::default()
+        };
         let (yes, no) = (self.bool(true), self.bool(false));
         enum Step {
             Enter(usize),
@@ -1337,6 +1467,9 @@ impl Module {
                     }
                     for k in learned.compares {
                         facts.compares.remove(&k);
+                    }
+                    for k in learned.or_pairs {
+                        facts.or_pairs.remove(&k);
                     }
                     continue;
                 }
@@ -1418,8 +1551,20 @@ impl Module {
                     changed = true;
                     continue;
                 }
+                if let Some(v) = self.fold_with_facts(&facts, i, yes) {
+                    repl[i as usize] = Some(v);
+                    changed = true;
+                    continue;
+                }
                 if passes & INT_RANGE != 0
                     && let Some(v) = self.simplify_integer(i, &mut changed)
+                {
+                    repl[i as usize] = Some(v);
+                    changed = true;
+                    continue;
+                }
+                if passes & FLOATS != 0
+                    && let Some(v) = self.simplify_float(i, &mut changed)
                 {
                     repl[i as usize] = Some(v);
                     changed = true;
@@ -2503,6 +2648,87 @@ impl Module {
         (terms, offset, false, None, None)
     }
 
+    /// Whether `v` is a view's shift chosen between two views: a select of
+    /// a multiple of 16 bytes and a shift below the reach of a constant
+    /// view. From vodka (`is_tagged_heap_shift`).
+    fn is_tagged_heap_shift(&self, v: V) -> bool {
+        let Some(&Op::Select(_, a, b)) = self.op_of(v) else {
+            return false;
+        };
+        let check = |hi: V, lo: V| -> bool {
+            self.low_bits_zero(hi, 4, 4) && self.unsigned_max(lo, 32, 8) <= CONSTANTS_REACH
+        };
+        check(a, b) || check(b, a)
+    }
+
+    /// [`HEAPS`]: [`Self::raw_load_terms_offset`] for the address `at` of a
+    /// read through a view the program takes from the heap: the terms of
+    /// its wrapping sum where each is a multiple of 16 bytes (or of 8),
+    /// reads joined then only within one such stretch, which no sum of
+    /// theirs leaves; else its terms as a byte address. Under the clamp to
+    /// 2 GiB, a view's shift is taken off first (`UMax(x, x + shift)`), a
+    /// shift chosen between two views ([`Self::is_tagged_heap_shift`]) only
+    /// where the terms are multiples of 16 bytes. From vodka `crates/
+    /// larp-shader/src/emit/bitcode/opt.rs` (`heap_address`,
+    /// `LARP_BINDLESS_WIDE`).
+    fn heap_address(&self, at: V) -> (Vec<V>, u32, bool, Option<V>, Option<u32>) {
+        let clamp = self
+            .op_of(at)
+            .and_then(|op| self.umin_limit(op))
+            .filter(|&(_, limit)| limit == 0x7fff_ffc0);
+        let mut base = clamp.map_or(at, |(inner, _)| inner);
+        let mut bias = None;
+        let mut tagged_shift = false;
+        if clamp.is_some()
+            && let Some((x, y)) = self
+                .op_of(base)
+                .and_then(|op| self.binary_i32_operands(op, 39))
+        {
+            for (orig, sum) in [(x, y), (y, x)] {
+                if let Some(&Op::Bin(Bin::Add, a, b)) = self.op_of(sum)
+                    && (a == orig || b == orig)
+                {
+                    let shift = if a == orig { b } else { a };
+                    if self.unsigned_max(shift, 32, 8) <= CONSTANTS_REACH {
+                        bias = Some(shift);
+                        base = orig;
+                        break;
+                    }
+                    if self.is_tagged_heap_shift(shift) {
+                        bias = Some(shift);
+                        tagged_shift = true;
+                        base = orig;
+                        break;
+                    }
+                }
+            }
+        }
+        let mut terms = Vec::new();
+        let mut off = 0;
+        self.split_wrapping_sum(base, 6, &mut terms, &mut off);
+        let mut alignment = None;
+        if !terms.is_empty() {
+            let candidates: &[u32] = if tagged_shift { &[4] } else { &[4, 3] };
+            alignment = candidates
+                .iter()
+                .copied()
+                .find(|&bits| terms.iter().all(|&v| self.low_bits_zero(v, bits, 6)))
+                .map(|bits| 1 << bits);
+            if alignment.is_none() {
+                if tagged_shift {
+                    return (vec![at], 0, false, None, None);
+                }
+                terms.clear();
+                off = 0;
+                self.split_byte_address(base, 6, &mut terms, &mut off);
+            }
+        } else if tagged_shift {
+            alignment = Some(16);
+        }
+        terms.sort_unstable();
+        (terms, off, clamp.is_some(), bias, alignment)
+    }
+
     /// [`WIDE`]: raw reads of a read-only view in one block, at offsets
     /// that differ by constants, within a stretch no buffer write breaks,
     /// as one read of up to 4 dwords put where the first of them was (holes
@@ -2561,7 +2787,7 @@ impl Module {
             (id as usize) < def_block.len()
                 && (def_block[id as usize] != b || def_pos[id as usize] < pos)
         };
-        type Group = (usize, V, Vec<V>, bool, Option<u32>, u32);
+        type Group = (usize, V, Vec<V>, bool, Option<u32>, u32, Option<V>);
         let mut any_changed = false;
         for b in 0..self.blocks.len() {
             let body_len = self.blocks[b].body.len();
@@ -2575,7 +2801,7 @@ impl Module {
                     }
                     continue;
                 }
-                let Some((f, args, _)) = self.raw_srv_load(id) else {
+                let Some((f, args, source)) = self.raw_srv_load(id) else {
                     continue;
                 };
                 if !only_extract_uses[id as usize] {
@@ -2593,8 +2819,18 @@ impl Module {
                     Some((8, 7)) => 3,
                     _ => continue,
                 };
-                let (terms, off, clamped, shift_guard, align_block) =
-                    self.raw_load_terms_offset(index);
+                // ([`HEAPS`]) a view the program takes from the heap by its
+                // address as [`Self::heap_address`] reads it, and apart from
+                // the reads of another shift.
+                let heap = self.heaps
+                    && self
+                        .call_args(source, "dx.op.createHandleFromHeap")
+                        .is_some();
+                let (terms, off, clamped, shift_guard, align_block) = if heap {
+                    self.heap_address(index)
+                } else {
+                    self.raw_load_terms_offset(index)
+                };
                 if !terms.is_empty() && off >= 0x1000_0000 {
                     continue;
                 }
@@ -2604,7 +2840,15 @@ impl Module {
                     group_terms.sort_unstable();
                 }
                 by_key
-                    .entry((region, handle, group_terms, clamped, align_block, f))
+                    .entry((
+                        region,
+                        handle,
+                        group_terms,
+                        clamped,
+                        align_block,
+                        f,
+                        if heap { shift_guard } else { None },
+                    ))
                     .or_default()
                     .push(Candidate {
                         pos,
@@ -4308,6 +4552,56 @@ mod tests {
         let name = "dx.op.rawBufferLoad.f32";
         assert_eq!(calls(&s.m, b, name), [read, shift, loads[0]]);
         assert_eq!(mask_of(&s.m, loads[0], name), Some((8, 15)));
+    }
+
+    #[test]
+    fn reads_through_a_heap_view_join_over_a_shift_chosen_between_two_views() {
+        // The address under the lowering's clamp: UMax(x, x + shift), the
+        // shift one of two, x a multiple of 16 bytes plus a constant. Without
+        // `HEAPS` the four addresses share no term.
+        for heaps in [false, true] {
+            let mut s = Shader::new(false);
+            let b = s.entry;
+            let ptr = s.m.global("offset", s.t.i32, 3);
+            let index = s.m.load(b, ptr);
+            let handle = s.heap_handle(b, index, false, false, (11, 0));
+            let rows = s.m.i32(!15);
+            let low = s.m.i32(12);
+            let zero = s.m.i32(0);
+            let x = s.m.load(b, ptr);
+            let x = s.m.bin(b, Bin::And, x, rows);
+            let far = s.m.load(b, ptr);
+            let far = s.m.bin(b, Bin::And, far, rows);
+            let near = s.m.load(b, ptr);
+            let near = s.m.bin(b, Bin::And, near, low);
+            let which = s.m.load(b, ptr);
+            let which = s.m.cmp(b, pred::NE, which, zero);
+            let shift = s.m.select(b, which, far, near);
+            let mut loads = Vec::new();
+            for k in [0, 4, 8, 12, 16] {
+                let k = s.m.i32(k);
+                let at = s.m.bin(b, Bin::Add, x, k);
+                let biased = s.m.bin(b, Bin::Add, at, shift);
+                let at = s.op(b, "binary.i32", Attr::ReadNone, s.t.i32, 39, &[at, biased]);
+                let load = raw(&mut s, b, handle, at, true);
+                loads.push(load);
+                s.m.extract(b, load, 0);
+            }
+            s.m.terminate(b, Term::Ret);
+
+            s.m.optimise(if heaps { WIDE | HEAPS } else { WIDE });
+
+            let name = "dx.op.rawBufferLoad.f32";
+            if heaps {
+                // One read for the stretch of 16 bytes; the fifth lies in
+                // the next.
+                assert_eq!(calls(&s.m, b, name), [loads[0], loads[4]]);
+                assert_eq!(mask_of(&s.m, loads[0], name), Some((8, 15)));
+                assert_eq!(mask_of(&s.m, loads[4], name), Some((8, 1)));
+            } else {
+                assert_eq!(calls(&s.m, b, name), loads);
+            }
+        }
     }
 
     #[test]

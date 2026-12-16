@@ -1224,7 +1224,7 @@ fn empty_wave_waterfall_spinloop_collapses() {
 }
 
 #[test]
-fn folds_add_sub_shift_mask_bfrev_and_uniform_heap_nu() {
+fn folds_add_sub_shift_mask_bfrev_float_ops_and_uniform_heap_nu() {
     let Kit {
         mut m,
         b: entry,
@@ -1360,6 +1360,9 @@ fn folds_add_sub_shift_mask_bfrev_and_uniform_heap_nu() {
     let mut shl_count = 0usize;
     let mut lshr_count = 0usize;
     let mut bfrev_count = 0usize;
+    let mut fmax_count = 0usize;
+    let mut fmin_count = 0usize;
+    let mut fmad_count = 0usize;
     let mut has_80000000 = false;
     let mut has_17336 = false;
     for &id in &m.blocks[entry].body {
@@ -1382,6 +1385,12 @@ fn folds_add_sub_shift_mask_bfrev_and_uniform_heap_nu() {
                     }
                 }
                 "dx.op.unary.i32" => bfrev_count += 1,
+                "dx.op.binary.f32" => match m.int_k(args[0]) {
+                    Some((32, 35)) => fmax_count += 1,
+                    Some((32, 36)) => fmin_count += 1,
+                    _ => {}
+                },
+                "dx.op.tertiary.f32" => fmad_count += 1,
                 _ => {}
             },
             _ => {}
@@ -1391,6 +1400,9 @@ fn folds_add_sub_shift_mask_bfrev_and_uniform_heap_nu() {
     assert_eq!(shl_count, 0, "both shl(16) should fold away");
     assert_eq!(lshr_count, 0, "both lshr(16) should fold away");
     assert_eq!(bfrev_count, 0, "Bfrev(1) should constant fold");
+    assert_eq!(fmax_count, 1, "nested FMax should collapse to one");
+    assert_eq!(fmin_count, 1, "redundant FMin should collapse to one");
+    assert_eq!(fmad_count, 0, "constant FMad should fold");
     assert!(
         has_80000000,
         "folded Bfrev(1) constant 0x80000000 should be used"
@@ -1399,6 +1411,71 @@ fn folds_add_sub_shift_mask_bfrev_and_uniform_heap_nu() {
     assert_eq!(
         heap_nu_true, 0,
         "wave-uniform heap handle should clear nonUniformIndex"
+    );
+}
+
+#[test]
+fn select_facts_and_or_pairs_collapse_exec_chains() {
+    let Kit {
+        mut m,
+        b: entry,
+        reads,
+        writes,
+        ..
+    } = kit();
+    let kt = m.bool(true);
+    let kf = m.bool(false);
+    let k0 = m.i32(0);
+    let k1 = m.i32(1);
+    let k2 = m.i32(2);
+
+    let guard = m.call(entry, reads, vec![k0, k1]);
+    let a = m.cmp(entry, pred::NE, guard, k0);
+    let b = m.cmp(entry, pred::NE, guard, k1);
+    let not_b = m.bin(entry, Bin::Xor, b, kt);
+    // !a || !b == false on false branch => both `a` and `b` hold.
+    let exit_cond = m.select(entry, a, not_b, kt);
+    let body = m.new_block();
+    let early = m.new_block();
+    m.terminate(entry, Term::CondBr(exit_cond, early, body));
+    m.terminate(early, Term::Ret);
+
+    let g2 = m.call(body, reads, vec![k1, k0]);
+    let p = m.cmp(body, pred::EQ, g2, k0);
+    let q = m.cmp(body, pred::EQ, g2, k1);
+    let not_q = m.bin(body, Bin::Xor, q, kt);
+    // !p && !q == false on false branch => `p || q` holds.
+    let pair_cond = m.select(body, p, kf, not_q);
+    let inner = m.new_block();
+    m.terminate(body, Term::CondBr(pair_cond, early, inner));
+
+    let x = m.call(inner, reads, vec![k2, k0]);
+    let flag = m.cmp(inner, pred::EQ, x, k2);
+    let and_inner = m.bin(inner, Bin::And, q, flag);
+    let sel_or = m.select(inner, p, flag, and_inner);
+    let exec_and = m.bin(inner, Bin::And, b, sel_or);
+    let exec_final = m.bin(inner, Bin::And, a, exec_and);
+    let out = m.select(inner, exec_final, x, k0);
+    let _w = m.call(inner, writes, vec![out, k0]);
+    m.terminate(inner, Term::Ret);
+
+    m.optimise(ALL);
+
+    let writes_arg = m.blocks[inner]
+        .body
+        .iter()
+        .rev()
+        .find_map(|&id| match &m.insts[id as usize].op {
+            Op::Call(_, args) => Some(args[0]),
+            _ => None,
+        })
+        .unwrap();
+    let V::Inst(si) = writes_arg else {
+        panic!("expected select")
+    };
+    assert!(
+        matches!(m.insts[si as usize].op, Op::Select(c, t, f) if c == flag && t == x && f == k0),
+        "expected select and or-pair chain to collapse directly to `flag`"
     );
 }
 
@@ -2170,4 +2247,43 @@ fn wave_uniform_folds_uniform_read_lane_first_only() {
         "uniform waveReadLaneFirst should fold, divergent must stay"
     );
     assert_eq!(rlfs[0], rlf_div);
+}
+
+#[test]
+fn every_f32_class_mask_matches_the_gcn_bits() {
+    use crate::emit::lower::emit_float_class;
+
+    let cases: [&[u32]; 10] = [
+        &[0x7f80_0001, 0xffbf_ffff],
+        &[0x7fc0_0000, 0xffff_ffff],
+        &[0xff80_0000],
+        &[0x8080_0000, 0xff7f_ffff],
+        &[0x8000_0001, 0x807f_ffff],
+        &[0x8000_0000],
+        &[0],
+        &[1, 0x007f_ffff],
+        &[0x0080_0000, 0x7f7f_ffff],
+        &[0x7f80_0000],
+    ];
+    for native in [false, true] {
+        let mut s = Shader::new(false);
+        let block = s.entry;
+        let ptr = s.m.global("bits", s.t.i32, 3);
+        let x = s.m.load(block, ptr);
+        for mask in 0..=0x3ff {
+            let mask_value = s.m.i32(mask | 0xffff_fc00);
+            let result = emit_float_class(&mut s, block, x, mask_value, false, native);
+            for (class, bits) in cases.iter().enumerate() {
+                for &bits in *bits {
+                    assert_eq!(
+                        eval_integer(&s.m, result, bits),
+                        mask >> class & 1,
+                        "mask={mask:#05x}, bits={bits:#010x}, native={native}"
+                    );
+                }
+            }
+        }
+        let special = calls(&s.m, block, "dx.op.isSpecialFloat.f32");
+        assert_eq!(special.is_empty(), !native);
+    }
 }
