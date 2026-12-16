@@ -12,9 +12,10 @@ use eframe::egui;
 use egui::RichText;
 use egui::text::{LayoutJob, TextFormat};
 use tempo_theme::colour;
+use tempo_theme::text::{tr, trf};
 
 use crate::App;
-use crate::pages::{filter, title};
+use crate::pages::{button_width, filter, text_width, title, trailing};
 
 /// What a line is, by its level; [`Kind::Other`] for the lines the
 /// program writes itself, with none.
@@ -38,11 +39,11 @@ impl Kind {
 
     fn label(self) -> &'static str {
         match self {
-            Kind::Error => "Errors",
-            Kind::Warn => "Warnings",
-            Kind::Info => "Info",
-            Kind::Debug => "Debug",
-            Kind::Other => "Other",
+            Kind::Error => tr("Errors"),
+            Kind::Warn => tr("Warnings"),
+            Kind::Info => tr("Info"),
+            Kind::Debug => tr("Debug"),
+            Kind::Other => tr("Other"),
         }
     }
 
@@ -115,14 +116,17 @@ impl LogsPage {
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let Ok(data) = app.data.clone() else { return };
-    title(ui, "Logs", "");
+    title(ui, tr("Logs"), "");
     let log = app.game.log.clone();
     let log = log.lock().unwrap();
     let page = &mut app.logs;
-    ui.horizontal(|ui| {
+    // One row where the window is wide enough for it: the filter and the kinds at the left, the
+    // rest at the right. Narrower, the row wraps, and nothing is laid over anything else.
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
         ui.add(
             egui::TextEdit::singleline(&mut page.filter)
-                .hint_text("Filter")
+                .hint_text(tr("Filter"))
                 .desired_width(220.0)
                 .margin(egui::Margin::symmetric(8, 5)),
         );
@@ -138,34 +142,41 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             };
             filter(ui, &mut page.kinds[i], kind.label(), tone);
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add_enabled(!page.shown.is_empty(), egui::Button::new("Copy"))
-                .on_hover_text("The lines shown.")
-                .clicked()
-            {
-                let text: Vec<&str> = page
-                    .shown
-                    .iter()
-                    .filter_map(|&n| log.lines.get(n - log.dropped))
-                    .map(String::as_str)
-                    .collect();
-                ui.ctx().copy_text(text.join("\n"));
-            }
-            if ui.button("Open the logs folder").clicked() {
-                let folder = data.join("logs");
-                let _ = std::fs::create_dir_all(&folder);
-                crate::open_folder(&folder);
-            }
-            filter(ui, &mut page.follow, "Auto-scroll", colour::AMBER);
-        });
+        let gap = ui.spacing().item_spacing.x;
+        let chip = text_width(ui, tr("Auto-scroll"), egui::FontId::proportional(13.5))
+            + 2.0 * ui.spacing().button_padding.x;
+        let need = chip
+            + button_width(ui, tr("Open the logs folder"))
+            + button_width(ui, tr("Copy"))
+            + 2.0 * gap;
+        trailing(ui, need);
+        filter(ui, &mut page.follow, tr("Auto-scroll"), colour::AMBER);
+        if ui.button(tr("Open the logs folder")).clicked() {
+            let folder = data.join("logs");
+            let _ = std::fs::create_dir_all(&folder);
+            crate::open_folder(&folder);
+        }
+        if ui
+            .add_enabled(!page.shown.is_empty(), egui::Button::new(tr("Copy")))
+            .on_hover_text(tr("The lines shown."))
+            .clicked()
+        {
+            let text: Vec<&str> = page
+                .shown
+                .iter()
+                .filter_map(|&n| log.lines.get(n - log.dropped))
+                .map(String::as_str)
+                .collect();
+            ui.ctx().copy_text(text.join("\n"));
+        }
     });
     page.update(&log);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let total = log.dropped + log.lines.len();
-        let mut said = format!("{} of {total} lines", page.shown.len());
+        let mut said = trf("{0} of {1} lines", &[&page.shown.len(), &total]);
         if log.dropped > 0 {
-            said.push_str(&format!("; the first {} are only in the file", log.dropped));
+            said.push_str("; ");
+            said.push_str(&trf("the first {0} are only in the file", &[&log.dropped]));
         }
         ui.label(RichText::new(said).size(12.5).color(colour::DIM));
         if let Some(path) = &log.path {
@@ -178,7 +189,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(6.0);
     if log.lines.is_empty() {
-        ui.label(RichText::new("No run yet.").color(colour::DIM));
+        ui.label(RichText::new(tr("No run yet.")).color(colour::DIM));
         return;
     }
     let font = egui::TextStyle::Monospace.resolve(ui.style());

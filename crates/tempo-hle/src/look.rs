@@ -103,6 +103,7 @@ pub(crate) enum Key {
 pub(crate) struct Hint {
     pub pad: &'static [Button],
     pub keys: &'static [Key],
+    /// What it does, in English: shown in the language in use (`tempo_theme::text`).
     pub what: &'static str,
 }
 
@@ -130,7 +131,7 @@ pub(crate) fn hints(
         let label = painter.text(
             pos2(x, middle),
             Align2::LEFT_CENTER,
-            hint.what,
+            tempo_theme::text::tr(hint.what),
             FontId::proportional(16.0),
             colour::DIM,
         );

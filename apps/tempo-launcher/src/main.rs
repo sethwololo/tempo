@@ -22,6 +22,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use tempo_core::profiles::Profile;
+use tempo_theme::text::{self, tr, trf};
 
 use crate::choices::Choices;
 use crate::jobs::{Job, State};
@@ -46,8 +47,10 @@ fn main() -> eframe::Result {
         "tempo",
         options,
         Box::new(|cc| {
+            // (the language first: the look's fonts go by it)
+            let app = App::new();
             tempo_theme::install(&cc.egui_ctx);
-            Ok(Box::new(App::new()))
+            Ok(Box::new(app))
         }),
     )
 }
@@ -120,11 +123,11 @@ impl Page {
 
     fn label(self) -> &'static str {
         match self {
-            Page::Play => "Play",
-            Page::Profiles => "Profiles",
-            Page::Settings => "Settings",
-            Page::System => "System",
-            Page::Logs => "Logs",
+            Page::Play => tr("Play"),
+            Page::Profiles => tr("Profiles"),
+            Page::Settings => tr("Settings"),
+            Page::System => tr("System"),
+            Page::Logs => tr("Logs"),
         }
     }
 }
@@ -201,7 +204,38 @@ impl App {
         };
         app.reload_profiles();
         app.move_launch_options();
+        app.read_language();
         app
+    }
+
+    /// Takes the language of the texts from the `language` option of the chosen title's
+    /// settings file; the launcher's environment wins over it, as for a run, and Windows' own
+    /// language stands where neither names one. True when the language changed.
+    fn read_language(&mut self) -> bool {
+        let named = |code: String| text::Language::from_code(&code);
+        let file = || {
+            let path = jobs::settings_file(self.data.as_ref().ok()?, self.choices.game.as_ref()?)?;
+            let parsed =
+                tempo_game::settings::file::File::parse(&std::fs::read_to_string(path).ok()?);
+            let written = parsed.entries().filter(|e| e.key == "language").last()?;
+            named(written.value.to_owned())
+        };
+        let language = std::env::var(text::VARIABLE)
+            .ok()
+            .and_then(named)
+            .or_else(file)
+            .unwrap_or_else(text::Language::system);
+        let changed = language != text::language();
+        text::set(language);
+        changed
+    }
+
+    /// Reads the language again after a change of the settings file or of the game chosen:
+    /// the fonts go by it.
+    pub(crate) fn follow_language(&mut self, ctx: &egui::Context) {
+        if self.read_language() {
+            ctx.set_fonts(tempo_theme::fonts());
+        }
     }
 
     /// The options read at the start that an earlier launcher kept in its own file, moved
@@ -300,27 +334,44 @@ impl App {
             } else {
                 colour::DIM
             };
-            ui.label(egui::RichText::new(status(&self.game.state)).color(tone));
+            // The pages' names keep their room at the right: what stands before them is cut
+            // short where a narrow window, or a language's longer words, leave it less.
+            let pages: f32 = Page::BAR
+                .iter()
+                .map(|p| pages::text_width(ui, p.label(), tempo_theme::semibold(15.0)) + 22.0)
+                .sum();
+            let cut = |ui: &mut egui::Ui, label: egui::Label| {
+                let room = ui.available_width() - pages;
+                (room > 30.0).then(|| {
+                    ui.scope(|ui| {
+                        ui.set_max_width(room);
+                        ui.add(label.truncate())
+                    })
+                    .inner
+                })
+            };
+            let stands = egui::RichText::new(status(&self.game.state)).color(tone);
+            cut(ui, egui::Label::new(stands));
             // The precompile holds Play back: said on every page.
             if self.precompile.running() && !self.game.running() {
                 let shown = match pages::shaders::progress_now(self) {
                     Some((made, of)) => {
-                        format!("Precompiling shaders · {}%", made * 100 / of.max(1))
+                        trf("Precompiling shaders · {0}%", &[&(made * 100 / of.max(1))])
                     }
-                    None => "Precompiling shaders".to_owned(),
+                    None => tr("Precompiling shaders").to_owned(),
                 };
                 ui.add_space(6.0);
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                 ui.painter().circle_filled(dot.center(), 4.0, colour::AMBER);
-                let link = ui.add(
-                    egui::Label::new(egui::RichText::new(shown).color(colour::AMBER))
-                        .sense(egui::Sense::click()),
-                );
-                if link.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if link.clicked() {
-                    self.open_system(pages::system::Tab::Shaders);
+                let link = egui::Label::new(egui::RichText::new(shown).color(colour::AMBER))
+                    .sense(egui::Sense::click());
+                if let Some(link) = cut(ui, link) {
+                    if link.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if link.clicked() {
+                        self.open_system(pages::system::Tab::Shaders);
+                    }
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -359,19 +410,19 @@ impl App {
         }
         let modal = egui::Modal::new(egui::Id::new("closing")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.heading("The game is running");
+            ui.heading(tr("The game is running"));
             ui.add_space(6.0);
-            ui.label(
+            ui.label(tr(
                 "Closing the launcher stops it, as a crash would: what it has not saved is lost.",
-            );
+            ));
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("Stop the game and close").clicked() {
+                if ui.button(tr("Stop the game and close")).clicked() {
                     self.game.stop();
                     self.closing = false;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     self.closing = false;
                 }
             });
@@ -385,21 +436,21 @@ impl App {
 /// One line on how the run stands.
 fn status(state: &State) -> String {
     match state {
-        State::Idle => "Not running".to_owned(),
-        State::Running { since } => format!("Running, {}", clock(since.elapsed())),
+        State::Idle => tr("Not running").to_owned(),
+        State::Running { since } => trf("Running, {0}", &[&clock(since.elapsed())]),
         State::Ended {
-            code: Some(0),
+            code: Some(0) | None,
             after,
-        } => format!("Ended after {}", clock(*after)),
+        } => trf("Ended after {0}", &[&clock(*after)]),
         State::Ended {
             code: Some(code),
             after,
-        } => {
-            format!("Ended after {} with code {code:#X}", clock(*after))
-        }
-        State::Ended { code: None, after } => format!("Ended after {}", clock(*after)),
-        State::Stopped { after } => format!("Stopped after {}", clock(*after)),
-        State::Failed(_) => "Did not start".to_owned(),
+        } => trf(
+            "Ended after {0} with code {1}",
+            &[&clock(*after), &format!("{code:#X}")],
+        ),
+        State::Stopped { after } => trf("Stopped after {0}", &[&clock(*after)]),
+        State::Failed(_) => tr("Did not start").to_owned(),
     }
 }
 
@@ -449,7 +500,7 @@ impl eframe::App for App {
                 if let Err(why) = &self.data {
                     ui.colored_label(
                         ui.visuals().error_fg_color,
-                        format!("No data directory: {why}"),
+                        trf("No data directory: {0}", &[why]),
                     );
                     return;
                 }
@@ -465,11 +516,16 @@ impl eframe::App for App {
                     ui.colored_label(ui.visuals().warn_fg_color, note);
                 }
             });
-        if self.choices != before
-            && let Ok(data) = &self.data
-            && let Err(e) = self.choices.save(data)
-        {
-            self.note = Some(format!("{}: {e}", choices::FILE));
+        if self.choices != before {
+            if let Ok(data) = &self.data
+                && let Err(e) = self.choices.save(data)
+            {
+                self.note = Some(format!("{}: {e}", choices::FILE));
+            }
+            // Another game's settings file may name another language.
+            if self.choices.game != before.game {
+                self.follow_language(&ctx);
+            }
         }
         self.closing(&ctx);
     }
@@ -478,6 +534,104 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The texts of `texts` the tables lack, one to a line; empty when they hold them all.
+    fn lacking(texts: impl IntoIterator<Item = String>) -> String {
+        let mut lacking: Vec<String> = texts
+            .into_iter()
+            .filter(|t| !text::known(t))
+            .map(|t| format!("lacks {t:?}"))
+            .collect();
+        lacking.sort();
+        lacking.dedup();
+        lacking.join("\n")
+    }
+
+    #[test]
+    fn every_text_the_launcher_shows_is_in_the_tables() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    out.push(std::fs::read_to_string(path).unwrap());
+                }
+            }
+        }
+        let mut files = Vec::new();
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        sources(&src, &mut files);
+        let shown = files.iter().flat_map(|f| text::literals(f));
+        // (this file's own tests name texts that are none)
+        let lacking = lacking(shown.filter(|t| !t.starts_with("no text: ")));
+        assert!(
+            lacking.is_empty(),
+            "the tables of tempo_theme::text:\n{lacking}"
+        );
+    }
+
+    /// Whether a value's text is words to translate: it holds a word of three letters or more
+    /// that is not all capitals (an acronym), and is not a name written alike in every
+    /// language.
+    fn words(text: &str) -> bool {
+        const NAMES: [&str; 9] = [
+            "Series X",
+            "Series S",
+            "PlayStation",
+            "Xbox",
+            "Streamline",
+            "DittoSR",
+            "XeSS",
+            "Ditto",
+            "Skodar",
+        ];
+        let word = text
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .any(|run| run.len() >= 3 && run.chars().any(|c| c.is_ascii_lowercase()));
+        word && !NAMES.contains(&text) && text::Language::ALL.iter().all(|l| l.name() != text)
+    }
+
+    #[test]
+    fn the_settings_texts_are_in_the_tables() {
+        use tempo_game::settings::{Page, SETTINGS, shown};
+        let mut texts = Vec::new();
+        for page in Page::ALL {
+            texts.push(page.name().to_owned());
+            texts.push(page.about().to_owned());
+        }
+        // The pages under Advanced keep their options' texts in English: only their names
+        // and the line under them are shown in the language.
+        for s in SETTINGS.iter().filter(|s| !s.page.advanced()) {
+            texts.push(s.label.to_owned());
+            texts.push(s.about.to_owned());
+            texts.extend(s.needs().map(|n| n.reason.to_owned()));
+            let values = s.choices.iter().map(|c| c.text).chain(s.default_value());
+            texts.extend(values.map(shown).filter(|t| words(t)));
+        }
+        let lacking = lacking(texts);
+        assert!(
+            lacking.is_empty(),
+            "the tables of tempo_theme::text:\n{lacking}"
+        );
+    }
+
+    #[test]
+    fn a_language_s_name_is_its_choice_s_text() {
+        let row = tempo_game::settings::SETTINGS
+            .iter()
+            .find(|s| s.key == "language")
+            .expect("the language is a row of the settings");
+        let codes: Vec<&str> = row.choices.iter().skip(1).map(|c| c.text).collect();
+        let ours: Vec<&str> = text::Language::ALL.iter().map(|l| l.code()).collect();
+        assert_eq!(codes, ours);
+        for language in text::Language::ALL {
+            assert_eq!(
+                tempo_game::settings::shown(language.code()),
+                language.name()
+            );
+        }
+    }
 
     #[test]
     fn the_clock_shows_hours_only_past_one() {

@@ -12,6 +12,7 @@ use eframe::egui;
 use egui::RichText;
 use tempo_core::replacements;
 use tempo_theme::colour;
+use tempo_theme::text::{tr, trf};
 
 use crate::App;
 use crate::pages::{caption, card, dim, switch, tabs, title};
@@ -30,11 +31,11 @@ pub enum Tab {
 impl Tab {
     fn label(self) -> &'static str {
         match self {
-            Tab::Shaders => "Shaders",
-            Tab::Components => "Components",
-            Tab::Computer => "This computer",
-            Tab::About => "About",
-            Tab::Developer => "Developer",
+            Tab::Shaders => tr("Shaders"),
+            Tab::Components => tr("Components"),
+            Tab::Computer => tr("This computer"),
+            Tab::About => tr("About"),
+            Tab::Developer => tr("Developer"),
         }
     }
 }
@@ -82,7 +83,7 @@ impl Replacements {
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    title(ui, "System", "");
+    title(ui, tr("System"), "");
     let dir = app.tempo.parent().unwrap_or(Path::new(".")).to_owned();
     let held = app
         .system_page
@@ -134,7 +135,7 @@ pub fn has_problems(app: &App) -> bool {
 /// or lessens it.
 pub fn computer(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, problems: bool) {
     use crate::system::Weight;
-    caption(ui, "This computer", colour::DIM);
+    caption(ui, tr("This computer"), colour::DIM);
     ui.add_space(8.0);
     let Some(answer) = app.system.as_ref() else {
         return;
@@ -143,18 +144,22 @@ pub fn computer(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, problems:
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.weak("checking…");
+                ui.weak(tr("Checking…"));
             });
             return;
         }
         Some(Err(why)) => {
-            ui.colored_label(colour::AMBER, format!("Not checked: {why}"));
+            ui.colored_label(colour::AMBER, trf("Not checked: {0}", &[why]));
             return;
         }
         Some(Ok(system)) => system,
     };
     if !problems {
-        for (label, value) in [("Card", system.card()), ("Processor", system.processor())] {
+        let facts = [
+            (tr("Graphics card"), system.card()),
+            (tr("Processor"), system.processor()),
+        ];
+        for (label, value) in facts {
             ui.label(RichText::new(label).size(12.5).color(colour::DIM));
             ui.label(RichText::new(value).color(colour::IVORY));
             ui.add_space(6.0);
@@ -168,7 +173,7 @@ pub fn computer(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, problems:
         .collect();
     let small = system.shader_heap_small();
     if findings.is_empty() {
-        ui.colored_label(colour::OK, "Everything the layer needs is here.");
+        ui.colored_label(colour::OK, tr("Everything tempo needs is here."));
     }
     for (weight, text) in findings {
         let tone = match weight {
@@ -196,13 +201,15 @@ fn shader_heap(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             Err(why) => page.shader_heap_failed = Some(why),
         }
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if page.shader_heap.is_some() {
             ui.spinner();
-            ui.weak("setting the shader heap…");
+            ui.weak(tr("Setting the shader heap…"));
         } else if ui
-            .button("Set shader heap")
-            .on_hover_text("Runs `tempo nv-profile` as administrator: Windows asks first.")
+            .button(tr("Set shader heap"))
+            .on_hover_text(tr(
+                "Runs `tempo nv-profile` as administrator: Windows asks first.",
+            ))
             .clicked()
         {
             page.shader_heap_failed = None;
@@ -232,16 +239,18 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         dim(
             ui,
-            "A compatibility layer: it runs the console's build of the game on this computer.",
+            tr("A compatibility layer: it runs the console's build of the game on this computer."),
         );
         ui.add_space(4.0);
         dim(
             ui,
-            "Free software under the GNU General Public License, version 3 or later, with no warranty. The licence and the credits of the projects it builds on are in LICENSE and CREDITS.md, beside tempo.exe.",
+            tr(
+                "Free software under the GNU General Public License, version 3 or later, with no warranty. The licence and the credits of the projects it builds on are in LICENSE and CREDITS.md, beside tempo.exe.",
+            ),
         );
         ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            if ui.button("Open its folder").clicked()
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr("Open its folder")).clicked()
                 && let Some(dir) = app.tempo.parent()
             {
                 crate::open_folder(dir);
@@ -254,19 +263,19 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(16.0);
     card(ui, |ui| {
-        caption(ui, "Desktop shortcut", colour::DIM);
+        caption(ui, tr("Desktop shortcut"), colour::DIM);
         ui.add_space(8.0);
         shortcut(app, ui);
     });
     ui.add_space(16.0);
     card(ui, |ui| {
-        caption(ui, "Easter egg", colour::DIM);
+        caption(ui, tr("Easter egg"), colour::DIM);
         ui.add_space(8.0);
         switch(ui, &mut app.choices.easter_egg);
         ui.add_space(4.0);
         dim(
             ui,
-            "A short loop beside the shaders' progress, here and over the game.",
+            tr("A short loop beside the shaders' progress, here and over the game."),
         );
     });
 }
@@ -275,22 +284,22 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
 /// (`crate::shortcut`), or makes it again where one is.
 fn shortcut(app: &mut App, ui: &mut egui::Ui) {
     let there = crate::shortcut::exists();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let label = if there {
-            "Make the desktop shortcut again"
+            tr("Make the desktop shortcut again")
         } else {
-            "Add a shortcut to the desktop"
+            tr("Add a shortcut to the desktop")
         };
         if ui.button(label).clicked() {
             let made = std::env::current_exe()
                 .map_err(|e| format!("the launcher's own path: {e}"))
                 .and_then(|exe| crate::shortcut::create(&exe));
             if let Err(e) = made {
-                app.note = Some(format!("Desktop shortcut not made: {e}"));
+                app.note = Some(trf("Desktop shortcut not made: {0}", &[&e]));
             }
         }
         if there {
-            ui.label(RichText::new("On the desktop.").color(colour::DIM));
+            ui.label(RichText::new(tr("On the desktop.")).color(colour::DIM));
         }
     });
 }
@@ -305,40 +314,40 @@ fn replacement_shaders(app: &mut App, ui: &mut egui::Ui) {
     let Some(folder) = found.folder.clone() else {
         return;
     };
-    caption(ui, "Replacement shaders", colour::DIM);
+    caption(ui, tr("Replacement shaders"), colour::DIM);
     ui.add_space(4.0);
     dim(
         ui,
-        "Shaders of our own in place of tempo's translation of some of the game's programs, for work on the translator. Off, tempo translates every program itself. A change applies at the next start.",
+        tr(
+            "Shaders of our own in place of tempo's translation of some of the game's shaders, for work on the translator. Off, tempo translates every shader itself. A change applies at the next start.",
+        ),
     );
     ui.add_space(10.0);
     let mut on = replacements::enabled(&folder);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if switch(ui, &mut on) {
             found.failed = replacements::set_enabled(&folder, on)
                 .err()
                 .map(|e| format!("{}: {e}", folder.join(replacements::ENABLE).display()));
         }
         ui.add_space(8.0);
-        ui.label(RichText::new("Default: off").color(colour::DIM));
+        let default = trf("Default: {0}", &[&tr("Off")]);
+        ui.label(RichText::new(default).color(colour::DIM));
         ui.add_space(8.0);
-        let held = match found.count {
-            1 => "1 replacement in the folder.".to_owned(),
-            n => format!("{n} replacements in the folder."),
-        };
+        let held = trf("Replacements in the folder: {0}.", &[&found.count]);
         ui.label(RichText::new(held).color(colour::TEXT));
     });
     if let Some(why) = &found.failed {
         ui.colored_label(colour::ERROR, why);
     }
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(folder.display().to_string())
                 .monospace()
                 .color(colour::DIM),
         );
-        if ui.small_button("Open its folder").clicked() {
+        if ui.small_button(tr("Open its folder")).clicked() {
             crate::open_folder(&folder);
         }
     });

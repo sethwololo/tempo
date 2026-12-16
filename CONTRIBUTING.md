@@ -60,6 +60,11 @@ These are not negotiable: a change that breaks one is refused, whatever it fixes
   AMD and Intel cards, or other processors, are welcome when they change nothing elsewhere.
 - **Measure performance changes**: before and after, in the same scene, and put the numbers in
   the commit message.
+- **Texts the player reads go through `tempo_theme::text`**: the English text written in the code
+  is the key (`tr("Play")`), and each language's table (`crates/tempo-theme/src/text/`) gives its
+  text for it; the tests name a text shown that a table lacks. Logs and errors stay in English.
+  Most tables were written without a native speaker's review: a correction is a welcome pull
+  request, and so is a new language (the module's first lines say how).
 
 [docs/architecture.md](docs/architecture.md) maps the crates and explains a run.
 

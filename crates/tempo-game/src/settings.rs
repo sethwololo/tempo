@@ -303,14 +303,19 @@ impl Setting {
     /// one of the layer's own options and for a field of the title's whose default is known
     /// ([`title_default`]), else `default`, the title's own value.
     pub fn default_text(&self) -> String {
-        match self
-            .target
-            .layer_default()
-            .or_else(|| title_default(self.key))
-        {
+        match self.default_value() {
             Some(value) => format!("default: {value}"),
             None => "default".to_owned(),
         }
+    }
+
+    /// The value `default` stands for, where it is known: the layer's own for one of its
+    /// options, the title's for a field of its own whose default is known
+    /// ([`title_default`]).
+    pub fn default_value(&self) -> Option<&'static str> {
+        self.target
+            .layer_default()
+            .or_else(|| title_default(self.key))
     }
 
     /// Whether the option is given at the launch, by its environment variable: one the layer
@@ -952,6 +957,27 @@ pub const SETTINGS: &[Setting] = &[
         "TEMPO_NO_DOF",
         "on",
         &[v("on", 1.0, ""), v("off", 0.0, "1")],
+    ),
+    launch(
+        Page::Launch,
+        "language",
+        "Language",
+        "The language of tempo's own texts: the launcher, the settings menu and what tempo shows over the game. The game's own language is chosen in the game. Auto is the language Windows is shown in.",
+        "TEMPO_LANGUAGE",
+        "auto",
+        // (the languages of `tempo_theme::text`, by their codes there)
+        &[
+            v("auto", 0.0, ""),
+            c("en", 1.0),
+            c("pt-br", 2.0),
+            c("es", 3.0),
+            c("fr", 4.0),
+            c("de", 5.0),
+            c("it", 6.0),
+            c("ru", 7.0),
+            c("zh-cn", 8.0),
+            c("ja", 9.0),
+        ],
     ),
     launch(
         Page::Launch,

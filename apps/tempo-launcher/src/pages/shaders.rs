@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use eframe::egui;
 use egui::RichText;
 use tempo_theme::colour;
+use tempo_theme::text::{tr, trf};
 
 use crate::App;
 use crate::jobs::{self, State};
@@ -42,27 +43,27 @@ impl Cache {
 
     fn label(self) -> &'static str {
         match self {
-            Cache::Translations => "Shader translations",
-            Cache::Pipelines => "Compiled pipelines",
-            Cache::Images => "Prepared programs",
-            Cache::DirectStorage => "Decoded data",
+            Cache::Translations => tr("Translated shaders"),
+            Cache::Pipelines => tr("Compiled shaders"),
+            Cache::Images => tr("Prepared programs"),
+            Cache::DirectStorage => tr("Decoded data"),
         }
     }
 
     fn about(self) -> &'static str {
         match self {
-            Cache::Translations => {
-                "The title's shaders translated for this computer. Made again by the precompile or the next start."
-            }
-            Cache::Pipelines => {
-                "The driver's compiled pipelines. Made again by the precompile or the next start; the lists of the title's pipelines stay, so the precompile still knows them."
-            }
+            Cache::Translations => tr(
+                "The game's shaders translated for this computer. Made again by the precompile or the next start.",
+            ),
+            Cache::Pipelines => tr(
+                "The shaders as the driver compiled them. Made again by the precompile or the next start; the lists of the game's shaders stay, so the precompile still knows them.",
+            ),
             Cache::Images => {
-                "The title's programs prepared to run here. Made again at the next start."
+                tr("The game's programs prepared to run here. Made again at the next start.")
             }
-            Cache::DirectStorage => {
-                "The title's data as DirectStorage decoded it. Decoded again as the game reads it."
-            }
+            Cache::DirectStorage => tr(
+                "The game's data as DirectStorage decoded it. Decoded again as the game reads it.",
+            ),
         }
     }
 
@@ -142,11 +143,13 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     dim(
         ui,
-        "The game's shaders are translated and compiled the first time, and kept. After a driver or tempo update, or once cleared, they are made again while the game's menu shows, which takes minutes: the precompile makes them beforehand.",
+        tr(
+            "The game's shaders are translated and compiled the first time, and kept. After a driver or tempo update, or once cleared, they are made again while the game's menu shows, which takes minutes: the precompile makes them beforehand.",
+        ),
     );
     ui.add_space(10.0);
     let Some(cache) = app.cache.clone() else {
-        ui.colored_label(colour::ERROR, "No cache directory.");
+        ui.colored_label(colour::ERROR, tr("No cache directory."));
         return;
     };
     egui::ScrollArea::vertical()
@@ -178,11 +181,11 @@ pub fn thousands(n: u64) -> String {
 /// anything.
 fn busy(app: &App) -> Option<&'static str> {
     if app.game.running() {
-        Some(
+        Some(tr(
             "The game is running: the precompile and the clearing wait for it to end, as they use the same folders.",
-        )
+        ))
     } else if !app.tempo.is_file() {
-        Some("There is no tempo.exe beside the launcher.")
+        Some(tr("No tempo.exe beside the launcher"))
     } else {
         None
     }
@@ -206,9 +209,9 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
     }
     let sizes = app.shaders.sizes.as_ref().and_then(|s| s.get()).cloned();
     ui.horizontal(|ui| {
-        caption(ui, "Caches", colour::DIM);
+        caption(ui, tr("Caches"), colour::DIM);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Count again").clicked() {
+            if ui.small_button(tr("Count again")).clicked() {
                 app.shaders.sizes = None;
             }
             if let Some(sizes) = &sizes {
@@ -216,10 +219,9 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
                     .iter()
                     .fold((0, 0), |(b, f), (sb, sf)| (b + sb, f + sf));
                 ui.label(
-                    RichText::new(format!(
-                        "{:.2} GB in {} files",
-                        bytes as f64 / 1e9,
-                        thousands(files)
+                    RichText::new(trf(
+                        "{0} GB in {1} files",
+                        &[&format!("{:.2}", bytes as f64 / 1e9), &thousands(files)],
                     ))
                     .color(colour::TEXT),
                 );
@@ -229,12 +231,26 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
     ui.add_space(8.0);
     let blocked = busy(app);
     for (i, c) in Cache::ALL.iter().enumerate() {
-        // The cache's name, and what it holds under it, wrapped: two lines
-        // of it fit the row.
-        row(ui, i, 60.0, |ui| {
-            let gaps = 3.0 * ui.spacing().item_spacing.x;
+        // The cache's name, and what it holds under it, wrapped: the row is as high as its
+        // lines in the language in use.
+        let gaps = 2.0 * ui.spacing().item_spacing.x;
+        let w_name = (ui.available_width() - 20.0 - gaps) * 0.60;
+        let about = ui
+            .painter()
+            .layout(
+                c.about().to_owned(),
+                egui::FontId::proportional(12.5),
+                colour::DIM,
+                w_name,
+            )
+            .size()
+            .y;
+        row(ui, i, (about + 30.0).max(60.0), |ui| {
+            // (its size over its files, in one cell: side by side they have no room in a
+            // narrow window)
+            let gaps = 2.0 * ui.spacing().item_spacing.x;
             let width = ui.available_width() - gaps;
-            let [w_name, w_size, w_files] = [0.60, 0.13, 0.13].map(|f| width * f);
+            let [w_name, w_size] = [0.60, 0.22].map(|f| width * f);
             cell(ui, w_name, |ui| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
@@ -248,38 +264,37 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
             match &sizes {
                 Some(sizes) => {
                     cell(ui, w_size, |ui| {
-                        ui.label(
-                            RichText::new(format!("{:.2} GB", sizes[i].0 as f64 / 1e9))
-                                .monospace()
-                                .color(colour::IVORY),
-                        );
-                    });
-                    cell(ui, w_files, |ui| {
-                        ui.label(
-                            RichText::new(format!("{} files", thousands(sizes[i].1)))
-                                .color(colour::DIM),
-                        );
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(
+                                RichText::new(format!("{:.2} GB", sizes[i].0 as f64 / 1e9))
+                                    .monospace()
+                                    .color(colour::IVORY),
+                            );
+                            let files = trf("{0} files", &[&thousands(sizes[i].1)]);
+                            let files = RichText::new(files).size(12.5).color(colour::DIM);
+                            ui.add(egui::Label::new(files).truncate());
+                        });
                     });
                 }
                 None => {
                     cell(ui, w_size, |ui| {
                         ui.spinner();
                     });
-                    cell(ui, w_files, |_| {});
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if clearing == Some(*c) {
-                    ui.label(RichText::new("clearing…").color(colour::DIM));
+                    ui.label(RichText::new(tr("Clearing…")).color(colour::DIM));
                     ui.spinner();
                     return;
                 }
                 let can = blocked.is_none() && !app.precompile.running() && clearing.is_none();
                 let clear = ui
-                    .add_enabled(can, egui::Button::new("Clear"))
-                    .on_disabled_hover_text(
-                        blocked.unwrap_or("Not while the precompile or another clearing runs."),
-                    );
+                    .add_enabled(can, egui::Button::new(tr("Clear")))
+                    .on_disabled_hover_text(blocked.unwrap_or_else(|| {
+                        tr("Not while the precompile or another clearing runs.")
+                    }));
                 if clear.clicked() {
                     app.shaders.asked = Some(*c);
                 }
@@ -292,13 +307,13 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
         ui.colored_label(colour::ERROR, format!("{}: {why}", c.label()));
     }
     ui.add_space(10.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(cache.display().to_string())
                 .monospace()
                 .color(colour::DIM),
         );
-        if ui.small_button("Open its folder").clicked() {
+        if ui.small_button(tr("Open its folder")).clicked() {
             crate::open_folder(cache);
         }
     });
@@ -345,14 +360,13 @@ pub fn summary(app: &App) -> Option<Summary> {
     };
     if app.precompile.running() {
         let about = match progress_now(app) {
-            Some((made, of)) => format!(
-                "{} of {} pipelines. Play waits for it to end.",
-                thousands(made),
-                thousands(of)
+            Some((made, of)) => trf(
+                "{0} of {1} shaders. Play waits for it to end.",
+                &[&thousands(made), &thousands(of)],
             ),
-            None => "Reading the lists of earlier runs. Play waits for it to end.".to_owned(),
+            None => tr("Reading the lists of earlier runs. Play waits for it to end.").to_owned(),
         };
-        return Some(said("Precompiling", colour::AMBER, about, false));
+        return Some(said(tr("Precompiling"), colour::AMBER, about, false));
     }
     let driver = app.driver();
     let facts = crate::precompiled::facts(&app.tempo, cache, driver.as_deref());
@@ -365,53 +379,64 @@ pub fn summary(app: &App) -> Option<Summary> {
     let suggest = standing.wants_precompile();
     Some(match standing {
         Standing::Made { pipelines, at } => said(
-            "Shaders ready",
+            tr("Shaders ready"),
             colour::OK,
-            format!(
-                "All {} pipelines were made {}, with this driver and this build of tempo.",
-                thousands(pipelines),
-                crate::precompiled::ago(at)
+            trf(
+                "All {0} shaders were made {1}, with this driver and this build of tempo.",
+                &[&thousands(pipelines), &crate::precompiled::ago(at)],
             ),
             suggest,
         ),
         Standing::NewListed { pipelines, at } => said(
-            "Shaders ready",
+            tr("Shaders ready"),
             colour::OK,
-            format!(
-                "{} pipelines were made {}; runs since listed a few more, which the next start makes as the title asks.",
-                thousands(pipelines),
-                crate::precompiled::ago(at)
+            trf(
+                "{0} shaders were made {1}; runs since listed a few more, which the next start makes as the game asks.",
+                &[&thousands(pipelines), &crate::precompiled::ago(at)],
             ),
             suggest,
         ),
         Standing::NoList => said(
-            "No pipelines listed yet",
+            tr("No shaders listed yet"),
             colour::DIM,
-            "The first start lists and compiles them while the title's menu shows, which takes minutes. The precompile is for the starts after a driver or tempo update.".to_owned(),
+            tr(
+                "The first start lists and compiles them while the game's menu shows, which takes minutes. The precompile is for the starts after a driver or tempo update.",
+            )
+            .to_owned(),
             suggest,
         ),
         Standing::Never => said(
-            "Precompile recommended",
+            tr("Precompile recommended"),
             colour::AMBER,
-            "Not precompiled from this launcher yet: pipelines not made are compiled while the title's menu shows.".to_owned(),
+            tr(
+                "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
+            )
+            .to_owned(),
             suggest,
         ),
         Standing::Cleared => said(
-            "Precompile recommended",
+            tr("Precompile recommended"),
             colour::AMBER,
-            "The compiled pipelines were cleared: the next start compiles them all again.".to_owned(),
+            tr("The compiled shaders were cleared: the next start compiles them all again.")
+                .to_owned(),
             suggest,
         ),
         Standing::NewDriver => said(
-            "Precompile recommended",
+            tr("Precompile recommended"),
             colour::AMBER,
-            "The driver changed since the last precompile: it compiles every pipeline again, for minutes, at the next start.".to_owned(),
+            tr(
+                "The driver changed since the last precompile: it compiles every shader again, for minutes, at the next start.",
+            )
+            .to_owned(),
             suggest,
         ),
         Standing::NewTempo => said(
-            "Precompile recommended",
+            tr("Precompile recommended"),
             colour::AMBER,
-            "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.".to_owned(),
+            tr(
+                "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
+            )
+            .to_owned(),
             suggest,
         ),
     })
@@ -427,7 +452,7 @@ pub fn cannot_precompile(app: &App) -> Option<&'static str> {
             .list
             .is_some()
     });
-    (!listed).then_some("No pipelines listed yet: a first start lists them.")
+    (!listed).then(|| tr("No shaders listed yet: a first start lists them."))
 }
 
 /// Starts the precompile.
@@ -445,7 +470,7 @@ pub fn start_precompile(app: &mut App, ctx: &egui::Context) {
 pub fn precompile_button(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, size: [f32; 2]) {
     if app.precompile.running() {
         let stop = egui::Button::new(
-            RichText::new("Stop")
+            RichText::new(tr("Stop"))
                 .font(tempo_theme::semibold(15.0))
                 .color(colour::ERROR),
         )
@@ -457,7 +482,7 @@ pub fn precompile_button(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, 
         return;
     }
     let go = egui::Button::new(
-        RichText::new("Precompile")
+        RichText::new(tr("Precompile"))
             .font(tempo_theme::bold(15.0))
             .color(colour::BLACK),
     )
@@ -496,23 +521,23 @@ fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             .collect()
     };
     let running = app.precompile.running();
-    caption(ui, "Precompile", colour::DIM);
+    caption(ui, tr("Precompile"), colour::DIM);
     ui.add_space(4.0);
     // What the last precompile of this session came to, where it went
     // wrong; else how the pipelines stand.
     let (headline, tone, about) = match &app.precompile.state {
         State::Stopped { .. } if !running => (
-            "Stopped".to_owned(),
+            tr("Stopped").to_owned(),
             colour::AMBER,
-            "What was made is kept; the precompile goes on from there.".to_owned(),
+            tr("What was made is kept; the precompile goes on from there.").to_owned(),
         ),
         State::Ended { code, .. } if !running && *code != Some(0) => (
-            "The last precompile failed".to_owned(),
+            tr("The last precompile failed").to_owned(),
             colour::ERROR,
             crate::status(&app.precompile.state),
         ),
         State::Failed(_) => (
-            "The precompile did not start".to_owned(),
+            tr("The precompile did not start").to_owned(),
             colour::ERROR,
             crate::status(&app.precompile.state),
         ),
@@ -558,7 +583,7 @@ fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             );
         }
         if ui
-            .link("Show the whole output in the logs folder")
+            .link(tr("Show the whole output in the logs folder"))
             .clicked()
             && let Ok(data) = &app.data
         {
@@ -583,12 +608,12 @@ fn progress(line: &str) -> Option<(u64, u64)> {
 fn confirm(app: &mut App, ctx: &egui::Context, cache: &Path, c: Cache) {
     let modal = egui::Modal::new(egui::Id::new("clear cache")).show(ctx, |ui| {
         ui.set_width(400.0);
-        ui.heading(format!("Clear the {}?", c.label().to_lowercase()));
+        ui.heading(trf("Clear: {0}?", &[&c.label()]));
         ui.add_space(6.0);
         ui.label(c.about());
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button("Clear").clicked() {
+            if ui.button(tr("Clear")).clicked() {
                 let done = Arc::new(OnceLock::new());
                 let (dir, out, ctx) = (cache.to_owned(), done.clone(), ctx.clone());
                 std::thread::spawn(move || {
@@ -600,7 +625,7 @@ fn confirm(app: &mut App, ctx: &egui::Context, cache: &Path, c: Cache) {
                 app.shaders.was_clearing = true;
                 app.shaders.asked = None;
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 app.shaders.asked = None;
             }
         });

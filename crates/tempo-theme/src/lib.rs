@@ -9,8 +9,10 @@
 //! toggle asks for it.
 //!
 //! The fonts are in `fonts/`, each with its licence (SIL Open Font
-//! License 1.1); egui's own fonts stay behind them, for the characters
-//! they lack.
+//! License 1.1). Behind them, for the characters they lack, are Windows'
+//! own fonts for the scripts of the languages the texts are written in
+//! ([`text`]: Cyrillic, Chinese, Japanese), read from Windows' folder and
+//! not shipped, and then egui's.
 
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect};
 use egui::{Shape, Stroke, TextStyle, vec2};
@@ -18,6 +20,7 @@ use egui::{Shape, Stroke, TextStyle, vec2};
 /// The colours. The first three are the look's; the rest are shades
 /// between black and ivory, and the colours of states.
 pub mod easter_egg;
+pub mod text;
 
 pub mod colour {
     use egui::Color32;
@@ -77,7 +80,9 @@ pub fn bold(size: f32) -> FontId {
 }
 
 /// egui's fonts with ours in front: Work Sans for the proportional family
-/// and the two named ones, Nordwand Mono for the monospaced.
+/// and the two named ones, Nordwand Mono for the monospaced; between ours
+/// and egui's, Windows' fonts for the scripts ours lack, by the language in
+/// use ([`text::language`]): made again when the language changes.
 pub fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let ours: [(&str, &'static [u8]); 4] = [
@@ -104,29 +109,79 @@ pub fn fonts() -> FontDefinitions {
             .insert(name.to_owned(), FontData::from_static(bytes).into());
     }
     let proportional = fonts.families[&FontFamily::Proportional].clone();
-    let monospace = fonts.families[&FontFamily::Monospace].clone();
-    let with = |first: &str, behind: &[String]| {
+    let mut monospace = fonts.families[&FontFamily::Monospace].clone();
+    // Windows' fonts, where they are there: Segoe UI at each weight, then the Chinese and
+    // Japanese characters (at the heavy weight too in those two languages). A collection's
+    // second face is its UI one (Yu Gothic UI, Microsoft YaHei UI), whose lines are as high
+    // as Segoe UI's; Yu Gothic's own are half as high again, and its text stands above ours.
+    // egui centres a font's line in the first font's, which leaves these fonts' baselines
+    // below Work Sans's by the part of the size `raise` holds (from the ascent, descent and
+    // line gap of each: Work Sans 0.930, -0.243, 0; Segoe UI and Yu Gothic UI 1.079, -0.251,
+    // 0; Microsoft YaHei UI 1.016, -0.254, 0), so each is raised by it.
+    let raise = |file: &str| {
+        if file.starts_with("msyh") {
+            0.037
+        } else {
+            0.071
+        }
+    };
+    let (cjk, cjk_bold): (&[&str], &[&str]) = match text::language() {
+        text::Language::Ja => (&["YuGothM.ttc", "msyh.ttc"], &["YuGothB.ttc"]),
+        text::Language::ZhCn => (&["msyh.ttc"], &["msyhbd.ttc"]),
+        _ => (&["msyh.ttc"], &[]),
+    };
+    let mut system = |files: &[&str]| -> Vec<String> {
+        files
+            .iter()
+            .filter(|file| {
+                fonts.font_data.contains_key(**file)
+                    || system_font(file).is_some_and(|bytes| {
+                        let mut data = FontData::from_owned(bytes);
+                        data.index = u32::from(file.ends_with(".ttc"));
+                        data.tweak.y_offset_factor = -raise(file);
+                        fonts.font_data.insert((**file).to_owned(), data.into());
+                        true
+                    })
+            })
+            .map(|file| (*file).to_owned())
+            .collect()
+    };
+    let cjk = system(cjk);
+    let cjk_bold = [system(cjk_bold), cjk.clone()].concat();
+    let regular = [system(&["segoeui.ttf"]), cjk.clone()].concat();
+    let semibold = [system(&["seguisb.ttf"]), cjk_bold.clone()].concat();
+    let bold = [system(&["segoeuib.ttf"]), cjk_bold].concat();
+    let with = |first: &str, system: &[String], behind: &[String]| {
         std::iter::once(first.to_owned())
+            .chain(system.iter().cloned())
             .chain(behind.iter().cloned())
             .collect::<Vec<_>>()
     };
     fonts.families.insert(
         FontFamily::Proportional,
-        with("WorkSans-Regular", &proportional),
+        with("WorkSans-Regular", &regular, &proportional),
     );
     fonts.families.insert(
         FontFamily::Name(SEMIBOLD.into()),
-        with("WorkSans-SemiBold", &proportional),
+        with("WorkSans-SemiBold", &semibold, &proportional),
     );
     fonts.families.insert(
         FontFamily::Name(BOLD.into()),
-        with("WorkSans-Bold", &proportional),
+        with("WorkSans-Bold", &bold, &proportional),
     );
+    // A path's characters, in the log and beside a folder's button.
+    monospace.extend(cjk);
     fonts.families.insert(
         FontFamily::Monospace,
-        with("NordwandMono-Regular", &monospace),
+        with("NordwandMono-Regular", &[], &monospace),
     );
     fonts
+}
+
+/// The bytes of `file` in Windows' folder of fonts, if it is there.
+fn system_font(file: &str) -> Option<Vec<u8>> {
+    let windows = std::env::var_os("WINDIR").or_else(|| std::env::var_os("SystemRoot"))?;
+    std::fs::read(std::path::Path::new(&windows).join("Fonts").join(file)).ok()
 }
 
 /// The launcher's look: the fonts, their sizes, and egui's visuals in the
