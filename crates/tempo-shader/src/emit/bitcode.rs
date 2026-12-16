@@ -238,6 +238,8 @@ pub(crate) struct Module {
     /// The values the program's float class checks test
     /// ([`Self::note_class_input`]).
     class_inputs: Vec<V>,
+    /// Whether `opt::FAST` is on for this module ([`Self::set_fast_fp`]).
+    fast_fp: bool,
 }
 
 impl Module {
@@ -1221,6 +1223,13 @@ impl Module {
         }
         w.exit();
 
+        // `opt::FAST`: the float arithmetic that need not stay exact.
+        let strict_fp = if self.fast_fp {
+            self.strict_fp_insts()
+        } else {
+            Vec::new()
+        };
+
         w.enter(FUNCTION_BLOCK, 4);
         w.record(1, &[layout.len() as u64]);
         let mut inst_id = base;
@@ -1235,7 +1244,25 @@ impl Module {
                     u64::from(inst_id - a)
                 };
                 match &inst.op {
-                    Op::Bin(op, a, b) => w.record(2, &[rel(*a), rel(*b), *op as u64]),
+                    Op::Bin(op, a, b) => {
+                        // LLVM 3.7's `fast` (every fast-math flag, 0x1f) on float
+                        // arithmetic outside the strict set, so the host's compiler
+                        // may take a reciprocal for `1.0 / x` and fuse a product
+                        // into a sum. A negation written `0.0 - x` stays exact: it
+                        // is a change of the sign bit. (From vodka v0.7.6,
+                        // `crates/larp-shader/src/emit/bitcode.rs`, its `FAST_FP`.)
+                        let is_fneg = *op == Bin::Sub && self.f32_value(*a) == Some(0.0);
+                        if self.fast_fp
+                            && !strict_fp[i as usize]
+                            && !is_fneg
+                            && matches!(self.types[inst.ty.0 as usize], TypeDef::Float)
+                            && matches!(op, Bin::Add | Bin::Sub | Bin::Mul | Bin::SDiv)
+                        {
+                            w.record(2, &[rel(*a), rel(*b), *op as u64, 0x1f]);
+                        } else {
+                            w.record(2, &[rel(*a), rel(*b), *op as u64]);
+                        }
+                    }
                     Op::Cast(op, v) => w.record(3, &[rel(*v), u64::from(inst.ty.0), *op as u64]),
                     Op::Cmp(p, a, b) => w.record(28, &[rel(*a), rel(*b), u64::from(*p)]),
                     Op::Select(c, t, f) => w.record(29, &[rel(*t), rel(*f), rel(*c)]),

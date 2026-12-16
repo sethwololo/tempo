@@ -188,13 +188,25 @@ impl<'a> Lower<'a> {
         )
     }
 
+    /// Whether fast float math is on (`bitcode::opt::FAST`): the lowering's
+    /// part of it is the shorter forms of [`Self::max_min`],
+    /// [`Self::f16_bits`], [`Self::med3`] and [`Self::trig_turns`]. From
+    /// vodka v0.7.6 `crates/larp-shader/src/emit/lower.rs` (those functions
+    /// under its `FAST_FP`).
+    pub(super) fn fast_fp(&self) -> bool {
+        super::super::shader_opt() & super::super::bitcode::opt::FAST != 0
+    }
+
     /// The hardware's maximum (`max`) or minimum of two floats: as DXIL's
     /// FMax/FMin, but -0 orders below +0 (RDNA2 ISA, `v_max_f32`), where
     /// the compare and select DXIL specifies gives either zero.
+    ///
+    /// With fast float math the host's maximum or minimum alone, whichever
+    /// zero it gives ([`Self::fast_fp`]).
     pub(super) fn max_min(&mut self, max: bool, a: V, b: V) -> V {
         let c = self.cur;
         let r = self.binary(if max { 35 } else { 36 }, a, b);
-        if levers::minmax_skips(&self.s.m, a, b) {
+        if self.fast_fp() || levers::minmax_skips(&self.s.m, a, b) {
             return r;
         }
         let (ia, ib) = (self.as_int(a), self.as_int(b));
@@ -387,7 +399,17 @@ impl<'a> Lower<'a> {
     /// toward zero; NVIDIA's, AMD's and WARP's do). f32 denormals read as zero (they round
     /// to a zero either way); an overflow is infinity to nearest, the largest half toward
     /// zero; a NaN keeps the top of its payload, quieted (as RDNA2 converts).
+    ///
+    /// With fast float math the host's conversion, one instruction, rounding
+    /// as it likes ([`Self::fast_fp`]); the clean-up then takes a half
+    /// widened again for the float it was narrowed from.
     pub(super) fn f16_bits(&mut self, f: V, rtz: bool) -> V {
+        if self.fast_fp() {
+            let i32t = self.s.t.i32;
+            return self
+                .s
+                .op(self.cur, "legacyF32ToF16", Attr::ReadNone, i32t, 130, &[f]);
+        }
         if super::super::f16native::f16_native_live() {
             return self.f16_short(f, rtz);
         }
@@ -578,7 +600,38 @@ impl<'a> Lower<'a> {
     /// The median of three. With a NaN among them the hardware gives the
     /// minimum of the three instead (the host's minimum skips NaNs, so that
     /// is the smallest number among them).
+    ///
+    /// With fast float math ([`Self::fast_fp`]) no operand is taken for a
+    /// NaN: the median alone, and with two finite constants among the three
+    /// a clamp between them (a saturate for 0 and 1).
     pub(super) fn med3(&mut self, a: V, b: V, third: V) -> V {
+        if self.fast_fp() {
+            let fa = self.s.m.f32_value(a).filter(|x| x.is_finite());
+            let fb = self.s.m.f32_value(b).filter(|x| x.is_finite());
+            let fc = self.s.m.f32_value(third).filter(|x| x.is_finite());
+            let clamp_pair = match (fa, fb, fc) {
+                (Some(x), Some(y), _) => Some((third, (a, x), (b, y))),
+                (Some(x), _, Some(y)) => Some((b, (a, x), (third, y))),
+                (_, Some(x), Some(y)) => Some((a, (b, x), (third, y))),
+                _ => None,
+            };
+            if let Some((x, (v0, f0), (v1, f1))) = clamp_pair {
+                let ((lo_v, lo_f), (hi_v, hi_f)) = if f0 <= f1 {
+                    ((v0, f0), (v1, f1))
+                } else {
+                    ((v1, f1), (v0, f0))
+                };
+                if lo_f == 0.0 && hi_f == 1.0 {
+                    return self.unary(7, x);
+                }
+                let t = self.binary(35, x, lo_v);
+                return self.binary(36, t, hi_v);
+            }
+            let lo = self.binary(36, a, b);
+            let hi = self.binary(35, a, b);
+            let t = self.binary(36, hi, third);
+            return self.binary(35, lo, t);
+        }
         let c = self.cur;
         let lo = self.binary(36, a, b);
         let hi = self.binary(35, a, b);
@@ -617,11 +670,19 @@ impl<'a> Lower<'a> {
     /// gives about 1e-7. Infinities and NaN give NaN.
     /// shortcut: below 2^-12 turns the hardware scales by a slightly
     /// different constant than 2π (a last-place difference).
+    ///
+    /// With fast float math ([`Self::fast_fp`]) the host's function of the
+    /// reduced angle alone: a zero's sign and the two exact zeros are let go.
     pub(super) fn trig_turns(&mut self, x: V, cosine: bool) -> V {
         let c = self.cur;
         let zero = self.s.m.f32(0);
         let whole = self.unary(26, x);
         let part = self.s.m.bin(c, Bin::Sub, x, whole);
+        if self.fast_fp() {
+            let k = self.s.m.f32(TWO_PI.to_bits());
+            let angle = self.s.m.bin(c, Bin::Mul, part, k);
+            return self.unary(if cosine { 12 } else { 13 }, angle);
+        }
         let is_zero = self.s.m.cmp(c, pred::OEQ, x, zero);
         let part = self.s.m.select(c, is_zero, x, part);
         let k = self.s.m.f32(TWO_PI.to_bits());

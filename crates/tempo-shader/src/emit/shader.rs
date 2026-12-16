@@ -1003,6 +1003,10 @@ impl Shader {
             .map(|(id, _)| id)
             .collect();
         self.m.set_strict_outputs(strict);
+        // Fast float math (`bitcode::opt::FAST`), which stays away from those
+        // outputs too.
+        self.m
+            .set_fast_fp(super::shader_opt() & super::bitcode::opt::FAST != 0);
         if passes != 0 {
             self.m.optimise(passes);
             // A compute program's private work behind groups of selects,
