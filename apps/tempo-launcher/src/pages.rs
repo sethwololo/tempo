@@ -11,7 +11,24 @@ pub mod system;
 
 use eframe::egui;
 use egui::{RichText, Stroke};
+use tempo_game::settings::{Setting, shown};
 use tempo_theme::colour;
+use tempo_theme::text::{tr, trf};
+
+/// A choice's text as the controls show it, in the language in use: a name as it is written,
+/// a word in the language.
+pub fn choice(text: &str) -> String {
+    tr(&shown(text)).to_owned()
+}
+
+/// What an option's default is, as said under its name: `Default: <value>`, or `Default` alone
+/// for a field of the game's whose own value is not known.
+pub fn default_said(s: &Setting) -> String {
+    match s.default_value() {
+        Some(value) => trf("Default: {0}", &[&choice(value)]),
+        None => tr("Default").to_owned(),
+    }
+}
 
 /// A card: a surface with a line around it, its content `add`s.
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -47,10 +64,11 @@ pub fn title(ui: &mut egui::Ui, text: &str, about: &str) {
 }
 
 /// Tabs, as the game's menu has them: the one shown on ivory, the others
-/// outlined. `shown` is the index of the one shown.
+/// outlined. `shown` is the index of the one shown. Those the width has no room for start
+/// another row.
 pub fn tabs(ui: &mut egui::Ui, shown: &mut usize, labels: &[&str]) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         for (i, label) in labels.iter().enumerate() {
             let on = *shown == i;
             let text = RichText::new(*label).font(tempo_theme::semibold(14.0));
@@ -77,7 +95,7 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> bool {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         let (rect, rail) = ui.allocate_exact_size(SIZE, egui::Sense::click());
-        let said = if *on { "On" } else { "Off" };
+        let said = if *on { tr("On") } else { tr("Off") };
         rail.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, said)
         });
@@ -137,6 +155,49 @@ pub fn filter(ui: &mut egui::Ui, on: &mut bool, label: &str, tone: egui::Color32
     clicked
 }
 
+/// How wide a button with `text` is: the text in the buttons' font, and their padding.
+pub fn button_width(ui: &egui::Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    text_width(ui, text, font) + 2.0 * ui.spacing().button_padding.x
+}
+
+/// How wide `text` is on one line in `font`.
+pub fn text_width(ui: &egui::Ui, text: &str, font: egui::FontId) -> f32 {
+    ui.painter()
+        .layout_no_wrap(text.to_owned(), font, colour::TEXT)
+        .size()
+        .x
+}
+
+/// How many rows things of these widths take, `gap` apart, in a wrapped row `room` wide: one
+/// that does not fit in what is left of a row starts the next.
+pub fn rows(widths: &[f32], gap: f32, room: f32) -> usize {
+    let mut rows = 1;
+    let mut used = 0.0;
+    for width in widths {
+        if used > 0.0 && used + gap + width > room {
+            rows += 1;
+            used = 0.0;
+        }
+        used += if used > 0.0 { gap + width } else { *width };
+    }
+    rows
+}
+
+/// In a wrapped row, the gap that puts what comes next, `need` wide in all, at the row's right
+/// end: on this row where it has the room, else on the next (and from the left there, where even
+/// a whole row is too narrow for it).
+pub fn trailing(ui: &mut egui::Ui, need: f32) {
+    let gap = ui.spacing().item_spacing.x;
+    if ui.available_size_before_wrap().x < need + gap {
+        ui.end_row();
+    }
+    let room = ui.available_size_before_wrap().x - need - 1.0;
+    if room > 0.0 {
+        ui.add_space(room);
+    }
+}
+
 /// A line of text in the dim colour that wraps at the width there is.
 pub fn dim(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(colour::DIM)).wrap());
@@ -172,4 +233,20 @@ pub fn cell<R>(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) ->
         },
     )
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rows;
+
+    #[test]
+    fn a_wrapped_row_starts_another_where_the_next_thing_does_not_fit() {
+        // Three buttons and the gaps between them: 100 + 8 + 100 + 8 + 100.
+        assert_eq!(rows(&[100.0, 100.0, 100.0], 8.0, 316.0), 1);
+        assert_eq!(rows(&[100.0, 100.0, 100.0], 8.0, 315.0), 2);
+        assert_eq!(rows(&[100.0, 100.0, 100.0], 8.0, 207.0), 3);
+        // One wider than the row still takes a row of its own, and nothing takes one.
+        assert_eq!(rows(&[400.0, 100.0], 8.0, 300.0), 2);
+        assert_eq!(rows(&[], 8.0, 300.0), 1);
+    }
 }

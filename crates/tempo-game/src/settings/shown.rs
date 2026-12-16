@@ -54,11 +54,24 @@ pub fn shown(text: &str) -> String {
         "dlaa" => "DLAA".to_owned(),
         "mvfg" => "MVFG".to_owned(),
         "dittosr" => "DittoSR".to_owned(),
+        "xess" => "XeSS".to_owned(),
         "playstation" => "PlayStation".to_owned(),
         "streamline" => "Streamline".to_owned(),
         "series x" => "Series X".to_owned(),
         "series s" => "Series S".to_owned(),
         "pc (experimental)" => "PC (experimental)".to_owned(),
+        // (the movies': not the button that starts the game)
+        "play" => "Play all".to_owned(),
+        // The languages, each by its own name (`tempo_theme::text::Language::name`).
+        "en" => "English".to_owned(),
+        "pt-br" => "Português (Brasil)".to_owned(),
+        "es" => "Español".to_owned(),
+        "fr" => "Français".to_owned(),
+        "de" => "Deutsch".to_owned(),
+        "it" => "Italiano".to_owned(),
+        "ru" => "Русский".to_owned(),
+        "zh-cn" => "简体中文".to_owned(),
+        "ja" => "日本語".to_owned(),
         t if t.len() == 1 => t.to_uppercase(),
         t => capital(t),
     }
@@ -195,7 +208,7 @@ impl Page {
             }
             Page::Controls => "The view, the prompts, the mouse, and PlayStation pads.",
             Page::Launch => {
-                "How the game starts: the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log."
+                "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log."
             }
             _ => {
                 "Settings the title reads whose effect on this host is not known: each may change the picture, or nothing."

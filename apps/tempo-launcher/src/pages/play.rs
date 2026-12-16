@@ -10,12 +10,13 @@ use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
 use egui::{RichText, Stroke};
-use tempo_game::settings::{Page, SETTINGS, file, shown};
+use tempo_game::settings::{Page, SETTINGS, file};
 use tempo_theme::colour;
+use tempo_theme::text::{tr, trf};
 
 use crate::App;
 use crate::jobs::{self, Launch, State};
-use crate::pages::{caption, card};
+use crate::pages::{caption, card, choice};
 
 /// The build check of the game chosen.
 #[derive(Default)]
@@ -41,14 +42,13 @@ fn check(game: &Path, ctx: &egui::Context) -> Check {
                 let hash = blake3::hash(&bytes).to_hex();
                 match tempo_game::identify(&hash) {
                     Some(build) => Ok(build.label.to_owned()),
-                    None => Err(format!(
-                        "this build is not one the layer knows (BLAKE3 {}…); it knows {}",
-                        &hash[..16],
-                        known()
+                    None => Err(trf(
+                        "This build is not one tempo knows (BLAKE3 {0}…); it knows {1}.",
+                        &[&&hash[..16], &known()],
                     )),
                 }
             }
-            Err(e) => Err(format!("cannot read it: {e}")),
+            Err(e) => Err(trf("The game's file cannot be read: {0}", &[&e])),
         };
         let _ = out.set(found);
         ctx.request_repaint();
@@ -70,7 +70,18 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink(false)
         .show(ui, |ui| {
             const GAP: f32 = 18.0;
+            // Two columns where each has the room for its lines, one under the other where
+            // the window is narrower.
+            const TWO: f32 = 800.0;
             let width = ui.available_width();
+            if width < TWO {
+                card(ui, |ui| run(app, ui, &ctx));
+                ui.add_space(GAP);
+                side(app, ui, &ctx, GAP);
+                ui.add_space(GAP);
+                card(ui, |ui| launch(app, ui));
+                return;
+            }
             let left = ((width - GAP) * 0.6).floor();
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
@@ -82,20 +93,26 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 });
                 ui.vertical(|ui| {
                     ui.set_width(width - GAP - left);
-                    if crate::pages::system::has_problems(app) {
-                        card(ui, |ui| {
-                            crate::pages::system::computer(app, ui, &ctx, true);
-                            ui.add_space(6.0);
-                            if ui.link("This computer, on the System page").clicked() {
-                                app.open_system(crate::pages::system::Tab::Computer);
-                            }
-                        });
-                        ui.add_space(GAP);
-                    }
-                    card(ui, |ui| shaders(app, ui, &ctx));
+                    side(app, ui, &ctx, GAP);
                 });
             });
         });
+}
+
+/// The cards beside the run's: what this computer lacks, where it lacks something, and how the
+/// shaders stand.
+fn side(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, gap: f32) {
+    if crate::pages::system::has_problems(app) {
+        card(ui, |ui| {
+            crate::pages::system::computer(app, ui, ctx, true);
+            ui.add_space(6.0);
+            if ui.link(tr("This computer, on the System page")).clicked() {
+                app.open_system(crate::pages::system::Tab::Computer);
+            }
+        });
+        ui.add_space(gap);
+    }
+    card(ui, |ui| shaders(app, ui, ctx));
 }
 
 /// The title's settings file as it stands, for the game chosen: nothing written where there is
@@ -114,14 +131,14 @@ fn console(file: Option<&file::File>) -> String {
         .find(|s| s.key == "console")
         .expect("the console is a row of the settings");
     let chosen = file.and_then(|f| crate::pages::settings::current(f, row).ok().flatten());
-    let choice = chosen.or(row.as_default()).unwrap_or(0);
-    shown(row.choices[choice].text)
+    let at = chosen.or(row.as_default()).unwrap_or(0);
+    choice(row.choices[at].text)
 }
 
 /// What the run starts with: the rows of the settings' Launch tab that are not at their
 /// defaults, in chips, and the way to the tab.
 fn launch(app: &mut App, ui: &mut egui::Ui) {
-    caption(ui, "Launch options", colour::DIM);
+    caption(ui, tr("Launch options"), colour::DIM);
     ui.add_space(8.0);
     let file = settings(app);
     let mut any = false;
@@ -132,7 +149,7 @@ fn launch(app: &mut App, ui: &mut egui::Ui) {
                 .as_ref()
                 .map_or(Ok(None), |f| crate::pages::settings::current(f, row));
             let value = match now {
-                Ok(Some(i)) if Some(i) != row.as_default() => shown(row.choices[i].text),
+                Ok(Some(i)) if Some(i) != row.as_default() => choice(row.choices[i].text),
                 Ok(_) => continue,
                 Err(written) => written,
             };
@@ -141,16 +158,18 @@ fn launch(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 colour::TEXT
             };
-            chip(ui, format!("{}: {value}", row.label), tone);
+            chip(ui, format!("{}: {value}", tr(row.label)), tone);
             any = true;
         }
         if !any {
-            ui.label(RichText::new("All as usual.").color(colour::DIM));
+            ui.label(RichText::new(tr("All as usual.")).color(colour::DIM));
         }
     });
     ui.add_space(8.0);
     if ui
-        .link("Console, safe mode, intro movies, memory limits…")
+        .link(tr(
+            "Language, console, safe mode, intro movies, memory limits…",
+        ))
         .clicked()
     {
         crate::pages::settings::open(app, Page::Launch);
@@ -184,7 +203,7 @@ fn ready(app: &App) -> bool {
 /// The run: who plays on which console, how it stands, the game, and the
 /// buttons.
 fn run(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    caption(ui, "Play", colour::DIM);
+    caption(ui, tr("Play"), colour::DIM);
     ui.add_space(2.0);
     let console = console(settings(app).as_ref());
     ui.label(
@@ -195,7 +214,7 @@ fn run(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     ui.add_space(4.0);
     let (said, tone, about) = standing(app);
     let line = ui
-        .horizontal(|ui| {
+        .horizontal_wrapped(|ui| {
             let (dot, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
             ui.painter().circle_filled(dot.center(), 5.0, tone);
             ui.label(
@@ -218,46 +237,48 @@ fn run(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 /// tone, and more on hover.
 fn standing(app: &App) -> (String, egui::Color32, Option<String>) {
     if let State::Running { since } = &app.game.state {
-        let running = format!("Running · {}", crate::clock(since.elapsed()));
+        let running = trf("Running · {0}", &[&crate::clock(since.elapsed())]);
         return (running, colour::AMBER, None);
     }
     if !app.tempo.is_file() {
         let path = app.tempo.display().to_string();
         return (
-            "No tempo.exe beside the launcher".to_owned(),
+            tr("No tempo.exe beside the launcher").to_owned(),
             colour::ERROR,
             Some(path),
         );
     }
     if app.precompile.running() {
         let said = match crate::pages::shaders::progress_now(app) {
-            Some((made, of)) => format!(
-                "Precompiling shaders · {}%: Play waits for it",
-                made * 100 / of.max(1)
+            Some((made, of)) => trf(
+                "Precompiling shaders · {0}%: Play waits for it",
+                &[&(made * 100 / of.max(1))],
             ),
-            None => "Precompiling shaders: Play waits for it".to_owned(),
+            None => tr("Precompiling shaders: Play waits for it").to_owned(),
         };
-        let about = "The precompile and the game would compile the same pipelines: stop it on the System page to play now.";
+        let about = tr(
+            "The precompile and the game would compile the same shaders: stop it on the System page to play now.",
+        );
         return (said, colour::AMBER, Some(about.to_owned()));
     }
     match app.choices.game.as_deref() {
-        None => ("Choose the game to play".to_owned(), colour::SAND, None),
+        None => (tr("Choose the game to play").to_owned(), colour::SAND, None),
         Some(game) if !game.is_file() => (
-            "The game chosen is not there".to_owned(),
+            tr("The game chosen is not there").to_owned(),
             colour::ERROR,
             Some(game.display().to_string()),
         ),
-        Some(_) => ("Ready to play".to_owned(), colour::OK, None),
+        Some(_) => (tr("Ready to play").to_owned(), colour::OK, None),
     }
 }
 
 /// How the shaders stand (`crate::pages::shaders::summary`), with the
 /// precompile's button where it would help and the way to its page.
 fn shaders(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    caption(ui, "Shaders", colour::DIM);
+    caption(ui, tr("Shaders"), colour::DIM);
     ui.add_space(8.0);
     let Some(summary) = crate::pages::shaders::summary(app) else {
-        ui.label(RichText::new("No cache directory.").color(colour::DIM));
+        ui.label(RichText::new(tr("No cache directory.")).color(colour::DIM));
         return;
     };
     ui.label(
@@ -281,12 +302,13 @@ fn shaders(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         crate::pages::shaders::progress_bar(app, ui);
     }
     ui.add_space(10.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
         if running || summary.suggest {
             crate::pages::shaders::precompile_button(app, ui, ctx, [130.0, 32.0]);
             ui.add_space(6.0);
         }
-        if ui.link("Shaders and caches").clicked() {
+        if ui.link(tr("Shaders and caches")).clicked() {
             app.open_system(crate::pages::system::Tab::Shaders);
         }
     });
@@ -304,10 +326,10 @@ fn player(app: &App) -> String {
 /// title and build, in chips.
 fn game(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     ui.horizontal(|ui| {
-        if ui.button("Browse…").clicked() {
+        if ui.button(tr("Browse…")).clicked() {
             let mut dialog = rfd::FileDialog::new()
-                .set_title("The title's executable")
-                .add_filter("Program", &["exe"]);
+                .set_title(tr("The game's executable"))
+                .add_filter(tr("Program"), &["exe"]);
             if let Some(dir) = app.choices.game.as_deref().and_then(Path::parent) {
                 dialog = dialog.set_directory(dir);
             }
@@ -325,7 +347,7 @@ fn game(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 .on_hover_text(path);
             }
             None => {
-                ui.label(RichText::new("No game chosen").color(colour::DIM));
+                ui.label(RichText::new(tr("No game chosen")).color(colour::DIM));
             }
         }
     });
@@ -333,7 +355,7 @@ fn game(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         return;
     };
     if !path.is_file() {
-        ui.colored_label(colour::ERROR, "There is no file there.");
+        ui.colored_label(colour::ERROR, tr("There is no file there."));
         return;
     }
     if app.play.check.as_ref().is_none_or(|c| c.game != path) {
@@ -347,19 +369,20 @@ fn game(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         match &build {
             None => {
                 ui.spinner();
-                ui.label(RichText::new("checking the build…").color(colour::DIM));
+                ui.label(RichText::new(tr("Checking the build…")).color(colour::DIM));
             }
-            Some(Ok(label)) => chip(ui, format!("Build {label}"), colour::OK),
-            Some(Err(_)) => chip(ui, "Unknown build", colour::AMBER),
+            Some(Ok(label)) => chip(ui, trf("Build {0}", &[label]), colour::OK),
+            Some(Err(_)) => chip(ui, tr("Unknown build"), colour::AMBER),
         }
         if title.id != 0 {
-            chip(ui, format!("Title {:08X}", title.id), colour::TEXT);
+            let id = format!("{:08X}", title.id);
+            chip(ui, trf("Title {0}", &[&id]), colour::TEXT);
         }
     });
     if title.id == 0 {
         ui.colored_label(
             colour::AMBER,
-            "No MicrosoftGame.config beside it: the title runs with id 0 and no storage quota.",
+            tr("No MicrosoftGame.config beside it: the game runs with id 0 and no storage quota."),
         );
     }
     if let Some(Err(why)) = &build {
@@ -371,11 +394,11 @@ fn game(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 /// profile, and what went wrong with the last run.
 fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let ready = ready(app);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
         if app.game.running() {
             let stop = egui::Button::new(
-                RichText::new("Stop")
+                RichText::new(tr("Stop"))
                     .font(tempo_theme::bold(18.0))
                     .color(colour::ERROR),
             )
@@ -383,14 +406,14 @@ fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             .stroke(Stroke::new(1.0_f32, colour::ERROR));
             if ui
                 .add_sized([200.0, 52.0], stop)
-                .on_hover_text("Ends the game at once, as a crash would.")
+                .on_hover_text(tr("Ends the game at once, as a crash would."))
                 .clicked()
             {
                 app.game.stop();
             }
         } else {
             let play = egui::Button::new(
-                RichText::new("Play")
+                RichText::new(tr("Play"))
                     .font(tempo_theme::bold(18.0))
                     .color(colour::BLACK),
             )
@@ -422,7 +445,7 @@ fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     });
     if app.game.running() {
         ui.add_space(4.0);
-        if ui.link("Show the log").clicked() {
+        if ui.link(tr("Show the log")).clicked() {
             app.page = crate::Page::Logs;
         }
     }
@@ -434,12 +457,12 @@ fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     } = app.game.state
         && code != 0
     {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.colored_label(
                 colour::AMBER,
-                "The game did not end cleanly: its log says why.",
+                tr("The game did not end cleanly: its log says why."),
             );
-            if ui.link("Show the log").clicked() {
+            if ui.link(tr("Show the log")).clicked() {
                 app.page = crate::Page::Logs;
             }
         });
@@ -449,7 +472,7 @@ fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 /// "Change profile": the profiles, the one chosen marked.
 fn profile(app: &mut App, ui: &mut egui::Ui) {
     let current = player(app);
-    let button = RichText::new("Change profile").color(colour::IVORY);
+    let button = RichText::new(tr("Change profile")).color(colour::IVORY);
     ui.scope(|ui| {
         let w = &mut ui.visuals_mut().widgets;
         w.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
@@ -466,7 +489,7 @@ fn profile(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             ui.separator();
-            if ui.button("Manage profiles…").clicked() {
+            if ui.button(tr("Manage profiles…")).clicked() {
                 app.page = crate::Page::Profiles;
                 ui.close();
             }

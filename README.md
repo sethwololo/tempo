@@ -74,8 +74,9 @@ The rest of this page is for those who want the details.
   what the layer needs, how the shaders stand, then Play. The profiles (each with its own
   gamertag and saves) open from *Change profile*.
 - **Settings**: display, upscaling and frame generation, picture, controls and more; each option
-  says what it does and its default, and can be reset. *Launch* holds how the run starts: the
-  console to present (Series X or S), safe mode, the intro movies, memory limits.
+  says what it does and its default, and can be reset. *Launch* holds how the run starts:
+  tempo's language, the console to present (Series X or S), safe mode, the intro movies, memory
+  limits.
 - **System**: the shader caches and the precompile (the pipelines earlier runs used made ahead,
   after a driver update or a cleared cache), the vendors' runtimes the layer loads but does not
   ship (below), this computer against what the layer needs, and the launcher's version and its
@@ -84,6 +85,11 @@ The rest of this page is for those who want the details.
 
 In the game, **F10** (or View and Menu together on a pad) opens the settings menu. The game's
 account picker opens tempo's own: pick a profile, or name a new one.
+
+The launcher and the menu are in the language Windows is shown in, where tempo has it: English,
+Brazilian Portuguese, Spanish, French, German, Italian, Russian, Simplified Chinese and Japanese
+(*Settings*, *Launch*, *Language* chooses another). Most were written without a native speaker's
+review, and corrections are welcome. The advanced settings, the logs and errors are in English.
 
 <p align="center">
   <img src="docs/screenshots/menu.webp" alt="The settings menu over the game, blurred (the background here is simulated)" width="98%">

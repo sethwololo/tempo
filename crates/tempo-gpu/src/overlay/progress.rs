@@ -12,6 +12,7 @@ use egui::{Align2, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use image::RgbaImage;
 use image::imageops::{FilterType, resize};
 use tempo_theme::colour;
+use tempo_theme::text::tr;
 
 use super::Picture;
 
@@ -120,7 +121,7 @@ fn paint(
             let words = painter.text(
                 pos2(x, middle),
                 Align2::LEFT_CENTER,
-                "Preparing shaders · ",
+                format!("{} · ", tr("Preparing shaders")),
                 FontId::proportional(TEXT),
                 colour::TEXT,
             );
@@ -135,7 +136,7 @@ fn paint(
                 painter.text(
                     pos2(count.right(), middle),
                     Align2::LEFT_CENTER,
-                    " · input waits until they are ready",
+                    format!(" · {}", tr("input waits until they are ready")),
                     FontId::proportional(TEXT),
                     colour::TEXT,
                 )
@@ -231,6 +232,13 @@ mod tests {
     fn count(picture: &Picture, c: egui::Color32) -> usize {
         let [r, g, b, _] = c.to_array();
         picture.pixels.iter().filter(|&&p| p == [r, g, b]).count()
+    }
+
+    #[test]
+    fn the_panel_s_words_are_in_the_tables() {
+        for text in tempo_theme::text::literals(include_str!("progress.rs")) {
+            assert!(tempo_theme::text::known(&text), "lacks {text:?}");
+        }
     }
 
     #[test]

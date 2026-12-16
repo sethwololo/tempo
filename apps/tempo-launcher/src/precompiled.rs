@@ -14,6 +14,8 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use tempo_theme::text::{tr, trf};
+
 /// The record's file, in the data directory.
 const FILE: &str = "precompiled.ini";
 /// The list of the title's pipelines, under the cache's `pipelines`.
@@ -195,10 +197,10 @@ pub fn made(line: &str) -> Option<u64> {
 pub fn ago(at: u64) -> String {
     let s = now().saturating_sub(at);
     match s {
-        0..60 => "just now".to_owned(),
-        60..3600 => format!("{} min ago", s / 60),
-        3600..86_400 => format!("{} h ago", s / 3600),
-        _ => format!("{} days ago", s / 86_400),
+        0..60 => tr("just now").to_owned(),
+        60..3600 => trf("{0} min ago", &[&(s / 60)]),
+        3600..86_400 => trf("{0} h ago", &[&(s / 3600)]),
+        _ => trf("{0} days ago", &[&(s / 86_400)]),
     }
 }
 

@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use sha2::{Digest, Sha256};
 use tempo_core::vendor::{self, Folder};
+use tempo_theme::text::{key, tr, trf};
 
 /// A file of a component.
 pub struct File {
@@ -75,7 +76,9 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "DirectX 12 Agility SDK",
         version: "1.620.2",
-        about: "Microsoft's Direct3D 12 runtime, newer than Windows' own: the layer needs it for buffer views by byte offset. Without it, Windows' runtime is used and those views are made by element.",
+        about: key(
+            "Microsoft's Direct3D 12 runtime, newer than Windows' own: the layer needs it for buffer views by byte offset. Without it, Windows' runtime is used and those views are made by element.",
+        ),
         licence: "https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2/License",
         folder: vendor::AGILITY,
         source: Source::Archive {
@@ -100,7 +103,9 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "NVIDIA Streamline",
         version: "2.14.16",
-        about: "DLSS frame generation, and Reflex through it. Without it, no frame generation, and Reflex is the driver's own.",
+        about: key(
+            "DLSS frame generation, and Reflex through it. Without it, no frame generation, and Reflex is the driver's own.",
+        ),
         licence: "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/license.txt",
         folder: vendor::STREAMLINE,
         source: Source::Archive {
@@ -145,7 +150,9 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "NVIDIA DLSS",
         version: "310.9.16",
-        about: "The DLSS upscaling model of this version. Without it, DLSS uses the model the driver keeps, where it keeps one.",
+        about: key(
+            "The DLSS upscaling model of this version. Without it, DLSS uses the model the driver keeps, where it keeps one.",
+        ),
         licence: "https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt",
         folder: vendor::DLSS,
         source: Source::Files { bytes: 58_956_912 },
@@ -159,7 +166,9 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "AMD FidelityFX",
         version: "2.4.0",
-        about: "FSR upscaling and frame generation, in place of DLSS. Without it, FSR is not offered.",
+        about: key(
+            "FSR upscaling and frame generation, in place of DLSS. Without it, FSR is not offered.",
+        ),
         licence: "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md",
         folder: vendor::FSR,
         source: Source::Files { bytes: 87_382_832 },
@@ -185,7 +194,9 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "Intel XeSS",
         version: "3.0.2",
-        about: "XeSS upscaling and frame generation, on any card (frame generation 2x, up to 4x on Intel Arc), in place of DLSS or FSR. Without it, XeSS is not offered.",
+        about: key(
+            "XeSS upscaling and frame generation, on any card (frame generation 2x, up to 4x on Intel Arc), in place of DLSS or FSR. Without it, XeSS is not offered.",
+        ),
         licence: "https://github.com/intel/xess/blob/v3.0.2/LICENSE.txt",
         folder: vendor::XESS,
         source: Source::Archive {
@@ -215,7 +226,9 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "SDL3",
         version: "3.4.22",
-        about: "Reads the controllers Windows' XInput does not, the PlayStation DualShock 4 and DualSense among them, as the game's pad. Without it, Xbox controllers, the keyboard and the mouse still work.",
+        about: key(
+            "Reads the controllers Windows' XInput does not, the PlayStation DualShock 4 and DualSense among them, as the game's pad. Without it, Xbox controllers, the keyboard and the mouse still work.",
+        ),
         licence: "https://github.com/libsdl-org/SDL/blob/release-3.4.22/LICENSE.txt",
         folder: vendor::SDL,
         source: Source::Archive {
@@ -284,7 +297,7 @@ fn hash_file(path: &Path) -> std::io::Result<String> {
 }
 
 /// The outcome of an install the player cancelled.
-pub const CANCELLED: &str = "Cancelled.";
+pub const CANCELLED: &str = key("Cancelled.");
 
 /// An install's progress, shared with the page.
 #[derive(Default)]
@@ -345,7 +358,7 @@ fn run(
         Source::Archive { url, sha256, .. } => {
             let archive = staging.join("archive");
             download(&agent, url, &archive, sha256, job, repaint)?;
-            step(job, "unpacking", repaint);
+            step(job, tr("Unpacking"), repaint);
             unpack(&archive, c.files, staging)?;
         }
         Source::Files { .. } => {
@@ -362,7 +375,7 @@ fn run(
         }
     }
     if c.signed {
-        step(job, "checking the signatures", repaint);
+        step(job, tr("Checking the signatures"), repaint);
         for f in c.files {
             tempo_core::signature::verify(&staging.join(f.name))?;
         }
@@ -405,7 +418,7 @@ fn download(
     repaint: &dyn Fn(),
 ) -> Result<(), String> {
     let name = url.rsplit('/').next().unwrap_or(url);
-    step(job, &format!("downloading {name}"), repaint);
+    step(job, &trf("Downloading {0}", &[&name]), repaint);
     let response = agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
     let mut body = response.into_body().into_reader();
     let mut file = std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;

@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 use eframe::egui;
 use egui::RichText;
 use tempo_theme::colour;
+use tempo_theme::text::{tr, trf};
 
 use crate::App;
 use crate::components::{self, ALL, Component, Found, Install};
@@ -51,7 +52,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     };
     dim(
         ui,
-        "Runtimes from Microsoft, NVIDIA, AMD and Intel, and the SDL library, that tempo loads but does not ship. Each is downloaded from its maker only when you ask, under its licence, and checked against the version pinned here (and its signature, where its maker signs it) before it is put beside tempo.exe.",
+        tr(
+            "Runtimes from Microsoft, NVIDIA, AMD and Intel, and the SDL library, that tempo loads but does not ship. Each is downloaded from its maker only when you ask, under its licence, and checked against the version pinned here (and its signature, where its maker signs it) before it is put beside tempo.exe.",
+        ),
     );
     ui.add_space(10.0);
     let installing = app
@@ -85,17 +88,17 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 ui.colored_label(colour::ERROR, why);
             }
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(tempo_dir.display().to_string())
                         .monospace()
                         .color(colour::DIM),
                 );
-                if ui.small_button("Open its folder").clicked() {
+                if ui.small_button(tr("Open its folder")).clicked() {
                     crate::open_folder(&tempo_dir);
                 }
                 if ui
-                    .add_enabled(!installing, egui::Button::new("Look again").small())
+                    .add_enabled(!installing, egui::Button::new(tr("Look again")).small())
                     .clicked()
                 {
                     app.components.found = None;
@@ -133,26 +136,26 @@ fn component(
                     ui.spinner();
                 }
                 Some(Found::Installed) => {
-                    ui.colored_label(colour::OK, "Installed");
+                    ui.colored_label(colour::OK, tr("Installed"));
                 }
                 Some(Found::Missing) => {
-                    ui.label(RichText::new("Not installed").color(colour::DIM));
+                    ui.label(RichText::new(tr("Not installed")).color(colour::DIM));
                 }
                 Some(Found::Other { .. }) => {
-                    ui.colored_label(colour::AMBER, "Another version");
+                    ui.colored_label(colour::AMBER, tr("Another version"));
                 }
             },
         );
     });
     ui.add_space(2.0);
-    ui.add(egui::Label::new(RichText::new(c.about).color(colour::TEXT)).wrap());
+    ui.add(egui::Label::new(RichText::new(tr(c.about)).color(colour::TEXT)).wrap());
     if let Some(Found::Other { missing, changed }) = state {
         let mut parts = Vec::new();
         if !changed.is_empty() {
-            parts.push(format!("not the version pinned: {}", changed.join(", ")));
+            parts.push(trf("Not the version pinned: {0}", &[&changed.join(", ")]));
         }
         if !missing.is_empty() {
-            parts.push(format!("missing: {}", missing.join(", ")));
+            parts.push(trf("Missing: {0}", &[&missing.join(", ")]));
         }
         ui.colored_label(colour::AMBER, parts.join("; "));
     }
@@ -161,38 +164,42 @@ fn component(
     {
         ui.colored_label(
             colour::AMBER,
-            format!(
-                "{var} names {}: runs use that folder, not this one.",
-                PathBuf::from(named).display()
+            trf(
+                "{0} names {1}: the game uses that folder, not this one.",
+                &[&var, &PathBuf::from(named).display()],
             ),
         );
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(
-            RichText::new(format!(
-                "From {}, {:.0} MB.",
-                c.host(),
-                c.download_bytes() as f64 / 1e6
+            RichText::new(trf(
+                "From {0}, {1} MB.",
+                &[
+                    &c.host(),
+                    &format!("{:.0}", c.download_bytes() as f64 / 1e6),
+                ],
             ))
             .color(colour::DIM),
         );
-        ui.hyperlink_to("Licence", c.licence);
+        ui.hyperlink_to(tr("Licence"), c.licence);
     });
     ui.add_space(4.0);
     let install = app.components.installs[i].clone();
     let under_way = install.as_ref().is_some_and(|j| j.outcome.get().is_none());
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if let Some(job) = install.as_ref().filter(|_| under_way) {
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 job.cancel.store(true, Ordering::Relaxed);
             }
             let p = job.progress.lock().unwrap();
             let bar = egui::ProgressBar::new(p.done as f32 / p.total.max(1) as f32)
-                .text(format!(
-                    "{}: {:.0} of {:.0} MB",
-                    p.step,
-                    p.done as f64 / 1e6,
-                    p.total as f64 / 1e6
+                .text(trf(
+                    "{0}: {1} of {2} MB",
+                    &[
+                        &p.step,
+                        &format!("{:.0}", p.done as f64 / 1e6),
+                        &format!("{:.0}", p.total as f64 / 1e6),
+                    ],
                 ))
                 .desired_width(420.0);
             ui.add(bar);
@@ -200,15 +207,15 @@ fn component(
         }
         let ready = !busy && state.is_some();
         let label = match state {
-            Some(Found::Other { .. }) => format!("Install {}", c.version),
-            _ => "Install".to_owned(),
+            Some(Found::Other { .. }) => trf("Install {0}", &[&c.version]),
+            _ => tr("Install").to_owned(),
         };
         if state != Some(&Found::Installed) {
             let button = ui
                 .add_enabled(ready, egui::Button::new(label))
-                .on_disabled_hover_text(
+                .on_disabled_hover_text(tr(
                     "Not while the game, the precompile or another install runs.",
-                );
+                ));
             if button.clicked() {
                 let ctx = ctx.clone();
                 app.components.installs[i] =
@@ -220,18 +227,20 @@ fn component(
         }
         if matches!(state, Some(Found::Installed | Found::Other { .. })) {
             let button = ui
-                .add_enabled(ready, egui::Button::new("Remove"))
-                .on_disabled_hover_text("Not while the game, the precompile or an install runs.");
+                .add_enabled(ready, egui::Button::new(tr("Remove")))
+                .on_disabled_hover_text(tr(
+                    "Not while the game, the precompile or another install runs.",
+                ));
             if button.clicked() {
                 app.components.asked_remove = Some(i);
             }
-            if ui.small_button("Open its folder").clicked() {
+            if ui.small_button(tr("Open its folder")).clicked() {
                 crate::open_folder(&folder);
             }
         }
         match install.as_ref().and_then(|j| j.outcome.get()) {
             Some(Err(why)) if why == components::CANCELLED => {
-                ui.label(RichText::new(why).color(colour::DIM));
+                ui.label(RichText::new(tr(why)).color(colour::DIM));
             }
             Some(Err(why)) => {
                 ui.colored_label(colour::ERROR, why);
@@ -246,24 +255,23 @@ fn confirm_remove(app: &mut App, ctx: &egui::Context, i: usize, folder: &Path) {
     let c = &ALL[i];
     let modal = egui::Modal::new(egui::Id::new("remove component")).show(ctx, |ui| {
         ui.set_width(400.0);
-        ui.heading(format!("Remove {}?", c.label));
+        ui.heading(trf("Remove {0}?", &[&c.label]));
         ui.add_space(6.0);
         let names: Vec<_> = c.files.iter().map(|f| f.name).collect();
-        ui.label(format!(
-            "Deletes {} from {}.",
-            names.join(", "),
-            folder.display()
+        ui.label(trf(
+            "Deletes {0} from {1}.",
+            &[&names.join(", "), &folder.display()],
         ));
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button("Remove").clicked() {
+            if ui.button(tr("Remove")).clicked() {
                 app.components.failed_remove = components::remove(c, folder).err();
                 app.components.installs[i] = None;
                 app.components.found = None;
                 app.system = None;
                 app.components.asked_remove = None;
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 app.components.asked_remove = None;
             }
         });

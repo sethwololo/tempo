@@ -20,9 +20,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
-use tempo_game::settings::{Control, Page, Setting, Target, When, capital, file, shown};
+use tempo_game::settings::{Control, Page, Setting, Target, When, file, shown};
 use tempo_gpu::overlay::{self, Picture};
 use tempo_theme::colour;
+use tempo_theme::text::{key, tr, trf};
 
 use super::{Opt, Pick, QUEUED, State, state};
 use crate::look::{self, Button, Device, Hint, Key, Marks};
@@ -330,9 +331,9 @@ fn act_on(s: &mut State, act: u32) {
             }
             _ => {
                 s.menu.reset_asked = Some((page, now));
-                s.menu.note = Some(format!(
-                    "Press it again to set every option of {} to its default.",
-                    PAGES[page].name()
+                s.menu.note = Some(trf(
+                    "Press it again to set every option of {0} to its default.",
+                    &[&tr(PAGES[page].name())],
                 ));
             }
         }
@@ -343,12 +344,15 @@ fn act_on(s: &mut State, act: u32) {
         let opt = &s.opts[o];
         s.menu.note = Some(
             match (opt.def.env.filter(|_| opt.env.is_some()), opt.wanted) {
-                (Some(var), _) => format!("Fixed by {var} in the environment: not changed here."),
-                (None, None) => format!("{} is at its default already.", opt.def.label),
+                (Some(var), _) => trf(
+                    "Fixed by {0} in the environment: not changed here.",
+                    &[&var],
+                ),
+                (None, None) => trf("{0} is at its default already.", &[&tr(opt.def.label)]),
                 (None, Some(_)) => {
                     let label = opt.def.label;
                     change(s, o, None);
-                    format!("{label} is back to its default.")
+                    trf("{0} is back to its default.", &[&tr(label)])
                 }
             },
         );
@@ -401,8 +405,9 @@ fn act_on(s: &mut State, act: u32) {
     } else if act & CONFIRM != 0 {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
             Some(var) => {
-                s.menu.note = Some(format!(
-                    "Fixed by {var} in the environment: not changed here."
+                s.menu.note = Some(trf(
+                    "Fixed by {0} in the environment: not changed here.",
+                    &[&var],
                 ))
             }
             None => s.menu.edit = Some(edit_start(&s.opts[o])),
@@ -466,14 +471,13 @@ fn reset_page(s: &mut State, page: usize) {
         reset += 1;
     }
     s.menu.note = Some(match reset {
-        0 => format!(
-            "{}: every option was at its default already.",
-            PAGES[page].name()
+        0 => trf(
+            "{0}: every option was at its default already.",
+            &[&tr(PAGES[page].name())],
         ),
-        n => format!(
-            "{}: {n} option{} set to its default.",
-            PAGES[page].name(),
-            if n == 1 { "" } else { "s" }
+        n => trf(
+            "{0}: options set to their default: {1}.",
+            &[&tr(PAGES[page].name()), &n],
         ),
     });
 }
@@ -626,14 +630,14 @@ fn tabs_of(
     let with = |advanced: bool| -> Vec<(&'static str, usize, bool)> {
         (0..PAGES.len())
             .filter(|&p| PAGES[p].advanced() == advanced && !on_page(s, p).is_empty())
-            .map(|p| (PAGES[p].name(), p, p == page))
+            .map(|p| (tr(PAGES[p].name()), p, p == page))
             .collect()
     };
     let mut tabs = with(false);
     let advanced = with(true);
     let in_advanced = PAGES[page].advanced();
     if let Some(&(_, first, _)) = advanced.first() {
-        tabs.push(("Advanced", first, in_advanced));
+        tabs.push((tr("Advanced"), first, in_advanced));
     }
     (tabs, if in_advanced { advanced } else { Vec::new() })
 }
@@ -642,8 +646,33 @@ fn tabs_of(
 /// default is.
 fn pick_text(opt: &Opt, pick: Pick) -> String {
     match pick {
-        Some(i) => shown(opt.def.choices[i].text),
-        None => capital(&opt.text(None)),
+        Some(i) => choice(opt.def.choices[i].text),
+        None => default_said(opt),
+    }
+}
+
+/// A choice's text as the controls show it, in the language in use: a name as it is written,
+/// a word in the language.
+fn choice(text: &str) -> String {
+    tr(&shown(text)).to_owned()
+}
+
+/// What `opt`'s default is, as its row says it: `Default: <value>`, the value this run has for
+/// it where the title's own is read, or `Default` alone where none is known.
+fn default_said(opt: &Opt) -> String {
+    match opt.text(None).strip_prefix("default: ") {
+        Some(value) => trf("Default: {0}", &[&choice(value)]),
+        None => tr("Default").to_owned(),
+    }
+}
+
+/// When a change takes effect, as the menu says it (the file's comments say why:
+/// `file::when`).
+fn when_said(when: When) -> &'static str {
+    match when {
+        When::Now => tr("Takes effect at once."),
+        When::Reset => tr("Takes effect at once: the game makes its renderer's resources again."),
+        When::Start(_) => tr("Takes effect at the next start."),
     }
 }
 
@@ -658,12 +687,12 @@ fn value_of(opt: &Opt, edit: Option<usize>) -> Value {
     let showing = edit.unwrap_or(now);
     match def.control() {
         Control::Segments => Value::Segments {
-            items: std::iter::once(("Default".to_owned(), 0))
+            items: std::iter::once((tr("Default").to_owned(), 0))
                 .chain(
                     def.choices
                         .iter()
                         .enumerate()
-                        .map(|(i, c)| (shown(c.text), i + 1)),
+                        .map(|(i, c)| (choice(c.text), i + 1)),
                 )
                 .collect(),
             lit: now,
@@ -706,21 +735,22 @@ fn view(s: &State) -> View {
             let selected = n == at;
             Line {
                 at: n,
-                label: opt.def.label,
-                default: capital(&opt.text(None)),
+                label: tr(opt.def.label),
+                default: default_said(opt),
                 value: value_of(opt, s.menu.edit.filter(|_| selected)),
                 selected,
             }
         })
         .collect();
     let selected = list.get(at).map(|&o| &s.opts[o]);
-    let about = selected.map_or_else(String::new, |o| o.def.about.to_owned());
+    let about = selected.map_or_else(String::new, |o| tr(o.def.about).to_owned());
     let (effect, state) = match selected {
         Some(o) => match (&o.env, o.def.env) {
             (Some((text, _)), Some(var)) => (
                 (
-                    format!(
-                        "Fixed by {var}={text} in the environment; the file's value is not used."
+                    trf(
+                        "Fixed by {0} in the environment; the file's value is not used.",
+                        &[&format!("{var}={text}")],
                     ),
                     colour::ORANGE,
                 ),
@@ -729,18 +759,18 @@ fn view(s: &State) -> View {
             _ => {
                 let when = o.when(s.live);
                 let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
-                    format!("This run: {}.", o.text(o.running))
+                    trf("This run: {0}.", &[&pick_text(o, o.running)])
                 } else {
                     super::ours_status(o.def.target)
                 };
-                ((file::when(when), when_tone(when)), running)
+                ((when_said(when).to_owned(), when_tone(when)), running)
             }
         },
         None => ((String::new(), colour::DIM), String::new()),
     };
     let state = if s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
         (
-            "No hooks for this build: the title's settings are not changed.".to_owned(),
+            tr("No hooks for this build: the game's settings are not changed.").to_owned(),
             colour::ORANGE,
         )
     } else {
@@ -750,7 +780,7 @@ fn view(s: &State) -> View {
     View {
         tabs,
         subtabs,
-        page_about: PAGES[page].about(),
+        page_about: tr(PAGES[page].about()),
         lines,
         position: if list.is_empty() {
             String::new()
@@ -940,7 +970,7 @@ const BROWSE: [(Hint, u32); 5] = [
         Hint {
             pad: &[Button::UpDown],
             keys: &[Key::Up, Key::Down],
-            what: "move",
+            what: key("move"),
         },
         0,
     ),
@@ -948,7 +978,7 @@ const BROWSE: [(Hint, u32); 5] = [
         Hint {
             pad: &[Button::A],
             keys: &[Key::Named("Enter")],
-            what: "change",
+            what: key("change"),
         },
         CONFIRM,
     ),
@@ -956,7 +986,7 @@ const BROWSE: [(Hint, u32); 5] = [
         Hint {
             pad: &[Button::X],
             keys: &[Key::Named("Del")],
-            what: "default",
+            what: key("default"),
         },
         RESET_ONE,
     ),
@@ -964,7 +994,7 @@ const BROWSE: [(Hint, u32); 5] = [
         Hint {
             pad: &[Button::Y],
             keys: &[Key::Named("R")],
-            what: "reset page",
+            what: key("reset page"),
         },
         RESET_PAGE,
     ),
@@ -972,7 +1002,7 @@ const BROWSE: [(Hint, u32); 5] = [
         Hint {
             pad: &[Button::B],
             keys: &[Key::Named("Esc")],
-            what: "close",
+            what: key("close"),
         },
         BACK,
     ),
@@ -982,7 +1012,7 @@ const CHOOSE: [(Hint, u32); 3] = [
         Hint {
             pad: &[Button::LeftRight],
             keys: &[Key::Left, Key::Right],
-            what: "choose",
+            what: key("choose"),
         },
         0,
     ),
@@ -990,7 +1020,7 @@ const CHOOSE: [(Hint, u32); 3] = [
         Hint {
             pad: &[Button::A],
             keys: &[Key::Named("Enter")],
-            what: "set",
+            what: key("set"),
         },
         CONFIRM,
     ),
@@ -998,7 +1028,7 @@ const CHOOSE: [(Hint, u32); 3] = [
         Hint {
             pad: &[Button::B],
             keys: &[Key::Named("Esc")],
-            what: "cancel",
+            what: key("cancel"),
         },
         BACK,
     ),
@@ -1063,17 +1093,17 @@ fn ui_of(ui: &mut egui::Ui, view: &View, rows: usize) -> Vec<(Rect, Hit)> {
     painter.text(
         inner.left_top(),
         Align2::LEFT_TOP,
-        "Settings",
+        tr("Settings"),
         tempo_theme::bold(26.0),
         colour::IVORY,
     );
     let opens = match view.device {
-        Device::Keys => "F10 opens and closes it. A change is saved as it is made.",
+        Device::Keys => tr("F10 opens and closes it. A change is saved as it is made."),
         Device::Pad(Marks::Xbox) => {
-            "View and Menu together open and close it. A change is saved as it is made."
+            tr("View and Menu together open and close it. A change is saved as it is made.")
         }
         Device::Pad(Marks::PlayStation) => {
-            "Create and Options together open and close it. A change is saved as it is made."
+            tr("Create and Options together open and close it. A change is saved as it is made.")
         }
     };
     painter.text(
@@ -1396,6 +1426,28 @@ fn value(painter: &egui::Painter, hits: &mut Vec<(Rect, Hit)>, line: &Line, at: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_text_shown_over_the_game_is_in_the_tables() {
+        let sources = [
+            include_str!("menu.rs"),
+            include_str!("../picker.rs"),
+            include_str!("../look.rs"),
+        ];
+        let mut lacking: Vec<String> = sources
+            .iter()
+            .flat_map(|s| tempo_theme::text::literals(s))
+            .filter(|t| !tempo_theme::text::known(t))
+            .map(|t| format!("lacks {t:?}"))
+            .collect();
+        lacking.sort();
+        lacking.dedup();
+        assert!(
+            lacking.is_empty(),
+            "the tables of tempo_theme::text:\n{}",
+            lacking.join("\n")
+        );
+    }
 
     fn view(device: Device, editing: bool) -> View {
         let line = |at, label, value, selected| Line {
