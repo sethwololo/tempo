@@ -993,6 +993,16 @@ impl Shader {
         // (what an earlier module's clean-up on this thread left)
         super::bitcode::opt::take_int_range();
         super::bitcode::opt::take_pressure();
+        // The outputs a legacy product stays exact for, in a program that
+        // tests float classes (`bitcode::opt::MUL`): the position and the
+        // clip and cull distances (kinds 3 to 5), the depths (17 to 19).
+        // From vodka v0.7.6 `crates/larp-shader/src/emit/shader.rs`, `finish`.
+        let strict = (0u32..)
+            .zip(&self.outputs)
+            .filter(|(_, el)| matches!(el.kind, 3 | 4 | 5 | 17 | 18 | 19))
+            .map(|(id, _)| id)
+            .collect();
+        self.m.set_strict_outputs(strict);
         if passes != 0 {
             self.m.optimise(passes);
             // A compute program's private work behind groups of selects,

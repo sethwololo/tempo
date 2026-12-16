@@ -166,6 +166,7 @@ use crate::emit::shader::{
 
 #[cfg(test)]
 mod exact_tests;
+mod finite;
 mod floats;
 mod folds;
 mod guarded;
@@ -259,8 +260,20 @@ pub const MODULE: u32 = DEAD
     | FLOATS
     | PAIRS
     | HEAPS;
+/// Not a pass over the module: a legacy product (0 × anything = 0) is the
+/// host's plain product where neither factor comes straight from an
+/// operation that makes infinities or NaNs, and tests one factor alone
+/// where one of them does (`lower/operands.rs`, `legacy_mul`;
+/// [`Module::may_be_non_finite`]). A program that tests float classes keeps
+/// the exact product wherever such a test, an ordered or unordered compare,
+/// or its position, clip distances or depth is computed from it, and takes
+/// the plain one elsewhere ([`Module::relax_class_products`], with
+/// [`DEAD`]). Not exact: a factor that is an infinity or a NaN by another
+/// way, beside a zero, gives a NaN where the console gives 0, and a zero
+/// product may be -0.
+pub const MUL: u32 = 2097152;
 /// Every pass.
-pub const ALL: u32 = MODULE | FIRST | CLASSES | VIEW_ID;
+pub const ALL: u32 = MODULE | FIRST | CLASSES | VIEW_ID | MUL;
 
 thread_local! {
     /// [`take_int_range`].
@@ -597,6 +610,9 @@ impl Module {
     pub(crate) fn optimise_with_profile(&mut self, passes: u32, profile: OptProfile) {
         self.gfx_reg = passes & REGISTERS != 0;
         self.heaps = passes & HEAPS != 0;
+        if passes & DEAD != 0 {
+            self.relax_class_products();
+        }
         let cfg = self.opt_config_for(passes, profile);
         if passes
             & (FOLD

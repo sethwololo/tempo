@@ -632,6 +632,9 @@ struct Lower<'a> {
     abort: Option<usize>,
     /// What is overridden for this one program ([`super::by_hash`]).
     rules: super::by_hash::Rules,
+    /// Whether the program tests a float's class (`v_cmp_class_*`): its legacy products
+    /// stay exact ([`bitcode::opt::MUL`]), since it looks at infinities and NaNs itself.
+    class_check: bool,
     /// IR blocks in which the lowering put a group barrier.
     meets: Vec<usize>,
     /// The branches a stripped form left out ([`crate::ir::left`]): where the console's
@@ -3684,6 +3687,12 @@ impl<'a> Lower<'a> {
             latch_counts: HashMap::new(),
             abort: None,
             rules: super::by_hash::current(),
+            class_check: p.blocks.iter().flat_map(|b| &b.insts).any(|i| {
+                matches!(
+                    i.name(),
+                    "v_cmp_class_f32" | "v_cmp_class_f16" | "v_cmpx_class_f32" | "v_cmpx_class_f16"
+                )
+            }),
             meets: Vec::new(),
             every: if crate::ir::left(p).is_empty() {
                 None
