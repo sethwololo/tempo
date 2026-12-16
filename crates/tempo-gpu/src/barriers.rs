@@ -81,9 +81,10 @@
 //! the frame dump's ops file, and the diagnostics report counts them.
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_BARRIER_GROUP, D3D12_BARRIER_GROUP_0, D3D12_BARRIER_TYPE_GLOBAL,
-    D3D12_BARRIER_TYPE_TEXTURE, D3D12_GLOBAL_BARRIER, D3D12_TEXTURE_BARRIER,
-    ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7, ID3D12Resource,
+    D3D12_BARRIER_GROUP, D3D12_BARRIER_GROUP_0, D3D12_BARRIER_TYPE_BUFFER,
+    D3D12_BARRIER_TYPE_GLOBAL, D3D12_BARRIER_TYPE_TEXTURE, D3D12_BUFFER_BARRIER,
+    D3D12_GLOBAL_BARRIER, D3D12_TEXTURE_BARRIER, ID3D12GraphicsCommandList,
+    ID3D12GraphicsCommandList7, ID3D12Resource,
 };
 use windows::core::Interface;
 
@@ -1292,6 +1293,140 @@ pub(crate) fn wait(list: &HostList, wait: Wait) {
     #[cfg(feature = "diagnostics")]
     crate::passes::by(wait.site());
     record(&list.list7, &[wait.global()], &[]);
+}
+
+/// A buffer barrier on a host buffer (`D3D12_BUFFER_BARRIER`'s layout):
+/// sync and access before and after, the buffer (borrowed: whoever records
+/// the barrier holds it), offset 0 and size `u64::MAX` (the whole buffer,
+/// the only range a buffer barrier takes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Buffer {
+    sync: [u32; 2],
+    access: [u32; 2],
+    resource: *mut core::ffi::c_void,
+    offset: u64,
+    size: u64,
+}
+const _: () = assert!(size_of::<Buffer>() == size_of::<D3D12_BUFFER_BARRIER>());
+
+/// One `Barrier` call of the buffer barriers `barriers` (not empty).
+fn record_buffers(list: &HostList, barriers: &[Buffer]) {
+    let group = D3D12_BARRIER_GROUP {
+        Type: D3D12_BARRIER_TYPE_BUFFER,
+        NumBarriers: barriers.len() as u32,
+        Anonymous: D3D12_BARRIER_GROUP_0 {
+            pBufferBarriers: barriers.as_ptr().cast(),
+        },
+    };
+    // SAFETY: an open list; `Buffer` has `D3D12_BUFFER_BARRIER`'s layout,
+    // the barriers outlive the call, and the buffers they borrow are held
+    // by the caller.
+    unsafe { list.list7.Barrier(&[group]) };
+}
+
+// What reads the list's constants on the card: a draw's or a dispatch's
+// shaders, through a root view or a table whose descriptors are static
+// while set at execution (which names the draw itself too).
+const CARD_READ_SYNC: u32 = SYNC_DRAW | SYNC_ALL_SHADING;
+const CARD_READ_ACCESS: u32 = ACCESS_CONSTANT_BUFFER | ACCESS_SHADER_RESOURCE;
+// What writes a buffer on the card: shaders through an unordered access
+// view, a clear of one, a copy. Not every stage (targets and depth are not
+// drained) and not every access (no cache is flushed for the copy).
+const CARD_WRITER_SYNC: u32 = SYNC_ALL_SHADING | SYNC_CLEAR_UAV | SYNC_COPY;
+const CARD_WRITER_ACCESS: u32 = ACCESS_UNORDERED_ACCESS | ACCESS_COPY_DEST;
+
+/// The barriers of [`card_copy_before`] and how many of them there are.
+fn card_copy_barriers_before(
+    src: *mut core::ffi::c_void,
+    dst: *mut core::ffi::c_void,
+    dst_was_readable: bool,
+) -> ([Buffer; 2], usize) {
+    let read = Buffer {
+        sync: [CARD_WRITER_SYNC, SYNC_COPY],
+        access: [CARD_WRITER_ACCESS, ACCESS_COPY_SOURCE],
+        resource: src,
+        offset: 0,
+        size: u64::MAX,
+    };
+    if dst_was_readable {
+        let written = Buffer {
+            sync: [CARD_READ_SYNC, SYNC_COPY],
+            access: [CARD_READ_ACCESS, ACCESS_COPY_DEST],
+            resource: dst,
+            offset: 0,
+            size: u64::MAX,
+        };
+        ([written, read], 2)
+    } else {
+        ([read, read], 1)
+    }
+}
+
+/// The barriers of [`card_copy_after`].
+fn card_copy_barriers_after(
+    src: *mut core::ffi::c_void,
+    dst: *mut core::ffi::c_void,
+) -> [Buffer; 2] {
+    [
+        Buffer {
+            sync: [SYNC_COPY, CARD_READ_SYNC],
+            access: [ACCESS_COPY_DEST, CARD_READ_ACCESS],
+            resource: dst,
+            offset: 0,
+            size: u64::MAX,
+        },
+        Buffer {
+            sync: [SYNC_COPY, CARD_WRITER_SYNC],
+            access: [ACCESS_COPY_SOURCE, CARD_WRITER_ACCESS],
+            resource: src,
+            offset: 0,
+            size: u64::MAX,
+        },
+    ]
+}
+
+/// Before a copy on the card of the host copy `src` into the list's
+/// constants buffer `dst` (`HostList::card_constants_at`): what wrote
+/// `src` on the card is done and visible to the copy, and the shaders that
+/// read `dst` (when the list has read it before) are done with it.
+///
+/// The barrier of the old kind for unordered access orders one unordered
+/// access behind another, not a copy behind one: a copy recorded after it
+/// may read what a dispatch of the list had not written yet (counters of
+/// four bytes a compute program writes and a draw reads as constants).
+/// These are buffer barriers that name the two buffers and only the
+/// accesses that write a buffer, so they wait for nothing else.
+///
+/// From vodka `crates/larp-gpu/src/barriers.rs` (`card_copy_before`,
+/// `card_copy_after`, `card_copy_barriers_before`,
+/// `card_copy_barriers_after`; its commits 17b0a51 and 7e11294), for
+/// direct lists, which every host list here is, and a copy that always has
+/// a source.
+pub(crate) fn card_copy_before(
+    list: &HostList,
+    src: &ID3D12Resource,
+    dst: &ID3D12Resource,
+    dst_was_readable: bool,
+) {
+    let (barriers, count) = card_copy_barriers_before(src.as_raw(), dst.as_raw(), dst_was_readable);
+    record_buffers(list, &barriers[..count]);
+}
+
+/// After that copy: `dst` is read by shaders, as constants or through a
+/// raw view, and `src` is given back to what writes it, behind the copy's
+/// read.
+pub(crate) fn card_copy_after(list: &HostList, src: &ID3D12Resource, dst: &ID3D12Resource) {
+    record_buffers(list, &card_copy_barriers_after(src.as_raw(), dst.as_raw()));
+}
+
+/// Whether the copies on the card of a list's constants are fenced by
+/// [`card_copy_before`] and [`card_copy_after`] (`TEMPO_CARD_COPY_BARRIERS`,
+/// on but for `0`: then by a transition of the constants buffer and the
+/// barrier between unordered accesses, as before).
+pub(crate) fn card_copy_fenced() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_CARD_COPY_BARRIERS").map_or(true, |v| v.trim() != "0"))
 }
 
 /// Whether consecutive title barrier calls are recorded as one `Barrier`
@@ -2615,6 +2750,64 @@ mod tests {
                     [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON]
                 );
             }
+        }
+    }
+
+    // After vodka's `card_copy_barriers_synchronize_source_and_slab_for_
+    // direct_and_compute_lists` and `card_copy_never_drains_all_stages_or_
+    // flushes_common_access`, for direct lists.
+    #[test]
+    fn a_card_copy_waits_for_what_writes_its_source_and_reads_its_slab_and_nothing_else() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        let src = 0x1000usize as *mut core::ffi::c_void;
+        let dst = 0x2000usize as *mut core::ffi::c_void;
+        // The scopes by the SDK's values, not by the constants here.
+        let readable =
+            (D3D12_BARRIER_ACCESS_CONSTANT_BUFFER | D3D12_BARRIER_ACCESS_SHADER_RESOURCE).0 as u32;
+        let writer_access =
+            (D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_COPY_DEST).0 as u32;
+        let shading = D3D12_BARRIER_SYNC_ALL_SHADING.0 as u32;
+        let read_sync = D3D12_BARRIER_SYNC_DRAW.0 as u32 | shading;
+        let writer_sync = shading
+            | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW.0 as u32
+            | D3D12_BARRIER_SYNC_COPY.0 as u32;
+        let copy = D3D12_BARRIER_SYNC_COPY.0 as u32;
+        let (copy_source, copy_dest) = (
+            D3D12_BARRIER_ACCESS_COPY_SOURCE.0 as u32,
+            D3D12_BARRIER_ACCESS_COPY_DEST.0 as u32,
+        );
+
+        // A slab no shader has read: the source alone.
+        let (before, n) = card_copy_barriers_before(src, dst, false);
+        assert_eq!(n, 1);
+        assert_eq!(before[0].resource, src);
+        assert_eq!(before[0].sync, [writer_sync, copy]);
+        assert_eq!(before[0].access, [writer_access, copy_source]);
+
+        // A slab read before: its readers first.
+        let (before_read, n) = card_copy_barriers_before(src, dst, true);
+        assert_eq!(n, 2);
+        assert_eq!(before_read[0].resource, dst);
+        assert_eq!(before_read[0].sync, [read_sync, copy]);
+        assert_eq!(before_read[0].access, [readable, copy_dest]);
+        assert_eq!(before_read[1], before[0]);
+
+        // After: the slab to its readers, the source back to its writers.
+        let after = card_copy_barriers_after(src, dst);
+        assert_eq!(after[0].resource, dst);
+        assert_eq!(after[0].sync, [copy, read_sync]);
+        assert_eq!(after[0].access, [copy_dest, readable]);
+        assert_eq!(after[1].resource, src);
+        assert_eq!(after[1].sync, [copy, writer_sync]);
+        assert_eq!(after[1].access, [copy_source, writer_access]);
+
+        // No barrier drains every stage or names the common access.
+        for b in before[..1].iter().chain(&before_read).chain(&after) {
+            for side in 0..2 {
+                assert_eq!(b.sync[side] & D3D12_BARRIER_SYNC_ALL.0 as u32, 0);
+                assert_ne!(b.access[side], D3D12_BARRIER_ACCESS_COMMON.0 as u32);
+            }
+            assert_eq!((b.offset, b.size), (0, u64::MAX));
         }
     }
 }
