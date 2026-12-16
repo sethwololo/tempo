@@ -70,6 +70,28 @@
 //!   outside every loop. From vodka `crates/larp-shader/src/emit/bitcode/
 //!   opt.rs` (`hoist_loop_invariant`, `hoist_heap_handles`,
 //!   `place_descriptors`, `loop_preheaders`).
+//! - [`REGISTERS`]: a pixel program reads each input where its uses
+//!   meet, not at its start ([`Module::sink_stage_inputs`]); and where the
+//!   program's profile asks, a value without an effect is made where its
+//!   uses meet, a cheap one made again in each block that reads it across a
+//!   stretch that holds many values, and one made early in a long block
+//!   moved to its first use ([`Module::sink_and_rematerialize`]); in a
+//!   long block that holds many values a cheap integer is made again for
+//!   its last, far use, and a read starts before the arithmetic above it
+//!   that it does not wait for ([`Module::relieve_pressure`]). From vodka
+//!   (`LARP_GFX_REG_OPT`, `sink_stage_inputs`, `local_inputs`,
+//!   `sink_and_rematerialize`, `relieve_pressure`); `opt/pressure.rs`.
+//! - [`DOM_LOADS`]: a raw read of a read-only view gives the result of the
+//!   same read in a block above it while no path between them writes
+//!   anything ([`Module::memory_regions`]). From vodka (`DOM_LOADS`).
+//! - [`PROFILES`]: how the passes above run on a program follows its
+//!   profile (`by_hash::OptProfile`, `opt/pressure.rs`): one the table by
+//!   hash names, or by how many values its threads hold at once: many, and
+//!   handles, host table reads and constants are merged within a block
+//!   only, less leaves a loop and fewer handles are made above their uses;
+//!   few, and raw reads are joined over a view's shift guard as well. From
+//!   vodka (`OptProfile`, `opt_config_for`), adapted there from
+//!   @frizzynero's nerofrizzy/Whiskey v0.1.1.
 //!
 //! Which passes run is `emit::shader_opt()` (`TEMPO_SHADER_OPT`), part of
 //! the translation and so of the shader cache's key.
@@ -80,10 +102,16 @@ use super::{
     Attr, Bin, Cast, Const, Func, Inst, MdDef, Module, Op, Term, Ty, TypeDef, V, for_each_operand,
     pred, successors,
 };
+use crate::emit::by_hash::OptProfile;
 use crate::emit::shader::{
     CONSTANTS_REACH, ROOT_CBV_SPACE, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES, SLOT_STRIDES_COUNT,
     SLOT_TABLES, USER_DATA_SPACE,
 };
+
+mod pressure;
+#[cfg(test)]
+mod random_tests;
+use pressure::{CseScope, DescMode, LicmMode, OptConfig, SinkRematMode};
 
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
@@ -111,8 +139,27 @@ pub const HOIST: u32 = 256;
 /// Raw buffer reads next to each other as one read, and constant buffer
 /// reads of one row as one.
 pub const WIDE: u32 = 4096;
+/// A pixel program's inputs read where their uses meet, and values sunk and
+/// made again where the program's profile asks (register pressure).
+pub const REGISTERS: u32 = 512;
+/// One raw read of a read-only view for one place over the blocks above it,
+/// while no path between writes.
+pub const DOM_LOADS: u32 = 8192;
+/// The passes run as the program's profile says (`by_hash::OptProfile`).
+pub const PROFILES: u32 = 32768;
 /// The passes over the module.
-pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | INT_RANGE | HOIST | WIDE;
+pub const MODULE: u32 = DEAD
+    | FOLD
+    | REUSE
+    | FACTS
+    | LOADS
+    | FIXED
+    | INT_RANGE
+    | HOIST
+    | REGISTERS
+    | WIDE
+    | DOM_LOADS
+    | PROFILES;
 /// Every pass.
 pub const ALL: u32 = MODULE | FIRST;
 
@@ -127,6 +174,29 @@ thread_local! {
 /// cast or clamp for two.
 pub(crate) fn take_int_range() -> [u32; 2] {
     INT_RANGE_DONE.take()
+}
+
+thread_local! {
+    /// [`take_pressure`].
+    static PRESSURE_SEEN: std::cell::Cell<[u32; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+/// [`measure_pressure`].
+static PRESSURE_MEASURED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the clean-up also counts the values a thread holds at once when
+/// it is done ([`take_pressure`]): a walk of the module more, for a census.
+pub(crate) fn measure_pressure(on: bool) {
+    PRESSURE_MEASURED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Of the last module cleaned up on this thread since the last call: the
+/// profile it ran as (0 none, 1 `Standard`, 2 `WideLoads`, 3 `Balanced`, 4
+/// one the table or `TEMPO_SHADER_PROFILES` names), the most values a
+/// thread held at once before the clean-up where the profile was chosen by
+/// it, and after it where [`measure_pressure`] is on.
+pub(crate) fn take_pressure() -> [u32; 3] {
+    PRESSURE_SEEN.take()
 }
 
 /// What the instructions a module writes use, of the features a shader
@@ -162,6 +232,9 @@ enum Key {
     Call(u32, Vec<V>),
     Gep(Ty, V, Vec<V>),
     Load(V),
+    /// A raw read of a read-only view in a stretch of the program that
+    /// writes nothing ([`Module::raw_srv_key`]).
+    BufferRead(usize, u32, Vec<V>),
 }
 
 /// A raw buffer read of 1 to 3 dwords ([`Module::raw_read`]).
@@ -381,39 +454,67 @@ pub(super) fn effect(f: &Func) -> Effect {
 impl Module {
     /// Runs the clean-up passes named in `passes` ([`ALL`]: every one).
     pub(crate) fn optimise(&mut self, passes: u32) {
-        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED | INT_RANGE | HOIST) != 0 {
+        // Without [`PROFILES`] every program runs as `Standard` does: the
+        // passes as they were before there were profiles.
+        let profile = if passes & PROFILES != 0 {
+            crate::emit::by_hash::current_opt_profile()
+        } else {
+            OptProfile::Standard
+        };
+        self.optimise_with_profile(passes, profile);
+        if passes & PROFILES == 0 {
+            // (no profile ran)
+            PRESSURE_SEEN.with(|c| c.set([0, 0, c.get()[2]]));
+        }
+    }
+
+    /// [`Self::optimise`] with the program's profile given.
+    pub(crate) fn optimise_with_profile(&mut self, passes: u32, profile: OptProfile) {
+        self.gfx_reg = passes & REGISTERS != 0;
+        let cfg = self.opt_config_for(passes, profile);
+        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED | INT_RANGE | HOIST | DOM_LOADS) != 0 {
             // Values merged in one round can make two joins the same in
             // the next (a loop's registers that only go round), and a
             // branch that goes one way leaves blocks with one way in.
             for _ in 0..4 {
-                let mut changed = self.merge(passes);
+                let mut changed = self.merge(passes, cfg);
                 if passes & WIDE != 0 {
-                    changed |= self.fuse_cbuffer_rows();
+                    changed |= self.fuse_cbuffer_rows(cfg.cse == CseScope::AllCrossBlock);
                 }
                 if passes & FOLD != 0 {
                     changed |= self.prune();
                 }
                 if passes & WIDE != 0 {
-                    changed |= self.widen_regions();
+                    if cfg.wide_shifted_loads {
+                        changed |= self.reassociate_aligned_add_or();
+                    }
+                    changed |= self.widen_regions(cfg.wide_shifted_loads);
                 }
                 if passes & HOIST != 0 {
-                    changed |= self.hoist_loop_invariant();
-                    changed |= self.hoist_heap_handles();
+                    if cfg.licm != LicmMode::None {
+                        changed |= self.hoist_loop_invariant(cfg.licm);
+                    }
+                    if cfg.hoist_heap_handles {
+                        changed |= self.hoist_heap_handles();
+                    }
                 }
                 if !changed {
                     break;
                 }
             }
         } else if passes & WIDE != 0 {
-            self.fuse_cbuffer_rows();
-            self.widen_regions();
+            if cfg.wide_shifted_loads {
+                self.reassociate_aligned_add_or();
+            }
+            self.fuse_cbuffer_rows(cfg.cse == CseScope::AllCrossBlock);
+            self.widen_regions(cfg.wide_shifted_loads);
         }
-        if passes & HOIST != 0 && !self.blocks.is_empty() {
-            self.place_descriptors();
+        if passes & HOIST != 0 && cfg.descriptors != DescMode::None && !self.blocks.is_empty() {
+            self.place_descriptors(cfg.descriptors);
         }
         if passes & WIDE != 0 {
             self.reassociate_aligned_add_or();
-            self.widen_regions();
+            self.widen_regions(cfg.wide_shifted_loads);
             self.coalesce_raw_reads();
             if passes & DEAD != 0 {
                 if self.forward_raw_lanes() {
@@ -424,7 +525,30 @@ impl Module {
         }
         if passes & DEAD != 0 {
             self.drop_dead();
-        } else if passes & (FOLD | LOADS | FIXED | INT_RANGE | WIDE) != 0 {
+            if passes & (REUSE | REGISTERS) == (REUSE | REGISTERS)
+                && cfg.sink_remat != SinkRematMode::None
+                && !self.blocks.is_empty()
+            {
+                self.sink_and_rematerialize(cfg.sink_remat);
+                self.drop_dead();
+            }
+            if passes & (REUSE | REGISTERS) == (REUSE | REGISTERS) && !self.blocks.is_empty() {
+                self.relieve_pressure();
+            }
+            // Last, so that no pass after it finds a value moved from
+            // where it merged or folded it.
+            if passes & REUSE != 0 && self.gfx_reg() {
+                self.sink_stage_inputs();
+                self.local_inputs();
+            }
+            if PRESSURE_MEASURED.load(std::sync::atomic::Ordering::Relaxed) {
+                let held = self.peak_live_scalars() as u32;
+                PRESSURE_SEEN.with(|c| {
+                    let [ran, before, _] = c.get();
+                    c.set([ran, before, held]);
+                });
+            }
+        } else if passes & (FOLD | LOADS | FIXED | INT_RANGE | WIDE | DOM_LOADS) != 0 {
             // A call folded or merged away can be an intrinsic's last: its
             // declaration alone is invalid.
             self.drop_unused_functions();
@@ -985,14 +1109,17 @@ impl Module {
     }
 
     /// [`FOLD`], [`REUSE`], [`FACTS`], [`LOADS`] and [`FIXED`]: one walk over the
-    /// dominator tree. Returns whether anything changed.
-    fn merge(&mut self, passes: u32) -> bool {
+    /// dominator tree, over the blocks `cfg.cse` says, with [`DOM_LOADS`]
+    /// where `cfg` has it. Returns whether anything changed.
+    fn merge(&mut self, passes: u32, cfg: OptConfig) -> bool {
         if self.blocks.is_empty() {
             return false;
         }
         let effects = self.effects();
         let tree = self.dominator_tree();
         let fixed = (passes & FIXED != 0).then(|| !self.stores_to_buffers());
+        let regions = (passes & DOM_LOADS != 0 && cfg.dom_loads)
+            .then(|| self.memory_regions(&tree, &effects));
         let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
         let mut changed = false;
         // Joins of one value: until none is left (one gone can leave
@@ -1034,21 +1161,28 @@ impl Module {
         // The values every path to the block being walked has computed
         // (those of the blocks above it in the tree, and its own so far).
         let mut known: HashMap<Key, V> = HashMap::new();
+        // Those of the block being walked that `cfg.cse` keeps to it.
+        let mut local_known: HashMap<Key, V> = HashMap::new();
+        // The raw reads of read-only views above, by their stretch.
+        let mut known_dom_loads: HashMap<Key, V> = HashMap::new();
         // The reads of the block being walked since its last store.
         let mut read: HashMap<Key, V> = HashMap::new();
         let mut facts = Facts::default();
         let (yes, no) = (self.bool(true), self.bool(false));
         enum Step {
             Enter(usize),
-            Leave(Vec<Key>, Learned),
+            Leave(Vec<Key>, Vec<Key>, Learned),
         }
         let mut steps = vec![Step::Enter(0)];
         while let Some(step) = steps.pop() {
             let b = match step {
                 Step::Enter(b) => b,
-                Step::Leave(keys, learned) => {
+                Step::Leave(keys, dom_keys, learned) => {
                     for k in keys {
                         known.remove(&k);
+                    }
+                    for k in dom_keys {
+                        known_dom_loads.remove(&k);
                     }
                     for v in learned.bits {
                         facts.bits.remove(&v);
@@ -1060,6 +1194,7 @@ impl Module {
                 }
             };
             let mut added = Vec::new();
+            let mut dom_added = Vec::new();
             // Reached from one block alone, by one side of its branch: the
             // condition is that side's, here and in every block below.
             let mut learned = Learned::default();
@@ -1075,6 +1210,8 @@ impl Module {
                 Some(false) => no,
                 None => v,
             };
+            let mut region = regions.as_ref().map_or(0, |r| r[b]);
+            local_known.clear();
             read.clear();
             // Two joins of the same values from the same blocks are one.
             if passes & REUSE != 0 && self.blocks[b].phis.len() > 1 {
@@ -1142,14 +1279,46 @@ impl Module {
                     Effect::Reads => fixed.is_some_and(|every| self.fixed_read(i, every)),
                     _ => false,
                 };
-                if unchanging && let Some(key) = self.key(i) {
-                    if let Some(&first) = known.get(&key) {
+                if unchanging {
+                    let keep_local = match cfg.cse {
+                        CseScope::AllCrossBlock => false,
+                        CseScope::NoFixedCrossBlock => {
+                            class == Effect::Reads || self.is_host_table_or_extract(i)
+                        }
+                        CseScope::LocalPressureOps => {
+                            class == Effect::Reads || self.is_pressure_local_op(i)
+                        }
+                        CseScope::AllBlockLocal => true,
+                    };
+                    if let Some(key) = self.key(i) {
+                        if keep_local {
+                            if let Some(&first) = local_known.get(&key) {
+                                repl[i as usize] = Some(first);
+                                changed = true;
+                                continue;
+                            }
+                            local_known.insert(key, V::Inst(i));
+                        } else {
+                            if let Some(&first) = known.get(&key) {
+                                repl[i as usize] = Some(first);
+                                changed = true;
+                                continue;
+                            }
+                            known.insert(key.clone(), V::Inst(i));
+                            added.push(key);
+                        }
+                    }
+                } else if regions.is_some()
+                    && class == Effect::Reads
+                    && let Some(key) = self.raw_srv_key(i, region)
+                {
+                    if let Some(&first) = known_dom_loads.get(&key) {
                         repl[i as usize] = Some(first);
                         changed = true;
                         continue;
                     }
-                    known.insert(key.clone(), V::Inst(i));
-                    added.push(key);
+                    known_dom_loads.insert(key.clone(), V::Inst(i));
+                    dom_added.push(key);
                 }
                 // Reads of memory, and wave operations (the same lanes run
                 // the whole block): the block's own earlier one.
@@ -1165,6 +1334,7 @@ impl Module {
                     read.insert(key, V::Inst(i));
                 }
                 if class == Effect::Writes {
+                    region = self.blocks.len() + i as usize;
                     read.clear();
                 }
                 kept.push(i);
@@ -1174,7 +1344,7 @@ impl Module {
                 let c = known_bit(&facts, resolve(&repl, c));
                 self.blocks[b].term = Some(Term::CondBr(c, t, f));
             }
-            steps.push(Step::Leave(added, learned));
+            steps.push(Step::Leave(added, dom_added, learned));
             for &c in tree.children[b].iter().rev() {
                 steps.push(Step::Enter(c));
             }
@@ -1478,6 +1648,13 @@ impl Module {
             return None;
         }
         Some((field(0)?, field(2)?, field(3)?))
+    }
+
+    /// Whether instruction `i` is a raw read of one of the host's own
+    /// tables ([`Self::host_table_slot`]): no program writes them.
+    fn is_host_table_read(&self, i: u32) -> bool {
+        self.raw_srv_load(i)
+            .is_some_and(|(_, args, _)| self.host_table_slot(args[1]).is_some())
     }
 
     /// Which of the host's own tables (`SLOT_TABLES`, `SLOT_SHIFTS`,
@@ -2167,8 +2344,10 @@ impl Module {
     /// a block of 16 bytes bounds it, no hole, the reads at most 48
     /// instructions apart, and inside the block). The wide read's address
     /// is the first read's, its shift guard and clamp made again where it
-    /// is not above. Returns whether a read changed.
-    fn widen_regions(&mut self) -> bool {
+    /// is not above. `aggressive_wide`: holes and any distance where the
+    /// shift guards an offset or a block of 16 bytes bounds it, too.
+    /// Returns whether a read changed.
+    fn widen_regions(&mut self, aggressive_wide: bool) -> bool {
         const HOLE: u32 = 8;
         let mut repl_extract: HashMap<(u32, u32), (V, u32)> = HashMap::new();
         let mut only_extract_uses = vec![true; self.insts.len()];
@@ -2291,7 +2470,8 @@ impl Module {
                     }
                     let run_start = cands[i].off;
                     let align_block = cands[i].align_block;
-                    let tight = cands[i].shift_guard.is_some() || align_block.is_some();
+                    let tight = !aggressive_wide
+                        && (cands[i].shift_guard.is_some() || align_block.is_some());
                     let hole = if tight { 0 } else { HOLE };
                     let max_span = if tight { 48 } else { usize::MAX };
                     let mut run_idx = vec![i];
@@ -2714,9 +2894,17 @@ impl Module {
     /// to the block that dominates every place it is made, outside every
     /// loop around that block. A value that comes round a loop, a lane's
     /// read or a read of the title's buffers stops the motion of anything
-    /// made of it. From vodka `crates/larp-shader/src/emit/bitcode/opt.rs`
-    /// (`place_descriptors`, its `Full` mode).
-    fn place_descriptors(&mut self) {
+    /// made of it. [`DescMode::LoopOnly`]: only what is made in a loop
+    /// moves; [`DescMode::CappedLoop4_2`]: of those, 4 heap handles and 2
+    /// reads of the shifts or strides at most (the ones made in most loop
+    /// blocks), and no read of the lists. From vodka
+    /// `crates/larp-shader/src/emit/bitcode/opt.rs` (`place_descriptors`).
+    fn place_descriptors(&mut self, mode: DescMode) {
+        if mode == DescMode::None {
+            return;
+        }
+        let loop_only = mode != DescMode::Full;
+        let high_pressure = mode == DescMode::CappedLoop4_2;
         let tree = self.dominator_tree();
         let preheader = tree.loop_preheaders();
         let outside_loops = |mut b: usize| {
@@ -2727,6 +2915,7 @@ impl Module {
         };
         let mut keys = HashMap::new();
         let mut values = Vec::<DescriptorValue>::new();
+        let mut in_loop_uses = Vec::<u32>::new();
         let mut numbers = vec![None::<usize>; self.insts.len()];
         for &b in &tree.order {
             for &i in &self.blocks[b].body {
@@ -2757,17 +2946,69 @@ impl Module {
                         move_to: None,
                         across_blocks: false,
                     });
+                    in_loop_uses.push(0);
                     values.len() - 1
                 });
                 numbers[i as usize] = Some(n);
                 let value = &mut values[n];
                 value.across_blocks |= b != value.common;
                 value.common = tree.common(b, value.common);
-                if target && (value.across_blocks || preheader[b].is_some()) {
+                if preheader[b].is_some() {
+                    in_loop_uses[n] += 1;
+                }
+                if target && ((!loop_only && value.across_blocks) || preheader[b].is_some()) {
                     value.move_to = Some(value.common);
                 }
             }
         }
+
+        if high_pressure {
+            const MAX_TOTAL_LOOP_HANDLES: usize = 4;
+            const MAX_TOTAL_LOOP_SHIFTS: usize = 2;
+            let mut heap_all: Vec<(u32, usize)> = Vec::new();
+            let mut shift_all: Vec<(u32, usize)> = Vec::new();
+            for (n, value) in values.iter_mut().enumerate() {
+                if value.move_to.is_none() {
+                    continue;
+                }
+                if let Op::Call(f, ref args) = self.insts[value.inst as usize].op {
+                    let name = self.funcs[f as usize].name.as_str();
+                    if name == "dx.op.createHandleFromHeap" {
+                        heap_all.push((in_loop_uses[n], n));
+                    } else if matches!(name, "dx.op.rawBufferLoad.i32" | "dx.op.rawBufferLoad.f32")
+                        && let Some(slot) = args.get(1).and_then(|&h| self.host_table_slot(h))
+                    {
+                        if slot == SLOT_TABLES {
+                            value.move_to = None;
+                        } else {
+                            shift_all.push((in_loop_uses[n], n));
+                        }
+                    }
+                }
+            }
+            heap_all.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            for &(_, n) in heap_all.iter().skip(MAX_TOTAL_LOOP_HANDLES) {
+                values[n].move_to = None;
+            }
+            shift_all.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            for &(_, n) in shift_all.iter().skip(MAX_TOTAL_LOOP_SHIFTS) {
+                values[n].move_to = None;
+            }
+            for n in 0..values.len() {
+                if values[n].move_to.is_none() {
+                    continue;
+                }
+                if let Op::Call(f, ref args) = self.insts[values[n].inst as usize].op
+                    && self.funcs[f as usize].name == "dx.op.annotateHandle"
+                    && let Some(&V::Inst(h)) = args.get(1)
+                    && let Some(hn) = numbers[h as usize]
+                    && values[hn].move_to.is_none()
+                {
+                    values[n].move_to = None;
+                }
+            }
+        }
+
         // Users before their operands: each operand must dominate its own
         // places and its user's new one.
         for n in (0..values.len()).rev() {
@@ -2876,13 +3117,16 @@ impl Module {
     /// of its preheader (the header's immediate dominator, which branches
     /// to it alone, the only way into the loop), inner loops first and
     /// again while one moves. Returns whether one moved. From vodka
-    /// `crates/larp-shader/src/emit/bitcode/opt.rs` (`hoist_loop_invariant`,
-    /// its `Full` mode).
-    fn hoist_loop_invariant(&mut self) -> bool {
+    /// `crates/larp-shader/src/emit/bitcode/opt.rs` (`hoist_loop_invariant`).
+    /// [`LicmMode::CappedHeader12`]: only from the header, 12 a loop at
+    /// most, and only divisions, unary calls and constant reads at computed
+    /// rows.
+    fn hoist_loop_invariant(&mut self, mode: LicmMode) -> bool {
         let n = self.blocks.len();
-        if n == 0 {
+        if mode == LicmMode::None || n == 0 {
             return false;
         }
+        let high_pressure = mode == LicmMode::CappedHeader12;
         let tree = self.dominator_tree();
         let effects = self.effects();
         let mut headers: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -2939,13 +3183,30 @@ impl Module {
                 let loop_blocks: Vec<usize> =
                     tree.order.iter().copied().filter(|&b| in_loop[b]).collect();
                 let mut hoisted = Vec::new();
+                const MAX_HIGH_PRESSURE_HOIST: usize = 12;
                 for &b in &loop_blocks {
+                    let in_header = b == h;
                     let body = std::mem::take(&mut self.blocks[b].body);
                     let mut keep = Vec::with_capacity(body.len());
                     for i in body {
-                        if self.is_hoistable_pure(&effects, i, b == h)
-                            && self.operands_outside_loop(&def_block, &in_loop, i)
-                        {
+                        let allow = if high_pressure {
+                            in_header
+                                && hoisted.len() < MAX_HIGH_PRESSURE_HOIST
+                                && self.class(&effects, i) == Effect::Pure
+                                && match &self.insts[i as usize].op {
+                                    Op::Bin(Bin::SDiv | Bin::UDiv | Bin::URem, ..) => true,
+                                    Op::Call(f, _) => {
+                                        let name = self.funcs[*f as usize].name.as_str();
+                                        name.starts_with("dx.op.unary.")
+                                            || (name.starts_with("dx.op.cbufferLoadLegacy.")
+                                                && !self.is_const_cbuf_load(i))
+                                    }
+                                    _ => false,
+                                }
+                        } else {
+                            self.is_hoistable_pure(&effects, i, in_header)
+                        };
+                        if allow && self.operands_outside_loop(&def_block, &in_loop, i) {
                             def_block[i as usize] = preheader;
                             hoisted.push(i);
                         } else {
@@ -3147,8 +3408,9 @@ impl Module {
     /// the row `at >> 4`, the dword `(at >> 2) & 3`) of one row, from
     /// addresses whose terms are multiples of 16 and whose constants share
     /// the row, give the read of a block above or the same; the dword
-    /// picked in the row is a constant. Returns whether one changed.
-    fn fuse_cbuffer_rows(&mut self) -> bool {
+    /// picked in the row is a constant (`cross_block`: of a block above;
+    /// else only the same). Returns whether one changed.
+    fn fuse_cbuffer_rows(&mut self, cross_block: bool) -> bool {
         if self.blocks.is_empty() {
             return false;
         }
@@ -3205,9 +3467,9 @@ impl Module {
                             continue;
                         };
                         let reads = seen.entry((*f, handle, terms, offset >> 4)).or_default();
-                        let earlier = reads
-                            .iter()
-                            .find(|&&(_, at)| at == b || Self::dominates(idom, at, b));
+                        let earlier = reads.iter().find(|&&(_, at)| {
+                            at == b || (cross_block && Self::dominates(idom, at, b))
+                        });
                         match earlier {
                             Some(&(first, _)) => repl[i as usize] = Some(V::Inst(first)),
                             None => reads.push((i, b)),
@@ -4066,15 +4328,15 @@ mod tests {
 
     /// `main` with one block, a function without an effect and one that
     /// writes (after vodka's `Kit`).
-    struct Kit {
-        m: Module,
-        b: usize,
-        pure: V,
-        reads: V,
-        writes: V,
+    pub(super) struct Kit {
+        pub(super) m: Module,
+        pub(super) b: usize,
+        pub(super) pure: V,
+        pub(super) reads: V,
+        pub(super) writes: V,
     }
 
-    fn kit() -> Kit {
+    pub(super) fn kit() -> Kit {
         let mut m = Module::default();
         let i32t = m.int(32);
         let void = m.void();

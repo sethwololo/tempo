@@ -311,9 +311,16 @@ fn amd_switches_default_on_amd_windows_only() {
 ///   bounds of an integer make needless, and one cast for a chain of
 ///   integer casts, 256 what a loop computes the same each time round out
 ///   of it, and the draw's heap handles and host table reads made once,
-///   above every place they are made, 4096 reads of a raw view next to
-///   each other as one wider read, constant reads of one row as one, and a
-///   view's shift added as `UMax(offset, offset + shift)`.
+///   above every place they are made, 512 a pixel program's inputs read
+///   where their uses meet, and values sunk, made again and reads started
+///   early where a thread holds many values (register pressure), 4096
+///   reads of a raw view next to each other as one wider read, constant
+///   reads of one row as one, and a view's shift added as
+///   `UMax(offset, offset + shift)`, 8192 one raw read of a read-only view
+///   for one place over the blocks above it while no path between writes,
+///   32768 the passes run as the program's profile says (the table by
+///   hash, `TEMPO_SHADER_PROFILES`, or by how many values its threads
+///   hold at once).
 ///
 /// Part of the translation: the shader cache keys on it (`tempo-gpu`'s
 /// does).
@@ -778,6 +785,21 @@ pub fn early_depth_lowered() -> [bool; 2] {
 /// after the clean-up, and its raw buffer loads among them.
 pub fn size_emitted() -> [u32; 2] {
     shader::take_size()
+}
+
+/// Of the last program emitted on this thread ([`emit`]): the profile its
+/// clean-up ran as (0 none: the profiles are off; 1 `Standard`, 2
+/// `WideLoads`, 3 `Balanced`, 4 one named for the program), the most values
+/// a thread held at once before the clean-up where the profile was chosen
+/// by it, and after it where [`measure_pressure`] is on.
+pub fn pressure_seen() -> [u32; 3] {
+    shader::take_pressure()
+}
+
+/// Whether the clean-up also counts the values a thread holds at once when
+/// it is done ([`pressure_seen`]): a walk of each module more, for a census.
+pub fn measure_pressure(on: bool) {
+    bitcode::opt::measure_pressure(on);
 }
 
 /// What the clean-up's integer bounds (`bitcode::opt::INT_RANGE`) did in

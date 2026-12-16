@@ -216,9 +216,19 @@ pub(crate) struct Module {
     blocks: Vec<Block>,
     mds: Vec<MdDef>,
     named: Vec<(String, Vec<Md>)>,
+    /// A pixel program ([`Self::set_pixel_stage`]): what the pixel passes of
+    /// `opt::REGISTERS` are for.
+    pixel_stage: bool,
+    /// Whether `opt::REGISTERS` runs on this module (`optimise` sets it).
+    gfx_reg: bool,
 }
 
 impl Module {
+    /// Says the module is a pixel program's.
+    pub fn set_pixel_stage(&mut self) {
+        self.pixel_stage = true;
+    }
+
     fn ty(&mut self, def: TypeDef) -> Ty {
         if let Some(&t) = self.type_ids.get(&def) {
             return Ty(t);

@@ -276,6 +276,15 @@ thread_local! {
     static SIZE: std::cell::Cell<[u32; 2]> = const { std::cell::Cell::new([0; 2]) };
     /// [`take_int_range`].
     static INT_RANGE_DONE: std::cell::Cell<[u32; 2]> = const { std::cell::Cell::new([0; 2]) };
+    /// [`take_pressure`].
+    static PRESSURE: std::cell::Cell<[u32; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+/// Of the last program finished on this thread since the last call: the
+/// profile its clean-up ran as and the values a thread holds at once
+/// (`bitcode::opt::take_pressure`).
+pub(crate) fn take_pressure() -> [u32; 3] {
+    PRESSURE.take()
 }
 
 /// Of the last program finished on this thread since the last call: its
@@ -458,6 +467,9 @@ impl Shader {
 
     pub fn new(pixel: bool) -> Self {
         let mut m = Module::default();
+        if pixel {
+            m.set_pixel_stage();
+        }
         let void = m.void();
         let i1 = m.int(1);
         let i8 = m.int(8);
@@ -980,6 +992,7 @@ impl Shader {
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         // (what an earlier module's clean-up on this thread left)
         super::bitcode::opt::take_int_range();
+        super::bitcode::opt::take_pressure();
         if passes != 0 {
             self.m.optimise(passes);
             let used = self.m.usage();
@@ -1007,6 +1020,7 @@ impl Shader {
         }
         SIZE.set(self.m.size());
         INT_RANGE_DONE.set(super::bitcode::opt::take_int_range());
+        PRESSURE.set(super::bitcode::opt::take_pressure());
         let mut resources = None;
         let mut bindings = Vec::new();
         let i32c = |s: &mut Self, v: u32| {
