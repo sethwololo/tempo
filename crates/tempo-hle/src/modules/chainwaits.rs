@@ -1,5 +1,5 @@
 //! The title's waits and signals on the host's synchronisation objects, for
-//! the frame chain panel (`tempo_gpu::overlay::chain`, F6): with
+//! the frame chain panel (`tempo_gpu::overlay::chain`): with
 //! `TEMPO_FRAME_CHAIN=1` or `TEMPO_CHAIN_PANEL=1` at the start, the title's
 //! imports of them are bound to wrappers here ([`bound`]), which call the
 //! host's function and, while the panel shows, note the wait (its start,

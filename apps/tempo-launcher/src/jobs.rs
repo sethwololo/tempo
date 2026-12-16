@@ -14,14 +14,6 @@ use anyhow::{Context, Result};
 
 use crate::choices::Choices;
 
-/// The variables safe mode sets: the layer's own picture options off,
-/// over the settings file (each wins over it; `tempo_game::settings`).
-pub const SAFE_MODE: &[(&str, &str)] = &[
-    ("TEMPO_UPSCALER", "off"),
-    ("TEMPO_FRAME_GENERATION", "0"),
-    ("TEMPO_REFLEX", "off"),
-];
-
 /// Lines the log keeps in memory; the file has them all.
 const KEPT: usize = 50_000;
 
@@ -35,25 +27,15 @@ pub struct Launch<'a> {
     pub data: &'a Path,
 }
 
-/// The command a launch runs.
+/// The command a launch runs. The console, safe mode and the memory limits are rows of the
+/// title's settings file like the other options read at the start, and reach the run the same
+/// way, in their variables.
 pub fn command(launch: &Launch) -> Command {
     let c = launch.choices;
     let mut cmd = Command::new(launch.tempo);
-    cmd.arg("run")
-        .arg(launch.game)
-        .arg("--execute")
-        .args(["--console", c.console.arg()]);
+    cmd.arg("run").arg(launch.game).arg("--execute");
     if let Some(profile) = &c.profile {
         cmd.args(["--profile", profile]);
-    }
-    if let Some(mb) = c.stream_budget {
-        cmd.arg("--stream-budget").arg(mb.to_string());
-    }
-    if let Some(mb) = c.card_budget {
-        cmd.arg("--card-budget").arg(mb.to_string());
-    }
-    if c.safe_mode {
-        cmd.envs(SAFE_MODE.iter().copied());
     }
     if c.easter_egg {
         cmd.env(tempo_theme::easter_egg::VAR, "1");
@@ -387,7 +369,6 @@ mod tests {
         assert_eq!(precompiles, 6);
         std::fs::remove_dir_all(&dir).unwrap();
     }
-    use crate::choices::Console;
 
     fn args(cmd: &Command) -> Vec<String> {
         cmd.get_args()
@@ -405,14 +386,12 @@ mod tests {
     fn a_launch_passes_the_choices_on() {
         let choices = Choices {
             profile: Some("Ana".to_owned()),
-            console: Console::SeriesS,
-            stream_budget: Some(6000),
             ..Choices::default()
         };
         // The settings file's options read at the start: a choice gives its variable what the
         // runtime reads, or leaves it out; a size not listed goes as it is.
         let file = tempo_game::settings::file::File::parse(
-            "[display]\nresolution = 2560x1440\nhdr = off\n[effects]\nvignette = off\n[game]\nmovies = skip intros\n",
+            "[display]\nresolution = 2560x1440\nhdr = off\n[effects]\nvignette = off\n[launch]\nmovies = skip intros\nconsole = series s\nsafe_mode = on\nstream_budget = 6 GB\n",
         );
         let mut cmd = Command::new("tempo.exe");
         launch_env(&mut cmd, &file);
@@ -420,6 +399,12 @@ mod tests {
         assert_eq!(env(&cmd, "TEMPO_NO_VIGNETTE").as_deref(), Some("1"));
         assert_eq!(env(&cmd, "TEMPO_SKIP_BINK").as_deref(), Some("1"));
         assert_eq!(env(&cmd, "TEMPO_HDR"), None);
+        // The run itself: its console, safe mode (which `tempo run` turns into the variables
+        // that win over the file) and its limits.
+        assert_eq!(env(&cmd, "TEMPO_CONSOLE").as_deref(), Some("series-s"));
+        assert_eq!(env(&cmd, "TEMPO_SAFE_MODE").as_deref(), Some("1"));
+        assert_eq!(env(&cmd, "TEMPO_STREAM_BUDGET").as_deref(), Some("6144"));
+        assert_eq!(env(&cmd, "TEMPO_CARD_BUDGET"), None);
         let launch = Launch {
             tempo: Path::new("tempo.exe"),
             game: Path::new(r"C:\Games\title\game.exe"),
@@ -433,36 +418,13 @@ mod tests {
                 "run",
                 r"C:\Games\title\game.exe",
                 "--execute",
-                "--console",
-                "series-s",
                 "--profile",
-                "Ana",
-                "--stream-budget",
-                "6000"
+                "Ana"
             ]
         );
         assert_eq!(env(&cmd, "NO_COLOR").as_deref(), Some("1"));
         assert_eq!(env(&cmd, "TEMPO_UPSCALER"), None);
         assert_eq!(env(&cmd, "TEMPO_RESOLUTION"), None);
-    }
-
-    #[test]
-    fn safe_mode_turns_the_layer_s_options_off() {
-        let choices = Choices {
-            safe_mode: true,
-            ..Choices::default()
-        };
-        let launch = Launch {
-            tempo: Path::new("tempo.exe"),
-            game: Path::new("game.exe"),
-            choices: &choices,
-            data: Path::new("."),
-        };
-        let cmd = command(&launch);
-        for (key, value) in SAFE_MODE {
-            assert_eq!(env(&cmd, key).as_deref(), Some(*value));
-        }
-        assert!(!args(&cmd).contains(&"--profile".to_owned()));
     }
 
     #[test]

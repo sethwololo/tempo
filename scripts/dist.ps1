@@ -1,6 +1,6 @@
 # Builds the player's package: target\dist\tempo-<version>\ and its .zip, holding only what a run
 # needs (the two programs, an empty replacement shaders' folder) and the licence, credits and
-# README. The vendors' runtimes are not in it: the launcher's Components page fetches them.
+# README. The vendors' runtimes are not in it: the launcher's System page fetches them.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\dist.ps1
 #

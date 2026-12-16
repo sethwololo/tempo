@@ -174,10 +174,11 @@ pub enum Page {
     /// The finished picture: its brightness, colour and the title's
     /// screen effects.
     Effects,
-    /// The game's start and view.
-    Game,
-    /// The pad, the keyboard and the mouse.
+    /// The view, the pad, the keyboard and the mouse.
     Controls,
+    /// How the game starts: the console it runs as, safe mode, its movies, the pipelines made
+    /// first, the memory limits and the log.
+    Launch,
     Shadows,
     RayTracing,
     Lighting,
@@ -194,8 +195,8 @@ impl Page {
         Page::Display,
         Page::Upscaling,
         Page::Effects,
-        Page::Game,
         Page::Controls,
+        Page::Launch,
         Page::Shadows,
         Page::RayTracing,
         Page::Lighting,
@@ -211,9 +212,9 @@ impl Page {
         match self {
             Page::Display => "Display",
             Page::Upscaling => "Upscaling",
-            Page::Effects => "Effects",
-            Page::Game => "Game",
+            Page::Effects => "Picture",
             Page::Controls => "Controls",
+            Page::Launch => "Launch",
             Page::Shadows => "Shadows",
             Page::RayTracing => "Ray tracing",
             Page::Lighting => "Lighting",
@@ -230,7 +231,7 @@ impl Page {
     pub const fn advanced(self) -> bool {
         !matches!(
             self,
-            Page::Display | Page::Upscaling | Page::Effects | Page::Game | Page::Controls
+            Page::Display | Page::Upscaling | Page::Effects | Page::Controls | Page::Launch
         )
     }
 
@@ -240,8 +241,8 @@ impl Page {
             Page::Display => "display",
             Page::Upscaling => "upscaling",
             Page::Effects => "effects",
-            Page::Game => "game",
             Page::Controls => "controls",
+            Page::Launch => "launch",
             Page::Shadows => "shadows",
             Page::RayTracing => "ray_tracing",
             Page::Lighting => "lighting",
@@ -298,15 +299,17 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// What `default` stands for, as the launcher and the menu say it:
-    /// `default – <value> (tempo)` for one of the layer's own options,
-    /// `default – <value> (title)` for a field of the title's whose
-    /// default is known ([`title_default`]), else `default (title)`.
+    /// What `default` stands for, as the launcher and the menu say it: `default: <value>` for
+    /// one of the layer's own options and for a field of the title's whose default is known
+    /// ([`title_default`]), else `default`, the title's own value.
     pub fn default_text(&self) -> String {
-        match (self.target.layer_default(), title_default(self.key)) {
-            (Some(ours), _) => format!("default \u{2013} {ours} (tempo)"),
-            (None, Some(title)) => format!("default \u{2013} {title} (title)"),
-            (None, None) => "default (title)".to_owned(),
+        match self
+            .target
+            .layer_default()
+            .or_else(|| title_default(self.key))
+        {
+            Some(value) => format!("default: {value}"),
+            None => "default".to_owned(),
         }
     }
 
@@ -384,6 +387,17 @@ const fn launch(
     }
 }
 
+/// What safe mode gives the run, each a variable that wins over the settings file: the layer's own
+/// picture options off. `tempo run` sets them where the `safe_mode` option's variable is on.
+pub const SAFE_MODE: &[(&str, &str)] = &[
+    ("TEMPO_UPSCALER", "off"),
+    ("TEMPO_FRAME_GENERATION", "0"),
+    ("TEMPO_REFLEX", "off"),
+];
+
+/// The variable of the `safe_mode` option.
+pub const SAFE_MODE_VAR: &str = "TEMPO_SAFE_MODE";
+
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
 /// Custom 4 and Special 5, which are not offered).
@@ -433,7 +447,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "resolution",
         page: Page::Display,
         label: "Resolution",
-        about: "Output size the title renders at: its window, its back buffers and the targets sized from the output (the render size is a part of it). Left at default, the display's size (the largest listed one that fits it).",
+        about: "The size of the game's picture and window. Left at default, the display's size (the largest listed one that fits it).",
         // video.resolutionFullscreen: frame_settings_fill_device_cfg copies
         // it into the device config and takes the mode of that size from
         // the title's own fixed list (these five sizes; one not in it
@@ -467,7 +481,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_rate",
         page: Page::Display,
         label: "Frame-rate cap",
-        about: "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
+        about: "The frames a second the game aims for.",
         // video.frameRateLimit: frame_settings_apply_display_q makes the
         // target interval and the game timer's least step from it at
         // every apply.
@@ -480,7 +494,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Upscaling,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off). DLSS on an AMD or Intel card gives FSR. dittosr: DittoSR (its folder dittosr beside the program, or TEMPO_DITTOSR_PATH; not included). xess: Intel XeSS, on any card (the launcher's Components page installs it).",
+        about: "What brings the rendered picture up to the output size: NVIDIA DLSS, AMD FSR, Intel XeSS (the launcher's System page installs it) or DittoSR (not included). Off, the game's own upscaler renders at two thirds of the output size. DLSS on an AMD or Intel card gives FSR.",
         target: Target::Upscaler,
         choices: &[
             c("off", 0.0),
@@ -496,7 +510,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "ray_reconstruction",
         page: Page::Upscaling,
         label: "Ray Reconstruction",
-        about: "With DLSS as the upscaler: DLSS Ray Reconstruction denoises the ray-traced light and upscales in one pass, in place of Super Resolution (NVIDIA RTX only; costs frames). Frames it has no guides for are upscaled by Super Resolution.",
+        about: "DLSS denoises the ray-traced light and upscales in one pass, in place of Super Resolution. NVIDIA RTX only; costs frames.",
         target: Target::RayReconstruction,
         choices: SWITCH,
         when: When::Reset,
@@ -505,8 +519,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "upscaler_mode",
         page: Page::Upscaling,
-        label: "Upscaler mode",
-        about: "Render size while DLSS or FSR upscales, each side as a part of the output's: DLAA 1.0 (the output's size, anti-aliasing only), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
+        label: "Upscaling quality",
+        about: "The size the game renders at before the upscaler, each side as a share of the output's: DLAA 100% (anti-aliasing only), ultra quality 77%, quality 67%, balanced 58%, performance 50%, ultra performance 33%.",
         target: Target::UpscalerScale,
         choices: &[
             c("dlaa", 1.0),
@@ -523,7 +537,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_sharpening",
         page: Page::Upscaling,
         label: "Upscaler sharpening",
-        about: "Sharpening of the upscaled picture: FSR's own under FSR, NVIDIA Image Scaling's under DLSS, none with the title's own upscaler. The title's own sharpening never runs with an upscaler.",
+        about: "Sharpening of the upscaled picture, by the upscaler chosen.",
         target: Target::Sharpening,
         choices: &[
             c("off", 0.0),
@@ -545,7 +559,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "exposure",
         page: Page::Effects,
         label: "Exposure",
-        about: "Brightness of the finished picture, in EV steps (-2.0 to +2.0); 0.0 leaves it as the title makes it.",
+        about: "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
         target: Target::Exposure,
         choices: &[
             c("-2.0", -2.0),
@@ -595,7 +609,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generation",
         page: Page::Upscaling,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR makes one). Needs DLSS or FSR upscaling.",
+        about: "Pictures generated between the game's frames: one, two or three to each (2x to 4x; FSR makes one). Needs an upscaler other than the game's own.",
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0)],
         when: When::Now,
@@ -605,7 +619,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Upscaling,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (RTX 40 and 50; 3x and 4x on RTX 50), AMD FSR's (any card), MVFG, the layer's own from the title's motion vectors (any card, up to 4x), Ditto (DittoSR's runtime, not included), or Skodar: DLSS frame generation through NVIDIA Streamline, whose swap chain shows and paces the frames (RTX 40 and 50; Streamline's files in a streamline folder beside the program; taken at the next start), or xess: Intel XeSS frame generation, whose swap chain shows and paces the frames (any card; 2x, up to 4x on Intel Arc; the launcher's Components page installs it; taken at the next start). Each works with any upscaler but the title's own; DLSS on an AMD or Intel card gives FSR's.",
+        about: "What generates them: DLSS (RTX 40 and 50; 3x and 4x on RTX 50), FSR (any card), MVFG (tempo's own, any card, up to 4x), XeSS (any card; the launcher's System page installs it), Ditto (not included) or Skodar (DLSS through NVIDIA Streamline). Skodar and XeSS are taken at the next start. DLSS on an AMD or Intel card gives FSR.",
         target: Target::FrameGenerator,
         choices: &[
             c("dlss", 1.0),
@@ -622,7 +636,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "reflex",
         page: Page::Upscaling,
         label: "NVIDIA Reflex",
-        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.",
+        about: "Lower input delay: each frame starts as late as the card can take it. Boost also keeps the card at its highest clock. NVIDIA cards.",
         target: Target::Reflex,
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
@@ -632,7 +646,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "texture_detail",
         page: Page::Effects,
         label: "Texture detail",
-        about: "Streamed textures one or two levels coarser than the title asks for, at every distance: each level down takes about three quarters off the nearest textures' memory on the card. For a card whose memory fills (the VRAM row of the panel, F9).",
+        about: "Streamed textures one or two levels coarser than the game asks for: each level down takes about three quarters off the nearest textures' memory. For a card whose memory fills (the VRAM line of the performance overlay, F9).",
         target: Target::TextureDetail,
         choices: &[
             c("full", 0.0),
@@ -644,9 +658,9 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "first_person",
-        page: Page::Game,
+        page: Page::Controls,
         label: "First-person view",
-        about: "The view from the character's eyes, on foot and driving (the title has it, no control of its reaches it). F7 switches it too (TEMPO_FIRST_PERSON_KEY names another key, or off). Game build 1.0.2.1 only.",
+        about: "The view from the character's eyes, on foot and driving. F7 switches it too. Game build 1.0.2.1 only.",
         target: Target::FirstPerson,
         choices: SWITCH,
         when: When::Now,
@@ -655,8 +669,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "scaling_mode",
         page: Page::Upscaling,
-        label: "Render scale (title's)",
-        about: "The title's own render size as a part of the output size; while DLSS or FSR upscales its size is used instead.",
+        label: "Render scale",
+        about: "The game's own render size as a share of the output's. Not used while an upscaler of the row above is chosen.",
         // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q.
         target: field(0x594, Kind::I32),
         choices: &[
@@ -679,7 +693,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "taa",
         page: Page::Upscaling,
         label: "Temporal anti-aliasing",
-        about: "The title's temporal anti-aliasing: 0 turns it off, above 0 on (1 is the title's default).",
+        about: "The game's temporal anti-aliasing: 0 turns it off, above 0 on.",
         // graphics.taa: frame_settings_apply_sharpen_taa_fsr (> 0, == 1).
         target: field(0x4CC, Kind::I32),
         choices: &[c("0", 0.0), c("1", 1.0), c("2", 2.0)],
@@ -781,8 +795,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "sync_interval",
         page: Page::Display,
-        label: "Sync interval",
-        about: "Display refreshes a frame; it sets the frame rate only while the frame-rate cap is 0.",
+        label: "V-sync interval",
+        about: "Display refreshes each frame is held for. It sets the frame rate only while the frame-rate cap is 0.",
         // video.vSync: frame_settings_target_fps.
         target: field(0x664, Kind::U32),
         choices: &[c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0)],
@@ -856,8 +870,8 @@ pub const SETTINGS: &[Setting] = &[
     launch(
         Page::Upscaling,
         "fg_backend",
-        "Frame generation path",
-        "How DLSS frame generation reaches the card: the layer's own (native), or through NVIDIA Streamline (its files in a streamline folder beside the program).",
+        "DLSS frame generation through",
+        "How DLSS frame generation reaches the card: tempo's own way (native), or NVIDIA Streamline (its files in a streamline folder beside tempo.exe).",
         "TEMPO_FG_BACKEND",
         "native",
         &[v("native", 0.0, ""), c("streamline", 1.0)],
@@ -940,7 +954,30 @@ pub const SETTINGS: &[Setting] = &[
         &[v("on", 1.0, ""), v("off", 0.0, "1")],
     ),
     launch(
-        Page::Game,
+        Page::Launch,
+        "console",
+        "Console",
+        "The console the game takes this computer for: its device type and its memory. The game was made for the two Series consoles; as a PC or a devkit it may not run.",
+        "TEMPO_CONSOLE",
+        "Series X",
+        &[
+            v("series x", 0.0, ""),
+            v("series s", 1.0, "series-s"),
+            v("pc (experimental)", 2.0, "pc"),
+            v("devkit (experimental)", 3.0, "devkit"),
+        ],
+    ),
+    launch(
+        Page::Launch,
+        "safe_mode",
+        "Safe mode",
+        "Upscaler, frame generation and Reflex off at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
+        SAFE_MODE_VAR,
+        "off",
+        &[v("off", 0.0, ""), v("on", 1.0, "1")],
+    ),
+    launch(
+        Page::Launch,
         "movies",
         "Intro movies",
         "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
@@ -953,31 +990,66 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Game,
+        Page::Launch,
+        "warm_up",
+        "Shaders compiled at the start",
+        "Used: the pipelines earlier runs drew with, about 5,000 (a quick start; others compile the first time they are drawn, which can stutter once). All: every pipeline the game is known to make, about 100,000 (a longer start, no compiling in play).",
+        "TEMPO_WARM",
+        "used",
+        &[v("used", 0.0, ""), c("all", 1.0)],
+    ),
+    launch(
+        Page::Launch,
+        "stream_budget",
+        "Limit the game's streaming",
+        "The most memory the game fills with the textures and models it loads as you move: it loads less detail to stay under it, as on a smaller console. For a card with less memory than the game asks for, where the VRAM line of the performance overlay (F9) reaches its budget.",
+        "TEMPO_STREAM_BUDGET",
+        "off",
+        &[
+            v("off", 0.0, ""),
+            v("4 GB", 4096.0, "4096"),
+            v("6 GB", 6144.0, "6144"),
+            v("8 GB", 8192.0, "8192"),
+            v("10 GB", 10240.0, "10240"),
+            v("12 GB", 12288.0, "12288"),
+            v("16 GB", 16384.0, "16384"),
+        ],
+    ),
+    launch(
+        Page::Launch,
+        "card_budget",
+        "Limit the video memory tempo uses",
+        "The most of the card's memory tempo lets the game use: near it, tempo empties its caches and moves what it can to the PC's memory, before Windows does it more slowly. For when other programs use the card at the same time, or to try how the game runs on a smaller card.",
+        "TEMPO_CARD_BUDGET",
+        "off",
+        &[
+            v("off", 0.0, ""),
+            v("6 GB", 6144.0, "6144"),
+            v("8 GB", 8192.0, "8192"),
+            v("10 GB", 10240.0, "10240"),
+            v("12 GB", 12288.0, "12288"),
+            v("16 GB", 16384.0, "16384"),
+            v("20 GB", 20480.0, "20480"),
+            v("24 GB", 24576.0, "24576"),
+        ],
+    ),
+    launch(
+        Page::Launch,
+        "log_level",
+        "Log",
+        "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
+        "TEMPO_LOG",
+        "full",
+        &[v("full", 0.0, ""), v("warnings", 1.0, "warn")],
+    ),
+    launch(
+        Page::Launch,
         "ultimate_edition",
         "Ultimate Edition content",
         "For a player who owns the Ultimate Edition: the game finds the licences of its upgrade and of the item pack valid, as a console signed in to that account would. Off, it runs as the base game.",
         "TEMPO_ULTIMATE",
         "off",
         &[v("off", 0.0, ""), v("on", 1.0, "1")],
-    ),
-    launch(
-        Page::Game,
-        "warm_up",
-        "Pipelines made at the start",
-        "Used: those earlier runs drew with, about 5,000 (a quick start; others are made the first time they are drawn, which can stutter once). All: every pipeline the game is known to make, about 100,000 (a longer start, no compiling in play).",
-        "TEMPO_WARM",
-        "used",
-        &[v("used", 0.0, ""), c("all", 1.0)],
-    ),
-    launch(
-        Page::Game,
-        "log_level",
-        "Log detail",
-        "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
-        "TEMPO_LOG",
-        "full",
-        &[v("full", 0.0, ""), v("warnings", 1.0, "warn")],
     ),
     launch(
         Page::Controls,

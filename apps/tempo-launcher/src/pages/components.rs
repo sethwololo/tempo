@@ -1,4 +1,4 @@
-//! Components: the vendors' runtimes beside `tempo.exe`, whether each is
+//! Components, a tab of the System page: the vendors' runtimes beside `tempo.exe`, whether each is
 //! there in the version pinned, and its install or removal. Downloads
 //! happen only on the player's click; nothing changes while the game or
 //! the precompile runs, which load these files.
@@ -8,9 +8,12 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
+use egui::RichText;
+use tempo_theme::colour;
 
 use crate::App;
 use crate::components::{self, ALL, Component, Found, Install};
+use crate::pages::{card, dim};
 
 #[derive(Default)]
 pub struct ComponentsPage {
@@ -43,12 +46,13 @@ fn look(tempo_dir: &Path, ctx: &egui::Context) -> Arc<OnceLock<Vec<Found>>> {
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    ui.heading("Components");
-    ui.add_space(4.0);
     let Some(tempo_dir) = app.tempo.parent().map(Path::to_owned) else {
         return;
     };
-    ui.weak("Runtimes from Microsoft, NVIDIA, AMD and Intel, and the SDL library, that tempo loads but does not ship. Each is downloaded from its maker only when you ask, under its licence, and checked against the version pinned here (and its signature, where its maker signs it) before it is put beside tempo.exe.");
+    dim(
+        ui,
+        "Runtimes from Microsoft, NVIDIA, AMD and Intel, and the SDL library, that tempo loads but does not ship. Each is downloaded from its maker only when you ask, under its licence, and checked against the version pinned here (and its signature, where its maker signs it) before it is put beside tempo.exe.",
+    );
     ui.add_space(10.0);
     let installing = app
         .components
@@ -67,32 +71,37 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     }
     let found = app.components.found.as_ref().and_then(|f| f.get()).cloned();
     let busy = app.game.running() || app.precompile.running();
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        for (i, c) in ALL.iter().enumerate() {
-            let state = found.as_ref().map(|f| &f[i]);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                component(app, ui, &ctx, i, c, state, &tempo_dir, busy || installing);
+    egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            for (i, c) in ALL.iter().enumerate() {
+                let state = found.as_ref().map(|f| &f[i]);
+                card(ui, |ui| {
+                    component(app, ui, &ctx, i, c, state, &tempo_dir, busy || installing);
+                });
+                ui.add_space(10.0);
+            }
+            if let Some(why) = &app.components.failed_remove {
+                ui.colored_label(colour::ERROR, why);
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(tempo_dir.display().to_string())
+                        .monospace()
+                        .color(colour::DIM),
+                );
+                if ui.small_button("Open its folder").clicked() {
+                    crate::open_folder(&tempo_dir);
+                }
+                if ui
+                    .add_enabled(!installing, egui::Button::new("Look again").small())
+                    .clicked()
+                {
+                    app.components.found = None;
+                }
             });
-            ui.add_space(6.0);
-        }
-        if let Some(why) = &app.components.failed_remove {
-            ui.colored_label(ui.visuals().error_fg_color, why);
-        }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.weak(tempo_dir.display().to_string());
-            if ui.small_button("Open its folder").clicked() {
-                crate::open_folder(&tempo_dir);
-            }
-            if ui
-                .add_enabled(!installing, egui::Button::new("Look again").small())
-                .clicked()
-            {
-                app.components.found = None;
-            }
         });
-    });
     if let Some(i) = app.components.asked_remove {
         confirm_remove(app, &ctx, i, &ALL[i].folder.beside(&tempo_dir));
     }
@@ -111,8 +120,12 @@ fn component(
 ) {
     let folder = c.folder.beside(tempo_dir);
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(c.label).strong().size(15.0));
-        ui.weak(c.version);
+        ui.label(
+            RichText::new(c.label)
+                .font(tempo_theme::semibold(16.0))
+                .color(colour::IVORY),
+        );
+        ui.label(RichText::new(c.version).color(colour::DIM));
         ui.with_layout(
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| match state {
@@ -120,18 +133,19 @@ fn component(
                     ui.spinner();
                 }
                 Some(Found::Installed) => {
-                    ui.colored_label(egui::Color32::from_rgb(90, 180, 90), "Installed");
+                    ui.colored_label(colour::OK, "Installed");
                 }
                 Some(Found::Missing) => {
-                    ui.weak("Not installed");
+                    ui.label(RichText::new("Not installed").color(colour::DIM));
                 }
                 Some(Found::Other { .. }) => {
-                    ui.colored_label(ui.visuals().warn_fg_color, "Another version");
+                    ui.colored_label(colour::AMBER, "Another version");
                 }
             },
         );
     });
-    ui.label(c.about);
+    ui.add_space(2.0);
+    ui.add(egui::Label::new(RichText::new(c.about).color(colour::TEXT)).wrap());
     if let Some(Found::Other { missing, changed }) = state {
         let mut parts = Vec::new();
         if !changed.is_empty() {
@@ -140,13 +154,13 @@ fn component(
         if !missing.is_empty() {
             parts.push(format!("missing: {}", missing.join(", ")));
         }
-        ui.colored_label(ui.visuals().warn_fg_color, parts.join("; "));
+        ui.colored_label(colour::AMBER, parts.join("; "));
     }
     if let Some(var) = c.folder.variable
         && let Some(named) = std::env::var_os(var).filter(|v| !v.is_empty())
     {
         ui.colored_label(
-            ui.visuals().warn_fg_color,
+            colour::AMBER,
             format!(
                 "{var} names {}: runs use that folder, not this one.",
                 PathBuf::from(named).display()
@@ -154,13 +168,17 @@ fn component(
         );
     }
     ui.horizontal(|ui| {
-        ui.weak(format!(
-            "From {}, {:.0} MB.",
-            c.host(),
-            c.download_bytes() as f64 / 1e6
-        ));
+        ui.label(
+            RichText::new(format!(
+                "From {}, {:.0} MB.",
+                c.host(),
+                c.download_bytes() as f64 / 1e6
+            ))
+            .color(colour::DIM),
+        );
         ui.hyperlink_to("Licence", c.licence);
     });
+    ui.add_space(4.0);
     let install = app.components.installs[i].clone();
     let under_way = install.as_ref().is_some_and(|j| j.outcome.get().is_none());
     ui.horizontal(|ui| {
@@ -213,10 +231,10 @@ fn component(
         }
         match install.as_ref().and_then(|j| j.outcome.get()) {
             Some(Err(why)) if why == components::CANCELLED => {
-                ui.weak(why);
+                ui.label(RichText::new(why).color(colour::DIM));
             }
             Some(Err(why)) => {
-                ui.colored_label(ui.visuals().error_fg_color, why);
+                ui.colored_label(colour::ERROR, why);
             }
             _ => {}
         }

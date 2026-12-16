@@ -6,12 +6,11 @@
 //! folder (a distribution's layout), `..\shader-replace` and `..\..\shader-replace` from it (the
 //! build tree: the executable is `target\<profile>\tempo.exe` or `target\<target>\<profile>\tempo.exe`,
 //! and the build compiles the replacements into `target\shader-replace`).
-//! `tempo run` and `translate` stop at their start, with the folders
-//! they looked for, when none is found or it cannot be read ([`open`]):
-//! the programs the layer runs are those with their replacements. A
-//! `.disable` file in the folder (`tempo_core::replacements::DISABLE`,
-//! which the launcher's Shaders page writes and removes) turns them all off:
-//! the folder is then read as if empty.
+//! They are off unless the folder holds an `.enable` file
+//! (`tempo_core::replacements::ENABLE`, which the launcher's System page
+//! writes and removes): without it, or without a folder, every program runs
+//! its translation. With it, `tempo run` and `translate` stop at their
+//! start when the folder cannot be read ([`open`]).
 //!
 //! The folder holds `<hash>.<stage>.dxil`: the 16 hex digits the layer
 //! prints for a program, and `vertex`, `pixel`, `compute` or `mesh`. Only
@@ -202,11 +201,22 @@ fn file(hash: &str, stage: &str) -> Option<&'static File> {
 }
 
 /// Reads the folder, once. Called at the start of `tempo run` and
-/// `translate`, before any program is translated; each stops on the error,
-/// which names the folders looked for.
+/// `translate`, before any program is translated; each stops on the error.
+/// No folder, or one without its `.enable` file, is no replacement.
 pub fn open() -> Result<(), String> {
     FOLDER
-        .get_or_init(|| folder().and_then(|dir| read(&dir)))
+        .get_or_init(|| match folder() {
+            Some(dir) if tempo_core::replacements::enabled(&dir) => read(&dir),
+            Some(dir) => {
+                tracing::info!(
+                    folder = %dir.display(),
+                    "shader replacements: off (the folder has no {} file); every program runs its translation",
+                    tempo_core::replacements::ENABLE
+                );
+                Ok(HashMap::new())
+            }
+            None => Ok(HashMap::new()),
+        })
         .as_ref()
         .map(|_| ())
         .map_err(Clone::clone)
@@ -221,32 +231,14 @@ fn files() -> &'static HashMap<(String, &'static str), File> {
 }
 
 /// The replacements' folder, for the executable's folder
-/// (`tempo_core::replacements::folder`).
-fn folder() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| {
-        format!("no replacement shaders: the executable's folder is not known ({e})")
-    })?;
-    tempo_core::replacements::folder(exe.parent().unwrap_or(Path::new("."))).map_err(|looked| {
-        let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
-        format!(
-            "no replacement shaders: none of these folders exists: {} ({}=<folder> names another)",
-            looked.join(", "),
-            tempo_core::replacements::VARIABLE
-        )
-    })
+/// (`tempo_core::replacements::folder`), if there is one.
+fn folder() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    tempo_core::replacements::folder(exe.parent().unwrap_or(Path::new("."))).ok()
 }
 
 fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
     let mut files = HashMap::new();
-    if tempo_core::replacements::disabled(dir) {
-        tracing::info!(
-            folder = %dir.display(),
-            "shader replacements: turned off by the folder's {} file (the launcher's Shaders page turns them \
-             on); every program runs its translation",
-            tempo_core::replacements::DISABLE
-        );
-        return Ok(files);
-    }
     let mut refused = 0u64;
     let entries = std::fs::read_dir(dir).map_err(|e| {
         format!(

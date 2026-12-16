@@ -152,7 +152,7 @@ impl Api {
         let module = unsafe { LoadLibraryW(wide.as_ptr()) };
         if module.is_null() {
             return Err(format!(
-                "SDL3.dll not loaded from {} ({}; the launcher's Components page installs it)",
+                "SDL3.dll not loaded from {} ({}; the launcher's System page installs it)",
                 path.display(),
                 std::io::Error::last_os_error()
             ));

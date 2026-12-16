@@ -1,6 +1,6 @@
 //! The folder of our compiled replacement shaders, which `tempo_gpu::shader_replace` reads at the
-//! start of a run, and the file in it that turns them off. The runtime finds the folder here; the
-//! launcher's Shaders page shows it and turns the replacements on and off.
+//! start of a run, and the file in it that turns them on. The runtime finds the folder here; the
+//! launcher's System page shows it, where it holds any, and turns the replacements on and off.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 /// The variable that names the folder in place of the ones looked for.
 pub const VARIABLE: &str = "TEMPO_SHADER_REPLACE";
 
-/// The file whose presence in the folder turns the replacements off: every program then runs its
-/// translation, as with an empty folder.
-pub const DISABLE: &str = ".disable";
+/// The file whose presence in the folder turns the replacements on. Without it every program runs
+/// its translation, as with an empty folder or none: that is the default.
+pub const ENABLE: &str = ".enable";
 
-/// What [`DISABLE`] says to whoever opens the folder.
-const DISABLE_TEXT: &str = "While this file is here, tempo translates every program itself and uses none of the \
-replacement shaders in this folder. The launcher's Shaders page removes it; deleting it does the same.\r\n";
+/// What [`ENABLE`] says to whoever opens the folder.
+const ENABLE_TEXT: &str = "While this file is here, tempo uses the replacement shaders in this folder in place of its own \
+translation of those programs. Without it tempo translates every program itself. The launcher's System page \
+(Developer) writes and removes it; deleting it turns the replacements off.\r\n";
 
 /// The folders looked for, in order, for a program in `dir`: `shader-replace` in it (a
 /// distribution's layout), and one and two folders up (the build's `target\shader-replace`, for a
@@ -41,16 +42,16 @@ fn find(named: Option<OsString>, dir: &Path) -> Result<PathBuf, Vec<PathBuf>> {
     looked.iter().find(|d| d.is_dir()).cloned().ok_or(looked)
 }
 
-/// Whether the replacements in `folder` are turned off ([`DISABLE`] is there).
-pub fn disabled(folder: &Path) -> bool {
-    folder.join(DISABLE).exists()
+/// Whether the replacements in `folder` are turned on ([`ENABLE`] is there).
+pub fn enabled(folder: &Path) -> bool {
+    folder.join(ENABLE).exists()
 }
 
-/// Turns the replacements in `folder` off (writes [`DISABLE`]) or on (removes it).
-pub fn set_disabled(folder: &Path, off: bool) -> std::io::Result<()> {
-    let file = folder.join(DISABLE);
-    if off {
-        return std::fs::write(file, DISABLE_TEXT);
+/// Turns the replacements in `folder` on (writes [`ENABLE`]) or off (removes it).
+pub fn set_enabled(folder: &Path, on: bool) -> std::io::Result<()> {
+    let file = folder.join(ENABLE);
+    if on {
+        return std::fs::write(file, ENABLE_TEXT);
     }
     match std::fs::remove_file(file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -99,17 +100,22 @@ mod tests {
     }
 
     #[test]
-    fn the_file_turns_them_off_and_its_removal_on() {
+    fn they_are_off_until_the_file_turns_them_on() {
         let dir = scratch("toggle");
+        // No folder at all: off.
+        assert!(!enabled(&dir));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(!disabled(&dir));
-        set_disabled(&dir, true).unwrap();
-        assert!(disabled(&dir));
-        set_disabled(&dir, true).unwrap();
-        assert!(disabled(&dir));
-        set_disabled(&dir, false).unwrap();
-        assert!(!disabled(&dir));
-        set_disabled(&dir, false).unwrap();
+        assert!(!enabled(&dir));
+        // An earlier version's file that turned them off says nothing now.
+        std::fs::write(dir.join(".disable"), "").unwrap();
+        assert!(!enabled(&dir));
+        set_enabled(&dir, true).unwrap();
+        assert!(enabled(&dir));
+        set_enabled(&dir, true).unwrap();
+        assert!(enabled(&dir));
+        set_enabled(&dir, false).unwrap();
+        assert!(!enabled(&dir));
+        set_enabled(&dir, false).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

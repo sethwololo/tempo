@@ -1,53 +1,9 @@
 //! What the launcher remembers between its runs: `<data>/launcher.ini`,
 //! `key = value` lines, written whole at each change. Unknown keys and
-//! values it cannot read are dropped.
+//! values it cannot read are dropped. What the run itself takes (its console, safe mode, its
+//! memory limits) is kept in the title's settings file, as rows of its Launch page.
 
 use std::path::{Path, PathBuf};
-
-/// The console model the title sees (`tempo run --console`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Console {
-    #[default]
-    SeriesX,
-    SeriesS,
-    /// The title takes itself for a PC (experimental).
-    Pc,
-    /// The title takes itself for a devkit (experimental).
-    Devkit,
-}
-
-impl Console {
-    pub const ALL: [Console; 4] = [
-        Console::SeriesX,
-        Console::SeriesS,
-        Console::Pc,
-        Console::Devkit,
-    ];
-
-    /// Its name on `tempo run`'s command line and in the file.
-    pub fn arg(self) -> &'static str {
-        match self {
-            Console::SeriesX => "series-x",
-            Console::SeriesS => "series-s",
-            Console::Pc => "pc",
-            Console::Devkit => "devkit",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Console::SeriesX => "Series X",
-            Console::SeriesS => "Series S",
-            Console::Pc => "PC",
-            Console::Devkit => "Devkit",
-        }
-    }
-
-    /// Not a console the title was made for: it may not run as one.
-    pub fn experimental(self) -> bool {
-        matches!(self, Console::Pc | Console::Devkit)
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Choices {
@@ -55,20 +11,13 @@ pub struct Choices {
     pub game: Option<PathBuf>,
     /// The profile to play as, by its gamertag; `None` for the default.
     pub profile: Option<String>,
-    pub console: Console,
-    /// The layer's own picture options off for the run, whatever the
-    /// settings file says ([`crate::jobs::SAFE_MODE`]).
-    pub safe_mode: bool,
     /// The easter egg (`tempo_theme::easter_egg`): here, and given to the
     /// run.
     pub easter_egg: bool,
-    /// `tempo run --stream-budget`, in MB.
-    pub stream_budget: Option<u64>,
-    /// `tempo run --card-budget`, in MB.
-    pub card_budget: Option<u64>,
-    /// The options read only at the start as an earlier launcher kept them here (`launch.<key>`
-    /// lines), by their keys: moved into the title's settings file, where they are now kept
-    /// ([`Choices::move_launch_options`]), and no longer written here.
+    /// The options of the title's settings file as an earlier launcher kept them here, by their
+    /// keys there: the `launch.<key>` lines, and the console, safe mode and the two memory limits
+    /// ([`earlier`]). Moved into the title's settings file, where they are now kept
+    /// ([`Choices::move_launch_options`]), and written here only until then.
     pub at_launch: std::collections::BTreeMap<String, String>,
 }
 
@@ -135,18 +84,12 @@ impl Choices {
             match key.trim() {
                 "game" => c.game = Some(PathBuf::from(value)),
                 "profile" => c.profile = Some(value.to_owned()),
-                "console" => {
-                    if let Some(&console) = Console::ALL.iter().find(|c| c.arg() == value) {
-                        c.console = console;
-                    }
-                }
-                "safe_mode" => c.safe_mode = value == "on",
                 "easter_egg" => c.easter_egg = value == "on",
-                "stream_budget" => c.stream_budget = value.parse().ok(),
-                "card_budget" => c.card_budget = value.parse().ok(),
                 key => {
                     if let Some(key) = key.strip_prefix(LAUNCH) {
                         c.at_launch.insert(key.to_owned(), value.to_owned());
+                    } else if let Some(value) = earlier(key, value) {
+                        c.at_launch.insert(key.to_owned(), value);
                     }
                 }
             }
@@ -161,19 +104,44 @@ impl Choices {
         };
         put("game", self.game.as_ref().map(|p| p.display().to_string()));
         put("profile", self.profile.clone());
-        put("console", Some(self.console.arg().to_owned()));
-        put(
-            "safe_mode",
-            Some(if self.safe_mode { "on" } else { "off" }.to_owned()),
-        );
         put(
             "easter_egg",
             Some(if self.easter_egg { "on" } else { "off" }.to_owned()),
         );
-        put("stream_budget", self.stream_budget.map(|v| v.to_string()));
-        put("card_budget", self.card_budget.map(|v| v.to_string()));
+        // Not moved yet (no game chosen): kept for the move.
+        for (key, value) in &self.at_launch {
+            put(&format!("{LAUNCH}{key}"), Some(value.clone()));
+        }
         out
     }
+}
+
+/// A line an earlier launcher kept of what is now a row of the title's settings file (the Launch
+/// page): the row's value for it, `None` where the line says the row's default or cannot be read.
+/// The console was written as `tempo run --console` takes it, the limits as numbers of MB: one
+/// within a twentieth of a choice of the row is that choice, another stays as its number, which
+/// the run takes as it is.
+fn earlier(key: &str, value: &str) -> Option<String> {
+    let text = match (key, value) {
+        ("console", "series-s") => "series s",
+        ("console", "pc") => "pc (experimental)",
+        ("console", "devkit") => "devkit (experimental)",
+        ("safe_mode", "on") => "on",
+        ("stream_budget" | "card_budget", mb) => {
+            let mb: f64 = mb.parse().ok()?;
+            let row = tempo_game::settings::SETTINGS
+                .iter()
+                .find(|s| s.key == key)?;
+            let near = row
+                .choices
+                .iter()
+                .filter(|c| c.value > 0.0)
+                .find(|c| (c.value - mb).abs() <= c.value / 20.0);
+            return Some(near.map_or_else(|| value.to_owned(), |c| c.text.to_owned()));
+        }
+        _ => return None,
+    };
+    Some(text.to_owned())
 }
 
 #[cfg(test)]
@@ -185,31 +153,53 @@ mod tests {
         let c = Choices {
             game: Some(PathBuf::from(r"C:\Games\title\game.exe")),
             profile: Some("Ana Bia".to_owned()),
-            console: Console::SeriesS,
-            safe_mode: true,
             easter_egg: true,
-            stream_budget: Some(6000),
-            card_budget: None,
-            at_launch: Default::default(),
+            at_launch: [("resolution".to_owned(), "2560x1440".to_owned())].into(),
         };
         assert_eq!(Choices::parse(&c.text()), c);
-        // An earlier launcher's options read at the start are read, to be moved.
-        let old = Choices::parse("launch.resolution = 2560x1440\n");
-        assert_eq!(
-            old.at_launch.get("resolution").map(String::as_str),
-            Some("2560x1440")
-        );
-        for console in Console::ALL {
-            let c = Choices {
-                console,
-                ..Choices::default()
-            };
-            assert_eq!(Choices::parse(&c.text()).console, console);
-        }
         assert_eq!(
             Choices::parse(&Choices::default().text()),
             Choices::default()
         );
+    }
+
+    #[test]
+    fn an_earlier_launcher_s_options_are_read_as_rows_of_the_settings_file() {
+        // Its options read at the start, and what it kept of the run itself.
+        let old = Choices::parse(
+            "launch.resolution = 2560x1440\nconsole = series-s\nsafe_mode = on\nstream_budget = 6000\ncard_budget = 7000\n",
+        );
+        let row = |key: &str| old.at_launch.get(key).map(String::as_str);
+        assert_eq!(row("resolution"), Some("2560x1440"));
+        assert_eq!(row("console"), Some("series s"));
+        assert_eq!(row("safe_mode"), Some("on"));
+        // 6000 MB is the row's 6 GB; 7000 is no choice of it and stays a number.
+        assert_eq!(row("stream_budget"), Some("6 GB"));
+        assert_eq!(row("card_budget"), Some("7000"));
+        // What stood at its default is left to the row's default.
+        let plain = Choices::parse("console = series-x\nsafe_mode = off\nstream_budget = \n");
+        assert!(plain.at_launch.is_empty());
+    }
+
+    #[test]
+    fn they_move_into_the_title_s_settings_file_where_it_has_no_value_of_its_own() {
+        use tempo_game::settings::file;
+        let dir = std::env::temp_dir().join(format!("tempo-choices-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        std::fs::write(&path, "[launch]\nsafe_mode = off\n").unwrap();
+        let mut c = Choices::parse("console = devkit\nsafe_mode = on\ncard_budget = 8000\n");
+        assert!(c.move_launch_options(&path).unwrap());
+        assert!(c.at_launch.is_empty());
+        let moved = file::File::parse(&std::fs::read_to_string(&path).unwrap());
+        let vars = moved.launch_vars();
+        assert!(vars.contains(&("TEMPO_CONSOLE", "devkit".to_owned())));
+        assert!(vars.contains(&("TEMPO_CARD_BUDGET", "8192".to_owned())));
+        // The file's own value stays.
+        assert!(!vars.iter().any(|(var, _)| *var == "TEMPO_SAFE_MODE"));
+        assert!(!c.move_launch_options(&path).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

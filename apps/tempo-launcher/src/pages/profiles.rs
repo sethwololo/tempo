@@ -31,6 +31,10 @@ const GAP: f32 = 16.0;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let Ok(data) = app.data.clone() else { return };
+    if ui.link("\u{2039} Play").clicked() {
+        app.page = crate::Page::Play;
+    }
+    ui.add_space(6.0);
     title(
         ui,
         "Profiles",

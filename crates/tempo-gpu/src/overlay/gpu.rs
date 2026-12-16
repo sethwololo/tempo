@@ -1,4 +1,4 @@
-//! The GPU panel (F7, `TEMPO_GPU_PANEL=1`), in the output's top right
+//! The GPU panel (`TEMPO_GPU_PANEL=1`), in the output's top right
 //! corner: where the card's time goes, over the last second, made anew
 //! four times a second (`super::panels`).
 //!

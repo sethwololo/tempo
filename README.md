@@ -45,7 +45,7 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
 
 Keyboard and mouse, and Xbox controllers, work as they are. The button prompts follow what you
 last touched. For a PlayStation controller (DualShock 4 or DualSense), install SDL3 on the
-launcher's *Components* page.
+launcher's *System* page, under *Components*.
 
 ### Updating
 
@@ -69,15 +69,17 @@ The rest of this page is for those who want the details.
 
 ## The launcher
 
-- **Play**: the game's program (its build is checked against the ones the layer knows, and this
-  computer against what the layer needs), the console to present (Series X or S), safe mode, a
-  desktop shortcut, then Play.
-- **Profiles**: the players, each with its own gamertag and saves.
-- **Settings**: graphics, upscaling, frame generation, controls and more; each option names its
-  default and can be reset.
-- **Shaders**: the caches, the pipelines earlier runs used made ahead (after a driver update
-  or a cleared cache), and whether replacement shaders, where there are any, are used.
-- **Components**: the vendors' runtimes the layer loads but does not ship (below).
+- **Play**: the game's program (its build is checked against the ones the layer knows), the
+  player, what the run starts with where it is not the usual, anything this computer lacks of
+  what the layer needs, how the shaders stand, then Play. The profiles (each with its own
+  gamertag and saves) open from *Change profile*.
+- **Settings**: display, upscaling and frame generation, picture, controls and more; each option
+  says what it does and its default, and can be reset. *Launch* holds how the run starts: the
+  console to present (Series X or S), safe mode, the intro movies, memory limits.
+- **System**: the shader caches and the precompile (the pipelines earlier runs used made ahead,
+  after a driver update or a cleared cache), the vendors' runtimes the layer loads but does not
+  ship (below), this computer against what the layer needs, and the launcher's version and its
+  desktop shortcut.
 - **Logs**: the run's output.
 
 In the game, **F10** (or View and Menu together on a pad) opens the settings menu. The game's

@@ -19,7 +19,7 @@ of the code) and gets a row when it is added.
 | `TEMPO_FSR_PATH` | AMD FidelityFX's folder, in place of `fsr\` beside `tempo.exe`. |
 | `TEMPO_XESS_PATH` | Intel XeSS's folder (`libxess.dll`; for its frame generation `libxess_fg.dll` and `libxell.dll`), in place of `xess\` beside `tempo.exe`. |
 | `TEMPO_SDL_PATH` | The folder of `SDL3.dll` for host pads, in place of `sdl\` beside `tempo.exe`. |
-| `TEMPO_SHADER_REPLACE` | Our compiled replacement shaders, in place of `shader-replace` beside the executable or in the build tree (`shaders/replace/README.md`). A `.disable` file in the folder turns them off (the launcher's Shaders page writes and removes it). |
+| `TEMPO_SHADER_REPLACE` | Our compiled replacement shaders, in place of `shader-replace` beside the executable or in the build tree (`shaders/replace/README.md`). Off unless the folder holds an `.enable` file (the launcher's System page writes and removes it, under Developer). |
 | `TEMPO_SHADERS_DIR` | At build time: the local folder holding `replace\` (replacement shader sources, kept out of the repository), compiled into `target\shader-replace`. |
 | `TEMPO_AFTERMATH_PATH` | NVIDIA Aftermath's library, in place of the executable's folder (builds with the `aftermath` feature). |
 | `TEMPO_DXIL` | The `dxil.dll` that validates emitted shaders, in place of the newest Windows SDK's. |
@@ -48,6 +48,9 @@ start.
 | `TEMPO_FRAME_GENERATOR` | `dlss` (through Streamline) or `fsr`. |
 | `TEMPO_REFLEX` | NVIDIA Reflex: `off`, `on` or `boost`. |
 | `TEMPO_TEXTURE_DETAIL` | Streamed textures 0, 1 or 2 levels coarser. |
+| `TEMPO_CONSOLE` | The console the title sees where `tempo run --console` does not say: `series-x`, `series-s`, `pc` or `devkit`. |
+| `TEMPO_SAFE_MODE` | `1`: the upscaler, frame generation and Reflex off for the run (`TEMPO_UPSCALER=off`, `TEMPO_FRAME_GENERATION=0`, `TEMPO_REFLEX=off` are set over what they held). |
+| `TEMPO_STREAM_BUDGET`, `TEMPO_CARD_BUDGET` | The title's budget for streamed memory and the budget of the card's memory the layer goes by, in MB, where `tempo run --stream-budget` and `--card-budget` do not say. |
 | `TEMPO_ULTIMATE` | `1`: the player owns the Ultimate Edition, whose add-on's licence the store then finds valid (`tempo_hle` `xstore`). |
 | `TEMPO_NATIVE_OUTPUT`, `TEMPO_NATIVE_SIZE` | Older names of `TEMPO_RESOLUTION`, read where it is unset. |
 | `TEMPO_DISPLAY_MODE` | `borderless`: the window starts borderless over its monitor; else a window with a frame (Alt+Enter switches). |
@@ -111,7 +114,7 @@ start.
 | `TEMPO_TRACY_FINE=1` | Tracy zones in the hottest paths too. |
 | `TEMPO_NOTE_BUFFERS=1` | A log line for each host object of 1 MiB or more as it is made and destroyed. |
 | `TEMPO_STACKS=<seconds>,...` | Every thread's stack at those times (diagnostics). |
-| `TEMPO_CAPTURE=<folder>` | Presented frames as PNG (each power of two, and on demand with F7). |
+| `TEMPO_CAPTURE=<folder>` | Presented frames as PNG (each power of two, and on demand with F5 in a build with diagnostics). |
 | `TEMPO_CAPTURE_FRAMES` | Frames to capture too (a list), or the run of frames after an on-demand one (a count). |
 | `TEMPO_CAPTURE_WORLD` | Captures at set frames after the first 3D frame, and every 16th before it. |
 | `TEMPO_CAPTURE_WORLD_EVERY` | In the world, every nth frame (default 8). |
@@ -313,7 +316,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_BURN=<threads>:<ms>:<cores>:<priority>` | Threads that keep processors busy, to measure the title under load. |
 | `TEMPO_BYTES_CHECK=1` | Whether the bytes of a view record as read may name bytes by their place. |
 | `TEMPO_CARD_WATCH=<hash>,...` | Card times of the kinds whose name holds one of these, however light. |
-| `TEMPO_CHAIN_PANEL=1`, `TEMPO_GPU_PANEL=1` | The frame chain panel (F6) or the GPU panel shown from the start. |
+| `TEMPO_CHAIN_PANEL=1`, `TEMPO_GPU_PANEL=1` | The frame chain panel or the GPU panel shown from the start (neither has a key: F7 is first person's). |
 | `TEMPO_FRAME_CHAIN=1` | The frame chain's wrappers of the title's waits installed without the panel. |
 | `TEMPO_PANEL_SCHEDULE=<panel>:<from>-<to>,...` | A panel (`chain` or `gpu`) shown in each stretch of seconds since the start. |
 | `TEMPO_HLE_CENSUS=1` | The title's calls into the system layer counted by import. |

@@ -9,34 +9,49 @@
 //! changes most options at once. Each option says which of the two a
 //! change in that menu does (`tempo_game::settings::When`).
 //!
-//! The tabs are bandaid's launcher's groups (`tempo_game::settings::Page`),
-//! then the title's other graphics fields under Advanced. Each option is
-//! shown with the control its values call for ([`Control`]): a row of
-//! buttons for a few, a slider for a scale of numbers, a list for the rest.
+//! The tabs are bandaid's launcher's groups (`tempo_game::settings::Page`)
+//! and Launch (how the run starts), then the title's other graphics fields
+//! under Advanced. Each option says what it does under its name, and is
+//! shown with the control its values call for ([`Control`]): the switch for
+//! what is on or off, a row of buttons for a few, a slider for a scale of
+//! numbers, a list for the rest. An option that does something only with
+//! another one's choice is shown held, with what it needs.
 
 use std::path::Path;
 
 use eframe::egui;
 use egui::{RichText, Stroke};
-use tempo_game::settings::{Control, Page, SETTINGS, Setting, When, capital, file, shown};
+use tempo_game::settings::{
+    Control, Page, SAFE_MODE, SETTINGS, Setting, When, capital, file, shown,
+};
 use tempo_theme::colour;
 
 use crate::App;
-use crate::pages::{cell, row, tabs, title};
+use crate::pages::{caption, card, cell, row, switch, tabs, title};
 
 /// The tabs before Advanced, in their order.
 const MAIN: [Page; 5] = [
     Page::Display,
     Page::Upscaling,
     Page::Effects,
-    Page::Game,
     Page::Controls,
+    Page::Launch,
 ];
 
-/// A row's height, and its cells' shares of its width: the option and its
-/// default, its value, and when a change reaches the game.
+/// A row's least height, and its cells' shares of its width: the option,
+/// what it does and its default; its value; and when a change reaches the
+/// game.
 const ROW: f32 = 50.0;
-const SHARES: [f32; 3] = [0.33, 0.45, 0.22];
+const SHARES: [f32; 3] = [0.46, 0.36, 0.18];
+
+/// The size of the line under an option's name that says what it does.
+const ABOUT: f32 = 12.5;
+
+/// Shows the Settings page at `page`'s tab.
+pub fn open(app: &mut App, page: Page) {
+    app.page = crate::Page::Settings;
+    app.settings_tab = MAIN.iter().position(|p| *p == page).unwrap_or(MAIN.len());
+}
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let about = if app.game.running() {
@@ -83,32 +98,56 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let mut changed = None;
     let mut reset = None;
     let footer = 40.0;
+    let safe = SETTINGS
+        .iter()
+        .find(|s| s.key == "safe_mode")
+        .is_some_and(|s| matches!(current(&parsed, s), Ok(Some(i)) if s.choices[i].text == "on"));
     egui::ScrollArea::vertical()
         .id_salt(page.section())
         .auto_shrink(false)
         .max_height(ui.available_height() - footer)
         .show(ui, |ui| {
-            // An option of another one's choice is listed only with it (`Setting::listed`).
             let chosen = |s: &Setting| match current(&parsed, s) {
                 Ok(Some(i)) => s.choices[i].text,
                 _ => "default",
             };
-            let shown = SETTINGS
-                .iter()
-                .filter(|s| s.page == page && s.listed(&chosen));
-            for (n, s) in shown.enumerate() {
+            for (n, s) in SETTINGS.iter().filter(|s| s.page == page).enumerate() {
                 let now = current(&parsed, s);
-                row(ui, n, ROW, |ui| {
-                    let [w_name, w_value, w_when] = widths(ui);
-                    name(ui, w_name, s);
-                    if let Some(to) = cell(ui, w_value, |ui| value(ui, w_value, s, &now)) {
+                // An option of another one's choice is held without it.
+                let needs = unmet(s, &chosen);
+                // Its cells' widths, as `row` lays them out in what it leaves of the width.
+                let gaps = 2.0 * ui.spacing().item_spacing.x;
+                let [w_name, w_value, w_when] =
+                    SHARES.map(|share| ((ui.available_width() - 20.0 - gaps) * share).floor());
+                let about = ui
+                    .painter()
+                    .layout(
+                        s.about.to_owned(),
+                        egui::FontId::proportional(ABOUT),
+                        colour::DIM,
+                        w_name,
+                    )
+                    .size()
+                    .y;
+                let height = (about + 50.0).max(ROW);
+                row(ui, n, height, |ui| {
+                    name(ui, w_name, s, needs);
+                    let asked = cell(ui, w_value, |ui| {
+                        ui.add_enabled_ui(needs.is_none(), |ui| value(ui, w_value, s, &now))
+                            .inner
+                    });
+                    if let Some(to) = asked {
                         changed = Some((s, to));
                     }
-                    let back = cell(ui, w_when, |ui| marker(app, ui, s, &now));
+                    let back = cell(ui, w_when, |ui| marker(ui, s, &now, safe));
                     if back {
                         changed = Some((s, None));
                     }
                 });
+            }
+            if page == Page::Controls {
+                ui.add_space(14.0);
+                card(ui, keys);
             }
         });
     ui.add_space(6.0);
@@ -205,30 +244,67 @@ pub fn current(parsed: &file::File, s: &Setting) -> Current {
     }
 }
 
-/// The cells' widths in a row `ui` lays out.
-fn widths(ui: &egui::Ui) -> [f32; 3] {
-    let gaps = 2.0 * ui.spacing().item_spacing.x;
-    let width = ui.available_width() - gaps;
-    SHARES.map(|share| (width * share).floor())
+/// What `s` needs that is not chosen, said for the player: its own need, or that of the option
+/// it needs. `chosen` gives an option's choice as its text, `default` for none.
+fn unmet(s: &Setting, chosen: &dyn Fn(&Setting) -> &'static str) -> Option<&'static str> {
+    let needs = s.needs()?;
+    let other = SETTINGS.iter().find(|o| o.key == needs.key)?;
+    if needs.any_of.contains(&chosen(other)) {
+        unmet(other, chosen)
+    } else {
+        Some(needs.reason)
+    }
 }
 
-/// The option's name, its hover saying what it does, and under it what
-/// its default is.
-fn name(ui: &mut egui::Ui, width: f32, s: &Setting) {
+/// The keys the layer takes in the game, on the Controls tab.
+fn keys(ui: &mut egui::Ui) {
+    const KEYS: [(&str, &str); 5] = [
+        (
+            "F10",
+            "The settings menu over the game: these options, changed while it runs.",
+        ),
+        ("F9", "The performance overlay."),
+        ("F7", "First-person view."),
+        (
+            "F2",
+            "Lets the mouse cursor go; a click in the window takes it back.",
+        ),
+        ("Alt+Enter", "Window or borderless over the whole monitor."),
+    ];
+    caption(ui, "Keys in the game", colour::DIM);
+    ui.add_space(8.0);
+    for (key, does) in KEYS {
+        ui.horizontal(|ui| {
+            cell(ui, 90.0, |ui| {
+                ui.label(
+                    RichText::new(key)
+                        .font(tempo_theme::semibold(13.5))
+                        .color(colour::IVORY),
+                );
+            });
+            ui.label(RichText::new(does).color(colour::TEXT));
+        });
+    }
+}
+
+/// The option's name, what it does under it, and then its default, or what it needs where it
+/// is held (`needs`).
+fn name(ui: &mut egui::Ui, width: f32, s: &Setting, needs: Option<&'static str>) {
     cell(ui, width, |ui| {
         ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 1.0;
-            ui.add(egui::Label::new(RichText::new(s.label).color(colour::IVORY)).truncate())
-                .on_hover_text(s.about);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(capital(&s.default_text()))
-                        .size(12.0)
-                        .color(colour::DIM),
-                )
-                .truncate(),
-            )
-            .on_hover_text(s.about);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let tone = if needs.is_some() {
+                colour::DIM
+            } else {
+                colour::IVORY
+            };
+            ui.add(egui::Label::new(RichText::new(s.label).color(tone)).truncate());
+            ui.add(egui::Label::new(RichText::new(s.about).size(ABOUT).color(colour::DIM)).wrap());
+            let (under, tone) = match needs {
+                Some(needs) => (needs.to_owned(), colour::SAND),
+                None => (capital(&s.default_text()), colour::DIM),
+            };
+            ui.add(egui::Label::new(RichText::new(under).size(12.0).color(tone)).truncate());
         });
     });
 }
@@ -242,11 +318,40 @@ fn value(ui: &mut egui::Ui, width: f32, s: &Setting, now: &Current) -> Option<Op
     } else {
         s.control()
     };
+    if let (Ok(now), Some((off, on))) = (now, on_off(s)) {
+        return switched(ui, s, *now, off, on);
+    }
     match control {
         Control::Segments => segments(ui, s, now),
         Control::Slider(order) => slider(ui, width, s, now, &order),
         Control::List => list(ui, width, s, now),
     }
+}
+
+/// The choices of an option that is on or off and whose default is one of the two: `off`'s and
+/// `on`'s. Such an option is shown as the switch.
+fn on_off(s: &Setting) -> Option<(usize, usize)> {
+    let at = |text: &str| s.choices.iter().position(|c| c.text == text);
+    let pair = (at("off")?, at("on")?);
+    (s.choices.len() == 2 && s.default_choice().is_some()).then_some(pair)
+}
+
+/// The switch of an option that is on or off; the new value if it was pressed, default where
+/// that is what was chosen.
+fn switched(
+    ui: &mut egui::Ui,
+    s: &Setting,
+    now: Option<usize>,
+    off: usize,
+    on: usize,
+) -> Option<Option<usize>> {
+    let stands = s.default_choice();
+    let mut is_on = now.or(stands) == Some(on);
+    if !switch(ui, &mut is_on) {
+        return None;
+    }
+    let to = Some(if is_on { on } else { off });
+    Some(if to == stands { None } else { to })
 }
 
 /// A button of a row of them: lit in amber when it is the one chosen.
@@ -344,6 +449,8 @@ fn list(ui: &mut egui::Ui, width: f32, s: &Setting, now: &Current) -> Option<Opt
     let selected = match now {
         Ok(Some(i)) => text_of(*i),
         Ok(None) => stands.map_or_else(|| default.clone(), text_of),
+        // The run takes an option read at its start as it is written; another's is ignored.
+        Err(text) if s.at_launch() => format!("{text} (custom)"),
         Err(text) => format!("{text} (not a value it takes)"),
     };
     let chosen = now.clone().ok();
@@ -370,11 +477,11 @@ fn list(ui: &mut egui::Ui, width: f32, s: &Setting, now: &Current) -> Option<Opt
 }
 
 /// Whether the option is given only as the game starts, and what fixes it
-/// over the file for a run from here. (Where the menu's change waits for
+/// over the file for a run from here (`safe`: safe mode is on). (Where the menu's change waits for
 /// the title's frame reset, nothing is said: from here every change waits
 /// for the next start alike.) First, when the option is not at its default,
 /// a button that puts it back: whether it was pressed.
-fn marker(app: &App, ui: &mut egui::Ui, s: &Setting, now: &Current) -> bool {
+fn marker(ui: &mut egui::Ui, s: &Setting, now: &Current, safe: bool) -> bool {
     let back = *now != Ok(None)
         && ui
             .small_button("Reset")
@@ -387,7 +494,7 @@ fn marker(app: &App, ui: &mut egui::Ui, s: &Setting, now: &Current) -> bool {
             );
     }
     let Some(var) = s.env else { return back };
-    if app.choices.safe_mode && crate::jobs::SAFE_MODE.iter().any(|(v, _)| *v == var) {
+    if safe && SAFE_MODE.iter().any(|(v, _)| *v == var) {
         ui.label(RichText::new("off in safe mode").color(colour::DIM));
     } else if let Ok(value) = std::env::var(var) {
         ui.colored_label(colour::ORANGE, format!("{var}={value} wins"))

@@ -1,18 +1,19 @@
-//! Play: the game, the player, the console and the run's options, and the
-//! button that starts it, in one card; this computer against what the layer
-//! needs in another beside it, and how the shaders stand under that. The game's build is checked against the
-//! builds the layer knows (`tempo_game::KNOWN_BUILDS`) as soon as it is
-//! chosen.
+//! Play: the game, the player and the button that starts the run, in one
+//! card, and under it what the run starts with where it is not the usual
+//! (the Launch tab of Settings holds it); beside them what this computer
+//! lacks of what the layer needs, when it lacks anything, and how the
+//! shaders stand. The game's build is checked against the builds the layer
+//! knows (`tempo_game::KNOWN_BUILDS`) as soon as it is chosen.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
 use egui::{RichText, Stroke};
+use tempo_game::settings::{Page, SETTINGS, file, shown};
 use tempo_theme::colour;
 
 use crate::App;
-use crate::choices::Console;
 use crate::jobs::{self, Launch, State};
 use crate::pages::{caption, card};
 
@@ -20,11 +21,6 @@ use crate::pages::{caption, card};
 #[derive(Default)]
 pub struct Play {
     check: Option<Check>,
-    /// `tempo nv-profile` run as administrator, while it runs
-    /// (`crate::system::set_shader_heap`).
-    shader_heap: Option<Arc<OnceLock<Result<(), String>>>>,
-    /// Why the last one did not set the heap.
-    shader_heap_failed: Option<String>,
     /// The easter egg's loop, made once it is first shown.
     clip: Option<crate::clip::Clip>,
 }
@@ -82,27 +78,100 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     ui.set_width(left);
                     card(ui, |ui| run(app, ui, &ctx));
                     ui.add_space(GAP);
-                    card(ui, |ui| options(app, ui));
+                    card(ui, |ui| launch(app, ui));
                 });
                 ui.vertical(|ui| {
                     ui.set_width(width - GAP - left);
-                    card(ui, |ui| computer(app, ui, &ctx));
-                    ui.add_space(GAP);
+                    if crate::pages::system::has_problems(app) {
+                        card(ui, |ui| {
+                            crate::pages::system::computer(app, ui, &ctx, true);
+                            ui.add_space(6.0);
+                            if ui.link("This computer, on the System page").clicked() {
+                                app.open_system(crate::pages::system::Tab::Computer);
+                            }
+                        });
+                        ui.add_space(GAP);
+                    }
                     card(ui, |ui| shaders(app, ui, &ctx));
                 });
             });
         });
 }
 
-/// A fact in a small box.
+/// The title's settings file as it stands, for the game chosen: nothing written where there is
+/// none yet.
+fn settings(app: &App) -> Option<file::File> {
+    let path = jobs::settings_file(app.data.as_ref().ok()?, app.choices.game.as_ref()?)?;
+    Some(file::File::parse(
+        &std::fs::read_to_string(path).unwrap_or_default(),
+    ))
+}
+
+/// The console the run is for, as the settings file's row says it.
+fn console(file: Option<&file::File>) -> String {
+    let row = SETTINGS
+        .iter()
+        .find(|s| s.key == "console")
+        .expect("the console is a row of the settings");
+    let chosen = file.and_then(|f| crate::pages::settings::current(f, row).ok().flatten());
+    let choice = chosen.or(row.as_default()).unwrap_or(0);
+    shown(row.choices[choice].text)
+}
+
+/// What the run starts with: the rows of the settings' Launch tab that are not at their
+/// defaults, in chips, and the way to the tab.
+fn launch(app: &mut App, ui: &mut egui::Ui) {
+    caption(ui, "Launch options", colour::DIM);
+    ui.add_space(8.0);
+    let file = settings(app);
+    let mut any = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for row in SETTINGS.iter().filter(|s| s.page == Page::Launch) {
+            let now = file
+                .as_ref()
+                .map_or(Ok(None), |f| crate::pages::settings::current(f, row));
+            let value = match now {
+                Ok(Some(i)) if Some(i) != row.as_default() => shown(row.choices[i].text),
+                Ok(_) => continue,
+                Err(written) => written,
+            };
+            let tone = if row.key == "safe_mode" {
+                colour::AMBER
+            } else {
+                colour::TEXT
+            };
+            chip(ui, format!("{}: {value}", row.label), tone);
+            any = true;
+        }
+        if !any {
+            ui.label(RichText::new("All as usual.").color(colour::DIM));
+        }
+    });
+    ui.add_space(8.0);
+    if ui
+        .link("Console, safe mode, intro movies, memory limits…")
+        .clicked()
+    {
+        crate::pages::settings::open(app, Page::Launch);
+    }
+}
+
+/// A fact in a small box, whole on one line: where a wrapped row has no room left for it, it
+/// starts the next.
 fn chip(ui: &mut egui::Ui, text: impl Into<String>, tone: egui::Color32) {
+    const MARGIN: i8 = 9;
+    let text = ui
+        .painter()
+        .layout_no_wrap(text.into(), egui::FontId::proportional(13.0), tone);
+    if text.size().x + 2.0 * f32::from(MARGIN) > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
     egui::Frame::new()
         .fill(colour::RAISED)
         .corner_radius(tempo_theme::RADIUS)
-        .inner_margin(egui::Margin::symmetric(9, 4))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text.into()).size(13.0).color(tone))
-        });
+        .inner_margin(egui::Margin::symmetric(MARGIN, 4))
+        .show(ui, |ui| ui.label(text));
 }
 
 /// Whether the game can start now.
@@ -117,8 +186,9 @@ fn ready(app: &App) -> bool {
 fn run(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     caption(ui, "Play", colour::DIM);
     ui.add_space(2.0);
+    let console = console(settings(app).as_ref());
     ui.label(
-        RichText::new(format!("{} · {}", player(app), app.choices.console.label()))
+        RichText::new(format!("{} · {console}", player(app)))
             .font(tempo_theme::bold(30.0))
             .color(colour::IVORY),
     );
@@ -167,7 +237,7 @@ fn standing(app: &App) -> (String, egui::Color32, Option<String>) {
             ),
             None => "Precompiling shaders: Play waits for it".to_owned(),
         };
-        let about = "The precompile and the game would compile the same pipelines: stop it on the Shaders page to play now.";
+        let about = "The precompile and the game would compile the same pipelines: stop it on the System page to play now.";
         return (said, colour::AMBER, Some(about.to_owned()));
     }
     match app.choices.game.as_deref() {
@@ -216,8 +286,8 @@ fn shaders(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             crate::pages::shaders::precompile_button(app, ui, ctx, [130.0, 32.0]);
             ui.add_space(6.0);
         }
-        if ui.link("Shaders page").clicked() {
-            app.page = crate::Page::Shaders;
+        if ui.link("Shaders and caches").clicked() {
+            app.open_system(crate::pages::system::Tab::Shaders);
         }
     });
 }
@@ -230,188 +300,8 @@ fn player(app: &App) -> String {
         .unwrap_or_else(|| tempo_core::profiles::default_profile().gamertag)
 }
 
-/// The run's options: the console, safe mode, and the memory budgets.
-fn options(app: &mut App, ui: &mut egui::Ui) {
-    caption(ui, "Options", colour::DIM);
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Console").color(colour::DIM));
-        ui.add_space(8.0);
-        // A console, with "(experimental)" beside the ones the title was
-        // not made for.
-        let text = |console: Console| {
-            let mut job = egui::text::LayoutJob::default();
-            let plain = egui::TextFormat {
-                font_id: egui::FontId::proportional(14.0),
-                color: colour::TEXT,
-                ..Default::default()
-            };
-            job.append(console.label(), 0.0, plain.clone());
-            if console.experimental() {
-                let dim = egui::TextFormat {
-                    color: colour::DIM,
-                    ..plain
-                };
-                job.append("(experimental)", 6.0, dim);
-            }
-            job
-        };
-        egui::ComboBox::from_id_salt("console")
-            .width(200.0)
-            .selected_text(text(app.choices.console))
-            .show_ui(ui, |ui| {
-                for console in Console::ALL {
-                    ui.selectable_value(&mut app.choices.console, console, text(console));
-                }
-            });
-    });
-    ui.add_space(4.0);
-    ui.checkbox(&mut app.choices.safe_mode, "Safe mode");
-    ui.label(
-        RichText::new(
-            "Upscaler, frame generation and Reflex off for this run, whatever the settings say.",
-        )
-        .color(colour::DIM),
-    );
-    ui.add_space(4.0);
-    ui.checkbox(&mut app.choices.easter_egg, "Easter egg");
-    ui.label(
-        RichText::new("A short loop beside the shaders' progress, here and over the game.")
-            .color(colour::DIM),
-    );
-    ui.add_space(6.0);
-    egui::CollapsingHeader::new("Video memory limits")
-        .default_open(app.choices.stream_budget.is_some() || app.choices.card_budget.is_some())
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new(
-                    "Both are off by default; a card with memory to spare needs neither. Turn one on when the card's memory fills up: the performance panel's (F9) VRAM line nears its budget, and the game stutters or shows blurry textures for a while.",
-                )
-                .color(colour::DIM),
-            );
-            ui.add_space(6.0);
-            budget(
-                ui,
-                &mut app.choices.stream_budget,
-                "Limit the game's streaming",
-                "The most memory the game fills with the textures and models it loads as you move. It loads less detail to stay under it, as on a smaller console.",
-                "For a card with less memory than the game asks for, where the VRAM line reaches its budget.",
-                6_000,
-            );
-            budget(
-                ui,
-                &mut app.choices.card_budget,
-                "Limit the video memory tempo uses",
-                "The most of the card's memory tempo lets the game use. Near it, tempo empties its caches and moves what it can to the PC's memory, before Windows does it more slowly.",
-                "When other programs use the card at the same time (a browser, a stream, a second game), or to try how the game runs on a smaller card.",
-                8_000,
-            );
-        });
-    ui.add_space(8.0);
-    shortcut(app, ui);
-}
-
-/// The button that puts a shortcut to the launcher on the desktop
-/// (`crate::shortcut`), or makes it again where one is.
-fn shortcut(app: &mut App, ui: &mut egui::Ui) {
-    let there = crate::shortcut::exists();
-    ui.horizontal(|ui| {
-        let label = if there {
-            "Make the desktop shortcut again"
-        } else {
-            "Add a shortcut to the desktop"
-        };
-        if ui.button(label).clicked() {
-            let made = std::env::current_exe()
-                .map_err(|e| format!("the launcher's own path: {e}"))
-                .and_then(|exe| crate::shortcut::create(&exe));
-            if let Err(e) = made {
-                app.note = Some(format!("Desktop shortcut not made: {e}"));
-            }
-        }
-        if there {
-            ui.label(RichText::new("On the desktop.").color(colour::DIM));
-        }
-    });
-}
-
-/// This computer against what the layer needs (`crate::system`).
-fn computer(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    use crate::system::Weight;
-    caption(ui, "This computer", colour::DIM);
-    ui.add_space(8.0);
-    let Some(answer) = app.system.as_ref() else {
-        return;
-    };
-    let system = match answer.get() {
-        None => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.weak("checking…");
-            });
-            return;
-        }
-        Some(Err(why)) => {
-            ui.colored_label(ui.visuals().warn_fg_color, format!("Not checked: {why}"));
-            return;
-        }
-        Some(Ok(system)) => system,
-    };
-    for (label, value) in [("Card", system.card()), ("Processor", system.processor())] {
-        ui.label(RichText::new(label).size(12.5).color(colour::DIM));
-        ui.label(RichText::new(value).color(colour::IVORY));
-        ui.add_space(6.0);
-    }
-    ui.add_space(4.0);
-    let findings = system.findings();
-    let small = system.shader_heap_small();
-    if findings.is_empty() {
-        ui.colored_label(colour::OK, "Everything the layer needs is here.");
-    }
-    for (weight, text) in findings {
-        match weight {
-            Weight::Blocks => ui.colored_label(ui.visuals().error_fg_color, text),
-            Weight::Warns => ui.colored_label(ui.visuals().warn_fg_color, text),
-            Weight::Notes => ui.weak(text),
-        };
-    }
-    if small || app.play.shader_heap.is_some() {
-        shader_heap(app, ui, ctx);
-    }
-}
-
-/// The button that raises NVIDIA's heap for shaders in the driver's
-/// profile for `tempo.exe` (`crate::system::set_shader_heap`), and what
-/// came of it: once set, `tempo check` is asked again.
-fn shader_heap(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    let done = app.play.shader_heap.as_ref().and_then(|d| d.get()).cloned();
-    if let Some(done) = done {
-        app.play.shader_heap = None;
-        match done {
-            Ok(()) => app.system = None,
-            Err(why) => app.play.shader_heap_failed = Some(why),
-        }
-    }
-    ui.horizontal(|ui| {
-        if app.play.shader_heap.is_some() {
-            ui.spinner();
-            ui.weak("setting the shader heap…");
-        } else if ui
-            .button("Set shader heap")
-            .on_hover_text("Runs `tempo nv-profile` as administrator: Windows asks first.")
-            .clicked()
-        {
-            app.play.shader_heap_failed = None;
-            app.play.shader_heap = Some(crate::system::set_shader_heap(&app.tempo, ctx));
-        }
-    });
-    if let Some(why) = &app.play.shader_heap_failed {
-        ui.colored_label(ui.visuals().warn_fg_color, why);
-    }
-}
-
 /// The game's path, the button to choose it, and what is known of it: its
-/// title and build, and the options that differ from the usual, in chips.
+/// title and build, in chips.
 fn game(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     ui.horizontal(|ui| {
         if ui.button("Browse…").clicked() {
@@ -465,17 +355,6 @@ fn game(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         if title.id != 0 {
             chip(ui, format!("Title {:08X}", title.id), colour::TEXT);
         }
-        if app.choices.safe_mode {
-            chip(ui, "Safe mode on", colour::AMBER);
-        } else {
-            chip(ui, "Safe mode off", colour::DIM);
-        }
-        if let Some(mb) = app.choices.stream_budget {
-            chip(ui, format!("Streaming {mb} MB"), colour::TEXT);
-        }
-        if let Some(mb) = app.choices.card_budget {
-            chip(ui, format!("Card {mb} MB"), colour::TEXT);
-        }
     });
     if title.id == 0 {
         ui.colored_label(
@@ -486,35 +365,6 @@ fn game(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     if let Some(Err(why)) = &build {
         ui.colored_label(colour::AMBER, why);
     }
-}
-
-/// An optional number of MB: off, or the value.
-fn budget(
-    ui: &mut egui::Ui,
-    value: &mut Option<u64>,
-    label: &str,
-    does: &str,
-    when: &str,
-    first: u64,
-) {
-    ui.horizontal(|ui| {
-        let mut on = value.is_some();
-        if ui.checkbox(&mut on, label).changed() {
-            *value = on.then_some(value.unwrap_or(first));
-        }
-        if let Some(mb) = value {
-            ui.add(
-                egui::DragValue::new(mb)
-                    .range(512..=65_536)
-                    .speed(64)
-                    .suffix(" MB"),
-            );
-            ui.label(RichText::new(format!("{:.1} GB", *mb as f64 / 1024.0)).color(colour::DIM));
-        }
-    });
-    ui.label(RichText::new(does).color(colour::TEXT));
-    ui.label(RichText::new(format!("When: {when}")).color(colour::DIM));
-    ui.add_space(6.0);
 }
 
 /// The button that starts or stops the run, the one that changes the
@@ -563,14 +413,19 @@ fn start(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         choices: &app.choices,
                         data,
                     };
+                    // The page stays: the run's output is on the Logs page.
                     app.game.start(jobs::command(&launch), data, "", ctx);
-                    // The run's output, as it comes, while the game's window takes the front.
-                    app.page = crate::Page::Logs;
                 }
             }
         }
         ui.add_enabled_ui(!app.game.running(), |ui| profile(app, ui));
     });
+    if app.game.running() {
+        ui.add_space(4.0);
+        if ui.link("Show the log").clicked() {
+            app.page = crate::Page::Logs;
+        }
+    }
     if let State::Failed(why) = &app.game.state {
         ui.colored_label(colour::ERROR, why);
     }
@@ -609,6 +464,11 @@ fn profile(app: &mut App, ui: &mut egui::Ui) {
                     app.choices.profile = (i > 0).then(|| p.gamertag.clone());
                     ui.close();
                 }
+            }
+            ui.separator();
+            if ui.button("Manage profiles…").clicked() {
+                app.page = crate::Page::Profiles;
+                ui.close();
             }
         });
     });

@@ -1,11 +1,11 @@
-//! The frame chain panel ([`super::chain`], F6) and the GPU panel
-//! ([`super::gpu`], F7): when each shows, the keys that move in them, and
+//! The frame chain panel ([`super::chain`]) and the GPU panel
+//! ([`super::gpu`]): when each shows, the keys that move in them, and
 //! their drawing.
 //!
 //! Shown from the start with `TEMPO_CHAIN_PANEL=1` and `TEMPO_GPU_PANEL=1`
-//! (read the first time the layer counts anything, [`super::feed`]);
-//! toggled by `tempo_hle`'s input ([`toggle`]), which takes the panels'
-//! keys from the title only while a panel shows ([`key`]).
+//! (read the first time the layer counts anything, [`super::feed`]). No key
+//! of the game's input shows or moves them now ([`toggle`] and [`key`] are
+//! what one would call): F7, once the GPU panel's, is first person's.
 //!
 //! Hidden, nothing of theirs runs: the present reads the overlay's one flag
 //! as before. Shown, a thread of their own (`tempo-panels`) samples what

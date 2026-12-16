@@ -93,10 +93,10 @@ impl Opt {
             None if self.def.target.layer_default().is_some() => self.def.default_text(),
             None => match self.title {
                 // A value `floor` raises is not the title's: say what runs.
-                Some(v) => match floor(self.def.key, None, v) {
-                    Some(ours) => format!("default \u{2013} {} (tempo)", self.number(ours)),
-                    None => format!("default \u{2013} {} (title)", self.number(v)),
-                },
+                Some(v) => format!(
+                    "default: {}",
+                    self.number(floor(self.def.key, None, v).unwrap_or(v))
+                ),
                 None => self.def.default_text(),
             },
         }

@@ -14,7 +14,7 @@ use egui::text::{LayoutJob, TextFormat};
 use tempo_theme::colour;
 
 use crate::App;
-use crate::pages::{title, toggle};
+use crate::pages::{filter, title};
 
 /// What a line is, by its level; [`Kind::Other`] for the lines the
 /// program writes itself, with none.
@@ -136,7 +136,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 Kind::Debug => colour::TEXT,
                 _ => kind.colour(),
             };
-            toggle(ui, &mut page.kinds[i], kind.label(), tone);
+            filter(ui, &mut page.kinds[i], kind.label(), tone);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
@@ -157,7 +157,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 let _ = std::fs::create_dir_all(&folder);
                 crate::open_folder(&folder);
             }
-            toggle(ui, &mut page.follow, "Auto-scroll", colour::AMBER);
+            filter(ui, &mut page.follow, "Auto-scroll", colour::AMBER);
         });
     });
     page.update(&log);

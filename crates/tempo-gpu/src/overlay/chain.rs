@@ -1,4 +1,4 @@
-//! The frame chain (F6, `TEMPO_CHAIN_PANEL=1`): what of the title's
+//! The frame chain (`TEMPO_CHAIN_PANEL=1`): what of the title's
 //! threads and of the card each frame waited for, as events kept while the
 //! panel shows, and the panel that walks them ([`walk`]).
 //!

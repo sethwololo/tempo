@@ -275,4 +275,27 @@ mod launch_tests {
             [("TEMPO_SKIP_BINK", "sometimes".to_owned())]
         );
     }
+
+    #[test]
+    fn the_launch_page_s_rows_give_their_variables() {
+        let vars = |text: &str| File::parse(text).launch_vars();
+        assert_eq!(
+            vars("[launch]\nconsole = series s\n"),
+            [("TEMPO_CONSOLE", "series-s".to_owned())]
+        );
+        assert!(vars("console = series x\n").is_empty(), "the default");
+        assert_eq!(
+            vars("safe_mode = on\n"),
+            [("TEMPO_SAFE_MODE", "1".to_owned())]
+        );
+        assert_eq!(
+            vars("stream_budget = 6 GB\ncard_budget = off\n"),
+            [("TEMPO_STREAM_BUDGET", "6144".to_owned())]
+        );
+        // A number of MB that is no row's choice, as an earlier launcher kept it.
+        assert_eq!(
+            vars("card_budget = 7000\n"),
+            [("TEMPO_CARD_BUDGET", "7000".to_owned())]
+        );
+    }
 }
