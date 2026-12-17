@@ -120,19 +120,42 @@ pub(crate) fn log_switches(frames: f64) {
 }
 
 /// The pool's size, `TEMPO_RT_POSITIONS_MB` (MiB, 1 to 4095: a pool offset is a dword),
-/// default [`POOL_MB`]. The triangles alive are not known before a run counts them; the report
-/// says the pool's most used.
+/// default [`POOL_MB_RESERVED`] ([`POOL_MB`] where the pool is made whole). The triangles alive
+/// are not known before a run counts them; the report says the pool's most used.
 fn pool_bytes() -> u64 {
-    let mb = std::env::var("TEMPO_RT_POSITIONS_MB")
+    asked_pool_mb().unwrap_or(POOL_MB_RESERVED) << 20
+}
+
+/// `TEMPO_RT_POSITIONS_MB`, where set and in range.
+fn asked_pool_mb() -> Option<u64> {
+    std::env::var("TEMPO_RT_POSITIONS_MB")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&mb| (1..4096).contains(&mb))
-        .unwrap_or(POOL_MB);
-    mb << 20
 }
 
-/// [`pool_bytes`] by default. Not measured: the triangles alive (a copy is 36 bytes a
-/// triangle). Host structures were 144.1 MB in one run and 229.4 MB in another.
+/// The pool's bytes: `size` ([`pool_bytes`]), cut to [`POOL_MB`] where the pool is made whole
+/// and no size was asked for (a whole pool is all card memory).
+fn pool_bytes_for(size: u64, reserved: bool, asked: bool) -> u64 {
+    if reserved || asked {
+        size
+    } else {
+        size.min(POOL_MB << 20)
+    }
+}
+
+/// The default where the pool is a reserved buffer ([`Sparse`]): only the chunks a run's
+/// triangles use have memory, so a large range costs no card memory until it is used, and the
+/// structure levels past the console's (`bvh_quality` from ultra) do not run out of
+/// [`POOL_MB`], where structures were dropped (by funk-larp's account, after sov87's guide).
+///
+/// From funk-larp, `crates/larp-gpu/src/rt.rs` (`POOL_MB_RESERVED`, its commit 828a816, which
+/// names larp-frontier).
+const POOL_MB_RESERVED: u64 = 2048;
+
+/// The pool's size where it cannot be a reserved buffer and none was asked for. Not measured:
+/// the triangles alive (a copy is 36 bytes a triangle). Host structures were 144.1 MB in one
+/// run and 229.4 MB in another.
 const POOL_MB: u64 = 512;
 
 /// The pool's chunk where it is a reserved buffer ([`Sparse`]): its ranges are taken first fit
@@ -263,10 +286,10 @@ fn make_ready() -> Option<Ready> {
     let device = host.device.cast::<ID3D12Device5>().ok()?;
     let decode = pass(&host.device, "packed indices", DECODE, &DECODE_ROOT)?;
     let positions = pass(&host.device, "quantised positions", POSITIONS, &DECODE_ROOT)?;
-    let size = pool_bytes();
-    let Some(copies) = make_copies(&host.device, size) else {
+    let asked = pool_bytes();
+    let Some((copies, size)) = make_copies(&host.device, asked) else {
         tracing::warn!(
-            mb = size >> 20,
+            mb = asked >> 20,
             "host ray tracing: the positions' pool or passes could not be made (its size: TEMPO_RT_POSITIONS_MB)"
         );
         return None;
@@ -300,7 +323,7 @@ fn make_ready() -> Option<Ready> {
 /// pool is a reserved buffer ([`Sparse`], chunks of [`POOL_CHUNK`]): a run uses what its
 /// triangles need of it, and its offsets stay where they are. Where one cannot be made it is
 /// made whole.
-fn make_copies(device: &ID3D12Device, size: u64) -> Option<Copies> {
+fn make_copies(device: &ID3D12Device, size: u64) -> Option<(Copies, u64)> {
     let triangles = pass(device, "triangle positions", TRIANGLES, &TRIANGLES_ROOT)?;
     let copy = pass(device, "copies of positions", COPY, &COPY_ROOT)?;
     let instances = pass(
@@ -316,6 +339,7 @@ fn make_copies(device: &ID3D12Device, size: u64) -> Option<Copies> {
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
         Class::Positions,
     );
+    let size = pool_bytes_for(size, sparse.is_some(), asked_pool_mb().is_some());
     let pool = match &sparse {
         Some(s) => {
             crate::host::note_buffer(WHAT, s.resource(), size);
@@ -330,13 +354,16 @@ fn make_copies(device: &ID3D12Device, size: u64) -> Option<Copies> {
     // SAFETY: a live buffer.
     let gpu = unsafe { pool.GetGPUVirtualAddress() };
     *ranges() = Some(Pool::new(size, sparse));
-    Some(Copies {
-        _pool: pool,
-        gpu,
-        triangles,
-        copy,
-        instances,
-    })
+    Some((
+        Copies {
+            _pool: pool,
+            gpu,
+            triangles,
+            copy,
+            instances,
+        },
+        size,
+    ))
 }
 
 /// The first dwords of the counts buffer: the sites' counters, the instance misses, then the
@@ -1395,6 +1422,15 @@ static SLABS: Mutex<Slabs> = Mutex::new(Slabs {
 
 fn slabs() -> std::sync::MutexGuard<'static, Slabs> {
     SLABS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Structure copies whose source and destination overlapped, made through a lease
+/// ([`copied`]; a total).
+static OVERLAPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether two card address ranges overlap (empty ones never do).
+fn overlaps(a: u64, a_len: u64, b: u64, b_len: u64) -> bool {
+    a_len != 0 && b_len != 0 && a < b.saturating_add(b_len) && b < a.saturating_add(a_len)
 }
 
 /// A structure's range of a [`Slab`]: its bytes are free again when its last holder drops it.
@@ -2608,6 +2644,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             return;
         };
         let (from_gpu, top, holds) = (from.gpu, from.top, from.holds.clone());
+        let from_size = from.size;
         let (build_flags, geom_sig) = (from.build_flags, from.geom_sig);
         // A compacted structure takes updates as its source did (D3D12 keeps in it what an
         // update needs while ALLOW_UPDATE is set, and an update's output needs its input's
@@ -2659,11 +2696,53 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         } else {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_CLONE
         };
+        // D3D12 leaves a structure copy whose source and destination overlap undefined
+        // ("Destination memory range cannot overlap source otherwise results are undefined",
+        // Microsoft's DirectX Raytracing specification, CopyRaytracingAccelerationStructure):
+        // one that does goes through a structure of its own, held by the list until its reset,
+        // and a clone from there.
+        //
+        // From funk-larp, `crates/larp-gpu/src/rt.rs` (`copied`, its commit 828a816, which
+        // names larp-frontier and Delusion 2.0.0-experimental.2, by DelusionalWizard).
+        let staging = if overlaps(from_gpu, from_size, gpu, size) {
+            let Some(lease) = Lease::take(size.max(from_size)) else {
+                gone(m, dest);
+                return;
+            };
+            if OVERLAPPED.fetch_add(1, Ordering::Relaxed) < 8 {
+                tracing::warn!(
+                    source = format_args!("{from_gpu:#x}"),
+                    source_size = from_size,
+                    dest = format_args!("{gpu:#x}"),
+                    size,
+                    "host ray tracing: a structure copy whose source and destination overlap goes through a \
+                     structure of its own (the first 8 are said)"
+                );
+            }
+            Some(lease)
+        } else {
+            None
+        };
         l.note_rt_write();
-        // SAFETY: an open list; both structures live while the list holds them.
+        // SAFETY: an open list; both structures (and the one between them) live while the
+        // list holds them.
         unsafe {
             l4.ResourceBarrier(&[uav_barrier_for(&from_resource)]);
-            l4.CopyRaytracingAccelerationStructure(gpu, from_gpu, how);
+            if let Some(lease) = &staging {
+                l4.CopyRaytracingAccelerationStructure(lease.gpu, from_gpu, how);
+                l4.ResourceBarrier(&[uav_barrier_for(&lease.resource)]);
+                l4.CopyRaytracingAccelerationStructure(
+                    gpu,
+                    lease.gpu,
+                    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_CLONE,
+                );
+            } else {
+                l4.CopyRaytracingAccelerationStructure(gpu, from_gpu, how);
+            }
+        }
+        if let Some(lease) = staging {
+            l.keep(&lease.resource);
+            l.hold(Box::new(lease));
         }
         if let (Some(f), Some(r)) = (&from_range, &range) {
             let copies = &ready.copies;

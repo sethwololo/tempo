@@ -26,6 +26,7 @@ use crate::hostmem::Pool;
 mod card;
 mod list_deferred;
 mod list_uses;
+mod plane_slots;
 mod removal;
 mod sends;
 mod submit;
@@ -2951,11 +2952,30 @@ float plane(float4 p : SV_Position) : SV_Depth {
 }
 "#;
 
-/// Views of twins the pass reads, in a heap of ours used as a ring.
-/// shortcut: a view must last until its list has run; with a pass for
-/// each command that writes a twin of a depth plane (a handful a frame)
-/// the ring is far from coming round.
+/// Views of twins the pass reads, in a heap of ours whose slots are fenced
+/// ([`plane_slots::PlaneSlotRing`]): a view lasts until its list has run.
 const PLANE_VIEWS: u32 = 256;
+
+/// The slots of one [`record_plane_pass`], held by its list until it is reset
+/// or dropped, then free once the submissions started by then have finished.
+struct PlaneSlotsLease {
+    pass: &'static PlanePass,
+    slots: Vec<u32>,
+}
+
+impl Drop for PlaneSlotsLease {
+    fn drop(&mut self) {
+        if self.slots.is_empty() {
+            return;
+        }
+        let fence = STARTED.load(Ordering::SeqCst);
+        self.pass
+            .slots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .release(self.slots.drain(..), fence);
+    }
+}
 
 /// What the pass draws with: the heap of its views of twins, and per kind
 /// of twin (16-bit steps or floats) and depth format the root signature
@@ -2965,7 +2985,7 @@ struct PlanePass {
     cpu: usize,
     gpu: u64,
     step: u32,
-    next: AtomicU32,
+    slots: Mutex<plane_slots::PlaneSlotRing>,
     made: Mutex<Vec<(bool, i32, Option<PlanePipeline>)>>,
 }
 
@@ -3000,7 +3020,7 @@ fn plane_pass() -> Option<&'static PlanePass> {
                 gpu: views.GetGPUDescriptorHandleForHeapStart().ptr,
                 step: host.device.GetDescriptorHandleIncrementSize(kind),
                 views,
-                next: AtomicU32::new(0),
+                slots: Mutex::new(plane_slots::PlaneSlotRing::new(PLANE_VIEWS)),
                 made: Mutex::default(),
             })
         }
@@ -3154,14 +3174,11 @@ impl PlanePass {
 /// scissor and topology and puts none of them back: the list records
 /// nothing of the title's after it, or has the title's state set again
 /// (`HostList::pass_state_left`).
-fn record_plane_pass(
-    list: &ID3D12GraphicsCommandList,
-    depth: &ID3D12Resource,
-    plane: &ID3D12Resource,
-) {
+fn record_plane_pass(host_list: &HostList, depth: &ID3D12Resource, plane: &ID3D12Resource) {
     let (Some(host), Some(pass)) = (host(), plane_pass()) else {
         return;
     };
+    let list: &ID3D12GraphicsCommandList = &host_list.list;
     // SAFETY: live resources.
     let (of, twin) = unsafe { (depth.GetDesc(), plane.GetDesc()) };
     // An R16 typeless twin (53) holds steps, read as R16_UINT (57); an R32
@@ -3176,9 +3193,30 @@ fn record_plane_pass(
     let Some((root, pipeline)) = pass.pipeline(steps, format) else {
         return;
     };
-    for slice in 0..u32::from(of.DepthOrArraySize) {
+    let mut lease = PlaneSlotsLease {
+        pass,
+        slots: Vec::new(),
+    };
+    'draws: for slice in 0..u32::from(of.DepthOrArraySize) {
         for mip in 0..u32::from(of.MipLevels) {
-            let slot = pass.next.fetch_add(1, Ordering::Relaxed) % PLANE_VIEWS;
+            let finished = FINISHED.load(Ordering::Acquire);
+            let taken = pass
+                .slots
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(finished);
+            let Some(slot) = taken else {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| {
+                    tracing::warn!(
+                        slots = PLANE_VIEWS,
+                        "depth planes: every view slot of the pass is still in flight; the draw is left out, \
+                         not drawn over a view in use (said once)"
+                    );
+                });
+                break 'draws;
+            };
+            lease.slots.push(slot);
             let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
                 Format: DXGI_FORMAT(if steps { 57 } else { 41 }),
                 ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
@@ -3245,6 +3283,9 @@ fn record_plane_pass(
             }
             crate::resource::PLANES[0].fetch_add(1, Ordering::Relaxed);
         }
+    }
+    if !lease.slots.is_empty() {
+        host_list.hold(Box::new(lease));
     }
 }
 

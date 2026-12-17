@@ -253,6 +253,19 @@ impl Host {
         crate::submitzones::host(|| send(&self.queues[crate::queues::GRAPHICS]));
     }
 
+    /// The graphics queue goes behind every copy sent to the copy queue so
+    /// far, ahead of new tile mappings of the pieces' buffers, which the copy
+    /// queue writes (`crate::sparse::send`, under the submission lock).
+    /// [`Host::behind_copies`] keeps the value waited for, so an unmapping
+    /// sent after this adds no second wait.
+    ///
+    /// From funk-larp, `crates/larp-gpu/src/host.rs`
+    /// (`tiles_behind_copies`, its commit 61d46f3, which names larp-amd
+    /// 4.6.1).
+    pub(crate) fn tiles_behind_copies(&self) {
+        self.behind_copies(crate::queues::GRAPHICS);
+    }
+
     /// A send mapped chunks of the pieces' buffers on the graphics queue
     /// (`crate::sparse::send`, under the submission lock): a fence of
     /// their own is signalled behind them there, for the copy queue

@@ -597,6 +597,17 @@ pub(crate) fn send(host: &crate::host::Host) {
             Ordering::Release,
         );
     }
+    // The copy queue writes other chunks of the pieces' buffers while the graphics queue maps
+    // these. D3D12's debug layer calls a mapping of a resource that another queue has writes to
+    // in the air a race (its message 1047), and funk-larp's issue 698 has 41 of them before a
+    // page fault on an AMD RX 9070 XT: on AMD's cards the graphics queue goes behind the copies
+    // sent so far for new mappings too (unmappings wait in `tiles_send` on every card). The
+    // copy queue waits only for mappings signalled before this, so neither waits for the other.
+    // (From funk-larp, `crates/larp-gpu/src/sparse.rs`, `send`, its commit 61d46f3; there on
+    // every card. On NVIDIA's no such fault was seen, and the wait is left out.)
+    if geometry && crate::vendor::vendor() == crate::vendor::AMD {
+        host.tiles_behind_copies();
+    }
     if !unmaps.is_empty() {
         host.tiles_send(true, |queue| update(queue, &mut unmaps));
     }
