@@ -1088,6 +1088,12 @@ fn emit_trace_ray_inline(
     );
 }
 
+/// The farthest an origin's or direction's coordinate may be from 0 for its ray to be traced:
+/// past what the structures' own positions and transforms hold.
+const RAY_REACH: f32 = 1e10;
+/// A direction with no coordinate past this from 0 is none.
+const RAY_STILL: f32 = 1e-20;
+
 /// Checks that the ray is ordered and its non-negative lower bound fits inside TMax.
 /// Compares the endpoint bits so the guard agrees with the range passed to TraceRayInline
 /// even when floating-point comparisons flush subnormals. Returns `(valid,
@@ -1095,6 +1101,12 @@ fn emit_trace_ray_inline(
 ///
 /// From LarpCity 67f33f4 and its open PR #4550 (GPL-3.0-or-later; without that PR's fast
 /// path for a constant +0 t min, which needs a constant reader this tree has not).
+///
+/// An origin and a direction are valid within [`RAY_REACH`], which nothing that is no number
+/// or infinite is, and where the direction goes somewhere (past [`RAY_STILL`]): a ray that
+/// is infinite or goes nowhere divides by zero or infinity at every box, and can send a card
+/// through a whole structure. From Clancy (ka1qux, clancy-larp 34c733f,
+/// `crates/clancy-shader/src/emit/rayquery.rs`; GPL-3.0-or-later).
 fn emit_ray_valid(
     s: &mut crate::emit::shader::Shader,
     c: usize,
@@ -1122,9 +1134,31 @@ fn emit_ray_valid(
     let in_order = s.m.cmp(c, pred::SLE, bits, max_key);
     let ordered = s.m.cmp(c, pred::ORD, tmin, tmax);
     let mut valid = s.m.bin(c, Bin::And, ordered, in_order);
+    let (reach, back) = (
+        s.m.f32(RAY_REACH.to_bits()),
+        s.m.f32((-RAY_REACH).to_bits()),
+    );
     for &v in origin.iter().chain(&direction) {
-        let ordered = s.m.cmp(c, pred::ORD, v, v);
-        valid = s.m.bin(c, Bin::And, valid, ordered);
+        // (false for what is no number)
+        let under = s.m.cmp(c, pred::OLT, v, reach);
+        let over = s.m.cmp(c, pred::OGT, v, back);
+        valid = s.m.bin(c, Bin::And, valid, under);
+        valid = s.m.bin(c, Bin::And, valid, over);
     }
+    let (still, still_back) = (
+        s.m.f32(RAY_STILL.to_bits()),
+        s.m.f32((-RAY_STILL).to_bits()),
+    );
+    let mut goes = s.m.cmp(c, pred::OGT, direction[0], still);
+    for (i, &v) in direction.iter().enumerate() {
+        for (p, by) in [(pred::OGT, still), (pred::OLT, still_back)] {
+            if i == 0 && p == pred::OGT {
+                continue;
+            }
+            let moves = s.m.cmp(c, p, v, by);
+            goes = s.m.bin(c, Bin::Or, goes, moves);
+        }
+    }
+    valid = s.m.bin(c, Bin::And, valid, goes);
     (valid, clamped_tmin)
 }
