@@ -92,11 +92,7 @@ impl Opt {
             Some(i) => self.def.choices[i].text.to_owned(),
             None if self.def.target.layer_default().is_some() => self.def.default_text(),
             None => match self.title {
-                // A value `floor` raises is not the title's: say what runs.
-                Some(v) => format!(
-                    "default: {}",
-                    self.number(floor(self.def.key, None, v).unwrap_or(v))
-                ),
+                Some(v) => format!("default: {}", self.number(v)),
                 None => self.def.default_text(),
             },
         }
@@ -794,113 +790,6 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
     }
 }
 
-/// What `key` is written as: `written` (ours, or `None` to leave the title's `title`), raised
-/// where the larp-dilih 1.2.3 fork's ray-tracing defaults say (ported 2026-12-07): ray-traced sun
-/// shadows Medium (1) at least (their Low gave blocky tiles), only with `TEMPO_RT_SUN_FLOOR=1`. Every
-/// other setting is the title's own or the chosen one, as in build 75 (soft shadows are not lowered).
-/// A value chosen in settings.ini, F10 or TEMPO_* stays (but the sun shadows' floor). The ray-tracing structures (`bvh_quality`) are left at the title's own: at Low
-/// the reflections trace coarse geometry (blocky, stair-stepped buildings in windows; 2026-12-07).
-/// The texture level bias left at default is 0, not the title's -1.5 (its own choice in the file and F10).
-fn floor(key: &str, written: Option<f64>, title: f64) -> Option<f64> {
-    floor_with(key, written, title, rt_sun_floor())
-}
-
-/// `TEMPO_RT_SUN_FLOOR=1` (off by default): ray-traced sun shadows are raised to Medium where the
-/// title or the player has them lower. Off, they stay the title's own: on a Series S profile the
-/// title has them off, and turning them on is card time the console never spends.
-fn rt_sun_floor() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("TEMPO_RT_SUN_FLOOR").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
-    })
-}
-
-fn floor_with(key: &str, written: Option<f64>, title: f64, sun_floor: bool) -> Option<f64> {
-    const MEDIUM: f64 = 1.0;
-    let value = written.unwrap_or(title);
-    match key {
-        "rt_directional_shadows" if sun_floor && value < MEDIUM => Some(MEDIUM),
-        "manual_mip_bias" if written.is_none() => Some(0.0),
-        _ => written,
-    }
-}
-
-#[cfg(test)]
-mod default_output_tests {
-    use super::{SETTINGS, fitting_choice, size_of};
-
-    fn pick(display: (u32, u32)) -> Option<(u32, u32)> {
-        let def = SETTINGS.iter().find(|d| d.key == "resolution").unwrap();
-        fitting_choice(def, display).map(|i| size_of(def.choices[i].value))
-    }
-
-    #[test]
-    fn the_default_output_fits_the_main_display() {
-        assert_eq!(pick((2560, 1440)), Some((2560, 1440)));
-        assert_eq!(pick((3440, 1440)), Some((3440, 1440)));
-        assert_eq!(pick((3840, 2160)), Some((3840, 2160)));
-        assert_eq!(pick((1920, 1200)), Some((1920, 1080)));
-        assert_eq!(pick((2560, 1600)), Some((2560, 1440)));
-        assert_eq!(pick((3840, 1600)), Some((3440, 1440)));
-        assert_eq!(pick((1366, 768)), Some((1280, 720)));
-        assert_eq!(pick((1024, 768)), None);
-    }
-}
-
-#[cfg(test)]
-mod floor_tests {
-    use super::floor_with;
-
-    #[test]
-    fn rt_sun_shadows_never_below_medium() {
-        assert_eq!(
-            floor_with("rt_directional_shadows", None, 0.0, true),
-            Some(1.0)
-        );
-        assert_eq!(floor_with("rt_directional_shadows", None, 1.0, true), None);
-        assert_eq!(
-            floor_with("rt_directional_shadows", Some(0.0), 3.0, true),
-            Some(1.0)
-        );
-        assert_eq!(
-            floor_with("rt_directional_shadows", Some(3.0), 0.0, true),
-            Some(3.0)
-        );
-        // Off (the default): the title's own.
-        assert_eq!(floor_with("rt_directional_shadows", None, 0.0, false), None);
-        assert_eq!(
-            floor_with("rt_directional_shadows", Some(0.0), 3.0, false),
-            Some(0.0)
-        );
-    }
-
-    #[test]
-    fn texture_bias_default_is_zero() {
-        assert_eq!(floor_with("manual_mip_bias", None, -1.5, false), Some(0.0));
-        assert_eq!(
-            floor_with("manual_mip_bias", Some(-1.5), -1.5, false),
-            Some(-1.5)
-        );
-        assert_eq!(
-            floor_with("manual_mip_bias", Some(0.5), -1.5, false),
-            Some(0.5)
-        );
-    }
-
-    #[test]
-    fn soft_shadows_and_structures_stay_the_titles() {
-        assert_eq!(floor_with("shadow_soft_shadows", None, 2.0, false), None);
-        assert_eq!(
-            floor_with("shadow_soft_shadows", Some(2.0), 2.0, false),
-            Some(2.0)
-        );
-        assert_eq!(floor_with("bvh_quality", None, 2.0, false), None);
-        assert_eq!(floor_with("bvh_quality", None, 0.0, false), None);
-        assert_eq!(floor_with("bvh_quality", Some(2.0), 2.0, false), Some(2.0));
-        assert_eq!(floor_with("rt_local_shadows", None, 0.0, false), None);
-    }
-}
-
 /// The back-buffer block has room for a 4K UI plane (`apps/larp` hooks'
 /// `patch_backbuffer_budget`).
 static UI_PLANE_ROOM: AtomicBool = AtomicBool::new(false);
@@ -981,6 +870,8 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
 /// At the entry of `frame_settings_mgr_apply(manager, block, flag)`: our
 /// values into `block`, which the title is about to make current; the
 /// title's own values read from it first where ours are not in it.
+/// A key left at default keeps the title's own value, whatever it is: the
+/// layer puts no value of its own, or of another project's, in its place.
 ///
 /// # Safety
 /// `block` must be the title's settings block, [`BLOCK_SIZE`] bytes,
@@ -996,7 +887,7 @@ pub unsafe fn applying(block: *mut u8) {
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
-        match floor(o.def.key, o.written(), was) {
+        match o.written() {
             None => o.title = Some(was),
             Some(v) => {
                 if first {
@@ -1168,4 +1059,26 @@ fn thread() -> String {
     // SAFETY: a plain query.
     let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
     format!("thread {id}")
+}
+
+#[cfg(test)]
+mod default_output_tests {
+    use super::{SETTINGS, fitting_choice, size_of};
+
+    fn pick(display: (u32, u32)) -> Option<(u32, u32)> {
+        let def = SETTINGS.iter().find(|d| d.key == "resolution").unwrap();
+        fitting_choice(def, display).map(|i| size_of(def.choices[i].value))
+    }
+
+    #[test]
+    fn the_default_output_fits_the_main_display() {
+        assert_eq!(pick((2560, 1440)), Some((2560, 1440)));
+        assert_eq!(pick((3440, 1440)), Some((3440, 1440)));
+        assert_eq!(pick((3840, 2160)), Some((3840, 2160)));
+        assert_eq!(pick((1920, 1200)), Some((1920, 1080)));
+        assert_eq!(pick((2560, 1600)), Some((2560, 1440)));
+        assert_eq!(pick((3840, 1600)), Some((3440, 1440)));
+        assert_eq!(pick((1366, 768)), Some((1280, 720)));
+        assert_eq!(pick((1024, 768)), None);
+    }
 }

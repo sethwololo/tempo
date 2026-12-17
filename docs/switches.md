@@ -309,7 +309,6 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_VIBRANCE_BALANCE=r,g,b` | Vibrance's weight per channel, 0 to 4 each. |
 | `TEMPO_STRETCH=1` | The picture stretched to a window of another shape, not letterboxed. |
 | `TEMPO_NVIDIA_SHADOW_REPLACE` | Which build of the NVIDIA shadow replacement: `o3`, `od`, or `off`. |
-| `TEMPO_RT_SUN_FLOOR=1` | Ray-traced sun shadows raised to Medium at least. |
 
 ### Measuring
 
