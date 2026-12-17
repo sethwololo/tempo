@@ -2705,6 +2705,10 @@ pub(crate) struct HostList {
     /// The same list as `ID3D12GraphicsCommandList7`, for its `Barrier`
     /// (`crate::barriers`): cast once when the list is made.
     pub(crate) list7: ID3D12GraphicsCommandList7,
+    /// The same list as `ID3D12GraphicsCommandList9`, for dynamic depth
+    /// bias (`RSSetDepthBias`, `crate::draw::State::bind`); `None` on a
+    /// runtime without it.
+    pub(crate) list9: Option<ID3D12GraphicsCommandList9>,
     /// Work for submission time, in recorded order.
     deferred: Mutex<Deferred>,
     /// Copies the list holds (`Deferred::copies_held`), each at the place
@@ -7811,6 +7815,29 @@ impl Host {
         })
     }
 
+    /// Whether the host has dynamic depth bias (`D3D12_OPTIONS16`: a
+    /// pipeline made with `D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS`
+    /// takes its bias from the list's `RSSetDepthBias`); logged once.
+    pub(crate) fn dynamic_depth_bias(&self) -> bool {
+        static HAS: OnceLock<bool> = OnceLock::new();
+        *HAS.get_or_init(|| {
+            let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+            // SAFETY: writes `options` of the given size.
+            let ok = unsafe {
+                self.device
+                    .CheckFeatureSupport(
+                        D3D12_FEATURE_D3D12_OPTIONS16,
+                        (&raw mut options).cast(),
+                        size_of_val(&options) as u32,
+                    )
+                    .is_ok()
+            };
+            let supported = ok && options.DynamicDepthBiasSupported.as_bool();
+            tracing::info!(supported, "host device: dynamic depth bias");
+            supported
+        })
+    }
+
     /// A new list, open for recording on one of this thread's allocators.
     #[track_caller]
     pub(crate) fn new_list(&self) -> windows::core::Result<HostList> {
@@ -7925,9 +7952,11 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             crate::passes::watch(&list);
             let list7 = list.cast::<ID3D12GraphicsCommandList7>()?;
+            let list9 = list.cast::<ID3D12GraphicsCommandList9>().ok();
             Ok(HostList {
                 list,
                 list7,
+                list9,
                 deferred: Mutex::default(),
                 held_lately: Default::default(),
                 scratch: Mutex::default(),
