@@ -60,6 +60,9 @@ pub(crate) struct Pending {
     base: Option<Arc<Pending>>,
     /// bandaid (`TEMPO_PIPE_SKIP=colour`): the frame its first draw was skipped in (`u64::MAX`: none).
     skipped_since: AtomicU64,
+    /// One of its shaders draws the title's shadows, by its name
+    /// ([`Pending::draws_shadows`]); found at the first look.
+    shadow: OnceLock<bool>,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the graphics state (whose input
@@ -86,6 +89,7 @@ impl Pending {
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: None,
+            shadow: OnceLock::new(),
         }
     }
 
@@ -105,6 +109,7 @@ impl Pending {
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: Some(base.clone()),
+            shadow: OnceLock::new(),
         }
     }
 
@@ -229,14 +234,27 @@ impl Pending {
 
     /// Whether what a draw or dispatch with it would have written can be
     /// lost for good when it is dropped ([`wait_lasting`]): a dispatch's
-    /// results are read by later passes and frames, and the title's
-    /// decoration bake draws its characters' skin once, while it loads.
+    /// results are read by later passes and frames, the title's
+    /// decoration bake draws its characters' skin once, while it loads, and
+    /// a far shadow cascade is drawn once and kept, so a caster skipped
+    /// there stays missing until the cascade is drawn again
+    /// ([`shadow_wait`]). A quad mask variant of a shadow pipeline is not:
+    /// its draw falls back to the base pipeline meanwhile.
     fn lasting(&self) -> bool {
         self.computes()
             || self
                 .shaders
                 .iter()
                 .any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
+            || (self.base.is_none() && self.draws_shadows() && shadow_wait())
+    }
+
+    /// Whether one of its shaders draws the title's shadows: its name
+    /// ([`entry_name`]) has `Shadow` in it. Found once, at the first look.
+    fn draws_shadows(&self) -> bool {
+        *self
+            .shadow
+            .get_or_init(|| self.shaders.iter().any(|s| shadow_named(&s.container)))
     }
 
     /// Its shaders with the title's names for them, from their containers
@@ -279,8 +297,38 @@ pub(crate) fn key_of<'a>(
     key.finalize().to_hex()[..32].to_owned()
 }
 
+/// Whether the title's name of the shader in `container` ([`entry_name`])
+/// says it draws shadows: cascaded, cached, local and tiled
+/// (`MS_VS_CascadeShadows_draw`, ...).
+///
+/// From Clancy (ka1qux, clancy-larp 88df448,
+/// `crates/clancy-gpu/src/pipeline/make.rs`; GPL-3.0-or-later), after
+/// vodka-rdna 35afbfb (VGLALALA's `LARP_SHADOW_WAIT`).
+fn shadow_named(container: &[u8]) -> bool {
+    entry_name(container).is_some_and(|n| n.contains("Shadow"))
+}
+
+/// `TEMPO_SHADOW_WAIT` (on; `0` turns it off): a draw of the title's
+/// shadows ([`shadow_named`]) whose pipeline is still being made waits for
+/// it as a dispatch does ([`Pending::lasting`]), instead of being skipped
+/// (`TEMPO_COMPILE_ASYNC`, `TEMPO_PIPE_SKIP`). The cost: a short hitch the
+/// first time such a pipeline is not ready. From Clancy 88df448, as
+/// [`shadow_named`].
+fn shadow_wait() -> bool {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    let on = tempo_switch::flag!("TEMPO_SHADOW_WAIT", on);
+    SAID.call_once(|| {
+        tracing::info!(
+            on,
+            "pipelines: shadow draws wait for their pipeline, never skipped while it is made (TEMPO_SHADOW_WAIT)"
+        );
+    });
+    on
+}
+
 /// The title's name of a shader (`PS_<name>_<hash>_Wrapped`), as its
-/// container holds it (diagnostics, and the refused-dispatch guard).
+/// container holds it (diagnostics, the refused-dispatch guard, and the
+/// shadow programs).
 pub(crate) fn entry_name(container: &[u8]) -> Option<&str> {
     const END: &[u8] = b"_Wrapped";
     let end = container.windows(END.len()).position(|w| w == END)? + END.len();
@@ -2083,6 +2131,17 @@ pub(crate) fn refused(p: &Pending) -> bool {
 #[cfg(test)]
 mod priority_tests {
     use super::*;
+
+    /// From Clancy 88df448: shadow programs are found by the title's name in the container.
+    #[test]
+    fn shadow_programs_are_found_by_the_titles_name() {
+        assert!(shadow_named(
+            b"\0\x07MS_VS_CascadeShadows_draw_0123456789abcdef_Wrapped\0rest"
+        ));
+        assert!(shadow_named(b"PS_LocalShadowTiles_0123_Wrapped"));
+        assert!(!shadow_named(b"\0PS_DeferredLighting_0123_Wrapped\0Shadow"));
+        assert!(!shadow_named(b"no name here: Shadow"));
+    }
 
     #[test]
     fn a_pipeline_asked_for_in_play_is_made_at_normal_priority_at_least() {

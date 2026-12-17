@@ -213,6 +213,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_PIPE_INHERIT=0` | The pipeline workers make every pipeline at their own priority (below normal), as before: one a draw or dispatch asked for in play is not made at normal priority, and a thread that waits for a pipeline does not raise the worker that makes it. For an A/B. |
 | `TEMPO_SCOPED_COPY_BARRIER=1` | Buffer-only copy waits narrowed to the buffer, shader, copy and ray-tracing stages, so render target and depth work is not drained. |
 | `TEMPO_CULL_FIRST=0` | The title's culling on the card may run before its pipelines are made, as before (on: never without them). |
+| `TEMPO_SHADOW_WAIT=0` | A draw of the title's shadows (a program with `Shadow` in its name) is skipped while its pipeline is made, as other draws are, instead of waiting for it. |
 
 ### Memory, uploads and streaming
 
