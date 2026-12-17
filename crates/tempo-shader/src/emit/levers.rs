@@ -9,6 +9,11 @@
 //!   magnitude past 64512 (the largest 10-bit float) held to it. Changes the picture
 //!   where a program exports a NaN or an overflow, and is wrong for a 32-bit float target
 //!   (the translation does not know the format) that holds values past 64512 or NaN marks.
+//!   Unlike the others it is on unless `0` where the host is NVIDIA's, and guards the
+//!   floats an image store writes too ([`Lower::store_guard`]), both after Clancy
+//!   (ka1qux, clancy-larp a6bc3e5 and 8420329 by M-Jardim, `CLANCY_CLAMP_HDR`;
+//!   GPL-3.0-or-later; CREDITS.md): one NaN or infinity in a target a temporal pass
+//!   reads spreads from frame to frame.
 //! - `TEMPO_BARRIER_UAV`: a group barrier fences UAVs only where a device memory access (a
 //!   write, or a read another thread may overwrite after the barrier) reaches it.
 //!
@@ -62,8 +67,32 @@ pub(super) fn bfe_native_on() -> bool {
     once!("TEMPO_BFE_NATIVE")
 }
 
+/// `TEMPO_COLOUR_GUARD`: `1` or `0` as asked; else on where the host is NVIDIA's
+/// (the host's vendor is part of the shader cache's key, as the switch is).
 fn colour_guard_on() -> bool {
-    once!("TEMPO_COLOUR_GUARD")
+    #[cfg(test)]
+    if let Some(on) = TEST_COLOUR_GUARD.get() {
+        return on;
+    }
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked =
+        *ASKED.get_or_init(|| guard_asked(std::env::var("TEMPO_COLOUR_GUARD").ok().as_deref()));
+    asked.unwrap_or_else(super::host_nvidia)
+}
+
+/// What `TEMPO_COLOUR_GUARD` asks: None (the host's default) unset or any other value.
+fn guard_asked(value: Option<&str>) -> Option<bool> {
+    match value?.trim() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`colour_guard_on`], for its thread only.
+    pub(super) static TEST_COLOUR_GUARD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 fn barrier_uav_on() -> bool {
@@ -155,7 +184,59 @@ fn guarded_bits(bits: u32) -> u32 {
     }
 }
 
+/// What the guard makes of the bits of a float stored whole into an image: an infinity
+/// the largest finite float of its sign, a NaN 0. The two words programs store as marks
+/// through float values, all ones and `i32::MAX`, stay, though they read as NaNs.
+fn stored_bits(bits: u32) -> u32 {
+    let abs = bits & 0x7FFF_FFFF;
+    if abs == 0x7F80_0000 {
+        bits & 0x8000_0000 | 0x7F7F_FFFF
+    } else if abs > 0x7F80_0000 && abs != 0x7FFF_FFFF {
+        0
+    } else {
+        bits
+    }
+}
+
 impl Lower<'_> {
+    /// The guard ([`colour_guard_on`]) on a float an image store writes. `half`: a 16-bit
+    /// float channel widened, held as a colour export is ([`Lower::colour_guard`]: such a
+    /// store feeds the same 10- and 11-bit float targets). Else [`stored_bits`]: the
+    /// value keeps a 32-bit float target's range, and a 16-bit target still makes an
+    /// infinity of what is past its own. Called for values the program computed as
+    /// floats only: integer and bit-mask stores stay exact.
+    ///
+    /// From Clancy (ka1qux, clancy-larp a6bc3e5 and 8420329 by M-Jardim,
+    /// `sanitize_hdr_f32` in `crates/clancy-shader/src/emit/lower.rs`; GPL-3.0-or-later).
+    pub(super) fn store_guard(&mut self, f: V, half: bool) -> V {
+        if !colour_guard_on() {
+            return f;
+        }
+        if half {
+            return self.colour_guard(f);
+        }
+        if let Some(k) = self.s.m.float_k(f) {
+            return self.s.m.f32(stored_bits(k.to_bits()));
+        }
+        let c = self.cur;
+        let bits = self.as_int(f);
+        let mag = self.s.m.i32(0x7FFF_FFFF);
+        let abs = self.s.m.bin(c, Bin::And, bits, mag);
+        let inf = self.s.m.i32(0x7F80_0000);
+        let past = self.s.m.cmp(c, pred::IUGT, abs, inf);
+        let no_mark = self.s.m.cmp(c, pred::NE, abs, mag);
+        let nan = self.s.m.bin(c, Bin::And, past, no_mark);
+        let infinite = self.s.m.cmp(c, pred::EQ, abs, inf);
+        let sign_bit = self.s.m.i32(0x8000_0000);
+        let sign = self.s.m.bin(c, Bin::And, bits, sign_bit);
+        let most = self.s.m.i32(0x7F7F_FFFF);
+        let most = self.s.m.bin(c, Bin::Or, sign, most);
+        let zero = self.s.m.i32(0);
+        let r = self.s.m.select(c, infinite, most, bits);
+        let r = self.s.m.select(c, nan, zero, r);
+        self.as_float(r)
+    }
+
     /// [`Lower::bfe`] with DXIL's bit field extract: `[iu]bfe` takes width and offset
     /// mod 32, gives 0 for width 0 and `src >> offset` (arithmetic for `Ibfe`) where the
     /// field runs to or past bit 31, which is the hardware's rule. Only widths from 32 on
@@ -182,7 +263,7 @@ impl Lower<'_> {
         self.s.m.select(c, full, shifted, field)
     }
 
-    /// `TEMPO_COLOUR_GUARD=1`: a float colour export as [`guarded_bits`] makes it; done on
+    /// `TEMPO_COLOUR_GUARD`: a float colour export as [`guarded_bits`] makes it; done on
     /// the bits, so a host compiler that takes floats as never NaN cannot fold it away.
     pub(super) fn colour_guard(&mut self, f: V) -> V {
         if !colour_guard_on() {
@@ -504,6 +585,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_guard_is_asked_by_one_or_zero_and_else_follows_the_host() {
+        assert_eq!(guard_asked(Some("1")), Some(true));
+        assert_eq!(guard_asked(Some(" 0 ")), Some(false));
+        for other in ["", "on", "2", "true"] {
+            assert_eq!(guard_asked(Some(other)), None, "{other:?}");
+        }
+        assert_eq!(guard_asked(None), None);
+    }
+
+    #[test]
+    fn a_float_stored_whole_loses_its_infinity_and_nan_and_keeps_the_marks() {
+        let stored = |x: f32| f32::from_bits(stored_bits(x.to_bits()));
+        assert_eq!(stored(1.5), 1.5);
+        assert_eq!(stored(1e30), 1e30, "a 32-bit float target's range stays");
+        assert_eq!(stored(f32::INFINITY), f32::MAX);
+        assert_eq!(stored(f32::NEG_INFINITY), f32::MIN);
+        assert_eq!(stored_bits(f32::NAN.to_bits()), 0);
+        assert_eq!(stored_bits(0xFFC0_0001), 0);
+        assert_eq!(stored_bits(0xFFFF_FFFF), 0xFFFF_FFFF, "all ones stays");
+        assert_eq!(stored_bits(0x7FFF_FFFF), 0x7FFF_FFFF, "i32::MAX stays");
+        assert_eq!(stored_bits(0x8000_0000), 0x8000_0000, "-0 stays");
     }
 
     #[test]

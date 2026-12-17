@@ -6324,6 +6324,96 @@ mod int_image_load_tests {
         n
     }
 
+    /// The guard of [`super::levers`], set for this thread until dropped.
+    struct Guarded(Option<bool>);
+    impl Guarded {
+        fn set(on: bool) -> Self {
+            Guarded(super::levers::TEST_COLOUR_GUARD.replace(Some(on)))
+        }
+    }
+    impl Drop for Guarded {
+        fn drop(&mut self) {
+            super::levers::TEST_COLOUR_GUARD.set(self.0);
+        }
+    }
+
+    /// The largest 10-bit float's bits, what the guard holds a colour to.
+    const COLOUR_MOST: u32 = 0x477C_0000;
+
+    /// From Clancy (ka1qux, clancy-larp a6bc3e5 by M-Jardim,
+    /// `crates/clancy-shader/src/emit/lower.rs`; GPL-3.0-or-later).
+    #[test]
+    fn a_pixel_colour_export_is_guarded_only_with_the_guard_on() {
+        assert_eq!(64512.0f32.to_bits(), COLOUR_MOST);
+        let off = {
+            let _guard = Guarded::set(false);
+            emit_interp_f16_ps(0, false, 0)
+        };
+        let on = {
+            let _guard = Guarded::set(true);
+            emit_interp_f16_ps(0, false, 0)
+        };
+        assert!(on.len() > off.len(), "{} against {}", on.len(), off.len());
+        assert!(!dxil_int_constants(&off).contains(&COLOUR_MOST));
+        assert!(dxil_int_constants(&on).contains(&COLOUR_MOST));
+    }
+
+    /// A compute program that stores `v[5:8]`, made by `prelude` from the root constants in
+    /// `v1` and `v2`, into the image of table 4 at `v[1:2]`.
+    fn image_store_dxil(prelude: &[u32]) -> Vec<u8> {
+        let mut words = vec![s_mov_b32(5, 0x80)];
+        words.extend_from_slice(&s_load_dwordx8(8, 4));
+        for i in 0..4u8 {
+            words.push(vop1(0x001, i + 1, i as u16));
+        }
+        words.extend_from_slice(prelude);
+        // image_store v[5:8], v[1:2], s[8:15] dmask:0xf dim:2d
+        words.extend_from_slice(&[
+            0x3C << 26 | 8 << 18 | 0xF << 8 | 1 << 3,
+            (8u32 >> 2) << 16 | 5 << 8 | 1,
+            S_ENDPGM,
+        ]);
+        let mut native = image_program(&[]);
+        native.vgprs = 12;
+        native.layout.truncate(2);
+        native.used.truncate(1);
+        native.used[0].dwords = 8;
+        native.code = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        lower_program(&native).dxil
+    }
+
+    /// From Clancy (ka1qux, clancy-larp 8420329 by M-Jardim,
+    /// `crates/clancy-shader/src/emit/lower.rs`; GPL-3.0-or-later).
+    #[test]
+    fn a_float_stored_whole_into_an_image_is_guarded_and_an_integer_is_not() {
+        // v_add_f32 v{5..8}, v1, v2: floats of the program's own.
+        let floats: [u32; 4] = std::array::from_fn(|i| vop2(0x03, 5 + i as u8, 2, 256 + 1));
+        // v_and_b32 v{5..8}, v1, v2: bit masks.
+        let masks: [u32; 4] = std::array::from_fn(|i| vop2(0x1b, 5 + i as u8, 2, 256 + 1));
+        let off = {
+            let _guard = Guarded::set(false);
+            image_store_dxil(&floats)
+        };
+        let _guard = Guarded::set(true);
+        let on = image_store_dxil(&floats);
+        let mask = image_store_dxil(&masks);
+        let (on_k, off_k, mask_k) = (
+            dxil_int_constants(&on),
+            dxil_int_constants(&off),
+            dxil_int_constants(&mask),
+        );
+        for k in [0x7F80_0000u32, 0x7FFF_FFFF, 0x8000_0000, 0x7F7F_FFFF] {
+            assert!(on_k.contains(&k), "no {k:#x} in {on_k:x?}");
+            assert!(!off_k.contains(&k), "{k:#x} with the guard off");
+            assert!(!mask_k.contains(&k), "{k:#x} on a store of bit masks");
+        }
+        assert!(
+            !on_k.contains(&COLOUR_MOST),
+            "a float stored whole keeps a 32-bit target's range"
+        );
+        assert!(on.len() > off.len(), "{} against {}", on.len(), off.len());
+    }
+
     #[test]
     fn interp_p2_f16_op_sel_writes_the_high_half_and_keeps_the_low() {
         // op_sel[3] of `v_interp_p2_f16` puts the f16 result in the destination's high
