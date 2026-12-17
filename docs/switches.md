@@ -90,6 +90,7 @@ start.
 | `TEMPO_SKIP_PIPELINES` | Pipelines with a shader of these hashes (16 hex digits, comma-separated) are not made; their draws are skipped. |
 | `TEMPO_DLSS_PRESET` | The DLSS preset: a letter or its number (default M, K for DLAA). The Upscaling page's "DLSS model" row sets it. |
 | `TEMPO_DLSS_JITTER=negate` | DLSS is given the title's jitter with its sign turned. |
+| `TEMPO_DLSS_REACTIVE_MASK=0` | DLSS is not given the title's reactive mask (the mask FSR is given: where the picture follows the current frame). |
 | `TEMPO_DSTORAGE_CACHE_GB` | The most decoded DirectStorage data kept across runs (default 256). |
 | `TEMPO_STALL_S` | Seconds without a frame before a stall is reported (default 20; 0: never). |
 | `TEMPO_ONE_QUEUE=1` | The title's compute submissions run on the graphics queue, in order, to tell whether a fault needs two queues. |
