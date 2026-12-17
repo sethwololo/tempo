@@ -137,6 +137,11 @@ this game's layers expect, so a mod's files go there as its instructions say for
 folder, and an installer that asks for the folder takes that path. The `.asi` plugins beside a
 plugin host (ViceHook) are left to the host, which loads them itself.
 
+Only the files of the folder itself are loaded. A download unpacked there as a folder of its own
+does not load from where it is: the *Mods* page shows it, and where it is laid out as a layer's
+folder (a `mods` folder inside holding the files) a button moves that folder's entries up. A mod
+made to sit beside a layer's program instead goes where its own instructions say.
+
 The launcher's *Mods* page lists them. A mod is turned off by a switch there, which renames its
 file to `name.asi.off` (the ending other layers' launchers use); *Load mods* (the `mods` row of
 the settings) and safe mode turn them all off. The run's log names each mod loaded, and so does
@@ -144,8 +149,9 @@ every report in `crashes.log`.
 
 A mod is someone else's program running inside the game, with everything your account can reach:
 use only mods from people you trust. tempo does not download or check them, and nothing of theirs
-is part of tempo. With mods on, try without them before reporting a problem. No mod has been run
-under tempo yet by us: reports of what works are welcome.
+is part of tempo. With mods on, try without them before reporting a problem. Seen to load and
+run here: ViceHook 0.10.1 with the Kerosene menu on it (a mod that picks its keys by layer may
+take one of tempo's: its own settings change them). Reports of what works are welcome.
 
 ### Command line
 

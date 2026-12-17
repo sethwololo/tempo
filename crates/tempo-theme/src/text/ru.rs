@@ -355,6 +355,11 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mouse", "Мышь"),
     ("Mouse look", "Обзор мышью"),
     ("move", "перемещение"),
+    ("Move into the mods folder", "Переместить в папку модов"),
+    (
+        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
+        "Перемещает содержимое {0} в папку модов. Остальное в папке остаётся на месте.",
+    ),
     (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "Движение мыши вверх смотрит вниз. Параметр invert_y в controls.ini имеет приоритет.",
@@ -429,6 +434,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Not checked: {0}", "Не проверено: {0}"),
     ("Not installed", "Не установлено"),
+    (
+        "Not laid out as a mods folder: its own instructions say where its files go.",
+        "Устроено не как папка модов: куда класть файлы, сказано в инструкции мода.",
+    ),
+    (
+        "Not loaded: in a folder of their own",
+        "Не загружаются: лежат в отдельной папке",
+    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "Из этого лаунчера ещё не выполнялась предкомпиляция: недостающие шейдеры компилируются, пока показано меню игры.",
@@ -547,6 +560,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ready to play", "Готово к игре"),
     ("Recentre", "Центрировать"),
     ("Red", "Красный"),
+    ("Refresh the list", "Обновить список"),
     ("Remove", "Удалить"),
     ("Remove {0}?", "Удалить {0}?"),
     ("Rename", "Переименовать"),
@@ -662,6 +676,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo рассчитан на Windows 11; это сборка Windows {0}.",
     ),
     ("tempo is up to date", "У вас последняя версия tempo"),
+    (
+        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
+        "tempo загружает файлы .dll и .asi, которые лежат в самой папке модов. В этих папках такие файлы лежат глубже, где их ничто не загружает.",
+    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "tempo обновился после последней предкомпиляции: шейдеры, перевод которых изменился, будут скомпилированы заново при следующем запуске.",

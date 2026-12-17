@@ -334,6 +334,11 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mouse", "鼠标"),
     ("Mouse look", "鼠标视角"),
     ("move", "移动"),
+    ("Move into the mods folder", "移入模组文件夹"),
+    (
+        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
+        "把 {0} 中的内容移入模组文件夹。该文件夹的其余部分保持原位。",
+    ),
     (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "鼠标向上移动时视角向下。controls.ini 的 invert_y 优先于此项。",
@@ -393,6 +398,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Not checked for updates yet.", "尚未检查更新。"),
     ("Not checked: {0}", "未检查：{0}"),
     ("Not installed", "未安装"),
+    (
+        "Not laid out as a mods folder: its own instructions say where its files go.",
+        "不是按模组文件夹的结构组织的：文件该放在哪里，见它自己的说明。",
+    ),
+    (
+        "Not loaded: in a folder of their own",
+        "未加载：位于单独的文件夹中",
+    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "尚未从此启动器预编译：缺少的着色器会在游戏菜单显示时编译。",
@@ -496,6 +509,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ready to play", "可以开始游戏"),
     ("Recentre", "回中"),
     ("Red", "红色"),
+    ("Refresh the list", "刷新列表"),
     ("Remove", "移除"),
     ("Remove {0}?", "移除 {0}？"),
     ("Rename", "重命名"),
@@ -605,6 +619,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo 为 Windows 11 开发；当前为 Windows 版本 {0}。",
     ),
     ("tempo is up to date", "tempo 已是最新版本"),
+    (
+        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
+        "tempo 只加载直接放在模组文件夹里的 .dll 和 .asi 文件。下列文件夹把这类文件放在更深的位置，不会被加载。",
+    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "上次预编译之后 tempo 已更新：转译发生变化的着色器会在下次启动时重新编译。",

@@ -361,6 +361,11 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mouse", "Ratón"),
     ("Mouse look", "Cámara con el ratón"),
     ("move", "mover"),
+    ("Move into the mods folder", "Mover a la carpeta de mods"),
+    (
+        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
+        "Mueve lo que hay en {0} a la carpeta de mods. El resto de la carpeta se queda donde está.",
+    ),
     (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "Mover el ratón hacia arriba mira hacia abajo. El invert_y de controls.ini tiene prioridad sobre esto.",
@@ -432,6 +437,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Not checked: {0}", "No comprobado: {0}"),
     ("Not installed", "No instalado"),
+    (
+        "Not laid out as a mods folder: its own instructions say where its files go.",
+        "No está organizado como una carpeta de mods: sus propias instrucciones dicen dónde van sus archivos.",
+    ),
+    (
+        "Not loaded: in a folder of their own",
+        "No cargados: en una carpeta propia",
+    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "Aún no se ha precompilado desde este launcher: los shaders que faltan se compilan mientras se muestra el menú del juego.",
@@ -553,6 +566,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ready to play", "Listo para jugar"),
     ("Recentre", "Recentrar"),
     ("Red", "Rojo"),
+    ("Refresh the list", "Actualizar la lista"),
     ("Remove", "Quitar"),
     ("Remove {0}?", "¿Quitar {0}?"),
     ("Rename", "Renombrar"),
@@ -671,6 +685,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo está hecho para Windows 11; esta es la compilación {0} de Windows.",
     ),
     ("tempo is up to date", "tempo está actualizado"),
+    (
+        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
+        "tempo carga los archivos .dll y .asi que están en la propia carpeta de mods. Estas carpetas tienen archivos así más adentro, donde nada los carga.",
+    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "tempo se actualizó desde la última precompilación: los shaders cuya traducción cambió se compilan de nuevo en el próximo inicio.",

@@ -361,6 +361,11 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mouse", "Mouse"),
     ("Mouse look", "Visuale con il mouse"),
     ("move", "muovi"),
+    ("Move into the mods folder", "Sposta nella cartella dei mod"),
+    (
+        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
+        "Sposta il contenuto di {0} nella cartella dei mod. Il resto della cartella rimane dov'è.",
+    ),
     (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "Muovere il mouse verso l'alto guarda in basso. L'invert_y di controls.ini ha la precedenza.",
@@ -432,6 +437,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Not checked: {0}", "Non verificato: {0}"),
     ("Not installed", "Non installato"),
+    (
+        "Not laid out as a mods folder: its own instructions say where its files go.",
+        "Non è organizzato come una cartella dei mod: le sue istruzioni dicono dove vanno i file.",
+    ),
+    (
+        "Not loaded: in a folder of their own",
+        "Non caricati: in una cartella a parte",
+    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "Non ancora precompilato da questo launcher: gli shader mancanti vengono compilati mentre è visibile il menu del gioco.",
@@ -559,6 +572,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ready to play", "Pronto per giocare"),
     ("Recentre", "Ricentra"),
     ("Red", "Rosso"),
+    ("Refresh the list", "Aggiorna l'elenco"),
     ("Remove", "Rimuovi"),
     ("Remove {0}?", "Rimuovere {0}?"),
     ("Rename", "Rinomina"),
@@ -683,6 +697,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo è fatto per Windows 11; questa è la build {0} di Windows.",
     ),
     ("tempo is up to date", "tempo è aggiornato"),
+    (
+        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
+        "tempo carica i file .dll e .asi che si trovano nella cartella dei mod stessa. Queste cartelle ne contengono più all'interno, dove niente li carica.",
+    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "tempo è stato aggiornato dopo l'ultima precompilazione: gli shader la cui traduzione è cambiata vengono ricompilati al prossimo avvio.",

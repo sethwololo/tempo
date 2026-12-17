@@ -1,12 +1,14 @@
 //! The Mods page: the switch of the settings' `mods` row, the mods folder, and the native mods
-//! in it (`tempo_core::mods`), each with the switch that turns its file off or on.
+//! in it (`tempo_core::mods`), each with the switch that turns its file off or on. A download
+//! unpacked into the folder is shown too, with why it does not load from where it is.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui::RichText;
 use egui_flex::{Flex, FlexAlign, item};
-use tempo_core::mods::{self, Mod};
+use tempo_core::mods::{self, Mod, Nested};
 use tempo_game::settings::{SETTINGS, Setting, file};
 use tempo_theme::colour;
 use tempo_theme::text::{tr, trf};
@@ -20,6 +22,43 @@ use crate::App;
 pub struct ModsPage {
     /// Why the last change of a mod's file or of the folder failed.
     failed: Option<String>,
+    /// The folder as it was last read, and when.
+    read: Option<(Instant, Listing)>,
+}
+
+/// The mods folder as read: its mod files (or why it was not read) and the folders in it that
+/// hold mod files further in.
+#[derive(Clone)]
+struct Listing {
+    found: Result<Vec<Mod>, String>,
+    nested: Vec<Nested>,
+}
+
+/// How long a reading of the folder is shown before it is read again: the page follows what is
+/// put in the folder while it is open, without a read each frame.
+const EVERY: Duration = Duration::from_secs(2);
+
+impl ModsPage {
+    /// The folder's listing, read again when the last one is [`EVERY`] old or was dropped
+    /// ([`Self::look_again`]).
+    fn listing(&mut self, folder: &Path) -> Listing {
+        match &self.read {
+            Some((when, listing)) if when.elapsed() < EVERY => listing.clone(),
+            _ => {
+                let listing = Listing {
+                    found: mods::list(folder).map_err(|e| e.to_string()),
+                    nested: mods::nested(folder).unwrap_or_default(),
+                };
+                self.read = Some((Instant::now(), listing.clone()));
+                listing
+            }
+        }
+    }
+
+    /// The next frame reads the folder anew.
+    fn look_again(&mut self) {
+        self.read = None;
+    }
 }
 
 /// The settings row that says whether mods are loaded, and the row of safe mode.
@@ -38,14 +77,20 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     );
     let Ok(data) = app.data.clone() else { return };
     let folder = mods::folder(&data);
+    let listing = app.mods.listing(&folder);
+    ui.ctx().request_repaint_after(EVERY);
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
             card(ui, |ui| loading(app, ui));
             ui.add_space(16.0);
             card(ui, |ui| place(app, ui, &folder));
+            if !listing.nested.is_empty() {
+                ui.add_space(16.0);
+                card(ui, |ui| inside(app, ui, &folder, &listing.nested));
+            }
             ui.add_space(16.0);
-            card(ui, |ui| files(app, ui, &folder));
+            card(ui, |ui| files(app, ui, &folder, &listing.found));
         });
 }
 
@@ -119,6 +164,10 @@ fn place(app: &mut App, ui: &mut egui::Ui, folder: &Path) {
         if ui.button(tr("Copy path")).clicked() {
             ui.ctx().copy_text(shown.clone());
         }
+        if ui.button(tr("Refresh the list")).clicked() {
+            app.mods.failed = None;
+            app.mods.look_again();
+        }
     });
     ui.add_space(8.0);
     dim(
@@ -147,11 +196,72 @@ fn part(m: &Mod, host: Option<&Mod>) -> String {
     }
 }
 
+/// The mod files of a download as the page says them: the first few, and how many more.
+fn named(files: &[String]) -> String {
+    const SHOWN: usize = 4;
+    let mut said = files[..files.len().min(SHOWN)].join(", ");
+    if files.len() > SHOWN {
+        said.push_str(&format!(" +{}", files.len() - SHOWN));
+    }
+    said
+}
+
+/// The downloads unpacked into the folder: why they do not load, and for the ones laid out as a
+/// layer's folder the button that moves their `mods` folder's entries up.
+fn inside(app: &mut App, ui: &mut egui::Ui, folder: &Path, nested: &[Nested]) {
+    caption(
+        ui,
+        tr("Not loaded: in a folder of their own"),
+        colour::AMBER,
+    );
+    ui.add_space(8.0);
+    dim(
+        ui,
+        tr(
+            "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
+        ),
+    );
+    let running = app.game.running();
+    let mut asked = None;
+    for n in nested {
+        ui.add_space(10.0);
+        ui.label(RichText::new(&n.name).color(colour::IVORY));
+        ui.add(egui::Label::new(RichText::new(named(&n.files)).color(colour::DIM)).truncate());
+        ui.add_space(4.0);
+        match &n.ready {
+            Some(from) => {
+                let button = egui::Button::new(tr("Move into the mods folder"));
+                let about = trf(
+                    "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
+                    &[&from.display()],
+                );
+                if ui
+                    .add_enabled(!running, button)
+                    .on_hover_text(about)
+                    .clicked()
+                {
+                    asked = Some((n, from));
+                }
+            }
+            None => dim(
+                ui,
+                tr("Not laid out as a mods folder: its own instructions say where its files go."),
+            ),
+        }
+    }
+    if let Some((n, from)) = asked {
+        app.mods.failed = mods::move_in(from, folder)
+            .err()
+            .map(|e| format!("{}: {e}", n.name));
+        app.mods.look_again();
+    }
+}
+
 /// The folder's native mods, each with its switch.
-fn files(app: &mut App, ui: &mut egui::Ui, folder: &Path) {
+fn files(app: &mut App, ui: &mut egui::Ui, folder: &Path, found: &Result<Vec<Mod>, String>) {
     caption(ui, tr("In the folder"), colour::DIM);
     ui.add_space(8.0);
-    let found = match mods::list(folder) {
+    let found = match found {
         Ok(found) => found,
         Err(e) => {
             ui.colored_label(colour::ERROR, format!("{}: {e}", folder.display()));
@@ -169,7 +279,7 @@ fn files(app: &mut App, ui: &mut egui::Ui, folder: &Path) {
         );
         ui.add_space(6.0);
     }
-    let host = mods::host(&found);
+    let host = mods::host(found);
     let mut asked = None;
     // A row a mod: its name takes the room the rest leaves, and the rest keeps its width from
     // one row to the next (the switch's is its rail and the longer of its two words).
@@ -211,6 +321,7 @@ fn files(app: &mut App, ui: &mut egui::Ui, folder: &Path) {
         app.mods.failed = mods::set_on(m, on)
             .err()
             .map(|e| format!("{}: {e}", m.name));
+        app.mods.look_again();
     }
     if let Some(why) = &app.mods.failed {
         ui.add_space(6.0);
@@ -234,6 +345,15 @@ mod tests {
         let (mods, safe) = rows().expect("the mods and safe_mode rows");
         assert!(on_off(mods).is_some(), "mods is shown as the switch");
         assert!(safe.choices.iter().any(|c| c.text == "on"));
+    }
+
+    #[test]
+    fn a_download_s_files_are_said_by_the_first_few() {
+        let files: Vec<String> = ["a.dll", "b.asi", "c.asi", "d.asi", "e.asi", "f.asi"]
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(named(&files[..2]), "a.dll, b.asi");
+        assert_eq!(named(&files), "a.dll, b.asi, c.asi, d.asi +2");
     }
 
     #[test]
