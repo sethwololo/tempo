@@ -312,8 +312,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo が使うビデオメモリを制限",
     ),
     (
-        "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
-        "一覧には tempo が読み込む .dll と .asi ファイルが表示されます。オフにしたファイルは別の拡張子（.off）で同じ場所に残ります。プラグインホストが自分のフォルダーから読み込むもの（スクリプト、データ）は、そのホスト自身のメニューやツールでオン・オフします。",
+        "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+        "一覧：フォルダー自体、またはその中の mods フォルダーに .dll か .asi ファイルがあるフォルダーごとに MOD 1 つ、加えてばらの .dll と .asi ファイル。tempo はこれらのファイルを読み込みます。オフにした MOD は別の拡張子（.off）が付いて同じ場所に残ります。プラグインホストが自分のフォルダーから読み込むもの（スクリプト、データ）は、そのホストのメニューやツールでオン・オフします。",
     ),
     ("Load mods", "MOD を読み込む"),
     ("Loaded by {0}", "{0} が読み込みます"),
@@ -352,17 +352,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mods", "MOD"),
     ("Mods folder", "MOD フォルダー"),
     ("Monitor", "モニター"),
+    (
+        "More than one of the mods that are on brings a plugin host ({0}). They hook the same game: tempo loads the first one's, and the others may not work beside it.",
+        "オンになっている MOD のうち複数がプラグインホストを含んでいます（{0}）。同じゲームをフックするため、tempo は最初の MOD のものを読み込み、ほかは併用できないことがあります。",
+    ),
     ("Motion blur", "モーションブラー"),
     ("Motion blur limit", "モーションブラーの上限"),
     ("Motion blur scale", "モーションブラーの強さ"),
     ("Mouse", "マウス"),
     ("Mouse look", "マウス視点"),
     ("move", "移動"),
-    ("Move into the mods folder", "MOD フォルダーへ移動"),
-    (
-        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
-        "{0} の中身を MOD フォルダーへ移動します。フォルダーの残りはそのままです。",
-    ),
     (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "マウスを上に動かすと下を向きます。controls.ini の invert_y が優先されます。",
@@ -449,14 +448,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Not checked: {0}", "未確認：{0}"),
     ("Not installed", "未インストール"),
-    (
-        "Not laid out as a mods folder: its own instructions say where its files go.",
-        "MOD フォルダーの構成になっていません。ファイルの置き場所はその MOD の説明を参照してください。",
-    ),
-    (
-        "Not loaded: in a folder of their own",
-        "未読み込み：専用フォルダーの中にあります",
-    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "このランチャーからはまだプリコンパイルしていません：未作成のシェーダーはゲームのメニュー表示中にコンパイルされます。",
@@ -550,10 +541,6 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Published on {0}, a download of {1} MB. {2}",
         "{0} 公開、ダウンロードは {1} MB。{2}",
-    ),
-    (
-        "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
-        "MOD の説明書がレイヤーの MOD フォルダーについて指示しているとおりに、MOD のファイルをここに置いてください。フォルダーを尋ねるインストーラーにはこのパスを指定できます。プラグインホストは、自分のプラグイン、スクリプト、設定、ログもここに置きます。",
     ),
     (
         "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
@@ -702,10 +689,6 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo は Windows 11 向けに作られています。これは Windows ビルド {0} です。",
     ),
     ("tempo is up to date", "tempo は最新です"),
-    (
-        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
-        "tempo は MOD フォルダー直下の .dll と .asi ファイルを読み込みます。以下のフォルダーではそれらがさらに奥にあり、読み込まれません。",
-    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "前回のプリコンパイル以降に tempo が更新されました：変換が変わったシェーダーは次回起動時に再コンパイルされます。",
@@ -986,6 +969,10 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra quality", "ウルトラクオリティ"),
     ("Ultrawide", "ウルトラワイド"),
     ("Unknown build", "不明なビルド"),
+    (
+        "Unpack each mod's download here as a folder of its own: its files stay together, and it has its own switch below. Loose files put here as a mod's instructions say for a layer's mods folder load too, and an installer that asks for the folder takes this path.",
+        "各 MOD のダウンロードを、それぞれ専用のフォルダーとしてここに展開してください。ファイルがまとまったままになり、下に専用のスイッチが付きます。MOD の説明どおりにレイヤーの MOD フォルダー向けとしてここへ置いたばらのファイルも読み込まれ、フォルダーを尋ねるインストーラーにはこのパスを指定できます。",
+    ),
     ("Unpacking", "展開中"),
     ("Update available: {0}", "アップデートあり：{0}"),
     ("Update to {0}", "{0} にアップデート"),

@@ -297,8 +297,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Limit the game's streaming", "限制游戏的流式加载"),
     ("Limit the video memory tempo uses", "限制 tempo 使用的显存"),
     (
-        "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
-        "这里列出由 tempo 加载的 .dll 和 .asi 文件。停用的文件留在原处，只是多了一个后缀（.off）。插件宿主从它自己的文件夹加载的内容（脚本、数据）要在它自己的菜单或工具中启用和停用。",
+        "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+        "列表内容：每个自身或其自带的 mods 文件夹中含有 .dll 或 .asi 文件的文件夹算作一个模组，另有零散的 .dll 和 .asi 文件；tempo 会加载这些文件。关闭的模组留在原处，只是多了一个后缀（.off）。插件宿主从自己的文件夹加载的内容（脚本、数据）在它自己的菜单或工具中开关。",
     ),
     ("Load mods", "加载模组"),
     ("Loaded by {0}", "由 {0} 加载"),
@@ -334,17 +334,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mods", "模组"),
     ("Mods folder", "模组文件夹"),
     ("Monitor", "显示器"),
+    (
+        "More than one of the mods that are on brings a plugin host ({0}). They hook the same game: tempo loads the first one's, and the others may not work beside it.",
+        "已开启的模组中有不止一个自带插件宿主（{0}）。它们挂钩的是同一个游戏：tempo 加载第一个模组的宿主，其他模组可能无法与之共存。",
+    ),
     ("Motion blur", "动态模糊"),
     ("Motion blur limit", "动态模糊上限"),
     ("Motion blur scale", "动态模糊强度"),
     ("Mouse", "鼠标"),
     ("Mouse look", "鼠标视角"),
     ("move", "移动"),
-    ("Move into the mods folder", "移入模组文件夹"),
-    (
-        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
-        "把 {0} 中的内容移入模组文件夹。该文件夹的其余部分保持原位。",
-    ),
     (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "鼠标向上移动时视角向下。controls.ini 的 invert_y 优先于此项。",
@@ -404,14 +403,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Not checked for updates yet.", "尚未检查更新。"),
     ("Not checked: {0}", "未检查：{0}"),
     ("Not installed", "未安装"),
-    (
-        "Not laid out as a mods folder: its own instructions say where its files go.",
-        "不是按模组文件夹的结构组织的：文件该放在哪里，见它自己的说明。",
-    ),
-    (
-        "Not loaded: in a folder of their own",
-        "未加载：位于单独的文件夹中",
-    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "尚未从此启动器预编译：缺少的着色器会在游戏菜单显示时编译。",
@@ -490,10 +481,6 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Published on {0}, a download of {1} MB. {2}",
         "发布于 {0}，下载大小 {1} MB。{2}",
-    ),
-    (
-        "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
-        "按模组说明中关于兼容层模组文件夹的做法，把模组文件放在这里；需要指定文件夹的安装程序可以使用这个路径。插件宿主也会把它的插件、脚本、设置和日志放在这里。",
     ),
     (
         "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
@@ -627,10 +614,6 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo 为 Windows 11 开发；当前为 Windows 版本 {0}。",
     ),
     ("tempo is up to date", "tempo 已是最新版本"),
-    (
-        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
-        "tempo 只加载直接放在模组文件夹里的 .dll 和 .asi 文件。下列文件夹把这类文件放在更深的位置，不会被加载。",
-    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "上次预编译之后 tempo 已更新：转译发生变化的着色器会在下次启动时重新编译。",
@@ -899,6 +882,10 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra quality", "超高质量"),
     ("Ultrawide", "超宽屏"),
     ("Unknown build", "未知版本"),
+    (
+        "Unpack each mod's download here as a folder of its own: its files stay together, and it has its own switch below. Loose files put here as a mod's instructions say for a layer's mods folder load too, and an installer that asks for the folder takes this path.",
+        "把每个模组的下载内容解压到这里，各占一个文件夹：它的文件保持在一起，并在下方拥有自己的开关。按模组说明放入兼容层模组文件夹的零散文件同样会被加载，需要指定文件夹的安装程序可使用此路径。",
+    ),
     ("Unpacking", "正在解压"),
     ("Update available: {0}", "有可用更新：{0}"),
     ("Update to {0}", "更新到 {0}"),

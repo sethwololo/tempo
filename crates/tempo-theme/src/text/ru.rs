@@ -315,8 +315,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Ограничить видеопамять, которую использует tempo",
     ),
     (
-        "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
-        "В списке файлы .dll и .asi, которые загружает tempo. Выключенный файл остаётся на месте с другим окончанием (.off). То, что хост плагинов загружает из своих папок (скрипты, данные), включается и выключается в его меню или инструменте.",
+        "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+        "В списке: по одному моду на каждую папку, в которой (или во вложенной в неё папке mods) лежат файлы .dll или .asi, и отдельные файлы .dll и .asi; tempo загружает эти файлы. Выключенный мод остаётся на месте с другим окончанием имени (.off). То, что хост плагинов загружает из своих папок (скрипты, данные), включается и выключается в его собственном меню или инструменте.",
     ),
     ("Load mods", "Загружать моды"),
     ("Loaded by {0}", "Загружает {0}"),
@@ -355,17 +355,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mods", "Моды"),
     ("Mods folder", "Папка модов"),
     ("Monitor", "Монитор"),
+    (
+        "More than one of the mods that are on brings a plugin host ({0}). They hook the same game: tempo loads the first one's, and the others may not work beside it.",
+        "Больше одного из включённых модов приносит свой хост плагинов ({0}). Они перехватывают одну и ту же игру: tempo загружает хост первого, а остальные могут не работать рядом с ним.",
+    ),
     ("Motion blur", "Размытие в движении"),
     ("Motion blur limit", "Предел размытия в движении"),
     ("Motion blur scale", "Масштаб размытия в движении"),
     ("Mouse", "Мышь"),
     ("Mouse look", "Обзор мышью"),
     ("move", "перемещение"),
-    ("Move into the mods folder", "Переместить в папку модов"),
-    (
-        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
-        "Перемещает содержимое {0} в папку модов. Остальное в папке остаётся на месте.",
-    ),
     (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "Движение мыши вверх смотрит вниз. Параметр invert_y в controls.ini имеет приоритет.",
@@ -440,14 +439,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Not checked: {0}", "Не проверено: {0}"),
     ("Not installed", "Не установлено"),
-    (
-        "Not laid out as a mods folder: its own instructions say where its files go.",
-        "Устроено не как папка модов: куда класть файлы, сказано в инструкции мода.",
-    ),
-    (
-        "Not loaded: in a folder of their own",
-        "Не загружаются: лежат в отдельной папке",
-    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "Из этого лаунчера ещё не выполнялась предкомпиляция: недостающие шейдеры компилируются, пока показано меню игры.",
@@ -538,10 +529,6 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Published on {0}, a download of {1} MB. {2}",
         "Опубликовано {0}, загрузка {1} MB. {2}",
-    ),
-    (
-        "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
-        "Кладите сюда файлы мода так, как его инструкция говорит о папке модов слоя; установщик, который спрашивает папку, принимает этот путь. Хост плагинов хранит здесь и свои плагины, скрипты, настройки и журнал.",
     ),
     (
         "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
@@ -684,10 +671,6 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo рассчитан на Windows 11; это сборка Windows {0}.",
     ),
     ("tempo is up to date", "У вас последняя версия tempo"),
-    (
-        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
-        "tempo загружает файлы .dll и .asi, которые лежат в самой папке модов. В этих папках такие файлы лежат глубже, где их ничто не загружает.",
-    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "tempo обновился после последней предкомпиляции: шейдеры, перевод которых изменился, будут скомпилированы заново при следующем запуске.",
@@ -965,6 +948,10 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra quality", "Ультракачество"),
     ("Ultrawide", "Сверхширокий экран"),
     ("Unknown build", "Неизвестная версия"),
+    (
+        "Unpack each mod's download here as a folder of its own: its files stay together, and it has its own switch below. Loose files put here as a mod's instructions say for a layer's mods folder load too, and an installer that asks for the folder takes this path.",
+        "Распакуйте архив каждого мода сюда в отдельную папку: его файлы останутся вместе, а ниже у него будет свой переключатель. Отдельные файлы, положенные сюда так, как сказано в инструкции мода для папки модов слоя, тоже загружаются, а установщик, который спрашивает папку, принимает этот путь.",
+    ),
     ("Unpacking", "Распаковка"),
     ("Update available: {0}", "Доступно обновление: {0}"),
     ("Update to {0}", "Обновить до {0}"),
