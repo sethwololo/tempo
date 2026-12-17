@@ -300,6 +300,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
         "列表内容：每个自身或其自带的 mods 文件夹中含有 .dll 或 .asi 文件的文件夹算作一个模组，另有零散的 .dll 和 .asi 文件；tempo 会加载这些文件。关闭的模组留在原处，只是多了一个后缀（.off）。插件宿主从自己的文件夹加载的内容（脚本、数据）在它自己的菜单或工具中开关。",
     ),
+    ("Load earlier", "提前加载"),
+    ("Load later", "延后加载"),
     ("Load mods", "加载模组"),
     ("Loaded by {0}", "由 {0} 加载"),
     (
@@ -766,6 +768,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The model DLSS upscales with (the upscaler on DLSS): K, L or M, the transformer models. The default is M, and K at 100% (DLAA), which M is not made for.",
         "DLSS 超分辨率所用的模型（超分辨率器为 DLSS 时）：K、L 或 M，均为 transformer 模型。默认为 M，100%（DLAA）时为 K，因为 M 不适用于该比例。",
+    ),
+    (
+        "The mods load from the top down, and the arrows move one in that order: of a file two of them bring, the upper one's is loaded.",
+        "模组按从上到下的顺序加载，箭头可调整某个模组的位置：两个模组都带有的同名文件，加载靠上那个模组的。",
     ),
     (
         "The most memory the game fills with the textures and models it loads as you move: it loads less detail to stay under it, as on a smaller console. For a card with less memory than the game asks for, where the VRAM line of the performance overlay (F9) reaches its budget.",

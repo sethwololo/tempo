@@ -9,6 +9,10 @@
 //! host loads the `.asi` files beside it, and writes its log and its own folders there, so a
 //! host and its plugins in one folder stay as they came.
 //!
+//! The mods in folders load in the order of [`ORDER`], a file of their names in the mods folder
+//! that the launcher writes ([`move_package`]); one it does not name loads after those it does,
+//! by name. The order says whose copy of a file two mods both bring is the one loaded.
+//!
 //! A file or a mod's folder is turned off by a second ending, `.off` (`menu.asi.off`), as other
 //! layers' launchers do it; `.disabled` is read as off too.
 //!
@@ -24,6 +28,10 @@ pub const FOLDER: &str = "mods";
 
 /// Plugin hosts that load the `.asi` files beside them themselves.
 pub const HOSTS: &[&str] = &["vicehook.dll"];
+
+/// The file of the mods folder that keeps the order its mods load in: a name a line, the
+/// folder's name without the ending that turns it off.
+pub const ORDER: &str = "tempo-order.txt";
 
 /// The ending a file turned off is given, and the other one read as off.
 pub const OFF: &str = "off";
@@ -173,9 +181,16 @@ impl Package {
     }
 }
 
-/// The folders of `folder` that hold mod files, in themselves or in their own `mods` folder, by
-/// name; none where there is no such folder. A folder without one is not a mod: a plugin host's
-/// own folder of scripts or data, say.
+/// The names [`ORDER`] of `folder` lists, in its order; none where there is no such file.
+fn order(folder: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(folder.join(ORDER)).unwrap_or_default();
+    let names = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    names.map(str::to_lowercase).collect()
+}
+
+/// The folders of `folder` that hold mod files, in themselves or in their own `mods` folder, in
+/// the order they load ([`ORDER`], then by name); none where there is no such folder. A folder
+/// without a mod file is not a mod: a plugin host's own folder of scripts or data, say.
 pub fn packages(folder: &Path) -> std::io::Result<Vec<Package>> {
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -205,8 +220,29 @@ pub fn packages(folder: &Path) -> std::io::Result<Vec<Package>> {
             folders,
         });
     }
-    found.sort_by_key(|p| p.name.to_lowercase());
+    let order = order(folder);
+    found.sort_by_key(|p| {
+        let name = p.name.to_lowercase();
+        let place = order.iter().position(|listed| *listed == name);
+        (place.unwrap_or(usize::MAX), name)
+    });
     Ok(found)
+}
+
+/// Moves the mod named `name` one place earlier (`up`) or later in the order the mods of
+/// `folder` load in, and writes the order of them all to [`ORDER`]. Nothing is written where
+/// it is not among them or is already at that end.
+pub fn move_package(folder: &Path, name: &str, up: bool) -> std::io::Result<()> {
+    let mut names: Vec<String> = packages(folder)?.into_iter().map(|p| p.name).collect();
+    let Some(at) = names.iter().position(|n| n.eq_ignore_ascii_case(name)) else {
+        return Ok(());
+    };
+    let to = if up { at.checked_sub(1) } else { Some(at + 1) };
+    let Some(to) = to.filter(|&to| to < names.len()) else {
+        return Ok(());
+    };
+    names.swap(at, to);
+    std::fs::write(folder.join(ORDER), names.join("\n") + "\n")
 }
 
 /// Turns the mod `p` on or off by renaming its folder; the folder's new path.
@@ -218,8 +254,8 @@ pub fn set_package_on(p: &Package, on: bool) -> std::io::Result<PathBuf> {
 }
 
 /// The files to load from the mods folder `folder`, a list for each folder they are in, in the
-/// order [`load`] takes them: the loose files that are on, then each mod that is on, by name,
-/// its own folder's files and then its `mods` folder's.
+/// order [`load`] takes them: the loose files that are on, then each mod that is on, in the
+/// mods' order ([`packages`]), its own folder's files and then its `mods` folder's.
 pub fn to_load(folder: &Path) -> std::io::Result<Vec<Vec<PathBuf>>> {
     let on = |files: &[Mod]| -> Vec<PathBuf> {
         let files = files.iter().filter(|m| m.on);
@@ -476,6 +512,34 @@ mod tests {
         assert_eq!(set_package_on(&found[0], true).unwrap(), at("Menu-1.0"));
         assert_eq!(set_package_on(&found[2], true).unwrap(), at("Third"));
         assert_eq!(to_load(&dir).unwrap().len(), 4);
+
+        // The order: by name until one is moved, then as the file lists them, a mod it does
+        // not name after the rest, and a mod turned off keeping its place.
+        let order = || -> Vec<String> {
+            let found = packages(&dir).unwrap();
+            found.into_iter().map(|p| p.name).collect()
+        };
+        assert_eq!(order(), ["Menu-1.0", "Other", "Third"]);
+        move_package(&dir, "Menu-1.0", true).unwrap();
+        move_package(&dir, "nobody", true).unwrap();
+        assert!(!at(ORDER).exists(), "nothing moved, nothing written");
+        move_package(&dir, "third", true).unwrap();
+        assert_eq!(order(), ["Menu-1.0", "Third", "Other"]);
+        move_package(&dir, "Menu-1.0", false).unwrap();
+        assert_eq!(order(), ["Third", "Menu-1.0", "Other"]);
+        assert_eq!(
+            names(to_load(&dir).unwrap())[1..],
+            [
+                vec!["third.asi"],
+                vec!["Menu.asi", "ViceHook.dll"],
+                vec!["core.dll"]
+            ]
+        );
+        let found = packages(&dir).unwrap();
+        set_package_on(&found[0], false).unwrap();
+        std::fs::create_dir_all(at("Added")).unwrap();
+        std::fs::write(at("Added/added.dll"), "").unwrap();
+        assert_eq!(order(), ["Third", "Menu-1.0", "Other", "Added"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
