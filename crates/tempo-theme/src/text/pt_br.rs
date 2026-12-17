@@ -189,11 +189,13 @@ pub const TEXT: &[(&str, &str)] = &[
         "Everything tempo needs is here.",
         "Tudo o que o tempo precisa está aqui.",
     ),
+    ("Exact", "Exata"),
     ("Exposure", "Exposição"),
     (
         "F10 opens and closes it. A change is saved as it is made.",
         "F10 abre e fecha o menu. Cada alteração é salva na hora.",
     ),
+    ("Fast", "Rápida"),
     (
         "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
         "Números desenhados sobre o jogo: uma faixa compacta (quadros por segundo, tempo de quadro, GPU, CPU e memória de vídeo), um painel normal com o gráfico do tempo de quadro, ou um detalhado. F9 passa pelos níveis durante o jogo.",
@@ -258,6 +260,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log.",
         "Como o jogo inicia: o idioma do tempo, o console que ele simula, o modo de segurança, os vídeos, os shaders compilados primeiro, os limites de memória e o log.",
+    ),
+    (
+        "How the game's shaders, made anew for this card, do their float arithmetic. Fast: the card's fast arithmetic and plain products, some frames a second more, not exact to the console's results (on an AMD card it is exact all the same). Plain products: only the products are not exact. Exact: as the console computes. After a change the next start makes the shaders again, which takes some minutes.",
+        "Como os shaders do jogo, refeitos para esta placa, fazem a aritmética de ponto flutuante. Rápida: a aritmética rápida da placa e produtos simples, alguns quadros por segundo a mais, sem ser exata em relação aos resultados do console (em placas AMD ela é exata de qualquer forma). Produtos simples: só os produtos não são exatos. Exata: como o console calcula. Depois de uma mudança, a próxima inicialização refaz os shaders, o que leva alguns minutos.",
     ),
     (
         "How the game's window starts: a window with a frame, or borderless over its whole monitor (full screen without exclusive mode). Alt+Enter switches between the two in the game.",
@@ -492,6 +498,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Imagens geradas entre os quadros do jogo: uma, duas ou três para cada (2x a 4x; o FSR faz uma). Requer um upscaler que não seja o do próprio jogo.",
     ),
     ("Pipelines", "Pipelines"),
+    ("Plain products", "Produtos simples"),
     ("Play", "Jogar"),
     ("Play all", "Reproduzir tudo"),
     ("playing now", "jogando agora"),
@@ -605,6 +612,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Settings the title reads whose effect on this host is not known: each may change the picture, or nothing.",
         "Configurações que o jogo lê e cujo efeito neste computador não é conhecido: cada uma pode mudar a imagem, ou nada.",
     ),
+    ("Shader arithmetic", "Aritmética dos shaders"),
     ("Shaders", "Shaders"),
     ("Shaders and caches", "Shaders e caches"),
     (
@@ -806,6 +814,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "O anti-aliasing temporal do jogo: 0 desliga, acima de 0 liga.",
     ),
     (
+        "The intro movie at the start: played or skipped. Skip all skips every movie of the game, those on its televisions too, which then stay dark.",
+        "O vídeo de abertura no início: reproduzido ou pulado. Pular tudo pula todos os vídeos do jogo, inclusive os das TVs, que ficam apagadas.",
+    ),
+    (
         "The language of tempo's own texts: the launcher, the settings menu and what tempo shows over the game. The game's own language is chosen in the game. Auto is the language Windows is shown in.",
         "O idioma dos textos do próprio tempo: o launcher, o menu de configurações e o que o tempo mostra sobre o jogo. O idioma do jogo é escolhido no jogo. Auto é o idioma em que o Windows é exibido.",
     ),
@@ -846,10 +858,6 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The mouse turns the camera one to one (direct), or as the right stick does (stick). controls.ini's mouse_mode wins over this.",
         "O mouse gira a câmera um para um (direto), ou como o analógico direito faz (analógico). O mouse_mode do controls.ini prevalece sobre isto.",
-    ),
-    (
-        "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
-        "Os vídeos do início: todos reproduzidos, logos e aberturas pulados, ou todos os vídeos pulados.",
     ),
     (
         "The other version is in place, but the launcher did not start again ({0}): close it and open it again.",

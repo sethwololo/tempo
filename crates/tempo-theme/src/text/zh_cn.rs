@@ -177,11 +177,13 @@ pub const TEXT: &[(&str, &str)] = &[
         "Everything tempo needs is here.",
         "tempo 需要的一切都已具备。",
     ),
+    ("Exact", "精确"),
     ("Exposure", "曝光"),
     (
         "F10 opens and closes it. A change is saved as it is made.",
         "F10 可打开或关闭菜单。更改会立即保存。",
     ),
+    ("Fast", "快速"),
     (
         "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
         "显示在游戏画面上的数据：紧凑条（帧率、帧时间、GPU、CPU 和显存）、带帧时间图表的标准面板，或详细面板。游戏中按 F9 切换级别。",
@@ -246,6 +248,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log.",
         "游戏如何启动：tempo 的语言、模拟的主机、安全模式、影片、优先编译的着色器、内存限制和日志。",
+    ),
+    (
+        "How the game's shaders, made anew for this card, do their float arithmetic. Fast: the card's fast arithmetic and plain products, some frames a second more, not exact to the console's results (on an AMD card it is exact all the same). Plain products: only the products are not exact. Exact: as the console computes. After a change the next start makes the shaders again, which takes some minutes.",
+        "为这块显卡重新生成的游戏着色器如何进行浮点运算。快速：使用显卡的快速运算和普通乘法，每秒多出几帧，但结果与主机并非完全一致（在 AMD 显卡上仍是精确的）。普通乘法：只有乘法不精确。精确：与主机的计算方式一致。更改后，下次启动会重新生成着色器，需要几分钟。",
     ),
     (
         "How the game's window starts: a window with a frame, or borderless over its whole monitor (full screen without exclusive mode). Alt+Enter switches between the two in the game.",
@@ -450,6 +456,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "在游戏的帧之间生成的画面：每帧一张、两张或三张（2x 到 4x；FSR 生成一张）。需要使用游戏自带以外的超分辨率器。",
     ),
     ("Pipelines", "管线"),
+    ("Plain products", "普通乘法"),
     ("Play", "开始游戏"),
     ("Play all", "全部播放"),
     ("playing now", "正在游玩"),
@@ -557,6 +564,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Settings the title reads whose effect on this host is not known: each may change the picture, or nothing.",
         "游戏会读取、但在这台电脑上效果未知的设置：每一项可能改变画面，也可能没有变化。",
     ),
+    ("Shader arithmetic", "着色器运算"),
     ("Shaders", "着色器"),
     ("Shaders and caches", "着色器与缓存"),
     ("Shaders compiled at the start", "启动时编译的着色器"),
@@ -746,6 +754,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "游戏的时间抗锯齿：0 为关闭，大于 0 为开启。",
     ),
     (
+        "The intro movie at the start: played or skipped. Skip all skips every movie of the game, those on its televisions too, which then stay dark.",
+        "启动时的片头影片：播放或跳过。“全部跳过”会跳过游戏的所有影片，包括游戏内电视上的影片，电视将保持黑屏。",
+    ),
+    (
         "The language of tempo's own texts: the launcher, the settings menu and what tempo shows over the game. The game's own language is chosen in the game. Auto is the language Windows is shown in.",
         "tempo 自身文字的语言：启动器、设置菜单以及 tempo 在游戏画面上显示的内容。游戏本身的语言在游戏内选择。“自动”为 Windows 的显示语言。",
     ),
@@ -783,10 +795,6 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The mouse turns the camera one to one (direct), or as the right stick does (stick). controls.ini's mouse_mode wins over this.",
         "鼠标一比一转动镜头（直接），或像右摇杆那样转动（摇杆）。controls.ini 的 mouse_mode 优先于此项。",
-    ),
-    (
-        "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
-        "启动时的影片：全部播放、跳过标志和片头，或跳过所有影片。",
     ),
     (
         "The other version is in place, but the launcher did not start again ({0}): close it and open it again.",

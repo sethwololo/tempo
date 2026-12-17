@@ -189,11 +189,13 @@ pub const TEXT: &[(&str, &str)] = &[
         "Everything tempo needs is here.",
         "Tutto ciò che serve a tempo è presente.",
     ),
+    ("Exact", "Esatta"),
     ("Exposure", "Esposizione"),
     (
         "F10 opens and closes it. A change is saved as it is made.",
         "F10 lo apre e lo chiude. Ogni modifica viene salvata subito.",
     ),
+    ("Fast", "Veloce"),
     (
         "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
         "Valori disegnati sopra il gioco: una striscia compatta (fotogrammi al secondo, tempo di fotogramma, GPU, CPU e memoria video), un pannello standard con il grafico del tempo di fotogramma, oppure uno dettagliato. F9 scorre i livelli durante il gioco.",
@@ -258,6 +260,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log.",
         "Come si avvia il gioco: la lingua di tempo, la console che simula, la modalità provvisoria, i video, gli shader compilati per primi, i limiti di memoria e il log.",
+    ),
+    (
+        "How the game's shaders, made anew for this card, do their float arithmetic. Fast: the card's fast arithmetic and plain products, some frames a second more, not exact to the console's results (on an AMD card it is exact all the same). Plain products: only the products are not exact. Exact: as the console computes. After a change the next start makes the shaders again, which takes some minutes.",
+        "Come gli shader del gioco, rifatti per questa scheda, eseguono l'aritmetica in virgola mobile. Veloce: l'aritmetica veloce della scheda e prodotti semplici, qualche fotogramma al secondo in più, non esatta rispetto ai risultati della console (su una scheda AMD è comunque esatta). Prodotti semplici: solo i prodotti non sono esatti. Esatta: come calcola la console. Dopo una modifica, l'avvio successivo rifà gli shader, il che richiede alcuni minuti.",
     ),
     (
         "How the game's window starts: a window with a frame, or borderless over its whole monitor (full screen without exclusive mode). Alt+Enter switches between the two in the game.",
@@ -504,6 +510,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Immagini generate tra i fotogrammi del gioco: una, due o tre per ciascuno (da 2x a 4x; FSR ne crea una). Richiede un upscaler diverso da quello del gioco.",
     ),
     ("Pipelines", "Pipeline"),
+    ("Plain products", "Prodotti semplici"),
     ("Play", "Gioca"),
     ("Play all", "Riproduci tutto"),
     ("playing now", "in gioco ora"),
@@ -629,6 +636,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Settings the title reads whose effect on this host is not known: each may change the picture, or nothing.",
         "Impostazioni che il gioco legge e il cui effetto su questo computer non è noto: ciascuna può cambiare l'immagine, o nulla.",
     ),
+    ("Shader arithmetic", "Aritmetica degli shader"),
     ("Shaders", "Shader"),
     ("Shaders and caches", "Shader e cache"),
     (
@@ -827,6 +835,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "L'anti-aliasing temporale del gioco: 0 lo disattiva, sopra 0 lo attiva.",
     ),
     (
+        "The intro movie at the start: played or skipped. Skip all skips every movie of the game, those on its televisions too, which then stay dark.",
+        "Il video introduttivo all'avvio: riprodotto o saltato. Salta tutto salta ogni video del gioco, anche quelli dei suoi televisori, che restano spenti.",
+    ),
+    (
         "The language of tempo's own texts: the launcher, the settings menu and what tempo shows over the game. The game's own language is chosen in the game. Auto is the language Windows is shown in.",
         "La lingua dei testi propri di tempo: il launcher, il menu delle impostazioni e ciò che tempo mostra sopra il gioco. La lingua del gioco si sceglie nel gioco. Auto è la lingua in cui è visualizzato Windows.",
     ),
@@ -867,10 +879,6 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The mouse turns the camera one to one (direct), or as the right stick does (stick). controls.ini's mouse_mode wins over this.",
         "Il mouse ruota la visuale uno a uno (diretto), o come fa la levetta destra (levetta). Il mouse_mode di controls.ini ha la precedenza.",
-    ),
-    (
-        "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
-        "I video all'avvio: tutti riprodotti, loghi e intro saltati, oppure tutti i video saltati.",
     ),
     (
         "The other version is in place, but the launcher did not start again ({0}): close it and open it again.",

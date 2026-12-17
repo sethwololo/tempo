@@ -2,12 +2,18 @@
 //! Bink DLL stays loaded and opens every movie as before, but a movie that is
 //! skipped is put on its last frame before its first one is shown and no
 //! frame of it is decoded, so the title's own end-of-movie check ends it at
-//! once. Off unless asked for: `1` skips the movies that do not loop (logos,
-//! intros), `all` those that loop too (menu backgrounds, which then stay
-//! dark). `TEMPO_SKIP_INTRO=1` skips only the intro, straight to the menu:
-//! the title opens its movies from memory, so no name reaches the DLL, and
-//! the intro is the first movie, skipped only when its size and length are
-//! the intro's ([`INTRO`]); no later movie is skipped.
+//! once. Off unless asked for: `1` (and `TEMPO_SKIP_INTRO=1`) skips only the
+//! intro, straight to the menu: the title opens its movies from memory, so no
+//! name reaches the DLL, and the intro is the first movie, skipped only when
+//! its size and length are the intro's ([`INTRO`]); no later movie is
+//! skipped. `all` skips every movie, which then stays dark.
+//!
+//! `1` skipped every movie that does not loop until 2026-12-16. The
+//! programmes of the televisions in the game's world are such movies, a new
+//! one opened every fraction of a second while one is on, and a skipped
+//! movie decodes no frame: the sets showed the frame buffer's first bytes,
+//! green bands (observed: a run's log lists them, 1920x1080, not looping,
+//! each skipped, while a television on shows the bands).
 //!
 //! Only the exports a player loop calls on an open movie are wrapped; they
 //! all take the movie first and at most three integer or pointer arguments,
@@ -37,8 +43,7 @@ use tempo_pe::ImportSymbol;
 #[repr(u8)]
 enum Mode {
     Off,
-    /// Movies that play once.
-    NotLooping,
+    /// Every movie, the looping ones too.
     All,
     /// Only the intro.
     Intro,
@@ -56,7 +61,7 @@ fn parse_mode(value: Option<&OsStr>) -> Mode {
     };
     match value.trim() {
         "" | "0" => Mode::Off,
-        "1" => Mode::NotLooping,
+        "1" => Mode::Intro,
         v if v.eq_ignore_ascii_case("all") => Mode::All,
         v => {
             tracing::warn!(
@@ -192,7 +197,7 @@ fn skipped(movie: *mut Movie) -> bool {
             let first = !FIRST_SEEN.swap(true, Ordering::Relaxed);
             first && (m.width, m.height, m.frames) == INTRO
         } else {
-            !looping || mode == Mode::All as u8
+            mode == Mode::All as u8
         };
         let skip = m.frames > 0 && wanted;
         tracing::info!(
@@ -283,7 +288,7 @@ mod tests {
         assert_eq!(parse_mode(None), Mode::Off);
         assert_eq!(mode(""), Mode::Off);
         assert_eq!(mode("0"), Mode::Off);
-        assert_eq!(mode("1"), Mode::NotLooping);
+        assert_eq!(mode("1"), Mode::Intro);
         assert_eq!(mode("all"), Mode::All);
         assert_eq!(mode(" ALL "), Mode::All);
         assert_eq!(mode("yes"), Mode::Off);
@@ -335,54 +340,43 @@ mod tests {
         assert_eq!(wrap_with(Mode::All, "game.dll", "BinkWait", 0x1000), 0x1000);
         assert_eq!(wrap_with(Mode::All, dll, "BinkGetRects", 0x1000), 0x1000);
 
-        let wait = bind(Mode::NotLooping, dll, "BinkWait", dll_wait);
-        let next = bind(Mode::NotLooping, dll, "BinkNextFrame", dll_next);
-        let close = bind(Mode::NotLooping, dll, "BinkClose", dll_close);
-        let do_async = bind(Mode::NotLooping, dll, "BinkDoFrameAsyncMulti", dll_wait);
+        let wait = bind(Mode::All, dll, "BinkWait", dll_wait);
+        let next = bind(Mode::All, dll, "BinkNextFrame", dll_next);
+        let close = bind(Mode::All, dll, "BinkClose", dll_close);
+        let do_async = bind(Mode::All, dll, "BinkDoFrameAsyncMulti", dll_wait);
         assert_ne!(wait as usize, dll_wait as *const () as usize);
         // A second Bink DLL keeps its own exports.
         assert_eq!(
-            wrap_with(Mode::NotLooping, "bink2other.dll", "BinkWait", 0x2000),
+            wrap_with(Mode::All, "bink2other.dll", "BinkWait", 0x2000),
             0x2000
         );
 
-        // A movie that plays once is on its last frame at its first wait,
-        // and stays there; the DLL is not called until it is closed.
-        let mut intro = movie(300, 0);
-        let intro_ptr: *mut Movie = &mut *intro;
-        assert_eq!(wait(intro_ptr, 0, 0, 0), 0);
-        assert_eq!((intro.frame_num, intro.last_frame_num), (300, 300));
-        assert_eq!(do_async(intro_ptr, 0, 0, 0), 1);
-        assert_eq!(next(intro_ptr, 0, 0, 0), 0);
-        assert_eq!(intro.frame_num, 300);
-        assert_eq!(CALLS.load(Ordering::Relaxed), 0);
-
-        // A looping one plays.
-        let mut menu = movie(120, WILL_LOOP);
-        let menu_ptr: *mut Movie = &mut *menu;
-        assert_eq!(wait(menu_ptr, 0, 0, 0), 7);
-        next(menu_ptr, 0, 0, 0);
-        assert_eq!(menu.frame_num, 2);
-        assert_eq!(CALLS.load(Ordering::Relaxed), 2);
-
-        close(intro_ptr, 0, 0, 0);
-        close(menu_ptr, 0, 0, 0);
-        assert_eq!(CLOSED.load(Ordering::Relaxed), 2);
-        assert!(movies().as_ref().unwrap().is_empty());
-
-        // With `all`, looping movies are skipped too (decided per movie,
-        // when it is first seen).
-        bind(Mode::All, dll, "BinkWait", dll_wait);
+        // With `all`, a movie is on its last frame at its first wait, and
+        // stays there; the DLL is not called until it is closed.
+        let mut once = movie(300, 0);
+        let once_ptr: *mut Movie = &mut *once;
+        assert_eq!(wait(once_ptr, 0, 0, 0), 0);
+        assert_eq!((once.frame_num, once.last_frame_num), (300, 300));
+        assert_eq!(do_async(once_ptr, 0, 0, 0), 1);
+        assert_eq!(next(once_ptr, 0, 0, 0), 0);
+        assert_eq!(once.frame_num, 300);
+        // A looping one too.
         let mut menu = movie(120, WILL_LOOP);
         let menu_ptr: *mut Movie = &mut *menu;
         assert_eq!(wait(menu_ptr, 0, 0, 0), 0);
         assert_eq!(menu.frame_num, 120);
+        assert_eq!(CALLS.load(Ordering::Relaxed), 0);
+
+        close(once_ptr, 0, 0, 0);
         close(menu_ptr, 0, 0, 0);
+        assert_eq!(CLOSED.load(Ordering::Relaxed), 2);
+        assert!(movies().as_ref().unwrap().is_empty());
         // A null handle (a failed open) goes to the DLL.
         assert_eq!(wait(std::ptr::null_mut(), 0, 0, 0), 7);
 
         // The intro only: the first movie, when it is the 4K one of 450
-        // frames; not another movie, nor a later one like the intro.
+        // frames; not another movie (a television's programme, which does
+        // not loop either), nor a later one like the intro. The others play.
         bind(Mode::Intro, dll, "BinkWait", dll_wait);
         let intro = || {
             let mut m = movie(450, 0);
