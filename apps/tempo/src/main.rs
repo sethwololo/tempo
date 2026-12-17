@@ -243,7 +243,6 @@ fn pgo_writer() {
 /// value set to the empty string or to `off` turns the default off (the variable is then removed, as if
 /// it had never been set, and named in [`DEFAULTS_OFF`]).
 const DEFAULT_SWITCHES: &[(&str, &str)] = &[
-    ("TEMPO_PERF_OVERLAY", "1"),
     ("TEMPO_DEFER", "1"),
     ("TEMPO_DEFER_WORKERS", "8"),
     ("TEMPO_INSN_RECORD", "1"),

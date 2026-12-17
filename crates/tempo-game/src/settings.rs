@@ -28,6 +28,15 @@ pub enum Kind {
 }
 
 /// What an option sets.
+/// A part of the performance overlay a row sets ([`Target::PerfOverlay`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    Level,
+    Corner,
+    Scale,
+    Opacity,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     /// A field of the title's settings block, at this offset.
@@ -65,6 +74,11 @@ pub enum Target {
     HudPlacement,
     /// The radar's size there (`tempo_gpu::hud_layout`): 0.5 to 1.5.
     HudScale,
+    /// The performance overlay (`tempo_gpu::overlay::perf`): what it shows (0 nothing, 1 the
+    /// compact strip, 2 the standard panel, 3 the detailed one), its corner (0 top left, 1 top
+    /// right, 2 bottom left, 3 bottom right), its size (0.75 to 2) and how opaque its ground is
+    /// (0.25 to 1).
+    PerfOverlay(Overlay),
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
@@ -97,6 +111,10 @@ impl Target {
             Target::Exposure => Some("0.0 EV"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
+            Target::PerfOverlay(Overlay::Level) => Some("compact"),
+            Target::PerfOverlay(Overlay::Corner) => Some("top left"),
+            Target::PerfOverlay(Overlay::Scale) => Some("100%"),
+            Target::PerfOverlay(Overlay::Opacity) => Some("75%"),
             Target::Launch { default } => Some(default),
         }
     }
@@ -118,6 +136,7 @@ impl Target {
             | Target::Exposure
             | Target::HudPlacement
             | Target::HudScale
+            | Target::PerfOverlay(_)
             | Target::Launch { .. } => false,
         }
     }
@@ -609,6 +628,68 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("TEMPO_HUD_SCALE"),
+    },
+    Setting {
+        key: "perf_overlay",
+        page: Page::Display,
+        label: "Performance overlay",
+        about: "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
+        target: Target::PerfOverlay(Overlay::Level),
+        choices: &[
+            c("off", 0.0),
+            c("compact", 1.0),
+            c("standard", 2.0),
+            c("detailed", 3.0),
+        ],
+        when: When::Now,
+        env: Some("TEMPO_PERF_OVERLAY"),
+    },
+    Setting {
+        key: "perf_overlay_corner",
+        page: Page::Display,
+        label: "Performance overlay corner",
+        about: "The corner of the screen the performance overlay stands in.",
+        target: Target::PerfOverlay(Overlay::Corner),
+        choices: &[
+            c("top left", 0.0),
+            c("top right", 1.0),
+            c("bottom left", 2.0),
+            c("bottom right", 3.0),
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "perf_overlay_scale",
+        page: Page::Display,
+        label: "Performance overlay size",
+        about: "The size of the performance overlay; 100% follows the display's scaling.",
+        target: Target::PerfOverlay(Overlay::Scale),
+        choices: &[
+            c("75%", 0.75),
+            c("100%", 1.0),
+            c("125%", 1.25),
+            c("150%", 1.5),
+            c("175%", 1.75),
+            c("200%", 2.0),
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "perf_overlay_opacity",
+        page: Page::Display,
+        label: "Performance overlay opacity",
+        about: "How much the performance overlay's background hides the game behind it; its figures stay solid.",
+        target: Target::PerfOverlay(Overlay::Opacity),
+        choices: &[
+            c("25%", 0.25),
+            c("50%", 0.5),
+            c("75%", 0.75),
+            c("100%", 1.0),
+        ],
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "frame_generation",

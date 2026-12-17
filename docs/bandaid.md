@@ -156,8 +156,9 @@ under "Default switches".
 - The runtime's background shader work is off (`TEMPO_D3D12_BACKGROUND=0`).
 - The card's time is measured by the lists' own stamps alone
   (`TEMPO_CARD_MARKS=lists`).
-- The performance overlay is shown from the start (`TEMPO_PERF_OVERLAY`) and
-  drawn on a thread of its own (`TEMPO_OVERLAY_THREAD`).
+- The performance overlay is shown from the start (now a row of the settings,
+  `perf_overlay`, at its compact level) and drawn on a thread of its own
+  (`TEMPO_OVERLAY_THREAD`).
 
 ## What bounds the frame
 
@@ -282,7 +283,7 @@ Every change is behind its switch; "on" means a plain `tempo run` turns it on (b
 A plain `tempo run` starts with these (`DEFAULT_SWITCHES` in `apps/tempo/src/main.rs`); one the
 environment already names keeps its value, and one set to `off` or to nothing is turned off.
 
-`TEMPO_PERF_OVERLAY=1`, `TEMPO_DEFER=1`, `TEMPO_DEFER_WORKERS=8`, `TEMPO_INSN_RECORD=1`, `TEMPO_D3D12_BACKGROUND=0`, `TEMPO_PATCH_CLZERO=1`, `TEMPO_FEED_COPY=unlocked`, `TEMPO_HEAP_LOOKS=lean`, `TEMPO_HEAP_AHEAD=1`, `TEMPO_FEED_SEND=prepared`, `TEMPO_TRIM=1`, `TEMPO_QOS=high`, `TEMPO_REPLAY=lean`, `TEMPO_EXEC_BATCH=1`, `TEMPO_OPUS=lib`, `TEMPO_INFLATE=libdeflate`, `TEMPO_PIECES=fast`, `TEMPO_PIECES_TAKE=apart`, `TEMPO_TEX_AHEAD=1`, `TEMPO_CHAIN_PRIO=title`, `TEMPO_LOCK_BOOST=1`, `TEMPO_CORES=smt`, `TEMPO_XLATE_PLACE=slow-first`, `TEMPO_NO_BOOST=1`, `TEMPO_ARENA_KEEP=256`, `TEMPO_HOST_DEDUPE=1`, `TEMPO_EXEC_HELP=1`, `TEMPO_COPY_FAST=1`, `TEMPO_VIEW_LEAKS=1`, `TEMPO_VIEW_FINISH_GUARD=1`, `TEMPO_APU_AHEAD=1`, `TEMPO_DSP_AHEAD=1`, `TEMPO_MADE_YIELD=1`, `TEMPO_CARD_MARKS=lists`, `TEMPO_MESH_WARM=1`, `TEMPO_PIPE_SKIP=wide`, `TEMPO_COMPILE_ASYNC=1`, `TEMPO_INPLACE=1`, `TEMPO_CONTROLS=mnk`, `TEMPO_MOUSE_THREAD=1`, `TEMPO_AUDIO_HELPER=fast`, `TEMPO_WARM=used`, `TEMPO_BACKBUFFER_BUDGET=fit`, `TEMPO_DRIVER_CACHE_TRIM=1`, `TEMPO_COPY_SLABS=1`, `TEMPO_ONE_MAKER=1`, `TEMPO_BUFFER_AHEAD=1`, `TEMPO_PLANE_COMPOSITE=1`, `TEMPO_HEAP_COPY_COMPACT=1`, and `TEMPO_PIPE_PRELOAD`, the list of pipelines made in play, kept with the other
+`TEMPO_DEFER=1`, `TEMPO_DEFER_WORKERS=8`, `TEMPO_INSN_RECORD=1`, `TEMPO_D3D12_BACKGROUND=0`, `TEMPO_PATCH_CLZERO=1`, `TEMPO_FEED_COPY=unlocked`, `TEMPO_HEAP_LOOKS=lean`, `TEMPO_HEAP_AHEAD=1`, `TEMPO_FEED_SEND=prepared`, `TEMPO_TRIM=1`, `TEMPO_QOS=high`, `TEMPO_REPLAY=lean`, `TEMPO_EXEC_BATCH=1`, `TEMPO_OPUS=lib`, `TEMPO_INFLATE=libdeflate`, `TEMPO_PIECES=fast`, `TEMPO_PIECES_TAKE=apart`, `TEMPO_TEX_AHEAD=1`, `TEMPO_CHAIN_PRIO=title`, `TEMPO_LOCK_BOOST=1`, `TEMPO_CORES=smt`, `TEMPO_XLATE_PLACE=slow-first`, `TEMPO_NO_BOOST=1`, `TEMPO_ARENA_KEEP=256`, `TEMPO_HOST_DEDUPE=1`, `TEMPO_EXEC_HELP=1`, `TEMPO_COPY_FAST=1`, `TEMPO_VIEW_LEAKS=1`, `TEMPO_VIEW_FINISH_GUARD=1`, `TEMPO_APU_AHEAD=1`, `TEMPO_DSP_AHEAD=1`, `TEMPO_MADE_YIELD=1`, `TEMPO_CARD_MARKS=lists`, `TEMPO_MESH_WARM=1`, `TEMPO_PIPE_SKIP=wide`, `TEMPO_COMPILE_ASYNC=1`, `TEMPO_INPLACE=1`, `TEMPO_CONTROLS=mnk`, `TEMPO_MOUSE_THREAD=1`, `TEMPO_AUDIO_HELPER=fast`, `TEMPO_WARM=used`, `TEMPO_BACKBUFFER_BUDGET=fit`, `TEMPO_DRIVER_CACHE_TRIM=1`, `TEMPO_COPY_SLABS=1`, `TEMPO_ONE_MAKER=1`, `TEMPO_BUFFER_AHEAD=1`, `TEMPO_PLANE_COMPOSITE=1`, `TEMPO_HEAP_COPY_COMPACT=1`, and `TEMPO_PIPE_PRELOAD`, the list of pipelines made in play, kept with the other
 caches (`%LOCALAPPDATA%\tempo\cache`, or `TEMPO_CACHE_DIR`) and made at the next start.
 
 Also on by default, each with a way to turn it off:

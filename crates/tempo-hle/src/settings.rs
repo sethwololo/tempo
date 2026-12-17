@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tempo_game::hooks::SettingsManager;
 use tempo_game::settings::{
-    BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, file, size, size_of,
+    BLOCK_SIZE, Kind, Overlay, SETTINGS, Setting, Target, When, file, size, size_of,
 };
 
 pub use menu::{
@@ -297,8 +297,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             t => t.parse::<f64>().ok().filter(|v| (-2.0..=2.0).contains(v)),
         },
+        // The earlier switch's numbers: 0 hidden, 1 shown (the standard panel).
+        Target::PerfOverlay(Overlay::Level) if text.trim() == "0" => Some(0.0),
+        Target::PerfOverlay(Overlay::Level) if text.trim() == "1" => Some(2.0),
         // One of the option's own values, by its text.
-        Target::HudPlacement | Target::HudScale => s
+        Target::HudPlacement | Target::HudScale | Target::PerfOverlay(_) => s
             .choices
             .iter()
             .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
@@ -378,6 +381,15 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Exposure => tempo_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
         Target::HudPlacement => tempo_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
         Target::HudScale => tempo_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
+        Target::PerfOverlay(part) => {
+            use tempo_gpu::overlay::perf;
+            match part {
+                Overlay::Level => perf::ask_level(value.unwrap_or(1.0) as u32),
+                Overlay::Corner => perf::ask_corner(value.unwrap_or(0.0) as u32),
+                Overlay::Scale => perf::ask_scale(value.unwrap_or(1.0) as f32),
+                Overlay::Opacity => perf::ask_opacity(value.unwrap_or(0.75) as f32),
+            }
+        }
         Target::FrameGenerator => tempo_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => tempo_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
@@ -395,7 +407,7 @@ fn ours_status(target: Target) -> String {
         Target::RayReconstruction => tempo_gpu::dlss::rr_status(),
         Target::Sharpening => tempo_gpu::sharpen::status(),
         Target::Exposure => tempo_gpu::planes::exposure_status(),
-        Target::HudPlacement | Target::HudScale => String::new(),
+        Target::HudPlacement | Target::HudScale | Target::PerfOverlay(_) => String::new(),
         Target::FrameGenerator => tempo_gpu::dlssfg::status(),
         Target::TextureDetail => tempo_gpu::cardmem::texture_drop_status(),
         Target::FirstPerson
@@ -740,6 +752,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Exposure
             | Target::HudPlacement
             | Target::HudScale
+            | Target::PerfOverlay(_)
             | Target::Launch { .. } => None,
         }
     }
@@ -775,6 +788,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Exposure
             | Target::HudPlacement
             | Target::HudScale
+            | Target::PerfOverlay(_)
             | Target::Launch { .. } => {}
         }
     }

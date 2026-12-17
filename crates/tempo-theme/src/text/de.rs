@@ -1,7 +1,9 @@
 //! German. Written without a native speaker's review.
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("0.1% low", "0.1% Low"),
     ("1 level down", "1 Stufe niedriger"),
+    ("1% low", "1% Low"),
     ("150 nits", "150 Nits"),
     ("2 levels down", "2 Stufen niedriger"),
     (
@@ -50,6 +52,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Blue", "Blau"),
     ("Boost", "Boost"),
     ("Borderless", "Rahmenlos"),
+    ("Bottom left", "Unten links"),
+    ("Bottom right", "Unten rechts"),
     (
         "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
         "Helligkeit des fertigen Bilds in EV-Schritten; 0.0 lässt es, wie das Spiel es erzeugt.",
@@ -91,12 +95,16 @@ pub const TEXT: &[(&str, &str)] = &[
         "Colour of the finished picture, raised most where it is least saturated: below 0 less colour, 0.15 light, 0.3 medium, 0.5 strong.",
         "Farbe des fertigen Bilds, am stärksten angehoben, wo sie am wenigsten gesättigt ist: unter 0 weniger Farbe, 0.15 leicht, 0.3 mittel, 0.5 stark.",
     ),
+    ("Compact", "Kompakt"),
     ("Compiled shaders", "Kompilierte Shader"),
+    ("Compiling shaders", "Shader werden kompiliert"),
     ("Components", "Komponenten"),
     ("Console", "Konsole"),
     ("Controls", "Steuerung"),
+    ("Copied per frame", "Kopiert pro Frame"),
     ("Copy", "Kopieren"),
     ("Count again", "Neu zählen"),
+    ("CPU load", "CPU-Last"),
     ("Create", "Erstellen"),
     (
         "Create and Options together open and close it. A change is saved as it is made.",
@@ -116,6 +124,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Desktop-Verknüpfung nicht angelegt: {0}",
     ),
     ("Detail", "Details"),
+    ("Detailed", "Ausführlich"),
     ("Developer", "Entwickler"),
     ("Devkit (experimental)", "Devkit (experimentell)"),
     ("Did not start", "Nicht gestartet"),
@@ -177,6 +186,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "F10 opens and closes it. A change is saved as it is made.",
         "F10 öffnet und schließt es. Jede Änderung wird sofort gespeichert.",
     ),
+    (
+        "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
+        "Werte, die über dem Spiel angezeigt werden: eine kompakte Leiste (Bildrate, Frametime, GPU, CPU und Grafikspeicher), eine normale Ansicht mit Frametime-Graph oder eine ausführliche. F9 schaltet im Spiel durch die Stufen.",
+    ),
     ("Filter", "Filter"),
     ("First-person view", "Ego-Perspektive"),
     ("First-person view.", "Ego-Perspektive."),
@@ -195,6 +208,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Frame generation", "Frame-Generierung"),
     ("Frame generator", "Frame-Generator"),
     ("Frame-rate cap", "Bildratenbegrenzung"),
+    ("Free", "Frei"),
     (
         "Free software under the GNU General Public License, version 3 or later, with no warranty. The licence and the credits of the projects it builds on are in LICENSE and CREDITS.md, beside tempo.exe.",
         "Freie Software unter der GNU General Public License, Version 3 oder später, ohne Gewährleistung. Die Lizenz und die Danksagungen an die Projekte, auf denen es aufbaut, stehen in LICENSE und CREDITS.md neben tempo.exe.",
@@ -205,11 +219,15 @@ pub const TEXT: &[(&str, &str)] = &[
         "FSR-Upscaling und -Frame-Generierung, anstelle von DLSS. Ohne es wird FSR nicht angeboten.",
     ),
     ("Full", "Voll"),
+    ("Game memory mirror", "Spiegel des Spielspeichers"),
     ("Gamma", "Gamma"),
+    ("Geometry", "Geometrie"),
     (
         "Given to the game as it starts: a change here is taken at the next start.",
         "Wird dem Spiel beim Start übergeben: Eine Änderung hier gilt ab dem nächsten Start.",
     ),
+    ("GPU idle", "GPU-Leerlauf"),
+    ("GPU load", "GPU-Last"),
     ("Graphics card", "Grafikkarte"),
     ("HDR", "HDR"),
     ("HDR paper white", "HDR-Papierweiß"),
@@ -224,6 +242,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "How far the camera turns for a move of the mouse, 1.0 the layer's own. controls.ini's sensitivity wins over this.",
         "Wie weit sich die Kamera bei einer Mausbewegung dreht; 1.0 ist tempos eigener Wert. sensitivity in controls.ini hat Vorrang.",
+    ),
+    (
+        "How much the performance overlay's background hides the game behind it; its figures stay solid.",
+        "Wie stark der Hintergrund des Leistungs-Overlays das Spiel dahinter verdeckt; die Werte bleiben deckend.",
     ),
     (
         "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log.",
@@ -285,6 +307,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Longest blur, the limit of the motion blur's length (the title's default is 16).",
         "Längste Unschärfe: die Grenze für die Länge der Bewegungsunschärfe (der Standard des Spiels ist 16).",
     ),
+    ("Longest frame", "Längster Frame"),
     ("Look again", "Erneut prüfen"),
     ("Look sensitivity", "Kameraempfindlichkeit"),
     (
@@ -417,11 +440,19 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Other", "Sonstiges"),
     ("PC (experimental)", "PC (experimentell)"),
     ("Performance", "Leistung"),
+    ("Performance overlay", "Leistungs-Overlay"),
+    ("Performance overlay corner", "Ecke des Leistungs-Overlays"),
+    (
+        "Performance overlay opacity",
+        "Deckkraft des Leistungs-Overlays",
+    ),
+    ("Performance overlay size", "Größe des Leistungs-Overlays"),
     ("Picture", "Bild"),
     (
         "Pictures generated between the game's frames: one, two or three to each (2x to 4x; FSR makes one). Needs an upscaler other than the game's own.",
         "Zwischen den Bildern des Spiels erzeugte Bilder: eins, zwei oder drei pro Bild (2x bis 4x; FSR erzeugt eins). Benötigt einen anderen Upscaler als den des Spiels.",
     ),
+    ("Pipelines", "Pipelines"),
     ("Play", "Spielen"),
     ("Play all", "Alle abspielen"),
     ("playing now", "spielt gerade"),
@@ -538,6 +569,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Shaders ready", "Shader bereit"),
     ("Shadows", "Schatten"),
+    ("Shared memory", "Gemeinsamer Speicher"),
     (
         "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
         "Schärfung nur der Helligkeit des fertigen Bilds, mit jedem Upscaler oder ohne: 0.4 ist leicht, 0.65 mittel, 1.0 stark.",
@@ -553,12 +585,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Skip all", "Alle überspringen"),
     ("Skip intros", "Intros überspringen"),
+    ("Standard", "Normal"),
     ("Stay", "Bleiben"),
     ("Stick", "Stick"),
     ("Stop", "Stopp"),
     ("Stop the game and close", "Spiel stoppen und schließen"),
     ("Stopped", "Gestoppt"),
     ("Stopped after {0}", "Gestoppt nach {0}"),
+    ("Streamed textures", "Gestreamte Texturen"),
     (
         "Streamed textures one or two levels coarser than the game asks for: each level down takes about three quarters off the nearest textures' memory. For a card whose memory fills (the VRAM line of the performance overlay, F9).",
         "Gestreamte Texturen eine oder zwei Stufen gröber, als das Spiel verlangt: Jede Stufe weniger spart etwa drei Viertel des Speichers der nächstgelegenen Texturen. Für eine Karte, deren Speicher vollläuft (die VRAM-Zeile des Leistungs-Overlays, F9).",
@@ -618,6 +652,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The console the game takes this computer for: its device type and its memory. The game was made for the two Series consoles; as a PC or a devkit it may not run.",
         "Die Konsole, für die das Spiel diesen Computer hält: ihr Gerätetyp und ihr Speicher. Das Spiel wurde für die beiden Series-Konsolen gemacht; als PC oder Devkit läuft es womöglich nicht.",
+    ),
+    (
+        "The corner of the screen the performance overlay stands in.",
+        "Die Bildschirmecke, in der das Leistungs-Overlay steht.",
     ),
     (
         "The display the game's window opens on, by the number Windows gives it (Settings > System > Display). The output size left at default is that display's.",
@@ -788,6 +826,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Die Größe von Bild und Fenster des Spiels. Auf Standard die Größe des Monitors (die größte aus der Liste, die darauf passt).",
     ),
     (
+        "The size of the performance overlay; 100% follows the display's scaling.",
+        "Die Größe des Leistungs-Overlays; 100% folgt der Skalierung des Bildschirms.",
+    ),
+    (
         "The size the game renders at before the upscaler, each side as a share of the output's: DLAA 100% (anti-aliasing only), ultra quality 77%, quality 67%, balanced 58%, performance 50%, ultra performance 33%.",
         "Die Größe, in der das Spiel vor dem Upscaler rendert, jede Seite als Anteil der Ausgabe: DLAA 100 % (nur Anti-Aliasing), Ultra-Qualität 77 %, Qualität 67 %, Ausgewogen 58 %, Leistung 50 %, Ultra-Leistung 33 %.",
     ),
@@ -849,6 +891,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Title {0}", "Titel {0}"),
     ("Title's", "Wie im Spiel"),
+    ("Top left", "Oben links"),
+    ("Top right", "Oben rechts"),
     ("Translated shaders", "Übersetzte Shader"),
     ("type", "tippen"),
     ("Ultimate Edition content", "Inhalte der Ultimate Edition"),
@@ -874,6 +918,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Upscaling", "Upscaling"),
     ("Upscaling quality", "Upscaling-Qualität"),
     ("Used", "Verwendete"),
+    ("used / target / budget", "belegt / Ziel / Budget"),
     (
         "Used: the pipelines earlier runs drew with, about 5,000 (a quick start; others compile the first time they are drawn, which can stutter once). All: every pipeline the game is known to make, about 100,000 (a longer start, no compiling in play).",
         "Verwendete: die Pipelines, mit denen frühere Läufe gezeichnet haben, etwa 5.000 (schneller Start; andere werden beim ersten Zeichnen kompiliert, was einmal ruckeln kann). Alle: jede Pipeline, die das Spiel bekanntermaßen erstellt, etwa 100.000 (längerer Start, kein Kompilieren im Spiel).",
@@ -956,6 +1001,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "{0} names {1}: the game uses that folder, not this one.",
         "{0} verweist auf {1}: Das Spiel nutzt jenen Ordner, nicht diesen.",
     ),
+    ("{0} now, {1} queued", "{0} jetzt, {1} wartend"),
     ("{0} of {1} lines", "{0} von {1} Zeilen"),
     (
         "{0} of {1} shaders. Play waits for it to end.",
