@@ -259,8 +259,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "ゲームの起動方法：tempo の言語、動作するコンソールの種類、セーフモード、ムービー、最初にコンパイルするシェーダー、メモリの上限、ログ。",
     ),
     (
-        "How the game's shaders, made anew for this card, do their float arithmetic. Fast: the card's fast arithmetic and plain products, some frames a second more, not exact to the console's results (on an AMD card it is exact all the same). Plain products: only the products are not exact. Exact: as the console computes. After a change the next start makes the shaders again, which takes some minutes.",
-        "このカード向けに作り直されたゲームのシェーダーが浮動小数点演算をどう行うか。高速：カードの高速演算と単純な乗算を使い、毎秒数フレーム速くなりますが、コンソールの結果と完全には一致しません（AMD カードではいずれにせよ正確です）。単純な乗算：乗算だけが正確ではありません。正確：コンソールと同じ計算。変更後は次回の起動時にシェーダーを作り直すため、数分かかります。",
+        "How the game's shaders, made anew for this card, do their float arithmetic. Exact: as the console computes. Plain products: only the products are not exact, for a few frames a second more. Fast: the card's fast arithmetic as well, some frames more again; its results differ a little from the console's, and on AMD cards it is known to spoil the indirect lighting. After a change the next start makes the shaders again, which takes some minutes.",
+        "このカード向けに作り直されたゲームのシェーダーが浮動小数点演算をどう行うか。正確：コンソールと同じ計算。単純な乗算：乗算だけが正確ではなくなり、毎秒数フレーム速くなります。高速：さらにカードの高速演算も使い、もう数フレーム速くなりますが、結果はコンソールとわずかに異なり、AMD カードでは間接照明が乱れることが知られています。変更後は次回の起動時にシェーダーを作り直すため、数分かかります。",
     ),
     (
         "How the game's window starts: a window with a frame, or borderless over its whole monitor (full screen without exclusive mode). Alt+Enter switches between the two in the game.",
