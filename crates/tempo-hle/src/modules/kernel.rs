@@ -237,6 +237,8 @@ pub extern "system" fn OutputDebugStringW(text: *const u16) {
 /// the code and the caller, then exits on the host.
 pub extern "C" fn exit(code: i32) -> ! {
     tracing::info!(code, from = %host::callers(), "title: exits");
+    // Game saves the title submitted are on disk first (`xgamesave`'s writer).
+    super::xgamesave::wait_for_writes_at_end();
     // Pads released first: a DualSense left stiff or rumbling (larpcity bb3ce1d).
     super::gameinput::shutdown();
     host::exit(code)
@@ -245,6 +247,7 @@ pub extern "C" fn exit(code: i32) -> ! {
 /// The CRT's `abort` (also reached from `terminate`): logged like [`exit`].
 pub extern "C" fn abort() -> ! {
     tracing::error!(from = %host::callers(), "title: aborts");
+    super::xgamesave::wait_for_writes_at_end();
     super::gameinput::shutdown();
     host::abort()
 }
@@ -253,6 +256,7 @@ pub extern "C" fn abort() -> ! {
 /// the host's `abort`.
 pub extern "C" fn terminate() -> ! {
     tracing::error!(from = %host::callers(), "title: calls terminate");
+    super::xgamesave::wait_for_writes_at_end();
     super::gameinput::shutdown();
     host::abort()
 }
@@ -328,6 +332,7 @@ extern "system" fn report_unhandled(info: *const c_void) -> i32 {
 pub extern "system" fn TerminateProcess(process: *mut c_void, code: u32) -> i32 {
     if process as isize == -1 {
         tracing::info!(code, from = %host::callers(), "title: terminates the process");
+        super::xgamesave::wait_for_writes_at_end();
         super::gameinput::shutdown();
     }
     host::terminate_process(process, code)

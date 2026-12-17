@@ -222,6 +222,7 @@ Every one of these is part of the shader cache's key.
 | Switch | What it changes |
 |---|---|
 | `TEMPO_FILES_BUFFERED=0` | The title's opens for reading keep `FILE_FLAG_NO_BUFFERING` as the title asks, instead of reading through the system's file cache (DirectStorage's own opens are not touched either way). |
+| `TEMPO_ASYNC_SAVES=0` | A game save update the title submits is written in the submit, on the title's thread, instead of on a thread of the layer's (in order; reads and the process's end wait for it). |
 | `TEMPO_BUFFER_AHEAD_LEAD_MS`, `TEMPO_BUFFER_AHEAD_FRAME_MB`, `TEMPO_BUFFER_AHEAD_FRAME_N`, `TEMPO_BUFFER_AHEAD_IDLE_MB` | Bounds of `TEMPO_BUFFER_AHEAD`'s copies made ahead: the lead (5 ms), per frame (32 MiB, 32 copies) and undrawn (128 MiB). |
 | `TEMPO_COPY_SLABS_MB`, `TEMPO_COPY_SLABS_CARD_MB` | Bounds of `TEMPO_COPY_SLABS`' heaps: in all (256 MiB) and on the card (1024 MiB). |
 | `TEMPO_COPY_SLABS_MEM=card` | The slabs in the card's memory (a GPU upload heap), not the PC's (`pc`, the default). |
@@ -253,6 +254,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_PIPE_PRIO=normal` | Pipeline workers at normal priority once the menu's hold is over. |
 | `TEMPO_PRELOAD_THREADS` (or `TEMPO_PRELOAD_CPU`) | Pipeline workers: a count, or `low`, `medium`, `high` or `max` of the processors. |
 | `TEMPO_THREADS_AUTO=1` | The layer's thread pools sized from the processors. |
+| `TEMPO_TITLE_PRIORITY_CAP=1` or `0` | The title's thread priorities above "above normal" (time critical kept) are held at it, or passed on as asked; unset, held on 12 logical processors or fewer. |
 | `TEMPO_YIELD=1` | Work off the card's path gives way to the title's threads. |
 | `TEMPO_YIELD_PIPES=1` | Pipeline workers prefer the slowest cores once the menu's hold is over. |
 | `TEMPO_STORAGE_HELP=1` | A throughput thread the title waits for runs as the frame's chain work while it waits. |
@@ -268,6 +270,7 @@ Every one of these is part of the shader cache's key.
 |---|---|
 | `TEMPO_AUDIO_BUFFER_MS` | Lead decoded ahead in each voice's ring, in ms (60, at most 500). |
 | `TEMPO_AUDIO_DEVICE_MS` | The title's shared-mode audio streams ask the host device for a buffer at least this long, in ms (at most 200). |
+| `TEMPO_AUDIO_FTZ=0` | The layer's audio decoder threads compute denormal floats as they are, instead of flushing them to zero. |
 | `TEMPO_AUDIO_FIXES=0` | larpcity's XMA fixes left out, for an A/B. |
 | `TEMPO_AUDIO_GAIN` | Every decoded voice scaled (0.25 to 4), peaks bent softly toward full scale. |
 | `TEMPO_AUDIO_LOCK=1` | The audio memory held in the process's working set (at most 1 GiB). |

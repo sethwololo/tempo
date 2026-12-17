@@ -963,6 +963,7 @@ mod ahead {
             let _ = std::thread::Builder::new()
                 .name("tempo-apu-ahead".into())
                 .spawn(move || {
+                    super::super::audio::flush_denormals_on_this_thread();
                     if super::helper_fast() {
                         super::helper_thread();
                         // bandaid (`TEMPO_AUDIO_HELPER=fast`): one command at a time, the connection's `work` lock let

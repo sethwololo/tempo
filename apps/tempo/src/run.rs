@@ -205,10 +205,12 @@ pub fn run(
     tempo_hle::modules::xmem::reserve_low4g_cushion();
     tempo_hle::modules::gameinput::install_dualsense_triggers();
     // DualSense triggers released and pad rumble stopped if `run` returns or
-    // unwinds after this (larpcity bb3ce1d).
+    // unwinds after this (larpcity bb3ce1d); game saves the title submitted
+    // are on disk first (`xgamesave`'s writer).
     struct PadReleaseGuard;
     impl Drop for PadReleaseGuard {
         fn drop(&mut self) {
+            tempo_hle::modules::xgamesave::wait_for_writes_at_end();
             tempo_hle::modules::gameinput::shutdown();
         }
     }

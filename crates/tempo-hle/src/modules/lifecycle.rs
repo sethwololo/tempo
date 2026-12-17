@@ -399,6 +399,9 @@ pub fn wait_for_previous() {
 }
 
 fn end() {
+    // Updates the title submitted are written on a thread of ours
+    // (`TEMPO_ASYNC_SAVES`): written before the process ends (Clancy bc43970).
+    super::xgamesave::wait_for_writes_at_end();
     // Release any stiff DualSense triggers and stop pad rumble before
     // terminating (larpcity bb3ce1d).
     super::gameinput::shutdown();
