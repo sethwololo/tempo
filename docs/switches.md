@@ -220,6 +220,7 @@ Every one of these is part of the shader cache's key.
 
 | Switch | What it changes |
 |---|---|
+| `TEMPO_FILES_BUFFERED=0` | The title's opens for reading keep `FILE_FLAG_NO_BUFFERING` as the title asks, instead of reading through the system's file cache (DirectStorage's own opens are not touched either way). |
 | `TEMPO_BUFFER_AHEAD_LEAD_MS`, `TEMPO_BUFFER_AHEAD_FRAME_MB`, `TEMPO_BUFFER_AHEAD_FRAME_N`, `TEMPO_BUFFER_AHEAD_IDLE_MB` | Bounds of `TEMPO_BUFFER_AHEAD`'s copies made ahead: the lead (5 ms), per frame (32 MiB, 32 copies) and undrawn (128 MiB). |
 | `TEMPO_COPY_SLABS_MB`, `TEMPO_COPY_SLABS_CARD_MB` | Bounds of `TEMPO_COPY_SLABS`' heaps: in all (256 MiB) and on the card (1024 MiB). |
 | `TEMPO_COPY_SLABS_MEM=card` | The slabs in the card's memory (a GPU upload heap), not the PC's (`pc`, the default). |
