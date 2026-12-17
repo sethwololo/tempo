@@ -1125,9 +1125,11 @@ impl<'a> Lower<'a> {
         let scalar_uint = typed
             && !d16
             && used.is_some_and(|u| {
-                u.kind == ResourceType::Uav
-                    && super::super::by_hash::current_lowering().uint_buffer
-                        == Some((u.user_data, u.table_offset_dwords))
+                // (the SRV place: Clancy 8fa21c2, see `by_hash::UINT_CASCADES`)
+                let l = super::super::by_hash::current_lowering();
+                let place = Some((u.user_data, u.table_offset_dwords));
+                (u.kind == ResourceType::Uav && l.uint_buffer == place
+                    || u.kind == ResourceType::Srv && l.uint_srv == place)
                     && self
                         .table_place(src)
                         .is_some_and(|(_, dword)| dword == u.table_offset_dwords)

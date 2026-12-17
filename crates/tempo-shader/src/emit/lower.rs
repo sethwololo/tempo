@@ -4167,7 +4167,24 @@ impl<'a> Lower<'a> {
             }
             r
         };
-        Ok(if float { self.as_int(r) } else { r })
+        let r = if float { self.as_int(r) } else { r };
+        // From Clancy (ka1qux, clancy-larp e073e64, `crates/clancy-shader/src/emit/lower.rs`;
+        // GPL-3.0-or-later), after LarpRTX 7493619 and funk-larp d996b82 (finn). A pixel
+        // program's helper lane takes the reduction over its own (masked) value, as
+        // `helper_reads_own` does for `v_readfirstlane_b32`: the host's wave operations leave
+        // helper lanes out, so the console compiler's "next distinct value" loop (a MIN, then
+        // the lanes that hold it) never lets a helper lane leave and runs to [`LOOP_LIMIT`].
+        // Only for the operations a lane's own value is a fixed point of; a helper lane's
+        // result only feeds derivatives.
+        let idempotent = matches!(
+            op,
+            Op::MinU | Op::MaxU | Op::MinI | Op::MaxI | Op::MinF | Op::MaxF | Op::Or | Op::And
+        );
+        Ok(if prefix.is_none() && idempotent {
+            self.helper_reads_own(x, r)
+        } else {
+            r
+        })
     }
 
     /// `WaveActiveSum` of 64-bit floats (`f64(lo, hi)` in active lanes, `+0.0` elsewhere),
@@ -5481,6 +5498,12 @@ mod int_image_load_tests {
     }
 
     fn lower_image_cs_with(prelude: &[u32], image: [u32; 2], body: &[u32]) -> super::Lowered {
+        let body = [prelude, &image[..], body].concat();
+        lower_program(&image_program(&body))
+    }
+
+    /// The fixture's program around `body`: a compute program of one thread.
+    fn image_program(body: &[u32]) -> NativeProgram {
         // s0..s3: root constants -> v1..v4 (v1,v2 = 2D coords, v3 = mip/aux, v4 = aux2)
         // s4: UAV output table -> s[8:11]
         // s6: SRV image table  -> s[16:23]
@@ -5490,13 +5513,11 @@ mod int_image_load_tests {
         for i in 0..4u8 {
             words.push(vop1(0x001, i + 1, i as u16));
         }
-        words.extend_from_slice(prelude);
-        words.extend_from_slice(&image);
         words.extend_from_slice(body);
         words.extend_from_slice(&buffer_store_dword(0, 8, 0));
         words.push(S_ENDPGM);
 
-        let native = NativeProgram {
+        NativeProgram {
             stage: HwStage::Cs,
             wave64: false,
             vgprs: 8,
@@ -5554,14 +5575,17 @@ mod int_image_load_tests {
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
             postfx: Vec::new(),
-        };
+        }
+    }
+
+    fn lower_program(native: &NativeProgram) -> super::Lowered {
         let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
         let st = structure::structure(&p).expect("structure");
         let res =
             resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
-        let stage_io = io::raise(&p, &native).expect("io::raise");
+        let stage_io = io::raise(&p, native).expect("io::raise");
         super::lower(&super::Parts {
-            native: &native,
+            native,
             p: &p,
             st: &st,
             io: &stage_io,
@@ -5572,6 +5596,129 @@ mod int_image_load_tests {
             mesh_stride: 0,
         })
         .expect("lower")
+    }
+
+    /// From funk-larp (finn, funk-larp d996b82,
+    /// `crates/larp-shader/src/emit/lower/translation_tests.rs`; GPL-3.0).
+    /// The compiler's "next distinct value" waterfall over a wave minimum, as in a clustered
+    /// light walk: each lane has `v1` items; a lane with items left offers its next index
+    /// (`v6`), one that is done offers the identity; the whole-wave section takes the minimum
+    /// over the live lanes (`s[44:45]`, EXEC before whole-quad mode), the loop leaves once that
+    /// is the identity, and the lanes whose index it is advance. On the host a helper lane is
+    /// left out of the wave operation and has no defined result: alone in the loop it never
+    /// matches and never sees the identity. So in a pixel program a helper lane's result is its
+    /// own operand (a reduction over itself), with which it advances and leaves; in other
+    /// stages the reduction is left as it was. (A console wave64 program.)
+    fn waterfall_min() -> Vec<u32> {
+        let mut words = vec![
+            0xBEAC_047E,          // s_mov_b64 s[44:45], exec  (the live lanes)
+            0xBEFE_0A7E,          // s_wqm_b64 exec, exec      (helpers join)
+            vop1(0x001, 6, 128),  // v_mov_b32 v6, 0           (this lane's next item)
+            vop1(0x001, 10, 129), // v_mov_b32 v10, 1
+        ];
+        let head = words.len();
+        words.extend([
+            0x7C00_0000 | 0xC4 << 17 | 6 << 9 | 257, // v_cmp_gt_u32 vcc, v1, v6: items left
+            vop2(0x01, 7, 6, 0xC1),                  // v_cndmask_b32 v7, -1, v6, vcc
+            0xBE80_25C1,                             // s_or_saveexec_b64 s[0:1], -1
+            0x8782_002C,                             // s_and_b64 s[2:3], s[44:45], s[0:1]
+        ]);
+        words.extend(vop3(0x101, 5, 0xC1, 256 + 7, 2)); // v_cndmask_b32 v5, -1, v7, s[2:3]
+        // v_min_u32 v5, v5, v5 dpp8:[1,0,3,2,5,4,7,6] / [2,2,0,0,6,6,4,4] / [4,4,4,4,0,0,0,0]
+        for sel in [
+            [1, 0, 3, 2, 5, 4, 7, 6],
+            [2, 2, 0, 0, 6, 6, 4, 4],
+            [4, 4, 4, 4, 0, 0, 0, 0],
+        ] {
+            let sel = sel
+                .iter()
+                .enumerate()
+                .fold(0u32, |a, (i, &l)| a | l << (3 * i));
+            words.extend([vop2(0x13, 5, 5, 0xE9), sel << 8 | 5]);
+        }
+        // v_min_u32 v5, v5, v5 row_mirror bound_ctrl:1
+        words.extend([
+            vop2(0x13, 5, 5, 0xFA),
+            0xF << 28 | 0xF << 24 | 1 << 19 | 0x140 << 8 | 5,
+        ]);
+        words.extend(vop3(0x378, 8, 256 + 5, 128, 128)); // v_permlanex16_b32 v8, v5, 0, 0
+        words.push(vop2(0x13, 5, 5, 256 + 8)); // v_min_u32 v5, v8, v5
+        words.extend(vop3(0x360, 2, 256 + 5, 128 + 32, 0)); // v_readlane_b32 s2, v5, 32
+        words.push(vop2(0x13, 5, 5, 2)); // v_min_u32 v5, s2, v5
+        words.extend(vop3(0x360, 2, 256 + 5, 128, 0)); // v_readlane_b32 s2, v5, 0
+        words.extend([
+            0xBEFE_0400,                              // s_mov_b64 exec, s[0:1]
+            0xBF00_0000 | 0x06 << 16 | 0xC1 << 8 | 2, // s_cmp_eq_u32 s2, -1
+        ]);
+        let exit_branch = words.len();
+        words.extend([
+            0xBF85_0000,                           // s_cbranch_scc1 out (patched below)
+            0x7C00_0000 | 0xC2 << 17 | 7 << 9 | 2, // v_cmp_eq_u32 vcc, s2, v7: this lane's item
+            vop2(0x01, 9, 10, 128),                // v_cndmask_b32 v9, 0, v10, vcc
+            vop2(0x25, 6, 9, 256 + 6),             // v_add_nc_u32 v6, v6, v9
+        ]);
+        let back = head as i32 - (words.len() as i32 + 1);
+        words.push(0xBF82_0000 | (back as u16) as u32); // s_branch head
+        words[exit_branch] |= (words.len() - exit_branch - 1) as u32;
+        words.push(vop1(0x001, 0, 256 + 6)); // v_mov_b32 v0, v6 (stored)
+        words
+    }
+
+    fn waterfall_dxil(stage: HwStage) -> Vec<String> {
+        let mut native = image_program(&waterfall_min());
+        native.vgprs = 16;
+        native.wave64 = true;
+        native.stage = stage;
+        if stage == HwStage::Ps {
+            native.io = StageIo::Ps {
+                inputs: vec![],
+                input_addr: 0,
+                db_shader_control: 0,
+                cb_shader_mask: 0,
+                patches: vec![],
+            };
+        }
+        let p = ir::build(&native.code, true, native.vgprs).unwrap();
+        for name in [
+            "s_or_saveexec_b64",
+            "v_permlanex16_b32",
+            "v_readlane_b32",
+            "s_branch",
+        ] {
+            assert!(
+                p.blocks
+                    .iter()
+                    .flat_map(|b| &b.insts)
+                    .any(|i| i.name() == name),
+                "{name}"
+            );
+        }
+        let mut dxil = lower_program(&native).dxil;
+        use crate::emit::validator::Validator;
+        if let Ok(mut v) = Validator::load(Validator::default_path().as_deref()) {
+            v.validate(&mut dxil).expect("waterfall DXIL");
+        }
+        dxil_names(&dxil)
+    }
+
+    #[test]
+    fn a_pixel_helper_lane_leaves_a_wave_minimum_waterfall() {
+        let names = waterfall_dxil(HwStage::Ps);
+        assert!(
+            names.iter().any(|n| n == "dx.op.waveActiveOp.i32"),
+            "{names:?}"
+        );
+        assert!(
+            names.iter().any(|n| n == "dx.op.isHelperLane.i1"),
+            "a helper lane's minimum is its own operand: {names:?}"
+        );
+        // a compute program has no helper lanes: its reduction stays as it was (here, a group
+        // of one thread, the clean-up folds it to the lane's own value)
+        let names = waterfall_dxil(HwStage::Cs);
+        assert!(
+            !names.iter().any(|n| n == "dx.op.isHelperLane.i1"),
+            "{names:?}"
+        );
     }
 
     /// An `image_sample_lz` (2D) through an immediate sampler is lowered with one division per
