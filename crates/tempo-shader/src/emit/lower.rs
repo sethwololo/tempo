@@ -109,6 +109,10 @@ pub(crate) struct Lowered {
     pub promoted_uavs: Vec<super::PromotedImage>,
     /// See [`super::HostShader::lds_meetings`].
     pub lds_meetings: [u32; 2],
+    /// For tests: the fences made before the LDS accesses of a wave that is not cut
+    /// ([`levers::lds_wave_fence_on`]).
+    #[cfg(test)]
+    pub(super) lds_fences: u32,
     /// See [`super::Form::layout`].
     pub layout: &'static str,
     /// See [`super::Form::per_host_wave`].
@@ -518,6 +522,9 @@ struct Lower<'a> {
     lds_left: LdsLeft,
     /// With `split_lds`: the LDS meetings made and those left out, for the log.
     lds_counts: [u32; 2],
+    /// For tests: see [`Lowered::lds_fences`].
+    #[cfg(test)]
+    lds_fences: u32,
     /// LDS accesses held to the program's allocation as the console holds them
     /// ([`super::held`]): the addresses (IR values) so held, the program's dwords, and the
     /// dword past the translation's own that takes a write made outside them.
@@ -2078,6 +2085,10 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
 /// a wait for the group with a shared-memory fence.
 const MEETING_MODE: u32 = 1 | 8;
 
+/// The mode of the fence before an LDS access of a wave that is not cut
+/// ([`levers::lds_wave_fence_on`]): group memory, with no wait for the group's threads.
+const LDS_FENCE_MODE: u32 = 8;
+
 /// LDS accesses of a console wave run as two host waves, where some sit in blocks that only
 /// some lanes run (`all` is [`all_lane_blocks`]): per IR block, whether the host waves meet (a
 /// group barrier) at its start and before its exit. `None` if barriers cannot keep the
@@ -3623,6 +3634,8 @@ impl<'a> Lower<'a> {
             lds_meet,
             lds_left,
             lds_counts: [0; 2],
+            #[cfg(test)]
+            lds_fences: 0,
             lds_held,
             per_host_wave: Vec::new(),
             limited: Vec::new(),
@@ -4595,6 +4608,8 @@ impl<'a> Lower<'a> {
             half_views: std::mem::take(&mut self.half_views).into_iter().collect(),
             half_accesses: self.half_accesses,
             lds_meetings: self.lds_counts,
+            #[cfg(test)]
+            lds_fences: self.lds_fences,
             layout,
             per_host_wave: std::mem::take(&mut self.per_host_wave),
             limited: std::mem::take(&mut self.limited),
@@ -4684,7 +4699,16 @@ impl<'a> Lower<'a> {
             self.lds_counts[usize::from(left)] += 1;
             lds_barrier = !left;
         }
-        if live.is_none() || lds_barrier {
+        // (`TEMPO_LDS_WAVE_FENCE`, from larp-frontier 7595a87) a console wave that runs as one
+        // host wave: the order it keeps between its lanes' LDS accesses
+        let lds_wave_fence = !self.split_lds
+            && self.x.native.stage == HwStage::Cs
+            && self.s.threads.is_some()
+            && self.s.lds_dwords > 0
+            && matches!(inst.fields, Fields::Ds { .. })
+            && !(name.starts_with("ds_swizzle") || name.contains("permute"))
+            && levers::lds_wave_fence_on();
+        if live.is_none() || lds_barrier || lds_wave_fence {
             self.close_span();
         }
         if lds_barrier {
@@ -4695,6 +4719,14 @@ impl<'a> Lower<'a> {
             let void = self.s.t.void;
             self.s
                 .op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
+        } else if lds_wave_fence {
+            let (fence, void) = (self.s.m.i32(LDS_FENCE_MODE), self.s.t.void);
+            self.s
+                .op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[fence]);
+            #[cfg(test)]
+            {
+                self.lds_fences += 1;
+            }
         }
         if let Some(live) = live {
             let r = match &inst.fields {
@@ -6731,5 +6763,77 @@ mod int_image_load_tests {
             !names.iter().any(|n| n == "dx.op.textureLoad.i32"),
             "{names:?}"
         );
+    }
+}
+
+/// From larp-frontier (cuddlyblanket's tree, 7595a87 by gamingwithhomie with MaxiMaster3557,
+/// `crates/larp-shader/src/emit/lower.rs`; GPL-3.0-or-later), without its `Rule::NoLdsFence`.
+#[cfg(test)]
+mod lds_fence_tests {
+    use super::levers::TEST_LDS_WAVE_FENCE;
+    use super::{Parts, TEST_HOST_WAVE32, lower};
+    use crate::native::{ComputeIo, HwStage, NativeProgram, RootParam, RootType, StageIo};
+    use crate::{io, ir, resource, structure};
+
+    const S_ENDPGM: u32 = 0xBF81_0000;
+
+    /// A 32-lane program in a 4x8 group (one console wave, as
+    /// `CS_GenerateShadowMasks_Checkerboard_NoHair`) that writes LDS and reads it back with no
+    /// `s_barrier`: with the fence on, each access takes a group-memory fence (`dx.op.barrier`
+    /// mode 8), so a read stays after the other lanes' writes; off, none.
+    #[test]
+    fn a_wave_that_is_not_cut_fences_its_lds_accesses() {
+        let words = [
+            0x7E02_0280,             // v_mov_b32 v1, 0
+            0x36 << 26 | 0x0D << 18, // ds_write_b32 v1, v1
+            1 << 8 | 1,
+            0x36 << 26 | 0x36 << 18, // ds_read_b32 v2, v1
+            2 << 24 | 1,
+            S_ENDPGM,
+        ];
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: false,
+            vgprs: 16,
+            layout: vec![RootParam {
+                root: RootType::Constants,
+                table_offset_dwords: 0,
+                sgprs: 2,
+                base_register: 0,
+                user_data: 0,
+                slot: 0,
+            }],
+            used: vec![],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 1 << 15 | 2 << 1,
+                threads: [4, 8, 1],
+            }),
+            code: words.into_iter().flat_map(u32::to_le_bytes).collect(),
+            postfx: Vec::new(),
+        };
+        let p = ir::build(&native.code, false, 16).unwrap();
+        let st = structure::structure(&p).unwrap();
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+        let io = io::raise(&p, &native).unwrap();
+        let fences = |on: bool| {
+            let wave = TEST_HOST_WAVE32.replace(Some(true));
+            let fence = TEST_LDS_WAVE_FENCE.replace(Some(on));
+            let lowered = lower(&Parts {
+                native: &native,
+                p: &p,
+                st: &st,
+                io: &io,
+                res: &res,
+                inputs: vec![],
+                outputs: vec![],
+                prims: vec![],
+                mesh_stride: 0,
+            });
+            TEST_LDS_WAVE_FENCE.set(fence);
+            TEST_HOST_WAVE32.set(wave);
+            lowered.expect("a 32-lane LDS program lowers").lds_fences
+        };
+        assert_eq!(fences(true), 2, "the write and the read each take a fence");
+        assert_eq!(fences(false), 0, "no fence with the switch off");
     }
 }

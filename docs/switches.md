@@ -160,6 +160,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_BFE_NATIVE=1` | `v_bfe_*`/`s_bfe_*` as DXIL `Ibfe`/`Ubfe`. Exact. |
 | `TEMPO_COLOUR_GUARD` | `1` or `0`; unset, on where the host is NVIDIA's. A pixel program's float colour export, and a 16-bit float an image store writes, with NaN made 0 and a magnitude past 64512 held to it (wrong for a 32-bit float target that holds such values); a float stored whole into an image with an infinity made the largest finite float and NaN made 0. |
 | `TEMPO_BARRIER_UAV=1` | A group barrier fences UAVs only where a device memory access reaches it. |
+| `TEMPO_LDS_WAVE_FENCE=1` | An experiment: a group-memory fence before each LDS access of a compute program whose console wave runs as one host wave, so that what one lane writes is seen by another lane's later read as on the console. |
 | `TEMPO_LEGACY_NEUTRAL=1` | A legacy multiply by a finite constant other than 0 is a plain product (a zero may be -0 where the console gives +0). |
 | `TEMPO_LEGACY_FINITE=1` | Constant buffer, texture and buffer reads, and float sums, products and selects of them, taken as finite in legacy multiplies. Changes the picture where such a value is not finite. |
 | `TEMPO_PROMOTE_CBVS=0` | Tables' constant views, and buffer views read only by scalar loads, read through the stage's lists and a raw view, as before, instead of through root CBVs of their own where the code reads them at offsets it fixes (`emit/lower/promoted.rs`; vodka's promoted bindings). For an A/B. |
