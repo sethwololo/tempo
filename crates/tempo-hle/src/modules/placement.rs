@@ -54,6 +54,10 @@
 //!   hardware thread of each best core, its small-job pools apart from them,
 //!   everything else as `fast`; from the host's description, with `fast`
 //!   where the host gives no split (the text at [`split_plan`]).
+//!
+//! The title's `SetThreadPriority` is this module's too, for how high its
+//! threads run on a PC of few processors ([`SetThreadPriority`],
+//! `TEMPO_TITLE_PRIORITY_CAP`).
 #![allow(non_snake_case)]
 // Title code calls this through its import table, passing pointers the real
 // API would trust.
@@ -927,6 +931,83 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
+/// `THREAD_PRIORITY_ABOVE_NORMAL`.
+const ABOVE_NORMAL: i32 = 1;
+/// `THREAD_PRIORITY_TIME_CRITICAL`.
+const TIME_CRITICAL: i32 = 15;
+/// The logical processors up to which the title's priorities are held
+/// ([`priority_cap`]): Clancy's small processor.
+const SMALL_PROCESSORS: usize = 12;
+
+/// A title image's priority for a thread, held at above normal at most
+/// ([`capped`]) where [`priority_cap`] says so. The title lifts some of its
+/// threads to highest; on the console each has cores set apart for it, but
+/// on a PC of few cores they take the processor from the threads the title
+/// waits on in a frame, and the frame waits on threads that cannot run
+/// (Clancy's measurement on a 6-core PC: 13 to 28 % of frames over 50 ms,
+/// 2 % with the cap). Time critical passes as asked: it is the level of the
+/// title's audio mixer (`apu`), which must not run late, and a thread cannot
+/// be told for the title's audio at the call.
+///
+/// From Clancy, `crates/clancy-hle/src/modules/placement.rs`
+/// (`SetThreadPriority`, `capped` and their test, its commit a598869). There
+/// the cap is on every PC; here on those of [`SMALL_PROCESSORS`] logical
+/// processors or fewer, where it was measured.
+pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
+    let set =
+        host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
+    set(
+        thread,
+        if priority_cap() {
+            capped(priority)
+        } else {
+            priority
+        },
+    )
+}
+
+/// `priority` held at above normal at most: highest (and the levels between
+/// it and time critical, which a process of a normal class cannot have)
+/// become above normal. Time critical, the lower levels and the background
+/// mode's begin and end (`0x10000`, `0x20000`) pass as they are.
+fn capped(priority: i32) -> i32 {
+    if priority > ABOVE_NORMAL && priority < TIME_CRITICAL {
+        ABOVE_NORMAL
+    } else {
+        priority
+    }
+}
+
+/// Whether the title's priorities are held: `TEMPO_TITLE_PRIORITY_CAP=1` or
+/// `0`, else by the processors the process may run on ([`cap_for`]). Read at
+/// the title's first call and said.
+fn priority_cap() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let asked = tempo_switch::word!("TEMPO_TITLE_PRIORITY_CAP", ["0", "1"]);
+        let processors = tempo_gpu::cpus::usable();
+        let on = cap_for(asked, processors);
+        if on {
+            tracing::info!(
+                processors,
+                "thread priority: the title's threads run at above normal at most (time critical kept, for its \
+                 audio); TEMPO_TITLE_PRIORITY_CAP=0 passes its priorities on as asked"
+            );
+        }
+        on
+    })
+}
+
+/// The cap as `asked` (`"1"`, `"0"`), else on with [`SMALL_PROCESSORS`]
+/// logical processors or fewer.
+fn cap_for(asked: Option<&str>, processors: usize) -> bool {
+    match asked {
+        Some("1") => true,
+        Some("0") => false,
+        _ => processors <= SMALL_PROCESSORS,
+    }
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "placement",
@@ -940,6 +1021,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(SetThreadGroupAffinity),
             hle_export!(SetThreadAffinityMask),
             hle_export!(CreateThread),
+            hle_export!(SetThreadPriority),
         ],
     }
 }
@@ -1080,5 +1162,31 @@ mod split_hosts {
         assert_eq!(kind_of((1 << 14) - 1), Kind::Other);
         assert_eq!(kind_of(0xff), Kind::Pool);
         assert_eq!(kind_of(1 << 20), Kind::Other);
+    }
+}
+
+#[cfg(test)]
+mod priority_tests {
+    use super::{cap_for, capped};
+
+    #[test]
+    fn the_title_s_priorities_are_held_at_above_normal_but_time_critical() {
+        // Highest, and the levels only a realtime class has.
+        for asked in 2..15 {
+            assert_eq!(capped(asked), 1, "{asked}");
+        }
+        // Time critical (the audio mixer's), the lower levels and the background mode.
+        for asked in [15, 1, 0, -1, -2, -15, 0x10000, 0x20000] {
+            assert_eq!(capped(asked), asked, "{asked}");
+        }
+    }
+
+    #[test]
+    fn the_cap_is_for_few_processors_unless_asked() {
+        assert!(cap_for(None, 6));
+        assert!(cap_for(None, 12));
+        assert!(!cap_for(None, 16));
+        assert!(cap_for(Some("1"), 32));
+        assert!(!cap_for(Some("0"), 4));
     }
 }

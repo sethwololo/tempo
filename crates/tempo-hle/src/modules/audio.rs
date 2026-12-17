@@ -1911,6 +1911,80 @@ fn voice_log(xma: &Xma) {
     }
 }
 
+/// MXCSR's flush-to-zero (results) and denormals-are-zero (inputs) bits.
+const FTZ_DAZ: u32 = 0x8000 | 0x0040;
+
+/// Called first thing on an audio thread of ours (the XMA decoder here, the
+/// helper of `super::apu`), never on a title thread: sets FTZ and DAZ for
+/// this thread unless `TEMPO_AUDIO_FTZ=0`. A decaying tail (a filter's or a
+/// resampler's state going toward zero) reaches denormal floats, which the
+/// processor computes in microcode at many times the cost, so the threads'
+/// load could grow over a session with nothing more to hear. Flushed, such
+/// a value is 0: some 1e-38 of full scale, far under what 24 bits carry.
+///
+/// From Clancy, `crates/clancy-hle/src/modules/audio.rs`
+/// (`flush_denormals_on_this_thread` and its test, its commit 3c0cabb).
+pub(crate) fn flush_denormals_on_this_thread() {
+    if tempo_switch::flag!("TEMPO_AUDIO_FTZ", on) {
+        set_mxcsr(mxcsr() | FTZ_DAZ);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn mxcsr() -> u32 {
+    let mut value = 0u32;
+    // SAFETY: stores this thread's MXCSR into a local.
+    unsafe {
+        std::arch::asm!("stmxcsr [{}]", in(reg) std::ptr::addr_of_mut!(value), options(nostack, preserves_flags))
+    };
+    value
+}
+
+#[cfg(target_arch = "x86_64")]
+fn set_mxcsr(value: u32) {
+    // SAFETY: loads this thread's MXCSR from a local; only the FTZ and DAZ
+    // bits are changed by the caller, no exception is unmasked.
+    unsafe {
+        std::arch::asm!("ldmxcsr [{}]", in(reg) std::ptr::addr_of!(value), options(nostack, preserves_flags, readonly))
+    };
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn mxcsr() -> u32 {
+    0
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn set_mxcsr(_value: u32) {}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod ftz_tests {
+    use super::{FTZ_DAZ, flush_denormals_on_this_thread, mxcsr};
+
+    /// Only the thread that asks flushes: a denormal stays one elsewhere.
+    #[test]
+    fn denormals_are_flushed_on_the_asking_thread_only() {
+        let tiny = f32::from_bits(1);
+        let before = mxcsr();
+        let (bits, product) = std::thread::spawn(move || {
+            flush_denormals_on_this_thread();
+            (
+                mxcsr(),
+                std::hint::black_box(tiny) * std::hint::black_box(1.0f32),
+            )
+        })
+        .join()
+        .unwrap();
+        assert_eq!(bits & FTZ_DAZ, FTZ_DAZ);
+        assert_eq!(product, 0.0);
+        assert_eq!(mxcsr(), before);
+        assert_eq!(
+            (std::hint::black_box(tiny) * std::hint::black_box(1.0f32)).to_bits(),
+            1
+        );
+    }
+}
+
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from. Its priority is
 /// `TEMPO_AUDIO_PRIORITY`'s (upstream's `TEMPO_XMA_PRIORITY` is not taken:
@@ -1922,6 +1996,7 @@ fn wake_decoder() {
             std::thread::Builder::new()
                 .name("tempo XMA decoder".into())
                 .spawn(|| {
+                    flush_denormals_on_this_thread();
                     let priority =
                         if tuning().priority { raise_for_audio() } else { "normal (TEMPO_AUDIO_PRIORITY=0)" };
                     tracing::info!(priority, "XMA decoder thread started");

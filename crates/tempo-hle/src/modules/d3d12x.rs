@@ -26,6 +26,8 @@ extern "system" fn create_device(
 /// then the process ends as the console ends a title.
 fn host_gpu_failed(what: &str) -> ! {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    // Game saves the title submitted are on disk first (`xgamesave`'s writer).
+    super::xgamesave::wait_for_writes_at_end();
     // Pads released first (larpcity bb3ce1d).
     super::gameinput::shutdown();
     tempo_loader::log_crash(&format!("tempo: host GPU failure: {what}"));
