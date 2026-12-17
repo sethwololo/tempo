@@ -3304,6 +3304,9 @@ impl<'a> Lower<'a> {
                 implicit_derivatives(n)
                     || n.starts_with("ds_swizzle")
                     || n.contains("permute")
+                    // (from Clancy e565a71, `crates/clancy-shader/src/emit/lower.rs`) reads
+                    // other lanes within a 32-lane half: the console's wave and lane order
+                    || n.starts_with("v_permlane")
                     || n.starts_with("v_mbcnt")
                     || matches!(n, "v_readlane_b32" | "v_writelane_b32")
                     || matches!(&i.fields, Fields::Valu(v) if v.dpp.is_some())
