@@ -395,6 +395,9 @@ pub(crate) struct State {
     views: Views,
     /// What the host list has: pipeline, root signature, heaps.
     host_pipeline: usize,
+    /// The depth bias the host list was last given for its pipeline
+    /// (dynamic depth bias; read only while `host_pipeline` stands).
+    host_depth_bias: Option<[f32; 3]>,
     /// Graphics, compute.
     host_roots: [usize; 2],
     /// The root arguments the host list has under those root signatures.
@@ -2957,6 +2960,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             views,
             host_pipeline,
+            host_depth_bias,
             host_roots,
             sent: _,
             host_heaps,
@@ -3026,6 +3030,7 @@ impl State {
         #[cfg(feature = "diagnostics")]
         views.reuse();
         *host_pipeline = 0;
+        *host_depth_bias = None;
         *bind_dirty = [true; 2];
         *host_roots = [0; 2];
         *host_heaps = [0; 2];
@@ -4375,7 +4380,8 @@ impl State {
         }
         // By host object: a title pipeline released and another made at its
         // address is another host pipeline (the list keeps the old one).
-        if self.host_pipeline != p.pso.as_raw() as usize {
+        let changed_pipeline = self.host_pipeline != p.pso.as_raw() as usize;
+        if changed_pipeline {
             let t0 = crate::tparts::now();
             // SAFETY: an open list and a live pipeline.
             unsafe { l.SetPipelineState(&p.pso) };
@@ -4405,6 +4411,22 @@ impl State {
                 list.keep(&p.pso);
                 list.keep(&p.root);
             }
+        }
+        // Dynamic depth bias: the title's pipelines that differ only in bias
+        // share one host pipeline, and the list is given the bias. Setting a
+        // pipeline puts the bias of its description back (zero), so it is
+        // given at every change of pipeline, and at every bind whose bias is
+        // another: two draws in a row may share the host pipeline and differ
+        // in bias. (From larp-frontier, `crates/larp-gpu/src/draw.rs`, its
+        // 6cf3726; CNF's larp of 2026-12-07 gave it at a change of pipeline
+        // only, and shadows on hair and fine detail were lost or misplaced.)
+        if let Some(bias) = p.depth_bias
+            && (changed_pipeline || self.host_depth_bias != Some(bias))
+            && let Some(list9) = list.list9.as_ref()
+        {
+            // SAFETY: an open list whose pipeline was made for dynamic depth bias.
+            unsafe { list9.RSSetDepthBias(bias[0], bias[1], bias[2]) };
+            self.host_depth_bias = Some(bias);
         }
         for stage in &p.stages {
             let t = stage.translated();

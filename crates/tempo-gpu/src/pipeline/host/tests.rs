@@ -92,3 +92,53 @@ fn without_a_geometry_stage_a_refusal_is_not_retried() {
     let (made, ..) = run(false, &[Outcome::PassedOver]);
     assert!(matches!(made, Fallback::PassedOver), "{made:?}");
 }
+
+#[test]
+fn a_biased_pipeline_of_a_checked_depth_format_is_made_without_its_bias() {
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT,
+    };
+    let state = |format, bias: i32, clamp: f32, slope: f32| {
+        let mut g = super::GraphicsState {
+            depth_format: format,
+            ..Default::default()
+        };
+        g.rasterizer.DepthBias = bias;
+        g.rasterizer.DepthBiasClamp = clamp;
+        g.rasterizer.SlopeScaledDepthBias = slope;
+        g
+    };
+    // Biased, a checked format: the bias goes to the list, and the name on
+    // disk is the one of every other bias.
+    let g = state(DXGI_FORMAT_D16_UNORM, 5, 0.0, 1.5);
+    let (raster, bias) = g.host_raster(true);
+    assert_eq!(bias, Some([5.0, 0.0, 1.5]));
+    assert_eq!(
+        (
+            raster.DepthBias,
+            raster.DepthBiasClamp,
+            raster.SlopeScaledDepthBias
+        ),
+        (0, 0.0, 0.0)
+    );
+    let other = state(DXGI_FORMAT_D16_UNORM, -3, 0.25, 2.0);
+    assert_eq!(
+        g.describe_raster(raster),
+        other.describe_raster(other.host_raster(true).0)
+    );
+    assert_ne!(g.describe(), other.describe());
+    // Not asked for, no bias, another format, a bias a float does not hold
+    // or no number: as the title gave it.
+    for (g, dynamic) in [
+        (state(DXGI_FORMAT_D16_UNORM, 5, 0.0, 1.5), false),
+        (state(DXGI_FORMAT_D32_FLOAT, 0, 0.0, 0.0), true),
+        (state(DXGI_FORMAT_D24_UNORM_S8_UINT, 5, 0.0, 1.5), true),
+        (state(DXGI_FORMAT_D32_FLOAT, (1 << 24) + 1, 0.0, 0.0), true),
+        (state(DXGI_FORMAT_D32_FLOAT, 1, f32::NAN, 0.0), true),
+    ] {
+        let (raster, bias) = g.host_raster(dynamic);
+        assert_eq!(bias, None);
+        assert_eq!(raster.DepthBias, g.rasterizer.DepthBias);
+        assert_eq!(g.describe_raster(raster), g.describe());
+    }
+}
