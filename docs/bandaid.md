@@ -56,7 +56,7 @@ Off unless their switch is set; most are also rows of the settings menu and the 
 
 | Switch | What it does |
 | --- | --- |
-| `TEMPO_SKIP_INTRO=1` | Skips the intro movies, straight to the menu (`TEMPO_SKIP_BINK=1` skips every movie). |
+| `TEMPO_SKIP_INTRO=1` | Skips the intro movie, straight to the menu (`TEMPO_SKIP_BINK=1` is the same; `TEMPO_SKIP_BINK=all` skips every movie, the televisions' in the world too). |
 | `TEMPO_FIRST_PERSON=1` | First-person view on foot and driving. **F7** toggles it in game (`TEMPO_FIRST_PERSON_KEY` names another key, `none` for none). |
 | `TEMPO_RESOLUTION=WxH` | Output size; a size wider than 16:9 (2560x1080, 3440x1440, 5120x1440 ...) runs natively ultrawide. `TEMPO_HUD_PLACEMENT=edges` moves the HUD to the screen's edges, `TEMPO_HUD_SCALE` sizes it. |
 | `TEMPO_HDR=1` | HDR10 output on an HDR display (Windows HDR on). |

@@ -189,11 +189,13 @@ pub const TEXT: &[(&str, &str)] = &[
         "Everything tempo needs is here.",
         "Всё, что нужно tempo, на месте.",
     ),
+    ("Exact", "Точная"),
     ("Exposure", "Экспозиция"),
     (
         "F10 opens and closes it. A change is saved as it is made.",
         "F10 открывает и закрывает меню. Каждое изменение сохраняется сразу.",
     ),
+    ("Fast", "Быстрая"),
     (
         "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
         "Показатели поверх игры: компактная полоса (частота кадров, время кадра, GPU, CPU и видеопамять), стандартная панель с графиком времени кадра или подробная. F9 переключает уровни во время игры.",
@@ -258,6 +260,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log.",
         "Как запускается игра: язык tempo, консоль, за которую она себя выдаёт, безопасный режим, ролики, шейдеры, компилируемые первыми, ограничения памяти и журнал.",
+    ),
+    (
+        "How the game's shaders, made anew for this card, do their float arithmetic. Fast: the card's fast arithmetic and plain products, some frames a second more, not exact to the console's results (on an AMD card it is exact all the same). Plain products: only the products are not exact. Exact: as the console computes. After a change the next start makes the shaders again, which takes some minutes.",
+        "Как шейдеры игры, заново созданные для этой видеокарты, считают числа с плавающей запятой. Быстрая: быстрая арифметика видеокарты и простые произведения, на несколько кадров в секунду больше, но результаты не совпадают точно с консольными (на видеокартах AMD она всё равно точная). Простые произведения: неточны только произведения. Точная: как считает консоль. После изменения при следующем запуске шейдеры создаются заново, это занимает несколько минут.",
     ),
     (
         "How the game's window starts: a window with a frame, or borderless over its whole monitor (full screen without exclusive mode). Alt+Enter switches between the two in the game.",
@@ -495,6 +501,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Изображения, создаваемые между кадрами игры: одно, два или три на каждый (от 2x до 4x; FSR создаёт одно). Нужен апскейлер, отличный от собственного у игры.",
     ),
     ("Pipelines", "Конвейеры"),
+    ("Plain products", "Простые произведения"),
     ("Play", "Играть"),
     ("Play all", "Воспроизвести все"),
     ("playing now", "сейчас играет"),
@@ -608,6 +615,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Settings the title reads whose effect on this host is not known: each may change the picture, or nothing.",
         "Настройки, которые читает игра и действие которых на этом компьютере неизвестно: каждая может изменить изображение или ничего не изменить.",
     ),
+    ("Shader arithmetic", "Арифметика шейдеров"),
     ("Shaders", "Шейдеры"),
     ("Shaders and caches", "Шейдеры и кэши"),
     (
@@ -806,6 +814,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Временное сглаживание игры: 0 выключает, больше 0 включает.",
     ),
     (
+        "The intro movie at the start: played or skipped. Skip all skips every movie of the game, those on its televisions too, which then stay dark.",
+        "Вступительный ролик при запуске: воспроизводится или пропускается. «Пропустить все» пропускает все ролики игры, в том числе на её телевизорах, которые тогда остаются тёмными.",
+    ),
+    (
         "The language of tempo's own texts: the launcher, the settings menu and what tempo shows over the game. The game's own language is chosen in the game. Auto is the language Windows is shown in.",
         "Язык собственных текстов tempo: лаунчер, меню настроек и то, что tempo показывает поверх игры. Язык самой игры выбирается в игре. «Авто» — язык интерфейса Windows.",
     ),
@@ -846,10 +858,6 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The mouse turns the camera one to one (direct), or as the right stick does (stick). controls.ini's mouse_mode wins over this.",
         "Мышь поворачивает камеру один к одному (напрямую) или так, как это делает правый стик (стик). Параметр mouse_mode в controls.ini имеет приоритет.",
-    ),
-    (
-        "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
-        "Ролики при запуске: все воспроизводятся, логотипы и заставки пропускаются либо пропускаются все ролики.",
     ),
     (
         "The other version is in place, but the launcher did not start again ({0}): close it and open it again.",

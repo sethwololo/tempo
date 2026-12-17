@@ -566,7 +566,7 @@ pub const SECTIONS: &[Section] = &[
     section(
         Page::Launch,
         "At the start",
-        &["movies", "warm_up", "safe_mode", "mods"],
+        &["movies", "warm_up", "shader_math", "safe_mode", "mods"],
     ),
     section(
         Page::Launch,
@@ -1239,13 +1239,26 @@ pub const SETTINGS: &[Setting] = &[
         Page::Launch,
         "movies",
         "Intro movies",
-        "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
+        "The intro movie at the start: played or skipped. Skip all skips every movie of the game, those on its televisions too, which then stay dark.",
         "TEMPO_SKIP_BINK",
         "play",
         &[
             v("play", 0.0, ""),
             v("skip intros", 1.0, "1"),
             v("skip all", 2.0, "all"),
+        ],
+    ),
+    launch(
+        Page::Launch,
+        "shader_math",
+        "Shader arithmetic",
+        "How the game's shaders, made anew for this card, do their float arithmetic. Fast: the card's fast arithmetic and plain products, some frames a second more, not exact to the console's results (on an AMD card it is exact all the same). Plain products: only the products are not exact. Exact: as the console computes. After a change the next start makes the shaders again, which takes some minutes.",
+        "TEMPO_SHADER_OPT",
+        "fast",
+        &[
+            v("fast", 0.0, ""),
+            v("plain products", 1.0, "4194303"),
+            v("exact", 2.0, "2097151"),
         ],
     ),
     launch(

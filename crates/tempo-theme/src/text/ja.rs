@@ -186,11 +186,13 @@ pub const TEXT: &[(&str, &str)] = &[
         "Everything tempo needs is here.",
         "tempo に必要なものはすべて揃っています。",
     ),
+    ("Exact", "正確"),
     ("Exposure", "露出"),
     (
         "F10 opens and closes it. A change is saved as it is made.",
         "F10 で開閉します。変更はその場で保存されます。",
     ),
+    ("Fast", "高速"),
     (
         "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
         "ゲーム画面の上に表示する数値：コンパクトな帯（フレームレート、フレーム時間、GPU、CPU、ビデオメモリ）、フレーム時間のグラフ付きの標準パネル、または詳細パネル。プレイ中は F9 でレベルを切り替えます。",
@@ -255,6 +257,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log.",
         "ゲームの起動方法：tempo の言語、動作するコンソールの種類、セーフモード、ムービー、最初にコンパイルするシェーダー、メモリの上限、ログ。",
+    ),
+    (
+        "How the game's shaders, made anew for this card, do their float arithmetic. Fast: the card's fast arithmetic and plain products, some frames a second more, not exact to the console's results (on an AMD card it is exact all the same). Plain products: only the products are not exact. Exact: as the console computes. After a change the next start makes the shaders again, which takes some minutes.",
+        "このカード向けに作り直されたゲームのシェーダーが浮動小数点演算をどう行うか。高速：カードの高速演算と単純な乗算を使い、毎秒数フレーム速くなりますが、コンソールの結果と完全には一致しません（AMD カードではいずれにせよ正確です）。単純な乗算：乗算だけが正確ではありません。正確：コンソールと同じ計算。変更後は次回の起動時にシェーダーを作り直すため、数分かかります。",
     ),
     (
         "How the game's window starts: a window with a frame, or borderless over its whole monitor (full screen without exclusive mode). Alt+Enter switches between the two in the game.",
@@ -507,6 +513,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "ゲームのフレームの間に生成される画像：1 フレームにつき 1 枚、2 枚、または 3 枚（2x ～ 4x。FSR は 1 枚）。ゲーム内蔵以外のアップスケーラーが必要です。",
     ),
     ("Pipelines", "パイプライン"),
+    ("Plain products", "単純な乗算"),
     ("Play", "プレイ"),
     ("Play all", "すべて再生"),
     ("playing now", "プレイ中"),
@@ -626,6 +633,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Settings the title reads whose effect on this host is not known: each may change the picture, or nothing.",
         "ゲームが読み込むものの、このコンピューターでの効果が分かっていない設定：画面が変わるものも、何も変わらないものもあります。",
     ),
+    ("Shader arithmetic", "シェーダーの演算"),
     ("Shaders", "シェーダー"),
     ("Shaders and caches", "シェーダーとキャッシュ"),
     (
@@ -827,6 +835,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "ゲームのテンポラルアンチエイリアシング：0 でオフ、0 より大きい値でオン。",
     ),
     (
+        "The intro movie at the start: played or skipped. Skip all skips every movie of the game, those on its televisions too, which then stay dark.",
+        "起動時のイントロムービー：再生またはスキップ。「すべてスキップ」はゲーム内のテレビのものも含め、すべてのムービーをスキップします（テレビは暗いままになります）。",
+    ),
+    (
         "The language of tempo's own texts: the launcher, the settings menu and what tempo shows over the game. The game's own language is chosen in the game. Auto is the language Windows is shown in.",
         "tempo 自身の文章の言語：ランチャー、設定メニュー、tempo がゲーム画面上に表示するもの。ゲーム自体の言語はゲーム内で選びます。「自動」は Windows の表示言語です。",
     ),
@@ -867,10 +879,6 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The mouse turns the camera one to one (direct), or as the right stick does (stick). controls.ini's mouse_mode wins over this.",
         "マウスがカメラを 1 対 1 で回す（ダイレクト）か、右スティックのように回す（スティック）か。controls.ini の mouse_mode が優先されます。",
-    ),
-    (
-        "The movies at the start: all played, the logos and intros skipped, or every movie skipped.",
-        "起動時のムービー：すべて再生、ロゴとイントロをスキップ、またはすべてのムービーをスキップ。",
     ),
     (
         "The other version is in place, but the launcher did not start again ({0}): close it and open it again.",
