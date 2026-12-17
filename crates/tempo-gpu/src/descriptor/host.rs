@@ -597,9 +597,10 @@ impl HostHeap {
         // A slot never written is undefined: shaders reading one (a slot
         // the title wrote in a way we do not know, or a table entry no
         // used-resource entry names) read a wild address. Every slot starts
-        // null instead.
+        // null instead; a sampler heap's slots past the title's keep the
+        // linear sampler written above.
         let started = std::time::Instant::now();
-        if let Err(e) = h.fill_null(kind, size) {
+        if let Err(e) = h.fill_null(kind, null_fill_count(sampler, count, size)) {
             tracing::warn!(error = %e, "host descriptor heap: its slots not made null");
         }
         tracing::debug!(
@@ -631,7 +632,10 @@ impl HostHeap {
     /// Makes the first `total` slots null: one null slot in a CPU-side heap,
     /// doubled by copies to a block, the block copied over the heap.
     fn fill_null(&self, kind: D3D12_DESCRIPTOR_HEAP_TYPE, total: u32) -> windows::core::Result<()> {
-        const BLOCK: u32 = 1 << 16;
+        if total == 0 {
+            return Ok(());
+        }
+        let block_size = total.min(1 << 16);
         let Some(host) = host() else { return Ok(()) };
         // SAFETY: plain heap creation and copies inside live heaps.
         unsafe {
@@ -640,7 +644,7 @@ impl HostHeap {
                     .par_made(6)
                     .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                         Type: kind,
-                        NumDescriptors: BLOCK,
+                        NumDescriptors: block_size,
                         ..Default::default()
                     })?;
             let start = block.GetCPUDescriptorHandleForHeapStart();
@@ -653,15 +657,15 @@ impl HostHeap {
                 null_view(start);
             }
             let mut filled = 1;
-            while filled < BLOCK {
-                let n = filled.min(BLOCK - filled);
+            while filled < block_size {
+                let n = filled.min(block_size - filled);
                 host.device
                     .CopyDescriptorsSimple(n, at(filled), start, kind);
                 filled += n;
             }
             let mut done = 0;
             while done < total {
-                let n = BLOCK.min(total - done);
+                let n = block_size.min(total - done);
                 host.device
                     .CopyDescriptorsSimple(n, self.cpu(done), start, kind);
                 done += n;
@@ -675,6 +679,17 @@ impl HostHeap {
     fn null_sampler(&self, index: u32) {
         null_sampler(self.cpu(index));
     }
+}
+
+/// How many of a new heap's slots start null. A view heap's all do; a sampler
+/// heap's only the title's `count`, so that the slots past them keep the
+/// linear sampler an index past the title's reads (they were written and then
+/// overwritten with the point one).
+///
+/// From funk-larp, `crates/larp-gpu/src/descriptor/host.rs`
+/// (`null_fill_count`, its commit 40ba40f, which names LarpCity #4133).
+fn null_fill_count(sampler: bool, count: u32, size: u32) -> u32 {
+    if sampler { count.min(size) } else { size }
 }
 
 /// A plain point sampler at `at`.
@@ -3821,7 +3836,7 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
             Some((None, 0))
         }
         View::ConsoleSampler(words) => {
-            let desc = crate::sampler::console(words);
+            let desc = crate::sampler::console(words, crate::sampler::aniso_point_mip(device));
             // SAFETY: a slot of our sampler heap.
             unsafe { device.CreateSampler(&desc, at) };
             Some((None, 0))
@@ -4451,6 +4466,14 @@ pub(crate) fn pass_split_report(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sampler_heap_keeps_its_linear_samplers_past_the_titles() {
+        assert_eq!(null_fill_count(true, 128, SAMPLERS), 128);
+        assert_eq!(null_fill_count(true, 0, SAMPLERS), 0);
+        assert_eq!(null_fill_count(true, SAMPLERS + 1, SAMPLERS), SAMPLERS);
+        assert_eq!(null_fill_count(false, 128, 4096), 4096);
+    }
 
     /// Typed buffer views of integer formats are marked in the table of
     /// strides; float, normalized, raw and structured ones are not, and the
