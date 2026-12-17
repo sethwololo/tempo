@@ -296,11 +296,13 @@ fn amd_switches_default_on_amd_windows_only() {
 
 /// The clean-up passes that run over a translated program before it is
 /// written (`bitcode::opt`): a set of that module's pass bits. Every pass
-/// is exact, so the switch is for telling a translator fault from a
-/// clean-up fault, and for measuring what the clean-up is worth.
+/// but the last two is exact, so the switch is for telling a translator
+/// fault from a clean-up fault, for measuring what the clean-up is worth,
+/// and for the two that trade exactness for speed (the settings' *Shader
+/// arithmetic* row gives those).
 /// `TEMPO_SHADER_OPT`:
-/// - unset: every pass; on an AMD host every pass but the two that are not
-///   exact, 2097152 and 4194304 ([`passes_for`]).
+/// - unset: every pass that is exact, which is all but 2097152 and 4194304
+///   ([`EXACT_PASSES`]).
 /// - `0`: none (the module as the lowering made it).
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
 ///   and identities, 4 one instruction for one value, 8 what a branch taken
@@ -351,14 +353,16 @@ fn amd_switches_default_on_amd_windows_only() {
 /// Part of the translation: the shader cache keys on it (`tempo-gpu`'s
 /// does).
 pub fn shader_opt() -> u32 {
-    static PASSES: std::sync::OnceLock<(u32, bool)> = std::sync::OnceLock::new();
-    let (all, asked) =
-        *PASSES.get_or_init(|| parse_shader_opt(std::env::var("TEMPO_SHADER_OPT").ok().as_deref()));
-    let all = passes_for(
-        all,
-        asked,
-        HOST_VENDOR.load(std::sync::atomic::Ordering::Relaxed),
-    );
+    static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    // The tests were written with every pass on, as an unset switch once
+    // meant, and count on the plain legacy product.
+    let unset = if cfg!(test) {
+        bitcode::opt::ALL
+    } else {
+        EXACT_PASSES
+    };
+    let all = *PASSES
+        .get_or_init(|| parse_shader_opt(std::env::var("TEMPO_SHADER_OPT").ok().as_deref(), unset));
     // The tests compare a translation with what the hardware computes, bit
     // for bit: fast float math is off in them unless one asks ([`with_fast`]).
     #[cfg(test)]
@@ -381,7 +385,7 @@ thread_local! {
 }
 
 /// For a test: runs `f` with fast float math (`bitcode::opt::FAST`) as
-/// `TEMPO_SHADER_OPT` has it, on by default, on this thread.
+/// `TEMPO_SHADER_OPT` has it, on in the tests where it is unset, on this thread.
 #[cfg(test)]
 pub(crate) fn with_fast<R>(f: impl FnOnce() -> R) -> R {
     let before = TEST_FAST.replace(true);
@@ -390,47 +394,39 @@ pub(crate) fn with_fast<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// `TEMPO_SHADER_OPT`'s value, and whether it gave one; every pass when it
-/// is unset or unreadable.
-fn parse_shader_opt(value: Option<&str>) -> (u32, bool) {
+/// The passes that run where `TEMPO_SHADER_OPT` names none: those that are
+/// exact, which leaves out the plain legacy product and fast float math. The
+/// two give some frames a second (measured on an NVIDIA card at 3840x2160:
+/// about 52 to 55 for the first, 55 to 58 for the second) for results that
+/// differ from the console's in a zero's sign, a last place and what an
+/// infinity or a NaN gives; vodka found that fast math on an AMD card spreads
+/// NaNs and infinities through the indirect lighting (its `shader_passes`,
+/// VGLALALA/vodka-rdna 91aa79c). A player turns them on in the settings.
+pub const EXACT_PASSES: u32 = bitcode::opt::ALL & !(bitcode::opt::MUL | bitcode::opt::FAST);
+
+/// `TEMPO_SHADER_OPT`'s value; `unset` when it is unset or unreadable.
+fn parse_shader_opt(value: Option<&str>, unset: u32) -> u32 {
     let parsed = value
         .map(str::trim)
         .and_then(|v| match v.strip_prefix("0x") {
             Some(hex) => u32::from_str_radix(hex, 16).ok(),
             None => v.parse().ok(),
         });
-    (
-        parsed.map_or(bitcode::opt::ALL, |n| n & bitcode::opt::ALL),
-        parsed.is_some(),
-    )
-}
-
-/// The passes that run on a host whose GPU is `vendor`'s, of `all` that
-/// `TEMPO_SHADER_OPT` gives (`asked`: it named them). On an AMD host the two
-/// passes that are not exact, the plain legacy product and fast float math,
-/// are off unless asked for: vodka found that fast math there spreads NaNs
-/// and infinities through the indirect lighting (its `shader_passes`, adapted
-/// from VGLALALA/vodka-rdna 91aa79c), and neither was run on such a card
-/// here. Known once the host device is made, as the shader cache's key is.
-fn passes_for(all: u32, asked: bool, vendor: u32) -> u32 {
-    if vendor == AMD && !asked {
-        all & !(bitcode::opt::MUL | bitcode::opt::FAST)
-    } else {
-        all
-    }
+    parsed.map_or(unset, |n| n & bitcode::opt::ALL)
 }
 
 #[cfg(test)]
 #[test]
-fn the_inexact_float_passes_are_off_on_an_amd_host_unless_asked_for() {
+fn the_inexact_float_passes_run_only_where_the_switch_names_them() {
     use bitcode::opt::{ALL, FAST, MUL};
-    assert_eq!(parse_shader_opt(None), (ALL, false));
-    assert_eq!(parse_shader_opt(Some("junk")), (ALL, false));
-    assert_eq!(parse_shader_opt(Some("0x400000")), (FAST, true));
-    assert_eq!(passes_for(ALL, false, 0x10de), ALL);
-    assert_eq!(passes_for(ALL, false, 0), ALL);
-    assert_eq!(passes_for(ALL, false, AMD), ALL & !(MUL | FAST));
-    assert_eq!(passes_for(ALL, true, AMD), ALL);
+    assert_eq!(EXACT_PASSES, 2097151, "the bits below the two");
+    assert_eq!(EXACT_PASSES & (MUL | FAST), 0);
+    assert_eq!(parse_shader_opt(None, EXACT_PASSES), EXACT_PASSES);
+    assert_eq!(parse_shader_opt(Some("junk"), EXACT_PASSES), EXACT_PASSES);
+    assert_eq!(parse_shader_opt(Some("0x400000"), EXACT_PASSES), FAST);
+    assert_eq!(parse_shader_opt(Some("4194303"), EXACT_PASSES), ALL & !FAST);
+    assert_eq!(parse_shader_opt(Some("8388607"), EXACT_PASSES), ALL);
+    assert_eq!(parse_shader_opt(Some("0"), EXACT_PASSES), 0);
 }
 
 /// `TEMPO_SHADER_LOOP_LIMIT`'s value; the default when it is unset,

@@ -1252,13 +1252,13 @@ pub const SETTINGS: &[Setting] = &[
         Page::Launch,
         "shader_math",
         "Shader arithmetic",
-        "How the game's shaders, made anew for this card, do their float arithmetic. Fast: the card's fast arithmetic and plain products, some frames a second more, not exact to the console's results (on an AMD card it is exact all the same). Plain products: only the products are not exact. Exact: as the console computes. After a change the next start makes the shaders again, which takes some minutes.",
+        "How the game's shaders, made anew for this card, do their float arithmetic. Exact: as the console computes. Plain products: only the products are not exact, for a few frames a second more. Fast: the card's fast arithmetic as well, some frames more again; its results differ a little from the console's, and on AMD cards it is known to spoil the indirect lighting. After a change the next start makes the shaders again, which takes some minutes.",
         "TEMPO_SHADER_OPT",
-        "fast",
+        "exact",
         &[
-            v("fast", 0.0, ""),
+            v("exact", 0.0, ""),
             v("plain products", 1.0, "4194303"),
-            v("exact", 2.0, "2097151"),
+            v("fast", 2.0, "8388607"),
         ],
     ),
     launch(

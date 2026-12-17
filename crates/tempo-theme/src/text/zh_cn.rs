@@ -250,8 +250,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "游戏如何启动：tempo 的语言、模拟的主机、安全模式、影片、优先编译的着色器、内存限制和日志。",
     ),
     (
-        "How the game's shaders, made anew for this card, do their float arithmetic. Fast: the card's fast arithmetic and plain products, some frames a second more, not exact to the console's results (on an AMD card it is exact all the same). Plain products: only the products are not exact. Exact: as the console computes. After a change the next start makes the shaders again, which takes some minutes.",
-        "为这块显卡重新生成的游戏着色器如何进行浮点运算。快速：使用显卡的快速运算和普通乘法，每秒多出几帧，但结果与主机并非完全一致（在 AMD 显卡上仍是精确的）。普通乘法：只有乘法不精确。精确：与主机的计算方式一致。更改后，下次启动会重新生成着色器，需要几分钟。",
+        "How the game's shaders, made anew for this card, do their float arithmetic. Exact: as the console computes. Plain products: only the products are not exact, for a few frames a second more. Fast: the card's fast arithmetic as well, some frames more again; its results differ a little from the console's, and on AMD cards it is known to spoil the indirect lighting. After a change the next start makes the shaders again, which takes some minutes.",
+        "为这块显卡重新生成的游戏着色器如何进行浮点运算。精确：与主机的计算方式一致。普通乘法：只有乘法不精确，每秒多出几帧。快速：再加上显卡的快速运算，帧数再多一些；结果与主机略有差异，并且已知在 AMD 显卡上会破坏间接光照。更改后，下次启动会重新生成着色器，需要几分钟。",
     ),
     (
         "How the game's window starts: a window with a frame, or borderless over its whole monitor (full screen without exclusive mode). Alt+Enter switches between the two in the game.",
