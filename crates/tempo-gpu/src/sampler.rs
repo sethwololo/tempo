@@ -71,6 +71,39 @@ impl Fields {
     }
 }
 
+/// The level bias the host gets: the console adds the description's
+/// secondary bias (word 12, at most -2 to 31/16 of a level) to its first;
+/// the host has one bias, so it gets their sum. Left out, a sampler the
+/// title sharpens with the secondary bias alone (the far trees' leaves)
+/// reads a coarser level than on the console. A lone first bias passes as it
+/// is, to the bit; a value that is no number counts as none
+/// (`TEMPO_SECOND_LOD_BIAS=0` leaves the secondary out, as before).
+///
+/// From Clancy (ka1qux, clancy-larp 87084ed,
+/// `crates/clancy-gpu/src/sampler.rs`; GPL-3.0-or-later), which carries it
+/// from VIctory Bogdy v2.4.0 (ByBogdy), after hodenbaer's pull request #1578
+/// to VODKA.
+fn level_bias(first: f32, second: f32) -> f32 {
+    let number = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let second = if tempo_switch::flag!("TEMPO_SECOND_LOD_BIAS", on) {
+        number(second).clamp(-2.0, 31.0 / 16.0)
+    } else {
+        0.0
+    };
+    if second == 0.0 {
+        return first;
+    }
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        tracing::info!(
+            first,
+            second,
+            "samplers: the console's secondary level bias is added to the first (TEMPO_SECOND_LOD_BIAS=0 leaves it out)"
+        );
+    });
+    (number(first) + second).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
+}
+
 /// The console's sampler description (27 words): flags, magnification,
 /// minification, mip and depth filters, filter mode, three address modes,
 /// minimum and maximum LOD, LOD bias, secondary bias, anisotropy, its bias
@@ -85,10 +118,29 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
         address: [words[6], words[7], words[8]],
         min_lod: f(9),
         max_lod: f(10),
-        bias: f(11),
+        bias: level_bias(f(11), f(12)),
         anisotropy: words[13],
         compare: words[16],
         border: [f(17), f(18), f(19), f(20)],
     }
     .host()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_secondary_level_bias_is_added_to_the_first() {
+        assert_eq!(level_bias(0.5, 0.0).to_bits(), 0.5f32.to_bits());
+        assert_eq!(level_bias(-0.25, -1.0), -1.25);
+        // The secondary's own range, then the host's.
+        assert_eq!(level_bias(0.0, -5.0), -2.0);
+        assert_eq!(level_bias(15.0, 1.9375), D3D12_MIP_LOD_BIAS_MAX);
+        assert_eq!(level_bias(1.0, f32::NAN), 1.0);
+        let mut w = [0u32; 27];
+        w[10] = 1000.0f32.to_bits();
+        w[12] = (-1.0f32).to_bits();
+        assert_eq!(console(&w).MipLODBias, -1.0);
+    }
 }

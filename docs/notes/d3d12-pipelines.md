@@ -193,3 +193,26 @@ replaces the input assembler and the vertex stages), `D3D12_SHADER_VISIBILITY_ME
 Windows SDK's `um/d3d12.h`; observed: the run that binds it (the temporary build above, the
 pipeline logged as the host's).
 Used by: `tempo_gpu::pipeline::graphics`.
+
+## No pipeline that draws into the console's 16-bit depth-stencil format has a depth bias
+
+Of the 86,067 graphics streams the title creates in a run that reaches its world (the list kept
+between runs, read back whole), 55,308 name the depth format 20 (32-bit float with stencil),
+12,449 the format 55 (`D16_UNORM`), 1,059 the console's 118 (16-bit depth with stencil), 141 the
+format 40 and 17,110 none. The 1,059 of format 118 all have a rasterizer state with a depth bias
+of 0, a slope-scaled bias of 0 and a clamp of 0. The shadow maps are the `D16_UNORM` ones: their
+constant bias is 0 too, with seven pairs of slope-scaled bias and clamp (0.9 to 2.3, 0.0011 to
+0.0038), 1,250 pipelines each. A constant bias is only given with float depth (4,491 of format
+20 and 6 of format 40 with a bias of 1 and a slope of 1, three more one of a kind).
+
+The host holds format 118 in 24 bits (`resource::pc_format`), where D3D12 would add a constant
+bias in steps of 2^-24 and not the console's 2^-16; `D16_UNORM` is 16 bits on both. With no
+constant bias on format 118, nothing is to be scaled: the title's rasterizer state passes to the
+host as it is.
+
+Source: observed: the kept list of a run of 2026-12-16, its records' subobjects 10 (rasterizer)
+and 16 (depth format) counted; public:
+https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-output-merger-stage-depth-bias
+(the bias a UNORM depth buffer of n bits adds is the constant times 2^-n).
+Used by: `tempo_gpu::pipeline::host::GraphicsState` (no scaling of the depth bias, which Clancy
+87084ed has for format 118).

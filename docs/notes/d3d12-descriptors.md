@@ -224,6 +224,27 @@ the words after the first sampler's: pending; observed: the second sampler's wor
 the panic of a `tempo run` (0, 2, 2, 1, 1, 0, 1, 1, 1, 0.0, 12.0, 0, 0, 1, 0, 0, 1, then zeros).
 Used by: `tempo_gpu::descriptor::{CreateConsoleSampler, SAMPLER_DESC}`, `tempo_gpu::sampler::from_console`.
 
+## With an upscaler on, the title gives its samplers a second LOD bias of log2(render / output) - 1
+
+The description's word 12, the second LOD bias, is zero in every sampler the title makes while
+its upscaler is off (a run at 3840x2160: no sampler with one). With the upscaler on, samplers
+come with a first bias of 0 and a second of -1.788 at a render size of 2224x1248 for an output of
+3840x2160, and of -1.783 at 1488x832 for 2560x1440: log2 of the render width over the output
+width, less one level. The hardware's sampler has both fields and adds them (`LOD_BIAS` and
+`LOD_BIAS_SEC`, the second a signed value of 1.4 bits, -2 to 31/16 of a level); the host's has
+one bias, so `gpu` gives it their sum. Left out, the title's textures were read under an upscaler
+at the level of the render size, which the upscaled picture shows as blur: in a still scene at
+3840x2160 with DLSS, the mean luma gradient of the frames is 6 to 12 % higher with the sum
+(8.64 against 8.13 and 8.05 against 7.21, two framings), and the change from one frame to the
+next is the same (1.10 against 1.15, 1.12 against 1.13 codes).
+
+Source: observed: the first sampler with a second bias, logged by `tempo run` at the two sizes
+(2026-12-17), and none logged with the upscaler off; measured: bursts of four consecutive frames
+of the same still scene with and without the sum; public: Mesa's `src/amd/registers` (the
+sampler word's `LOD_BIAS` and `LOD_BIAS_SEC` fields); Clancy 87084ed (from VIctory Bogdy, after
+pull request #1578 to VODKA), whose code adds them.
+Used by: `tempo_gpu::sampler::level_bias`.
+
 ## The title copies a sampler's descriptor with CopyDescriptorsSimple
 
 A function at +0x4ecc830, given a descriptor's address and a count, calls the device's table entry
