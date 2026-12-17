@@ -1,7 +1,9 @@
 //! Simplified Chinese. Written without a native speaker's review.
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("0.1% low", "0.1% 低帧"),
     ("1 level down", "低 1 级"),
+    ("1% low", "1% 低帧"),
     ("150 nits", "150 尼特"),
     ("2 levels down", "低 2 级"),
     (
@@ -47,6 +49,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Blue", "蓝色"),
     ("Boost", "Boost"),
     ("Borderless", "无边框"),
+    ("Bottom left", "左下"),
+    ("Bottom right", "右下"),
     (
         "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
         "最终画面的亮度，以 EV 为单位；0.0 保持游戏原样。",
@@ -85,12 +89,16 @@ pub const TEXT: &[(&str, &str)] = &[
         "Colour of the finished picture, raised most where it is least saturated: below 0 less colour, 0.15 light, 0.3 medium, 0.5 strong.",
         "最终画面的色彩，饱和度越低的地方提升越多：低于 0 色彩减少，0.15 轻微，0.3 中等，0.5 强烈。",
     ),
+    ("Compact", "紧凑"),
     ("Compiled shaders", "已编译的着色器"),
+    ("Compiling shaders", "正在编译着色器"),
     ("Components", "组件"),
     ("Console", "主机"),
     ("Controls", "操控"),
+    ("Copied per frame", "每帧复制"),
     ("Copy", "复制"),
     ("Count again", "重新统计"),
+    ("CPU load", "CPU 负载"),
     ("Create", "创建"),
     (
         "Create and Options together open and close it. A change is saved as it is made.",
@@ -110,6 +118,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "未能创建桌面快捷方式：{0}",
     ),
     ("Detail", "细节"),
+    ("Detailed", "详细"),
     ("Developer", "开发者"),
     ("Devkit (experimental)", "Devkit（实验性）"),
     ("Did not start", "未能启动"),
@@ -165,6 +174,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "F10 opens and closes it. A change is saved as it is made.",
         "F10 可打开或关闭菜单。更改会立即保存。",
     ),
+    (
+        "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
+        "显示在游戏画面上的数据：紧凑条（帧率、帧时间、GPU、CPU 和显存）、带帧时间图表的标准面板，或详细面板。游戏中按 F9 切换级别。",
+    ),
     ("Filter", "筛选"),
     ("First-person view", "第一人称视角"),
     ("First-person view.", "第一人称视角。"),
@@ -183,6 +196,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Frame generation", "帧生成"),
     ("Frame generator", "帧生成器"),
     ("Frame-rate cap", "帧率上限"),
+    ("Free", "空闲"),
     (
         "Free software under the GNU General Public License, version 3 or later, with no warranty. The licence and the credits of the projects it builds on are in LICENSE and CREDITS.md, beside tempo.exe.",
         "自由软件，采用 GNU General Public License 第 3 版或更高版本，不提供任何担保。许可证及其所依赖项目的致谢见 tempo.exe 旁的 LICENSE 和 CREDITS.md。",
@@ -193,11 +207,15 @@ pub const TEXT: &[(&str, &str)] = &[
         "FSR 超分辨率和帧生成，用于替代 DLSS。没有它就不提供 FSR。",
     ),
     ("Full", "完整"),
+    ("Game memory mirror", "游戏内存镜像"),
     ("Gamma", "伽马"),
+    ("Geometry", "几何体"),
     (
         "Given to the game as it starts: a change here is taken at the next start.",
         "在游戏启动时传给游戏：此处的更改在下次启动时生效。",
     ),
+    ("GPU idle", "GPU 空闲"),
+    ("GPU load", "GPU 负载"),
     ("Graphics card", "显卡"),
     ("HDR", "HDR"),
     ("HDR paper white", "HDR 纸白亮度"),
@@ -212,6 +230,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "How far the camera turns for a move of the mouse, 1.0 the layer's own. controls.ini's sensitivity wins over this.",
         "鼠标移动时镜头转动的幅度；1.0 为 tempo 自身的值。controls.ini 的 sensitivity 优先于此项。",
+    ),
+    (
+        "How much the performance overlay's background hides the game behind it; its figures stay solid.",
+        "性能叠加层的背景对后方游戏画面的遮挡程度；数据本身保持不透明。",
     ),
     (
         "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log.",
@@ -264,6 +286,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Longest blur, the limit of the motion blur's length (the title's default is 16).",
         "最长模糊：动态模糊长度的上限（游戏默认值为 16）。",
     ),
+    ("Longest frame", "最长帧"),
     ("Look again", "重新检查"),
     ("Look sensitivity", "视角灵敏度"),
     (
@@ -375,11 +398,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Other", "其他"),
     ("PC (experimental)", "PC（实验性）"),
     ("Performance", "性能"),
+    ("Performance overlay", "性能叠加层"),
+    ("Performance overlay corner", "性能叠加层的位置"),
+    ("Performance overlay opacity", "性能叠加层的不透明度"),
+    ("Performance overlay size", "性能叠加层的大小"),
     ("Picture", "画面"),
     (
         "Pictures generated between the game's frames: one, two or three to each (2x to 4x; FSR makes one). Needs an upscaler other than the game's own.",
         "在游戏的帧之间生成的画面：每帧一张、两张或三张（2x 到 4x；FSR 生成一张）。需要使用游戏自带以外的超分辨率器。",
     ),
+    ("Pipelines", "管线"),
     ("Play", "开始游戏"),
     ("Play all", "全部播放"),
     ("playing now", "正在游玩"),
@@ -481,6 +509,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Shaders ready", "着色器已就绪"),
     ("Shadows", "阴影"),
+    ("Shared memory", "共享内存"),
     (
         "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
         "仅对最终画面亮度进行锐化，可配合任意超分辨率器或不使用：0.4 轻微，0.65 中等，1.0 强烈。",
@@ -496,12 +525,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Skip all", "全部跳过"),
     ("Skip intros", "跳过片头"),
+    ("Standard", "标准"),
     ("Stay", "保持"),
     ("Stick", "摇杆"),
     ("Stop", "停止"),
     ("Stop the game and close", "停止游戏并关闭"),
     ("Stopped", "已停止"),
     ("Stopped after {0}", "运行 {0} 后停止"),
+    ("Streamed textures", "流式纹理"),
     (
         "Streamed textures one or two levels coarser than the game asks for: each level down takes about three quarters off the nearest textures' memory. For a card whose memory fills (the VRAM line of the performance overlay, F9).",
         "流式加载的纹理比游戏要求的低一到两级：每降一级，最近处纹理的内存约减少四分之三。适用于显存被占满的显卡（性能叠加层的 VRAM 行，F9）。",
@@ -558,6 +589,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The console the game takes this computer for: its device type and its memory. The game was made for the two Series consoles; as a PC or a devkit it may not run.",
         "游戏把这台电脑当作哪种主机：设备类型和内存。游戏是为两款 Series 主机制作的；作为 PC 或 devkit 可能无法运行。",
+    ),
+    (
+        "The corner of the screen the performance overlay stands in.",
+        "性能叠加层所在的屏幕角落。",
     ),
     (
         "The display the game's window opens on, by the number Windows gives it (Settings > System > Display). The output size left at default is that display's.",
@@ -716,6 +751,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "游戏画面和窗口的尺寸。保持默认时为显示器的尺寸（列表中能容纳的最大一项）。",
     ),
     (
+        "The size of the performance overlay; 100% follows the display's scaling.",
+        "性能叠加层的大小；100% 跟随显示器的缩放比例。",
+    ),
+    (
         "The size the game renders at before the upscaler, each side as a share of the output's: DLAA 100% (anti-aliasing only), ultra quality 77%, quality 67%, balanced 58%, performance 50%, ultra performance 33%.",
         "游戏在超分辨率之前的渲染尺寸，每边占输出的比例：DLAA 100%（仅抗锯齿）、超高质量 77%、质量 67%、平衡 58%、性能 50%、超高性能 33%。",
     ),
@@ -774,6 +813,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Title {0}", "游戏 ID {0}"),
     ("Title's", "游戏默认"),
+    ("Top left", "左上"),
+    ("Top right", "右上"),
     ("Translated shaders", "已转译的着色器"),
     ("type", "输入"),
     ("Ultimate Edition content", "Ultimate Edition 内容"),
@@ -799,6 +840,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Upscaling", "超分辨率"),
     ("Upscaling quality", "超分辨率质量"),
     ("Used", "已使用的"),
+    ("used / target / budget", "已用 / 目标 / 预算"),
     (
         "Used: the pipelines earlier runs drew with, about 5,000 (a quick start; others compile the first time they are drawn, which can stutter once). All: every pipeline the game is known to make, about 100,000 (a longer start, no compiling in play).",
         "已使用的：以往运行中用于绘制的管线，约 5,000 个（启动快；其余的在首次绘制时编译，可能卡顿一下）。全部：已知游戏会创建的所有管线，约 100,000 个（启动较慢，游玩中不再编译）。",
@@ -872,6 +914,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "{0} names {1}: the game uses that folder, not this one.",
         "{0} 指向 {1}：游戏使用那个文件夹，而不是这个。",
     ),
+    ("{0} now, {1} queued", "当前 {0}，排队 {1}"),
     ("{0} of {1} lines", "{0} / {1} 行"),
     (
         "{0} of {1} shaders. Play waits for it to end.",

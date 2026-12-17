@@ -1,7 +1,9 @@
 //! Japanese. Written without a native speaker's review.
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("0.1% low", "0.1% Low"),
     ("1 level down", "1 段階下げる"),
+    ("1% low", "1% Low"),
     ("150 nits", "150 nit"),
     ("2 levels down", "2 段階下げる"),
     (
@@ -50,6 +52,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Blue", "青"),
     ("Boost", "Boost"),
     ("Borderless", "ボーダーレス"),
+    ("Bottom left", "左下"),
+    ("Bottom right", "右下"),
     (
         "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
         "最終的な画面の明るさ（EV 単位）。0.0 はゲームのままです。",
@@ -91,12 +95,16 @@ pub const TEXT: &[(&str, &str)] = &[
         "Colour of the finished picture, raised most where it is least saturated: below 0 less colour, 0.15 light, 0.3 medium, 0.5 strong.",
         "最終的な画面の色。彩度の低い部分ほど強く上がります：0 未満で色が減り、0.15 は弱、0.3 は中、0.5 は強。",
     ),
+    ("Compact", "コンパクト"),
     ("Compiled shaders", "コンパイル済みシェーダー"),
+    ("Compiling shaders", "シェーダーをコンパイル中"),
     ("Components", "コンポーネント"),
     ("Console", "コンソール"),
     ("Controls", "操作"),
+    ("Copied per frame", "フレームごとのコピー"),
     ("Copy", "コピー"),
     ("Count again", "数え直す"),
+    ("CPU load", "CPU 負荷"),
     ("Create", "作成"),
     (
         "Create and Options together open and close it. A change is saved as it is made.",
@@ -116,6 +124,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "デスクトップのショートカットを作成できませんでした：{0}",
     ),
     ("Detail", "ディテール"),
+    ("Detailed", "詳細"),
     ("Developer", "開発者向け"),
     ("Devkit (experimental)", "開発キット（実験的）"),
     ("Did not start", "起動しませんでした"),
@@ -174,6 +183,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "F10 opens and closes it. A change is saved as it is made.",
         "F10 で開閉します。変更はその場で保存されます。",
     ),
+    (
+        "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
+        "ゲーム画面の上に表示する数値：コンパクトな帯（フレームレート、フレーム時間、GPU、CPU、ビデオメモリ）、フレーム時間のグラフ付きの標準パネル、または詳細パネル。プレイ中は F9 でレベルを切り替えます。",
+    ),
     ("Filter", "フィルター"),
     ("First-person view", "一人称視点"),
     ("First-person view.", "一人称視点。"),
@@ -192,6 +205,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Frame generation", "フレーム生成"),
     ("Frame generator", "フレーム生成の方式"),
     ("Frame-rate cap", "フレームレート上限"),
+    ("Free", "空き"),
     (
         "Free software under the GNU General Public License, version 3 or later, with no warranty. The licence and the credits of the projects it builds on are in LICENSE and CREDITS.md, beside tempo.exe.",
         "GNU General Public License バージョン 3 またはそれ以降に基づくフリーソフトウェアで、無保証です。ライセンスと、基になったプロジェクトのクレジットは、tempo.exe と同じ場所の LICENSE と CREDITS.md にあります。",
@@ -202,11 +216,15 @@ pub const TEXT: &[(&str, &str)] = &[
         "DLSS の代わりになる FSR のアップスケールとフレーム生成。これがないと FSR は選べません。",
     ),
     ("Full", "すべて"),
+    ("Game memory mirror", "ゲームメモリのミラー"),
     ("Gamma", "ガンマ"),
+    ("Geometry", "ジオメトリ"),
     (
         "Given to the game as it starts: a change here is taken at the next start.",
         "起動時にゲームへ渡されます：ここでの変更は次回起動時に反映されます。",
     ),
+    ("GPU idle", "GPU アイドル"),
+    ("GPU load", "GPU 負荷"),
     ("Graphics card", "グラフィックカード"),
     ("HDR", "HDR"),
     ("HDR paper white", "HDR ペーパーホワイト"),
@@ -221,6 +239,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "How far the camera turns for a move of the mouse, 1.0 the layer's own. controls.ini's sensitivity wins over this.",
         "マウスの動きに対してカメラが回る量。1.0 が tempo の標準です。controls.ini の sensitivity が優先されます。",
+    ),
+    (
+        "How much the performance overlay's background hides the game behind it; its figures stay solid.",
+        "パフォーマンスオーバーレイの背景がうしろのゲーム画面をどれだけ隠すか。数値は不透明のままです。",
     ),
     (
         "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log.",
@@ -279,6 +301,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Longest blur, the limit of the motion blur's length (the title's default is 16).",
         "最大のブラー：モーションブラーの長さの上限（ゲームの既定値は 16）。",
     ),
+    ("Longest frame", "最長フレーム"),
     ("Look again", "再確認"),
     ("Look sensitivity", "視点感度"),
     (
@@ -423,11 +446,25 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Other", "その他"),
     ("PC (experimental)", "PC（実験的）"),
     ("Performance", "パフォーマンス"),
+    ("Performance overlay", "パフォーマンスオーバーレイ"),
+    (
+        "Performance overlay corner",
+        "パフォーマンスオーバーレイの位置",
+    ),
+    (
+        "Performance overlay opacity",
+        "パフォーマンスオーバーレイの不透明度",
+    ),
+    (
+        "Performance overlay size",
+        "パフォーマンスオーバーレイの大きさ",
+    ),
     ("Picture", "画質"),
     (
         "Pictures generated between the game's frames: one, two or three to each (2x to 4x; FSR makes one). Needs an upscaler other than the game's own.",
         "ゲームのフレームの間に生成される画像：1 フレームにつき 1 枚、2 枚、または 3 枚（2x ～ 4x。FSR は 1 枚）。ゲーム内蔵以外のアップスケーラーが必要です。",
     ),
+    ("Pipelines", "パイプライン"),
     ("Play", "プレイ"),
     ("Play all", "すべて再生"),
     ("playing now", "プレイ中"),
@@ -544,6 +581,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Shaders ready", "シェーダーの準備完了"),
     ("Shadows", "影"),
+    ("Shared memory", "共有メモリ"),
     (
         "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
         "最終的な画面の明るさだけをシャープにします。どのアップスケーラーとも、なしでも使えます：0.4 は弱、0.65 は中、1.0 は強。",
@@ -559,12 +597,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Skip all", "すべてスキップ"),
     ("Skip intros", "イントロをスキップ"),
+    ("Standard", "標準"),
     ("Stay", "そのまま"),
     ("Stick", "スティック"),
     ("Stop", "停止"),
     ("Stop the game and close", "ゲームを停止して閉じる"),
     ("Stopped", "停止しました"),
     ("Stopped after {0}", "{0} 後に停止"),
+    ("Streamed textures", "ストリーミングテクスチャ"),
     (
         "Streamed textures one or two levels coarser than the game asks for: each level down takes about three quarters off the nearest textures' memory. For a card whose memory fills (the VRAM line of the performance overlay, F9).",
         "ストリーミングされるテクスチャを、ゲームの要求より 1 ～ 2 段階粗くします：1 段階下げるごとに、最も近いテクスチャのメモリが約 4 分の 3 減ります。メモリがいっぱいになるカード向け（パフォーマンスオーバーレイの VRAM 行、F9）。",
@@ -624,6 +664,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The console the game takes this computer for: its device type and its memory. The game was made for the two Series consoles; as a PC or a devkit it may not run.",
         "ゲームがこのコンピューターをどのコンソールとして扱うか：デバイスの種類とメモリ。ゲームは 2 種類の Series コンソール向けに作られています。PC や開発キットとしては動かない場合があります。",
+    ),
+    (
+        "The corner of the screen the performance overlay stands in.",
+        "パフォーマンスオーバーレイを表示する画面の隅。",
     ),
     (
         "The display the game's window opens on, by the number Windows gives it (Settings > System > Display). The output size left at default is that display's.",
@@ -794,6 +838,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "ゲームの画面とウィンドウのサイズ。既定のままなら、ディスプレイのサイズ（一覧のうち収まる最大のもの）になります。",
     ),
     (
+        "The size of the performance overlay; 100% follows the display's scaling.",
+        "パフォーマンスオーバーレイの大きさ。100% はディスプレイの拡大率に従います。",
+    ),
+    (
         "The size the game renders at before the upscaler, each side as a share of the output's: DLAA 100% (anti-aliasing only), ultra quality 77%, quality 67%, balanced 58%, performance 50%, ultra performance 33%.",
         "アップスケーラーの前にゲームが描画するサイズ。各辺の出力に対する割合です：DLAA 100%（アンチエイリアシングのみ）、ウルトラクオリティ 77%、クオリティ 67%、バランス 58%、パフォーマンス 50%、ウルトラパフォーマンス 33%。",
     ),
@@ -852,6 +900,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Title {0}", "タイトル {0}"),
     ("Title's", "ゲームの既定"),
+    ("Top left", "左上"),
+    ("Top right", "右上"),
     ("Translated shaders", "変換済みシェーダー"),
     ("type", "入力"),
     ("Ultimate Edition content", "Ultimate Edition のコンテンツ"),
@@ -880,6 +930,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Upscaling", "アップスケール"),
     ("Upscaling quality", "アップスケールの品質"),
     ("Used", "使用済み"),
+    ("used / target / budget", "使用中 / 目標 / 予算"),
     (
         "Used: the pipelines earlier runs drew with, about 5,000 (a quick start; others compile the first time they are drawn, which can stutter once). All: every pipeline the game is known to make, about 100,000 (a longer start, no compiling in play).",
         "使用済み：過去の実行で描画に使われたパイプライン、約 5,000 個（起動が速く、残りは初めて描画されるときにコンパイルされ、一度カクつくことがあります）。すべて：ゲームが作ると分かっているすべてのパイプライン、約 100,000 個（起動は長くなりますが、プレイ中のコンパイルはありません）。",
@@ -956,6 +1007,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "{0} names {1}: the game uses that folder, not this one.",
         "{0} は {1} を指しています：ゲームはこのフォルダーではなく、そちらを使います。",
     ),
+    ("{0} now, {1} queued", "現在 {0}、待機 {1}"),
     ("{0} of {1} lines", "{0} / {1} 行"),
     (
         "{0} of {1} shaders. Play waits for it to end.",

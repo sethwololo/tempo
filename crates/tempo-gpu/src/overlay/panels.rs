@@ -19,11 +19,12 @@
 //! waits, the chain panel also the title's waits and signals
 //! ([`super::chain`]).
 //!
-//! Places at the output: the chain panel right of the performance panel's
-//! place (whether that shows or not), the GPU panel in the top right
-//! corner, both at the performance panel's scale; a panel that does not fit
+//! Places at the output: the chain panel right of the room the performance
+//! overlay takes at the top left at its widest (whether that shows or not,
+//! and whichever corner it stands in), the GPU panel in the top right
+//! corner, both at the corner panels' scale; a panel that does not fit
 //! the output is not shown. At 1920 x 1080 and the scale of 96 DPI the
-//! three take 288, 558 and 594 pixels of the width.
+//! two take 558 and 594 pixels of the width, and the overlay's room 560.
 
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -376,9 +377,9 @@ fn output() -> Option<(u32, u32, i32)> {
     ))
 }
 
-/// The width of the performance panel's picture before scaling: its
-/// columns and margins (`super::perf`, 30 columns).
-const PERF_WIDTH: u32 = 2 * 12 + 30 * super::CELL_W;
+/// The width kept for the performance overlay before scaling: its widest
+/// level's, at its own size (`super::perf`).
+const PERF_WIDTH: u32 = super::perf::WIDEST;
 
 fn draw(which: Which, panel: &Panel, extras: &Extras, look: Look, output: (u32, u32, i32)) {
     let Some(texel) = super::copy::texel(DXGI_FORMAT(output.2)) else {

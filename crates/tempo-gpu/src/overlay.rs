@@ -1,25 +1,29 @@
 //! Panels the layer draws over the frame it presents: the settings menu
 //! (`tempo_hle::settings`, painted there) in the middle, over the frame
 //! blurred ([`backdrop`]), the
-//! performance panel ([`perf`], rows of text drawn here) in the top left
-//! corner, and the pipelines' progress ([`progress`]) in the top right
+//! performance overlay ([`perf`]) in a corner of the player's choice, and the
+//! pipelines' progress ([`progress`]) in the top right
 //! one, each shown and hidden on its own; and a dialog painted elsewhere
 //! (`tempo_hle`'s profile picker) in the middle, over them all.
 //! Drawn on the host side, at the output size, after the title's frame is
 //! copied into the swap chain's buffer.
 //!
-//! A panel is opaque. It is drawn into pixels on the processor once per
+//! A panel is drawn into pixels on the processor once per
 //! change of its content ([`paint`]: egui, with its software renderer and
-//! its fonts), into an upload buffer of its own, and each
-//! present while it shows copies that buffer into the back buffer
-//! (`CopyTextureRegion`), on either path a picture reaches the swap chain
-//! by (`Host::present`, and frame generation's own presents). With none
+//! its fonts), into an upload buffer of its own. An opaque one is copied
+//! from that buffer into the back buffer by each present while it shows
+//! (`CopyTextureRegion`); the performance overlay, which the frame shows
+//! through and which changes four times a second, is painted on a thread
+//! of its own and blended onto it ([`glass`]). Both on either path a picture
+//! reaches the swap chain by (`Host::present`, and frame generation's own
+//! presents). With none
 //! shown, the present reads one flag and nothing else is done; nothing runs
 //! on the recording threads.
 
 mod backdrop;
 pub mod chain;
 pub(crate) mod feed;
+mod glass;
 pub mod gpu;
 mod names;
 pub mod panels;
@@ -47,7 +51,7 @@ pub enum Tone {
     Now,
     /// "Takes effect at the next start".
     Later,
-    /// A colour of its own (the performance panel's memory pools).
+    /// A colour of its own (the chain panel's threads and warnings).
     Rgb([u8; 3]),
 }
 
@@ -101,9 +105,10 @@ pub struct Panel {
 }
 
 /// A place a panel is drawn at, each with a panel of its own: the
-/// middle of the output (the menu's, [`show`]), its top left corner
-/// ([`show_in_corner`]), its top right one ([`show_in_top_right`]), and a
-/// dialog in the middle over all of them ([`show_dialog`]).
+/// middle of the output (the menu's, [`show`]), a corner of it (the
+/// performance overlay's, [`show_in_corner`]), its top right one
+/// ([`show_in_top_right`]), and a dialog in the middle over all of them
+/// ([`show_dialog`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Middle = 0,
@@ -118,11 +123,25 @@ const PLACES: [Place; 4] = [Place::Middle, Place::Corner, Place::TopRight, Place
 /// Paints a dialog for an output of the size given (width, height).
 pub type Paint = std::sync::Arc<dyn Fn(u32, u32) -> Picture + Send + Sync>;
 
-/// What a place shows: rows of text this module draws (the corner's), or
-/// a picture painted for the output's size.
+/// The output's corner a panel the frame shows through stands in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// Paints a panel the frame shows through for an output of the size given
+/// (width, height), and says which corner it stands in.
+pub(crate) type PaintGlass = std::sync::Arc<dyn Fn(u32, u32) -> (Glass, Corner) + Send + Sync>;
+
+/// What a place shows: a picture painted for the output's size, opaque, or
+/// one the frame shows through (the corner's).
+#[derive(Clone)]
 enum Content {
-    Rows(Panel),
     Painted(Paint),
+    Glass(PaintGlass),
 }
 
 /// A place's panel: whether it shows, and the panel with its number (one
@@ -157,6 +176,9 @@ fn put(place: Place, content: Content) {
 fn take_away(place: Place) {
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     SLOTS[place as usize].shown.store(false, Ordering::Release);
+    if place == Place::Corner {
+        copy::forget_glass();
+    }
     *PLACED[place as usize]
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = None;
@@ -238,10 +260,10 @@ pub fn hide() {
     take_away(Place::Middle);
 }
 
-/// Shows `panel` in the top left corner from the next present on, in place
-/// of the one shown there.
-pub(crate) fn show_in_corner(panel: Panel) {
-    put(Place::Corner, Content::Rows(panel));
+/// Shows what `paint` paints in the corner it names from the next present
+/// on, in place of the one shown there.
+pub(crate) fn show_in_corner(paint: PaintGlass) {
+    put(Place::Corner, Content::Glass(paint));
 }
 
 /// Shows no panel in the corner from the next present on.
@@ -399,6 +421,15 @@ pub struct Picture {
     pub pixels: Vec<[u8; 3]>,
 }
 
+/// A panel the frame shows through, drawn: `width` x `height` pixels of
+/// premultiplied RGBA (display values), rows top to bottom.
+#[derive(Clone)]
+pub struct Glass {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<[u8; 4]>,
+}
+
 /// egui's state and the software renderer's (its font atlas), kept between
 /// paintings: every picture the overlay shows is painted with them.
 static PAINTER: Mutex<Option<(egui::Context, EguiSoftwareRender)>> = Mutex::new(None);
@@ -413,6 +444,47 @@ pub fn paint(
     background: [u8; 3],
     ui: impl FnMut(&mut egui::Ui),
 ) -> Picture {
+    let [r, g, b] = background;
+    let (width, height, buffer) = paint_on(width, height, scale, [r, g, b, 255], ui);
+    Picture {
+        width,
+        height,
+        pixels: buffer.iter().map(|&[r, g, b, _]| [r, g, b]).collect(),
+    }
+}
+
+/// Paints a panel the frame shows through, at `scale` pixels a point, on a
+/// clear ground no larger than `most` pixels: `ui` draws it from the top
+/// left and returns the size it took, in points, which the picture is cut
+/// to. What it draws with an alpha, the frame shows through.
+pub(crate) fn paint_glass(
+    most: (u32, u32),
+    scale: f32,
+    mut ui: impl FnMut(&mut egui::Ui) -> egui::Vec2,
+) -> Glass {
+    let mut took = egui::Vec2::ZERO;
+    let (width, _, buffer) = paint_on(most.0, most.1, scale, [0; 4], |u| took = ui(u));
+    let cut = |points: f32, most: u32| ((points * scale).ceil().max(1.0) as u32).min(most.max(1));
+    let (w, h) = (cut(took.x, most.0), cut(took.y, most.1));
+    let rows = buffer.chunks_exact(width as usize).take(h as usize);
+    Glass {
+        width: w,
+        height: h,
+        pixels: rows
+            .flat_map(|row| row[..w as usize].iter().copied())
+            .collect(),
+    }
+}
+
+/// [`paint`] on a ground of any alpha: the size painted and its pixels, RGBA
+/// with the colours premultiplied.
+fn paint_on(
+    width: u32,
+    height: u32,
+    scale: f32,
+    ground: [u8; 4],
+    ui: impl FnMut(&mut egui::Ui),
+) -> (u32, u32, Vec<[u8; 4]>) {
     let (width, height) = (width.max(1), height.max(1));
     let mut painter = PAINTER.lock().unwrap_or_else(|e| e.into_inner());
     let (ctx, render) = painter.get_or_insert_with(|| {
@@ -438,19 +510,14 @@ pub fn paint(
         .native_pixels_per_point = Some(scale);
     let out = ctx.run_ui(input, ui);
     let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
-    let [r, g, b] = background;
-    let mut buffer = vec![[r, g, b, 255]; (width * height) as usize];
+    let mut buffer = vec![ground; (width * height) as usize];
     render.render(
         &mut BufferMutRef::new(&mut buffer, width as usize, height as usize),
         &primitives,
         &out.textures_delta,
         out.pixels_per_point,
     );
-    Picture {
-        width,
-        height,
-        pixels: buffer.iter().map(|&[r, g, b, _]| [r, g, b]).collect(),
-    }
+    (width, height, buffer)
 }
 
 fn colour([r, g, b]: [u8; 3]) -> Color32 {
@@ -683,38 +750,16 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
     }
 }
 
-/// The panel to draw at `place`: its number and its picture (rows are
-/// drawn with the look `look_of` gives, and not if it gives none: the
-/// panel does not fit), unless it is the one numbered `drawn`. Drawn
-/// outside the place's lock, which [`show`] takes.
-fn picture(
-    place: Place,
-    drawn: u64,
-    output: (u32, u32),
-    look_of: impl FnOnce(&Panel) -> Option<Look>,
-) -> Option<(u64, Picture)> {
-    let (number, content) = {
-        let content = SLOTS[place as usize]
-            .panel
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let (number, content) = content.as_ref()?;
-        if *number == drawn {
-            return None;
-        }
-        let content = match content {
-            Content::Rows(panel) => Content::Rows(panel.clone()),
-            Content::Painted(paint) => Content::Painted(paint.clone()),
-        };
-        (*number, content)
-    };
-    match content {
-        Content::Rows(panel) => {
-            let look = look_of(&panel)?;
-            Some((number, raster(&panel, look)))
-        }
-        Content::Painted(paint) => Some((number, paint(output.0, output.1))),
-    }
+/// The panel to draw at `place`, with its number, unless it is the one
+/// numbered `drawn`. Painted by the caller outside the place's lock, which
+/// [`show`] takes.
+fn changed(place: Place, drawn: u64) -> Option<(u64, Content)> {
+    let content = SLOTS[place as usize]
+        .panel
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (number, content) = content.as_ref()?;
+    (*number != drawn).then(|| (*number, content.clone()))
 }
 
 pub(crate) use copy::record;
@@ -727,8 +772,8 @@ mod copy {
     use windows::Win32::Graphics::Dxgi::Common::*;
 
     use super::{
-        CORNER_INSET, Look, PLACES, Panel, Place, RADIUS, SLOTS, Texel, corner_cut, corner_scale,
-        dialog_scale, encode, picture, size,
+        CORNER_INSET, Content, Corner, Look, PLACES, Place, RADIUS, SLOTS, Texel, changed,
+        corner_cut, corner_scale, dialog_scale, encode,
     };
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
@@ -747,6 +792,98 @@ mod copy {
     }
 
     static DRAWN: [Mutex<Option<Drawn>>; 4] = [const { Mutex::new(None) }; 4];
+
+    /// The corner's panel as last drawn, for one output: the number of the
+    /// panel last given to the painter and of the first given, and the last
+    /// one painted, its words in an upload buffer with its size and corner;
+    /// no buffer before the first is painted, or where it could not be made.
+    struct DrawnGlass {
+        output: (u32, u32, i32),
+        asked: u64,
+        least: Option<u64>,
+        buffer: Option<(ID3D12Resource, (u32, u32), Corner)>,
+    }
+
+    static GLASS: Mutex<Option<DrawnGlass>> = Mutex::new(None);
+
+    /// The corner's panel is hidden: what was drawn of it is not shown when
+    /// it shows again.
+    pub(super) fn forget_glass() {
+        *GLASS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// The painting of the corner's panel, on a thread of its own: a
+    /// painting takes up to a millisecond, four times a second, which a
+    /// present would otherwise wait for. The present asks for the panel that
+    /// changed and draws the last one painted.
+    mod painter {
+        use std::sync::{Condvar, Mutex, OnceLock};
+
+        use super::super::{Corner, Glass, PaintGlass};
+
+        /// A panel to paint: its number, what paints it, and the output's
+        /// size.
+        pub(super) struct Job {
+            pub(super) number: u64,
+            pub(super) paint: PaintGlass,
+            pub(super) output: (u32, u32),
+        }
+
+        /// A panel painted.
+        pub(super) struct Painted {
+            pub(super) number: u64,
+            pub(super) output: (u32, u32),
+            pub(super) glass: Glass,
+            pub(super) corner: Corner,
+        }
+
+        /// The panel waiting to be painted (a later one takes its place),
+        /// and the last one painted, until the present takes it.
+        static NEXT: (Mutex<Option<Job>>, Condvar) = (Mutex::new(None), Condvar::new());
+        static DONE: Mutex<Option<Painted>> = Mutex::new(None);
+
+        /// Asks for `job` to be painted, in place of one still waiting.
+        pub(super) fn ask(job: Job) {
+            static THREAD: OnceLock<bool> = OnceLock::new();
+            let running = *THREAD.get_or_init(|| {
+                std::thread::Builder::new()
+                    .name("tempo overlay".into())
+                    .spawn(run)
+                    .map_err(|e| tracing::warn!("no thread for the performance overlay ({e})"))
+                    .is_ok()
+            });
+            if running {
+                *NEXT.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(job);
+                NEXT.1.notify_one();
+            }
+        }
+
+        /// The last panel painted, once.
+        pub(super) fn take() -> Option<Painted> {
+            DONE.lock().unwrap_or_else(|e| e.into_inner()).take()
+        }
+
+        fn run() {
+            loop {
+                let job = {
+                    let mut next = NEXT.0.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        match next.take() {
+                            Some(job) => break job,
+                            None => next = NEXT.1.wait(next).unwrap_or_else(|e| e.into_inner()),
+                        }
+                    }
+                };
+                let (glass, corner) = (job.paint)(job.output.0, job.output.1);
+                *DONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Painted {
+                    number: job.number,
+                    output: job.output,
+                    glass,
+                    corner,
+                });
+            }
+        }
+    }
 
     pub(super) fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -804,6 +941,10 @@ mod copy {
         height: u32,
         place: Place,
     ) -> Option<ID3D12Resource> {
+        let corner = Look::corner(corner_scale(height));
+        if place == Place::Corner {
+            return record_glass(host, list, back, format, width, height, corner);
+        }
         let mut drawn = DRAWN[place as usize]
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -818,14 +959,8 @@ mod copy {
             inset: 0,
             radius: 0,
         });
-        let corner = Look::corner(corner_scale(height));
-        // Only the corner's panel is rows.
-        let look_of = |panel: &Panel| {
-            let (w, h) = size(panel, &corner);
-            (corner.px(w + 2 * CORNER_INSET) <= width && corner.px(h + 2 * CORNER_INSET) <= height)
-                .then_some(corner)
-        };
-        if let Some((number, picture)) = picture(place, d.number, (width, height), look_of) {
+        if let Some((number, Content::Painted(paint))) = changed(place, d.number) {
+            let picture = paint(width, height);
             let pitch = (picture.width as u64 * texel.bytes() as u64)
                 .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
             let (resource, data) = host.upload_buffer(
@@ -906,6 +1041,78 @@ mod copy {
         }
         copy(0, radius, f.Height - radius);
         Some(buffer.clone())
+    }
+
+    /// [`record`] for the corner's panel, which the frame shows through:
+    /// asked of the painter if it changed, and the last one painted blended
+    /// onto the back buffer in its corner, as far in from the edges as the
+    /// other corner's panel; under that one where both stand in the top
+    /// right.
+    fn record_glass(
+        host: &crate::host::Host,
+        list: &ID3D12GraphicsCommandList,
+        back: &ID3D12Resource,
+        format: DXGI_FORMAT,
+        width: u32,
+        height: u32,
+        look: Look,
+    ) -> Option<ID3D12Resource> {
+        let mut drawn = GLASS.lock().unwrap_or_else(|e| e.into_inner());
+        let output = (width, height, format.0);
+        if drawn.as_ref().is_some_and(|d| d.output != output) {
+            *drawn = None;
+        }
+        let d = drawn.get_or_insert_with(|| DrawnGlass {
+            output,
+            asked: 0,
+            least: None,
+            buffer: None,
+        });
+        if let Some((number, Content::Glass(paint))) = changed(Place::Corner, d.asked) {
+            d.asked = number;
+            d.least.get_or_insert(number);
+            painter::ask(painter::Job {
+                number,
+                paint,
+                output: (width, height),
+            });
+        }
+        // One painted for another output, or asked for before the panel was last hidden,
+        // is not this one's.
+        if let Some(p) = painter::take()
+            && p.output == (width, height)
+            && d.least.is_some_and(|least| p.number >= least)
+        {
+            let bytes = p.glass.pixels.len() * 4;
+            d.buffer = host
+                .upload_buffer(crate::hostmem::Pool::Upload, bytes as u64)
+                .map(|(resource, data)| {
+                    // SAFETY: the new buffer, mapped, is `bytes` long, and
+                    // nothing reads it yet; the pixels are that many bytes.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(p.glass.pixels.as_ptr().cast(), data, bytes)
+                    };
+                    (resource, (p.glass.width, p.glass.height), p.corner)
+                });
+        }
+        let (buffer, (w, h), corner) = d.buffer.as_ref()?;
+        let inset = look.px(CORNER_INSET);
+        let top_right = (*super::PLACED[Place::TopRight as usize]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()))
+        .filter(|_| *corner == Corner::TopRight);
+        // (the other panel's top and height, and half an inset between them)
+        let top = top_right.map_or(inset, |[_, y, _, high, ..]| y + high + inset / 2);
+        if w + 2 * inset > width || top + h + inset > height {
+            return None;
+        }
+        let at = match corner {
+            Corner::TopLeft => (inset, top),
+            Corner::TopRight => (width - w - inset, top),
+            Corner::BottomLeft => (inset, height - h - inset),
+            Corner::BottomRight => (width - w - inset, height - h - inset),
+        };
+        super::glass::record(host, list, back, format, buffer, (*w, *h), at).then(|| buffer.clone())
     }
 }
 

@@ -1,7 +1,9 @@
 //! Russian. Written without a native speaker's review.
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("0.1% low", "0.1% low"),
     ("1 level down", "На 1 уровень ниже"),
+    ("1% low", "1% low"),
     ("150 nits", "150 нит"),
     ("2 levels down", "На 2 уровня ниже"),
     (
@@ -50,6 +52,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Blue", "Синий"),
     ("Boost", "Boost"),
     ("Borderless", "Без рамки"),
+    ("Bottom left", "Снизу слева"),
+    ("Bottom right", "Снизу справа"),
     (
         "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
         "Яркость готового изображения, в шагах EV; 0.0 оставляет его таким, каким его делает игра.",
@@ -91,12 +95,16 @@ pub const TEXT: &[(&str, &str)] = &[
         "Colour of the finished picture, raised most where it is least saturated: below 0 less colour, 0.15 light, 0.3 medium, 0.5 strong.",
         "Цвет готового изображения, усиленный сильнее там, где он менее насыщен: ниже 0 — меньше цвета, 0.15 слабо, 0.3 средне, 0.5 сильно.",
     ),
+    ("Compact", "Компактный"),
     ("Compiled shaders", "Скомпилированные шейдеры"),
+    ("Compiling shaders", "Компиляция шейдеров"),
     ("Components", "Компоненты"),
     ("Console", "Консоль"),
     ("Controls", "Управление"),
+    ("Copied per frame", "Копируется за кадр"),
     ("Copy", "Копировать"),
     ("Count again", "Пересчитать"),
+    ("CPU load", "Загрузка CPU"),
     ("Create", "Создать"),
     (
         "Create and Options together open and close it. A change is saved as it is made.",
@@ -116,6 +124,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Ярлык на рабочем столе не создан: {0}",
     ),
     ("Detail", "Детализация"),
+    ("Detailed", "Подробный"),
     ("Developer", "Разработчик"),
     ("Devkit (experimental)", "Devkit (экспериментально)"),
     ("Did not start", "Не запустилась"),
@@ -177,6 +186,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "F10 opens and closes it. A change is saved as it is made.",
         "F10 открывает и закрывает меню. Каждое изменение сохраняется сразу.",
     ),
+    (
+        "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
+        "Показатели поверх игры: компактная полоса (частота кадров, время кадра, GPU, CPU и видеопамять), стандартная панель с графиком времени кадра или подробная. F9 переключает уровни во время игры.",
+    ),
     ("Filter", "Фильтр"),
     ("First-person view", "Вид от первого лица"),
     ("First-person view.", "Вид от первого лица."),
@@ -195,6 +208,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Frame generation", "Генерация кадров"),
     ("Frame generator", "Генератор кадров"),
     ("Frame-rate cap", "Ограничение кадров"),
+    ("Free", "Свободно"),
     (
         "Free software under the GNU General Public License, version 3 or later, with no warranty. The licence and the credits of the projects it builds on are in LICENSE and CREDITS.md, beside tempo.exe.",
         "Свободное ПО под лицензией GNU General Public License версии 3 или более поздней, без гарантий. Лицензия и благодарности проектам, на которых оно основано, находятся в LICENSE и CREDITS.md рядом с tempo.exe.",
@@ -205,11 +219,15 @@ pub const TEXT: &[(&str, &str)] = &[
         "Масштабирование и генерация кадров FSR вместо DLSS. Без него FSR не предлагается.",
     ),
     ("Full", "Полная"),
+    ("Game memory mirror", "Зеркало памяти игры"),
     ("Gamma", "Гамма"),
+    ("Geometry", "Геометрия"),
     (
         "Given to the game as it starts: a change here is taken at the next start.",
         "Передаётся игре при запуске: изменение здесь вступит в силу при следующем запуске.",
     ),
+    ("GPU idle", "Простой GPU"),
+    ("GPU load", "Загрузка GPU"),
     ("Graphics card", "Видеокарта"),
     ("HDR", "HDR"),
     ("HDR paper white", "Опорный белый HDR"),
@@ -224,6 +242,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "How far the camera turns for a move of the mouse, 1.0 the layer's own. controls.ini's sensitivity wins over this.",
         "Насколько поворачивается камера при движении мыши; 1.0 — собственное значение tempo. Параметр sensitivity в controls.ini имеет приоритет.",
+    ),
+    (
+        "How much the performance overlay's background hides the game behind it; its figures stay solid.",
+        "Насколько фон оверлея производительности скрывает игру за ним; сами показатели остаются непрозрачными.",
     ),
     (
         "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log.",
@@ -282,6 +304,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Longest blur, the limit of the motion blur's length (the title's default is 16).",
         "Самое длинное размытие: предел длины размытия в движении (по умолчанию в игре 16).",
     ),
+    ("Longest frame", "Самый долгий кадр"),
     ("Look again", "Проверить снова"),
     ("Look sensitivity", "Чувствительность обзора"),
     (
@@ -411,11 +434,25 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Other", "Прочее"),
     ("PC (experimental)", "PC (экспериментально)"),
     ("Performance", "Производительность"),
+    ("Performance overlay", "Оверлей производительности"),
+    (
+        "Performance overlay corner",
+        "Угол оверлея производительности",
+    ),
+    (
+        "Performance overlay opacity",
+        "Непрозрачность оверлея производительности",
+    ),
+    (
+        "Performance overlay size",
+        "Размер оверлея производительности",
+    ),
     ("Picture", "Изображение"),
     (
         "Pictures generated between the game's frames: one, two or three to each (2x to 4x; FSR makes one). Needs an upscaler other than the game's own.",
         "Изображения, создаваемые между кадрами игры: одно, два или три на каждый (от 2x до 4x; FSR создаёт одно). Нужен апскейлер, отличный от собственного у игры.",
     ),
+    ("Pipelines", "Конвейеры"),
     ("Play", "Играть"),
     ("Play all", "Воспроизвести все"),
     ("playing now", "сейчас играет"),
@@ -526,6 +563,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Shaders ready", "Шейдеры готовы"),
     ("Shadows", "Тени"),
+    ("Shared memory", "Общая память"),
     (
         "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
         "Резкость только по яркости готового изображения, с любым апскейлером или без него: 0.4 — слабо, 0.65 — средне, 1.0 — сильно.",
@@ -541,12 +579,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Skip all", "Пропустить все"),
     ("Skip intros", "Пропустить заставки"),
+    ("Standard", "Стандартный"),
     ("Stay", "Оставить"),
     ("Stick", "Стик"),
     ("Stop", "Стоп"),
     ("Stop the game and close", "Остановить игру и закрыть"),
     ("Stopped", "Остановлено"),
     ("Stopped after {0}", "Остановлено через {0}"),
+    ("Streamed textures", "Потоковые текстуры"),
     (
         "Streamed textures one or two levels coarser than the game asks for: each level down takes about three quarters off the nearest textures' memory. For a card whose memory fills (the VRAM line of the performance overlay, F9).",
         "Потоковые текстуры на один или два уровня грубее, чем запрашивает игра: каждый уровень ниже снимает около трёх четвертей памяти ближайших текстур. Для карты, память которой заполняется (строка VRAM оверлея производительности, F9).",
@@ -606,6 +646,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The console the game takes this computer for: its device type and its memory. The game was made for the two Series consoles; as a PC or a devkit it may not run.",
         "Консоль, за которую игра принимает этот компьютер: тип устройства и объём памяти. Игра сделана для двух консолей Series; как PC или devkit она может не запуститься.",
+    ),
+    (
+        "The corner of the screen the performance overlay stands in.",
+        "Угол экрана, в котором находится оверлей производительности.",
     ),
     (
         "The display the game's window opens on, by the number Windows gives it (Settings > System > Display). The output size left at default is that display's.",
@@ -773,6 +817,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Размер изображения и окна игры. По умолчанию — размер дисплея (наибольший из списка, который на нём помещается).",
     ),
     (
+        "The size of the performance overlay; 100% follows the display's scaling.",
+        "Размер оверлея производительности; 100% соответствует масштабу экрана.",
+    ),
+    (
         "The size the game renders at before the upscaler, each side as a share of the output's: DLAA 100% (anti-aliasing only), ultra quality 77%, quality 67%, balanced 58%, performance 50%, ultra performance 33%.",
         "Размер, в котором игра рендерит до апскейлера, каждая сторона как доля вывода: DLAA 100% (только сглаживание), ультракачество 77%, качество 67%, баланс 58%, производительность 50%, ультрапроизводительность 33%.",
     ),
@@ -831,6 +879,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Title {0}", "Игра {0}"),
     ("Title's", "Как в игре"),
+    ("Top left", "Сверху слева"),
+    ("Top right", "Сверху справа"),
     ("Translated shaders", "Переведённые шейдеры"),
     ("type", "ввод"),
     ("Ultimate Edition content", "Контент Ultimate Edition"),
@@ -856,6 +906,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Upscaling", "Масштабирование"),
     ("Upscaling quality", "Качество масштабирования"),
     ("Used", "Использованные"),
+    ("used / target / budget", "занято / цель / бюджет"),
     (
         "Used: the pipelines earlier runs drew with, about 5,000 (a quick start; others compile the first time they are drawn, which can stutter once). All: every pipeline the game is known to make, about 100,000 (a longer start, no compiling in play).",
         "Использованные: конвейеры, которыми рисовали предыдущие запуски, около 5 000 (быстрый запуск; остальные компилируются при первой отрисовке, что может вызвать разовый рывок). Все: все конвейеры, которые, как известно, создаёт игра, около 100 000 (запуск дольше, без компиляции в игре).",
@@ -935,6 +986,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "{0} names {1}: the game uses that folder, not this one.",
         "{0} указывает на {1}: игра использует ту папку, а не эту.",
     ),
+    ("{0} now, {1} queued", "{0} сейчас, {1} в очереди"),
     ("{0} of {1} lines", "строк: {0} из {1}"),
     (
         "{0} of {1} shaders. Play waits for it to end.",
