@@ -359,6 +359,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mouse look", "Mausblick"),
     ("move", "bewegen"),
     (
+        "Move into the mods folder",
+        "In den Mods-Ordner verschieben",
+    ),
+    (
+        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
+        "Verschiebt den Inhalt von {0} in den Mods-Ordner. Der Rest des Ordners bleibt, wo er ist.",
+    ),
+    (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "Die Maus nach oben zu bewegen blickt nach unten. invert_y in controls.ini hat Vorrang.",
     ),
@@ -432,6 +440,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Not checked: {0}", "Nicht geprüft: {0}"),
     ("Not installed", "Nicht installiert"),
+    (
+        "Not laid out as a mods folder: its own instructions say where its files go.",
+        "Nicht wie ein Mods-Ordner aufgebaut: Die eigene Anleitung sagt, wohin die Dateien gehören.",
+    ),
+    (
+        "Not loaded: in a folder of their own",
+        "Nicht geladen: in einem eigenen Ordner",
+    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "Von diesem Launcher noch nicht vorkompiliert: Fehlende Shader werden kompiliert, während das Menü des Spiels zu sehen ist.",
@@ -547,6 +563,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ready to play", "Bereit zum Spielen"),
     ("Recentre", "Zentrieren"),
     ("Red", "Rot"),
+    ("Refresh the list", "Liste aktualisieren"),
     ("Remove", "Entfernen"),
     ("Remove {0}?", "{0} entfernen?"),
     ("Rename", "Umbenennen"),
@@ -668,6 +685,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo ist für Windows 11 gemacht; dies ist Windows-Build {0}.",
     ),
     ("tempo is up to date", "tempo ist aktuell"),
+    (
+        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
+        "tempo lädt die .dll- und .asi-Dateien, die im Mods-Ordner selbst liegen. Diese Ordner enthalten solche Dateien weiter innen, wo nichts sie lädt.",
+    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "tempo wurde seit der letzten Vorkompilierung aktualisiert: Shader, deren Übersetzung sich geändert hat, werden beim nächsten Start neu kompiliert.",

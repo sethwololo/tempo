@@ -356,6 +356,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mouse look", "Caméra à la souris"),
     ("move", "déplacer"),
     (
+        "Move into the mods folder",
+        "Déplacer dans le dossier des mods",
+    ),
+    (
+        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
+        "Déplace le contenu de {0} dans le dossier des mods. Le reste du dossier ne bouge pas.",
+    ),
+    (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "Déplacer la souris vers le haut regarde vers le bas. Le invert_y de controls.ini l'emporte.",
     ),
@@ -432,6 +440,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Not checked: {0}", "Non vérifié : {0}"),
     ("Not installed", "Non installé"),
+    (
+        "Not laid out as a mods folder: its own instructions say where its files go.",
+        "Pas organisé comme un dossier de mods : ses propres instructions disent où vont ses fichiers.",
+    ),
+    (
+        "Not loaded: in a folder of their own",
+        "Non chargés : dans un dossier à part",
+    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "Pas encore précompilé depuis ce launcher : les shaders manquants sont compilés pendant que le menu du jeu s'affiche.",
@@ -556,6 +572,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ready to play", "Prêt à jouer"),
     ("Recentre", "Recentrer"),
     ("Red", "Rouge"),
+    ("Refresh the list", "Actualiser la liste"),
     ("Remove", "Supprimer"),
     ("Remove {0}?", "Supprimer {0} ?"),
     ("Rename", "Renommer"),
@@ -674,6 +691,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo est conçu pour Windows 11 ; ceci est Windows build {0}.",
     ),
     ("tempo is up to date", "tempo est à jour"),
+    (
+        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
+        "tempo charge les fichiers .dll et .asi qui se trouvent dans le dossier des mods lui-même. Ces dossiers en contiennent plus en profondeur, où rien ne les charge.",
+    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "tempo a été mis à jour depuis la dernière précompilation : les shaders dont la traduction a changé sont recompilés au prochain démarrage.",

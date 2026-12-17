@@ -352,6 +352,11 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mouse", "マウス"),
     ("Mouse look", "マウス視点"),
     ("move", "移動"),
+    ("Move into the mods folder", "MOD フォルダーへ移動"),
+    (
+        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
+        "{0} の中身を MOD フォルダーへ移動します。フォルダーの残りはそのままです。",
+    ),
     (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "マウスを上に動かすと下を向きます。controls.ini の invert_y が優先されます。",
@@ -438,6 +443,14 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Not checked: {0}", "未確認：{0}"),
     ("Not installed", "未インストール"),
+    (
+        "Not laid out as a mods folder: its own instructions say where its files go.",
+        "MOD フォルダーの構成になっていません。ファイルの置き場所はその MOD の説明を参照してください。",
+    ),
+    (
+        "Not loaded: in a folder of their own",
+        "未読み込み：専用フォルダーの中にあります",
+    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "このランチャーからはまだプリコンパイルしていません：未作成のシェーダーはゲームのメニュー表示中にコンパイルされます。",
@@ -559,6 +572,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ready to play", "プレイできます"),
     ("Recentre", "中央に戻す"),
     ("Red", "赤"),
+    ("Refresh the list", "一覧を更新"),
     ("Remove", "外す"),
     ("Remove {0}?", "{0} を外しますか？"),
     ("Rename", "名前を変更"),
@@ -680,6 +694,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo は Windows 11 向けに作られています。これは Windows ビルド {0} です。",
     ),
     ("tempo is up to date", "tempo は最新です"),
+    (
+        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
+        "tempo は MOD フォルダー直下の .dll と .asi ファイルを読み込みます。以下のフォルダーではそれらがさらに奥にあり、読み込まれません。",
+    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "前回のプリコンパイル以降に tempo が更新されました：変換が変わったシェーダーは次回起動時に再コンパイルされます。",

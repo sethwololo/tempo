@@ -7,6 +7,10 @@
 //! own folders there). A file is turned off by a second ending, `.off` (`menu.asi.off`), as other
 //! layers' launchers do it; `.disabled` is read as off too.
 //!
+//! A download unpacked into the folder leaves its files a folder or two down, where nothing
+//! loads them: [`nested`] finds those, and [`move_in`] brings up the ones laid out as a layer's
+//! folder (their own `mods` folder holding the files).
+//!
 //! The order of loading and the plugin host's part ([`load`], [`HOSTS`]) are ported from larp's
 //! `apps/larp/src/mods.rs` (github.com/larpcity/larp: `load_folders`, by gamingwithhomie, and
 //! `ASI_HOSTS`, by VicO), made for one folder.
@@ -136,6 +140,92 @@ pub fn set_on(m: &Mod, on: bool) -> std::io::Result<PathBuf> {
     Ok(to)
 }
 
+/// The `.dll` and `.asi` files of `dir` itself, on or off, by name; none where it cannot be read.
+fn natives(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| read(name).is_some())
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
+/// A folder inside the mods folder with mod files in it, as a download unpacked there leaves
+/// them: the layer loads only the files of the mods folder itself, so these do not load.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nested {
+    /// The folder's name.
+    pub name: String,
+    /// Its own `mods` folder where that one holds the mod files: the download is laid out as a
+    /// layer's folder (its `mods` beside what goes elsewhere), and that folder's entries are
+    /// what belongs in the mods folder ([`move_in`]).
+    pub ready: Option<PathBuf>,
+    /// The mod files found, as paths from the folder (`mods\menu.asi`).
+    pub files: Vec<String>,
+}
+
+/// The folders of `folder` that hold mod files, in themselves or in their own `mods` folder,
+/// by name; none where there is no such folder.
+pub fn nested(folder: &Path) -> std::io::Result<Vec<Nested>> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let inner = entry.path().join(FOLDER);
+        let within = natives(&inner);
+        let mut files: Vec<String> = within.iter().map(|n| format!("{FOLDER}\\{n}")).collect();
+        files.extend(natives(&entry.path()));
+        if files.is_empty() {
+            continue;
+        }
+        found.push(Nested {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            ready: (!within.is_empty()).then_some(inner),
+            files,
+        });
+    }
+    found.sort_by_key(|n| n.name.to_lowercase());
+    Ok(found)
+}
+
+/// Moves every entry of `from` (a [`Nested::ready`] folder) into `folder`, and removes `from`
+/// once it is empty; how many were moved. Nothing is moved where `folder` already has an entry
+/// of one of the names: the error names them.
+pub fn move_in(from: &Path, folder: &Path) -> std::io::Result<usize> {
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(from)? {
+        entries.push(entry?);
+    }
+    let there: Vec<String> = entries
+        .iter()
+        .filter(|e| folder.join(e.file_name()).exists())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    if !there.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("already in {}: {}", folder.display(), there.join(", ")),
+        ));
+    }
+    for entry in &entries {
+        std::fs::rename(entry.path(), folder.join(entry.file_name()))?;
+    }
+    let _ = std::fs::remove_dir(from);
+    Ok(entries.len())
+}
+
 /// The plugin host that is on among `mods`, if there is one: the `.asi` files that are on are
 /// then its to load.
 pub fn host(mods: &[Mod]) -> Option<&Mod> {
@@ -255,6 +345,60 @@ mod tests {
                 Event::Loaded("m/x.asi".into()),
             ]
         );
+    }
+
+    #[test]
+    fn a_download_unpacked_in_the_folder_is_found_and_its_mods_folder_moved_in() {
+        let dir = std::env::temp_dir().join(format!("tempo-mods-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let at = |name: &str| dir.join(name);
+        assert_eq!(nested(&at("none")).unwrap(), []);
+        // One laid out as a layer's folder, one with its files at its top, one with none.
+        std::fs::create_dir_all(at("Menu-1.0/mods/Menu")).unwrap();
+        std::fs::create_dir_all(at("Menu-1.0/bin")).unwrap();
+        std::fs::write(at("Menu-1.0/mods/Menu.asi"), "m").unwrap();
+        std::fs::write(at("Menu-1.0/mods/ViceHook.dll"), "h").unwrap();
+        std::fs::write(at("Menu-1.0/mods/Menu/items.txt"), "").unwrap();
+        std::fs::write(at("Menu-1.0/bin/loader.dll"), "").unwrap();
+        std::fs::create_dir_all(at("Other/plugins")).unwrap();
+        std::fs::write(at("Other/core.dll"), "").unwrap();
+        std::fs::write(at("Other/plugins/more.asi"), "").unwrap();
+        std::fs::create_dir_all(at("scripts/one")).unwrap();
+        std::fs::write(at("scripts/one/main.lua"), "").unwrap();
+        let found = nested(&dir).unwrap();
+        assert_eq!(
+            found,
+            [
+                Nested {
+                    name: "Menu-1.0".to_owned(),
+                    ready: Some(at("Menu-1.0").join("mods")),
+                    files: vec!["mods\\Menu.asi".to_owned(), "mods\\ViceHook.dll".to_owned()],
+                },
+                Nested {
+                    name: "Other".to_owned(),
+                    ready: None,
+                    files: vec!["core.dll".to_owned()],
+                },
+            ]
+        );
+        assert_eq!(list(&dir).unwrap(), []);
+
+        // A name already in the folder: nothing moves.
+        std::fs::write(at("Menu.asi"), "old").unwrap();
+        let from = found[0].ready.clone().unwrap();
+        let refused = move_in(&from, &dir).unwrap_err();
+        assert!(refused.to_string().ends_with(": Menu.asi"), "{refused}");
+        assert!(from.join("ViceHook.dll").exists());
+
+        std::fs::remove_file(at("Menu.asi")).unwrap();
+        assert_eq!(move_in(&from, &dir).unwrap(), 3);
+        let names: Vec<String> = list(&dir).unwrap().into_iter().map(|m| m.name).collect();
+        assert_eq!(names, ["Menu.asi", "ViceHook.dll"]);
+        assert!(at("Menu/items.txt").exists() && !from.exists());
+        // What is left of the download holds no mod file where one is looked for.
+        let left: Vec<String> = nested(&dir).unwrap().into_iter().map(|n| n.name).collect();
+        assert_eq!(left, ["Other"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
