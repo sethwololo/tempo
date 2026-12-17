@@ -212,8 +212,15 @@ impl<'a> Lower<'a> {
                         x = self.s.m.bin(self.cur, Bin::LShr, x, k16);
                     }
                     let f32t = self.s.t.f32;
-                    self.s
-                        .op(self.cur, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x])
+                    let f = self
+                        .s
+                        .op(self.cur, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
+                    self.store_guard(f, true)
+                } else if self.floats.contains_key(&v) {
+                    // A value the program computed as a float: guarded whole. An
+                    // integer or a bit mask (no float of its own) is stored as it is.
+                    let f = self.float_of(v)?;
+                    self.store_guard(f, false)
                 } else {
                     self.float_of(v)?
                 });

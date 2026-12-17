@@ -158,7 +158,7 @@ Every one of these is part of the shader cache's key.
 |---|---|
 | `TEMPO_MINMAX_NONZERO=1` | Float `max`/`min` without the two-zeros test where one operand is a constant that is no zero. Exact. |
 | `TEMPO_BFE_NATIVE=1` | `v_bfe_*`/`s_bfe_*` as DXIL `Ibfe`/`Ubfe`. Exact. |
-| `TEMPO_COLOUR_GUARD=1` | A pixel program's float colour export with NaN made 0 and a magnitude past 64512 held to it; wrong for a 32-bit float target that holds such values. |
+| `TEMPO_COLOUR_GUARD` | `1` or `0`; unset, on where the host is NVIDIA's. A pixel program's float colour export, and a 16-bit float an image store writes, with NaN made 0 and a magnitude past 64512 held to it (wrong for a 32-bit float target that holds such values); a float stored whole into an image with an infinity made the largest finite float and NaN made 0. |
 | `TEMPO_BARRIER_UAV=1` | A group barrier fences UAVs only where a device memory access reaches it. |
 | `TEMPO_LEGACY_NEUTRAL=1` | A legacy multiply by a finite constant other than 0 is a plain product (a zero may be -0 where the console gives +0). |
 | `TEMPO_LEGACY_FINITE=1` | Constant buffer, texture and buffer reads, and float sums, products and selects of them, taken as finite in legacy multiplies. Changes the picture where such a value is not finite. |
