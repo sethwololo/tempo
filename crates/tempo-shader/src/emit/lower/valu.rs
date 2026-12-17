@@ -1199,6 +1199,9 @@ impl<'a> Lower<'a> {
                     return int(self, r);
                 }
                 let r = self.read_lane(a, lane);
+                // (Clancy e073e64, after LarpRTX 7493619) a helper lane reads its own value
+                // (see `helper_reads_own`)
+                let r = self.helper_reads_own(a, r);
                 int(self, r)
             }
             "v_writelane_b32" => {

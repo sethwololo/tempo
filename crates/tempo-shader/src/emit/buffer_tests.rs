@@ -242,10 +242,10 @@ mod gpu {
     fn build_cs_with_table_entry(
         body: &[u32],
         heap: bool,
-        extra_uav: Option<u32>,
+        extra_view: Option<(u32, ResourceType)>,
         check: impl FnOnce(&lower::Lowered),
     ) -> HostShader {
-        build_cs_full(body, heap, [1, 1, 1], false, false, extra_uav, check)
+        build_cs_full(body, heap, [1, 1, 1], false, false, extra_view, check)
     }
 
     fn build_cs_full(
@@ -254,7 +254,7 @@ mod gpu {
         threads: [u32; 3],
         wave64: bool,
         emitted: bool,
-        extra_uav: Option<u32>,
+        extra_view: Option<(u32, ResourceType)>,
         check: impl FnOnce(&lower::Lowered),
     ) -> HostShader {
         let mut words = vec![s_mov_b32(5, 0x80)];
@@ -304,9 +304,10 @@ mod gpu {
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
             postfx: Vec::new(),
         };
-        if let Some(table_offset_dwords) = extra_uav {
+        if let Some((table_offset_dwords, kind)) = extra_view {
             native.used.push(UsedResource {
                 table_offset_dwords,
+                kind,
                 ..native.used[0]
             });
         }
@@ -416,7 +417,7 @@ mod gpu {
             body.extend(mubuf(0x07, 1, 5, 12, true, 0));
             body.extend(mubuf(0x00, 0, 5, 12, true, 0));
             // Put the next descriptor inside the same declared UAV range; it is not the UINT view.
-            build_cs_with_table_entry(&body, false, Some(480), |lowered| {
+            build_cs_with_table_entry(&body, false, Some((480, ResourceType::Uav)), |lowered| {
                 assert_eq!(
                     lowered.typed_buffer_accesses,
                     [
@@ -427,6 +428,31 @@ mod gpu {
                         ),
                         (format!("dx.op.bufferLoad.{ty}"), [0x100a, format], None),
                     ],
+                    "table dword {dword}"
+                );
+            });
+        }
+    }
+
+    /// (Clancy 8fa21c2's test of `Lowering::uint_srv`.)
+    #[test]
+    fn scalar_uint_table_srv_emits_integer_load() {
+        use super::super::by_hash::{Lowering, enter_lowering};
+
+        let _lowering = enter_lowering(Lowering {
+            uint_srv: Some((4, 40)),
+            ..Lowering::default()
+        });
+        for (dword, format, ty) in [(40, 0x105, "i32"), (44, 0x409, "f32")] {
+            let mut body = vec![vop1(0x001, 5, 128)]; // element 0
+            let mut descriptor = s_load_dwordx4(12, 4);
+            descriptor[1] |= dword * 4;
+            body.extend(descriptor);
+            body.extend(mubuf(0x00, 0, 5, 12, true, 0));
+            build_cs_with_table_entry(&body, false, Some((40, ResourceType::Srv)), |lowered| {
+                assert_eq!(
+                    lowered.typed_buffer_accesses,
+                    [(format!("dx.op.bufferLoad.{ty}"), [0x000a, format], None)],
                     "table dword {dword}"
                 );
             });
