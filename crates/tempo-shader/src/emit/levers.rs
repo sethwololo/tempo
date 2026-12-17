@@ -17,6 +17,12 @@
 //! - `TEMPO_BARRIER_UAV`: a group barrier fences UAVs only where a device memory access (a
 //!   write, or a read another thread may overwrite after the barrier) reaches it.
 //!
+//! From larp-frontier (cuddlyblanket's tree; GPL-3.0-or-later; CREDITS.md):
+//!
+//! - `TEMPO_LDS_WAVE_FENCE`: a group-memory fence before each LDS access of a compute
+//!   program whose console wave runs as one host wave ([`lds_wave_fence_on`]). An
+//!   experiment.
+//!
 //! From Darner (cafe's commits; GPL-3.0; CREDITS.md):
 //!
 //! - `TEMPO_LEGACY_NEUTRAL`: a legacy multiply (`v_mul_legacy_f32` and kin) by a finite
@@ -97,6 +103,33 @@ thread_local! {
 
 fn barrier_uav_on() -> bool {
     once!("TEMPO_BARRIER_UAV")
+}
+
+/// `TEMPO_LDS_WAVE_FENCE=1` (an experiment, off): a group-memory fence (`dx.op.barrier`
+/// mode 8, with no wait for the group's threads) before every LDS access of a compute
+/// program whose console wave is not cut into host waves, lane shuffles apart.
+///
+/// A console wave runs its LDS accesses in step, so what one lane writes is seen by another
+/// lane's later read with no `s_barrier` between them
+/// (`CS_GenerateShadowMasks_Checkerboard_NoHair` hands each 4x8 group's atlas slot to its
+/// lanes that way). On the host that is a race a compiler may reorder. From larp-frontier
+/// (7595a87 by gamingwithhomie with MaxiMaster3557, `crates/larp-shader/src/emit/lower.rs`;
+/// GPL-3.0-or-later), after MaxiMaster3557's cnf-larp-arc-b580 0fbca5ac, where an Arc B580
+/// showed 8x8 lit and dark shadow tiles without it; there it is on for Intel cards alone
+/// and no one has shown the race on another vendor's. Without its per-program way out
+/// (`Rule::NoLdsFence`), which no program had.
+pub(super) fn lds_wave_fence_on() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_LDS_WAVE_FENCE.get() {
+        return on;
+    }
+    once!("TEMPO_LDS_WAVE_FENCE")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`lds_wave_fence_on`], for its thread only.
+    pub(super) static TEST_LDS_WAVE_FENCE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// `CS_ShadowTileBalanceRTCost` (title build 1.0.2.1), by its hash (`by_hash::hash`): it
