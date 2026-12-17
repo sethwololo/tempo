@@ -16,8 +16,12 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use super::{VIEW_TAG, View, view_at};
 use crate::host::host;
 
+mod buffer_index;
+use buffer_index::BufferIndex;
+
 // bandaid, `TEMPO_OPT_VIEW_MIRROR=1` (off by default): Kirk Sweeney's larp-homie b65a2f4 (+ ecc6949), as larp-dilih 1.1
-// carries it, without its 64 `made` stripes.
+// carries it, without its 64 `made` stripes. (Its bit a slot for the buffer views went into `BufferIndex`, which
+// every heap has.)
 /// The null view kind a title slot holds ([`NULL_KIND_OTHER`]: not null, or a null view of a texture's own kind).
 const NULL_KIND_OTHER: u8 = 0;
 const NULL_KIND_CBV: u8 = 1;
@@ -50,7 +54,7 @@ pub(crate) fn view_mirror() -> bool {
     *ON.get_or_init(|| {
         let on = tempo_switch::flag!("TEMPO_OPT_VIEW_MIRROR");
         if on {
-            tracing::info!("host view heaps: null kinds, stride table copy, buffer bits (TEMPO_OPT_VIEW_MIRROR=1; larp-homie b65a2f4, Kirk Sweeney)");
+            tracing::info!("host view heaps: null kinds, stride table copy (TEMPO_OPT_VIEW_MIRROR=1; larp-homie b65a2f4, Kirk Sweeney)");
         }
         on
     })
@@ -120,14 +124,10 @@ pub(crate) struct HostHeap {
     /// Title slots holding buffer views. Such a view gets its host slot
     /// (and its memory a host copy) only when something reads it: a draw
     /// through a table, or [`HostHeap::buffer_slots`] for shaders that pick
-    /// buffers from the whole heap.
-    buffers: Mutex<std::collections::BTreeSet<u32>>,
-    /// bandaid (`TEMPO_OPT_VIEW_MIRROR=1`; Kirk Sweeney, larp-homie b65a2f4): `buffers` membership, a bit a slot,
-    /// changed under `buffers`' lock and read without it; empty when off.
-    is_buffer: Box<[std::sync::atomic::AtomicU64]>,
-    /// Of those and of the slots that left the set: the ones written since
-    /// [`HostHeap::buffer_changes`] last took them.
-    changed: Mutex<crate::host::FastSet<u32>>,
+    /// buffers from the whole heap. And of those and of the slots that no
+    /// longer hold one: the ones written since [`HostHeap::buffer_changes`]
+    /// last took them. A bit a slot, with no lock ([`BufferIndex`]).
+    buffers: BufferIndex,
     /// Diagnostics: per slot (the title's, then the dynamic ones), why the
     /// placed texture view it was last made from reads nothing
     /// (`crate::nullviews`; 0: it reads its texture, or is no such view).
@@ -588,15 +588,7 @@ impl HostHeap {
             },
             strides,
             shifts,
-            buffers: Mutex::default(),
-            is_buffer: (0..if view_mirror() && !sampler {
-                (count as usize).div_ceil(64)
-            } else {
-                0
-            })
-                .map(|_| std::sync::atomic::AtomicU64::new(0))
-                .collect(),
-            changed: Mutex::default(),
+            buffers: BufferIndex::new(if sampler { 0 } else { count }),
             #[cfg(feature = "diagnostics")]
             null_why: (0..if sampler { 0 } else { slots_end })
                 .map(|_| std::sync::atomic::AtomicU8::new(0))
@@ -1360,39 +1352,33 @@ impl HostHeap {
 
     /// The title slots that hold buffer views.
     pub(crate) fn buffer_slots(&self) -> Vec<u32> {
-        let buffers = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
-        buffers.iter().copied().collect()
+        self.buffers.slots(0, usize::MAX)
     }
 
     /// Up to `most` of the title slots that hold buffer views, from slot
     /// `from` up, in order.
     #[cfg(feature = "diagnostics")]
     pub(crate) fn buffer_slots_from(&self, from: u32, most: usize) -> Vec<u32> {
-        let buffers = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
-        buffers.range(from..).take(most).copied().collect()
+        self.buffers.slots(from, most)
     }
 
     /// How many title slots hold buffer views.
     #[cfg(feature = "diagnostics")]
     pub(crate) fn buffer_slot_count(&self) -> usize {
-        self.buffers.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.buffers.count()
     }
 
     /// The title slots whose buffer view was written, or went, since the
     /// last call.
     pub(crate) fn buffer_changes(&self) -> Vec<u32> {
-        let mut changed = self.changed.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *changed).into_iter().collect()
+        self.buffers.take_changed()
     }
 
     /// Whether title slot `index` is among those the next
     /// [`HostHeap::buffer_changes`] gives.
     #[cfg(feature = "diagnostics")]
     pub(crate) fn buffer_changed(&self, index: u32) -> bool {
-        self.changed
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&index)
+        self.buffers.changed(index)
     }
 
     /// The title gave title slot `index` back to its view pool
@@ -1403,17 +1389,9 @@ impl HostHeap {
     pub(crate) fn buffer_slot_freed(&self, index: u32) {
         use std::sync::atomic::Ordering::Relaxed;
         FREED_SLOTS[0].fetch_add(1, Relaxed);
-        if self
-            .buffers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&index)
-        {
+        if self.buffers.contains(index) {
             FREED_SLOTS[1].fetch_add(1, Relaxed);
-            self.changed
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(index);
+            self.buffers.mark(index);
         }
     }
 
@@ -1459,36 +1437,16 @@ impl HostHeap {
                     .write_volatile(stride.unwrap_or(0) | kind)
             };
         }
-        // bandaid (the same): no buffer view now and none before: nothing to change in the set, no lock.
-        let (word, bit) = ((index as usize) >> 6, 1u64 << (index & 63));
-        if stride.is_none()
-            && self
-                .is_buffer
-                .get(word)
-                .is_some_and(|w| w.load(std::sync::atomic::Ordering::Relaxed) & bit == 0)
-        {
+        // No buffer view now and none before: nothing to change.
+        let present = stride.is_some();
+        if !present && !self.buffers.contains(index) {
             return;
         }
-        let mut buffers = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
-        let was = if stride.is_some() {
-            if let Some(w) = self.is_buffer.get(word) {
-                w.fetch_or(bit, std::sync::atomic::Ordering::Relaxed);
-            }
-            buffers.insert(index);
-            true
-        } else {
-            if let Some(w) = self.is_buffer.get(word) {
-                w.fetch_and(!bit, std::sync::atomic::Ordering::Relaxed);
-            }
-            buffers.remove(&index)
-        };
+        let was = self.buffers.set(index, present);
         // bandaid, `TEMPO_HEAP_LOOKS=lean` (`crate::draw::looks_lean`): not where the heap pass's own
         // making of this very slot writes it: that pass keeps the slot's pick from the state after the making.
         if was && !crate::draw::pass_making(std::ptr::from_ref(self) as usize, index) {
-            self.changed
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(index);
+            self.buffers.mark(index);
             // bandaid (H0): counted where the heap pass's own making does this.
             crate::parwaits::heap_echo();
         }
@@ -1891,11 +1849,7 @@ impl HostHeap {
             if made[index as usize] != 0 {
                 #[cfg(feature = "diagnostics")]
                 {
-                    let buffer = self
-                        .buffers
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .contains(&index);
+                    let buffer = self.buffers.contains(index);
                     let was = made[index as usize];
                     let what = || match view_at(was as u32, (was >> 32) as u32) {
                         _ if was == REMADE_AWAY => {
