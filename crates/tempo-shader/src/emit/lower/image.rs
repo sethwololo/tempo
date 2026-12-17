@@ -1084,8 +1084,13 @@ impl<'a> Lower<'a> {
             "buffer_load_sshort" => Some((16, true)),
             _ => None,
         };
-        // d16: two 16-bit channels per VGPR, low half first.
-        let d16 = name.starts_with("buffer_") && name.contains("_format_d16_");
+        // d16: two 16-bit channels per VGPR, low half first. A
+        // `tbuffer_load_format_d16_*` packs them the same way (it fell
+        // through to a channel a VGPR; from larp-frontier,
+        // `crates/larp-shader/src/emit/lower.rs`, its 6831c1a, which names
+        // Legend e0d3a88, by fixafail).
+        let d16 = (name.starts_with("buffer_") || name.starts_with("tbuffer_"))
+            && name.contains("_format_d16_");
         let plain = name.replace("_format_d16_", "_format_");
         let (typed, count) = match plain
             .strip_prefix("buffer_load_")
