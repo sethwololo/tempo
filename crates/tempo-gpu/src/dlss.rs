@@ -109,6 +109,14 @@ static NOT_USED: OnceLock<String> = OnceLock::new();
 /// and counts the 16-pixel tiles they hold rounding up.
 const GRID: i32 = 16;
 
+/// The most [`GRID`] tiles one side of the render size may hold. The
+/// title's tiled lighting packs a tile's position as `row << 8 | column`
+/// and never masks the column, so column 256 spills into the next row's
+/// column 0: every pixel right of (or below) 4096 is then never lit.
+/// From Clancy (ka1qux, clancy-larp 31097b6, `crates/clancy-gpu/src/dlss.rs`;
+/// GPL-3.0-or-later), whose report this is.
+const MAX_TILES: i32 = 256;
+
 /// Whether `upscaler` can answer in this run.
 fn ready(upscaler: u32) -> bool {
     match upscaler {
@@ -383,11 +391,34 @@ pub fn answers() -> bool {
 }
 
 /// The render size on the path DLSS or FSR answers for an output of `width` x
-/// `height`: each side the scale taken of the output's, to the nearest
-/// line of the title's grid ([`GRID`]) that is not past the output's.
+/// `height`: each side the scale taken, held to what the title's lighting
+/// reaches ([`held_scale`]), of the output's, to the nearest line of the
+/// title's grid ([`GRID`]) that is not past the output's.
 pub fn render_size(width: i32, height: i32) -> (i32, i32) {
-    let scale = f64::from(f32::from_bits(taken() as u32));
-    (render_side(width, scale), render_side(height, scale))
+    let asked = f64::from(f32::from_bits(taken() as u32));
+    let scale = held_scale(width, height, asked);
+    let size = (render_side(width, scale), render_side(height, scale));
+    if scale < asked {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::info!(
+                asked,
+                scale,
+                output = format_args!("{width}x{height}"),
+                render = format_args!("{}x{}", size.0, size.1),
+                "upscaler: render size held to 4096 pixels a side, the widest the title's tiled lighting covers (said once)"
+            );
+        }
+    }
+    size
+}
+
+/// `scale`, lowered where needed so that neither side of the render size
+/// holds more than [`MAX_TILES`] tiles. Both sides share the one scale, so
+/// the picture keeps its aspect ratio. From Clancy 31097b6, as [`MAX_TILES`].
+fn held_scale(width: i32, height: i32, scale: f64) -> f64 {
+    let longest = f64::from(width.max(height).max(1));
+    scale.min(f64::from(MAX_TILES * GRID) / longest)
 }
 
 /// One side of [`render_size`]: `scale` of `output`, to the nearest line
@@ -2571,6 +2602,69 @@ mod reactive_mask_tests {
                 }
                 expected.push(Barrier(0x40, before));
                 assert_eq!(trace.into_inner(), expected);
+            }
+        }
+    }
+}
+
+/// From Clancy 31097b6 (`crates/clancy-gpu/src/dlss.rs`), without its native
+/// sizes off the grid.
+#[cfg(test)]
+mod lit_tiles_tests {
+    use super::{GRID, MAX_TILES, held_scale, render_side};
+
+    /// The render size for an output at the scale asked for.
+    fn sized(width: i32, height: i32, scale: f64) -> (i32, i32) {
+        let scale = held_scale(width, height, scale);
+        (render_side(width, scale), render_side(height, scale))
+    }
+
+    #[test]
+    fn no_side_of_the_render_size_passes_the_lit_tiles() {
+        assert_eq!(sized(5120, 1440, 1.0), (4096, 1152));
+        assert_eq!(sized(5120, 2880, 1.0), (4096, 2304));
+        assert_eq!(sized(7680, 2160, 2.0 / 3.0), (4096, 1152));
+        for (width, height) in [
+            (5120, 1440),
+            (5120, 2160),
+            (5120, 2880),
+            (7680, 2160),
+            (7680, 4320),
+            (2160, 5120),
+            (4100, 2304),
+        ] {
+            for scale in [1.0, 0.95, 0.81, 0.8, 0.77, 0.58, 1.0 / 3.0] {
+                let (w, h) = sized(width, height, scale);
+                let last = [(w - 1) / GRID, (h - 1) / GRID];
+                assert!(
+                    last.iter().all(|&t| t < MAX_TILES),
+                    "{width}x{height} at {scale}: {w}x{h}"
+                );
+                // The packed position of the last tile unpacks to itself.
+                let packed = last[1] << 8 | last[0];
+                assert_eq!(
+                    [packed & 0xff, packed >> 8],
+                    last,
+                    "{width}x{height} at {scale}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn outputs_the_lighting_covers_keep_the_scale_asked_for() {
+        assert_eq!(sized(5120, 1440, f64::from(0.77f32)), (3936, 1104));
+        assert_eq!(sized(5120, 1440, f64::from(2.0f32 / 3.0)), (3408, 960));
+        assert_eq!(sized(5120, 1440, 0.5), (2560, 720));
+        for (width, height) in [
+            (1920, 1080),
+            (2560, 1440),
+            (3440, 1440),
+            (3840, 2160),
+            (4096, 2160),
+        ] {
+            for scale in [1.0, 0.77, 0.5] {
+                assert_eq!(held_scale(width, height, scale), scale);
             }
         }
     }
