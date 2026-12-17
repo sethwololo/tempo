@@ -317,6 +317,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Longest frame", "最长帧"),
     ("Look again", "重新检查"),
     ("Look sensitivity", "视角灵敏度"),
+    ("Loose files", "散放的文件"),
     (
         "Lower input delay: each frame starts as late as the card can take it. Boost also keeps the card at its highest clock. NVIDIA cards.",
         "降低输入延迟：每帧在显卡来得及的前提下尽量晚开始。Boost 还会让显卡保持最高频率。适用于 NVIDIA 显卡。",

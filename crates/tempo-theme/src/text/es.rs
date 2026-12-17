@@ -341,6 +341,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Longest frame", "Fotograma más largo"),
     ("Look again", "Comprobar de nuevo"),
     ("Look sensitivity", "Sensibilidad de la cámara"),
+    ("Loose files", "Archivos sueltos"),
     (
         "Lower input delay: each frame starts as late as the card can take it. Boost also keeps the card at its highest clock. NVIDIA cards.",
         "Menor retraso de entrada: cada fotograma empieza lo más tarde que la tarjeta lo admite. Boost además mantiene la tarjeta en su frecuencia más alta. Tarjetas NVIDIA.",
