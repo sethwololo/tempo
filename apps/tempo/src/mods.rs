@@ -1,7 +1,8 @@
-//! Native mods: every `.dll` and `.asi` that is on in the mods folder (`mods` in the data directory,
-//! `tempo_core::mods`) is loaded into this process before the title starts. The settings' `mods` row
-//! (`TEMPO_NO_MODS=1`) turns it off, and so does safe mode. The `.asi` files beside a plugin host
-//! (ViceHook) are left to that host, which loads them itself once it has loaded.
+//! Native mods: the `.dll` and `.asi` files of every mod that is on in the mods folder (`mods` in the
+//! data directory, `tempo_core::mods`: a folder for each mod, and the loose files) are loaded into this
+//! process before the title starts. The settings' `mods` row (`TEMPO_NO_MODS=1`) turns it off, and so
+//! does safe mode. The `.asi` files beside a plugin host (ViceHook) are left to that host, which loads
+//! them itself once it has loaded.
 //!
 //! Ported from larp's `apps/larp/src/mods.rs` (github.com/larpcity/larp: `load_mods`; its folders beside the
 //! executable, its `winmm.dll` and host-name parts are not part of this port, and its MFG Unlocker part is
@@ -46,10 +47,12 @@ fn load_library(_path: &Path) -> Result<(), u32> {
     Err(0)
 }
 
-fn name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+/// A mod file as the log names it: its path from the mods folder (`Menu-1.0\mods\menu.asi`).
+fn name(folder: &Path, path: &Path) -> String {
+    path.strip_prefix(folder)
+        .unwrap_or(path)
+        .display()
+        .to_string()
 }
 
 /// Loads the mods that are on, unless the settings or safe mode turn them off; before the title's image is
@@ -63,19 +66,19 @@ pub fn load() {
         return;
     };
     let folder = tempo_core::mods::folder(&config.data_dir);
-    let mods = match tempo_core::mods::list(&folder) {
-        Ok(mods) => mods,
+    let folders = match tempo_core::mods::to_load(&folder) {
+        Ok(folders) => folders,
         Err(why) => {
             tracing::warn!(folder = %folder.display(), "mods: the folder was not read: {why}");
             return;
         }
     };
-    let files: Vec<_> = mods.into_iter().filter(|m| m.on).map(|m| m.path).collect();
-    if files.is_empty() {
+    if folders.is_empty() {
         return;
     }
+    let name = |path: &Path| name(&folder, path);
     let mut loaded = Vec::new();
-    tempo_core::mods::load(files, load_library, |event| match event {
+    tempo_core::mods::load(folders, load_library, |event| match event {
         Event::Loaded(dll) => {
             tracing::info!(path = %dll.display(), "mod loaded");
             println!("mod            {} loaded", name(&dll));
@@ -96,6 +99,13 @@ pub fn load() {
                 name(&host)
             );
             loaded.push(format!("{} (by {})", name(&asi), name(&host)));
+        }
+        Event::Skipped(dll) => {
+            tracing::info!(path = %dll.display(), "mod not loaded: a file of its name is loaded already");
+            println!(
+                "mod            {} not loaded: a file of its name is loaded already",
+                name(&dll)
+            );
         }
     });
     tempo_loader::note_mods(&loaded);

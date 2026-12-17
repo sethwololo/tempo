@@ -132,26 +132,25 @@ The programs are not signed: the hash shows that the download arrived whole, not
 ### Mods
 
 tempo loads the native mods of one folder, `%LOCALAPPDATA%\tempo\data\mods`, into its process
-before the game starts: every `.dll` and `.asi` there, by name. It is the layout the mods made for
-this game's layers expect, so a mod's files go there as its instructions say for a layer's mods
-folder, and an installer that asks for the folder takes that path. The `.asi` plugins beside a
-plugin host (ViceHook) are left to the host, which loads them itself.
+before the game starts. A mod is a folder of its own there, as its download unpacks: tempo loads
+the `.dll` and `.asi` files of that folder and of the `mods` folder inside it (where a download
+made for a layer keeps them), so a mod's files stay together and nothing has to be moved. Loose
+`.dll` and `.asi` files in the mods folder itself load too: it is the layout other layers have,
+and an installer that asks for a layer's mods folder takes that path. The `.asi` plugins beside a
+plugin host (ViceHook) are left to the host, which loads them itself; a file name loads once, so
+two mods that each bring the host share the first one's.
 
-Only the files of the folder itself are loaded. A download unpacked there as a folder of its own
-does not load from where it is: the *Mods* page shows it, and where it is laid out as a layer's
-folder (a `mods` folder inside holding the files) a button moves that folder's entries up. A mod
-made to sit beside a layer's program instead goes where its own instructions say.
-
-The launcher's *Mods* page lists them. A mod is turned off by a switch there, which renames its
-file to `name.asi.off` (the ending other layers' launchers use); *Load mods* (the `mods` row of
-the settings) and safe mode turn them all off. The run's log names each mod loaded, and so does
+The launcher's *Mods* page lists them, each with a switch, which renames the mod's folder or file
+to `name.off` (the ending other layers' launchers use); *Load mods* (the `mods` row of the
+settings) and safe mode turn them all off. The run's log names each mod file loaded, and so does
 every report in `crashes.log`.
 
 A mod is someone else's program running inside the game, with everything your account can reach:
 use only mods from people you trust. tempo does not download or check them, and nothing of theirs
 is part of tempo. With mods on, try without them before reporting a problem. Seen to load and
-run here: ViceHook 0.10.1 with the Kerosene menu on it (a mod that picks its keys by layer may
-take one of tempo's: its own settings change them). Reports of what works are welcome.
+run here, each from its own folder and both at once: ViceHook 0.10.1 with the Kerosene menu on
+it, and the VISE runner bundle 0.7.0 (a mod that picks its keys by layer may take one of tempo's:
+its own settings change them). Reports of what works are welcome.
 
 ### Command line
 

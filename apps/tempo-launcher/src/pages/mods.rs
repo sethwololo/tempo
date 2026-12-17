@@ -1,6 +1,6 @@
 //! The Mods page: the switch of the settings' `mods` row, the mods folder, and the native mods
-//! in it (`tempo_core::mods`), each with the switch that turns its file off or on. A download
-//! unpacked into the folder is shown too, with why it does not load from where it is.
+//! in it (`tempo_core::mods`): a folder for each mod, as its download unpacks, and the loose files,
+//! each with the switch that turns it off or on by its name's ending.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use egui::RichText;
 use egui_flex::{Flex, FlexAlign, item};
-use tempo_core::mods::{self, Mod, Nested};
+use tempo_core::mods::{self, Mod, Package};
 use tempo_game::settings::{SETTINGS, Setting, file};
 use tempo_theme::colour;
 use tempo_theme::text::{tr, trf};
@@ -26,12 +26,11 @@ pub struct ModsPage {
     read: Option<(Instant, Listing)>,
 }
 
-/// The mods folder as read: its mod files (or why it was not read) and the folders in it that
-/// hold mod files further in.
+/// The mods folder as read: its mods in folders of their own and its loose mod files, or why
+/// it was not read.
 #[derive(Clone)]
 struct Listing {
-    found: Result<Vec<Mod>, String>,
-    nested: Vec<Nested>,
+    found: Result<(Vec<Package>, Vec<Mod>), String>,
 }
 
 /// How long a reading of the folder is shown before it is read again: the page follows what is
@@ -45,9 +44,10 @@ impl ModsPage {
         match &self.read {
             Some((when, listing)) if when.elapsed() < EVERY => listing.clone(),
             _ => {
+                let read =
+                    || Ok::<_, std::io::Error>((mods::packages(folder)?, mods::list(folder)?));
                 let listing = Listing {
-                    found: mods::list(folder).map_err(|e| e.to_string()),
-                    nested: mods::nested(folder).unwrap_or_default(),
+                    found: read().map_err(|e| e.to_string()),
                 };
                 self.read = Some((Instant::now(), listing.clone()));
                 listing
@@ -85,10 +85,6 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             card(ui, |ui| loading(app, ui));
             ui.add_space(16.0);
             card(ui, |ui| place(app, ui, &folder));
-            if !listing.nested.is_empty() {
-                ui.add_space(16.0);
-                card(ui, |ui| inside(app, ui, &folder, &listing.nested));
-            }
             ui.add_space(16.0);
             card(ui, |ui| files(app, ui, &folder, &listing.found));
         });
@@ -173,7 +169,7 @@ fn place(app: &mut App, ui: &mut egui::Ui, folder: &Path) {
     dim(
         ui,
         tr(
-            "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
+            "Unpack each mod's download here as a folder of its own: its files stay together, and it has its own switch below. Loose files put here as a mod's instructions say for a layer's mods folder load too, and an installer that asks for the folder takes this path.",
         ),
     );
 }
@@ -196,131 +192,139 @@ fn part(m: &Mod, host: Option<&Mod>) -> String {
     }
 }
 
-/// The mod files of a download as the page says them: the first few, and how many more.
-fn named(files: &[String]) -> String {
-    const SHOWN: usize = 4;
-    let mut said = files[..files.len().min(SHOWN)].join(", ");
-    if files.len() > SHOWN {
-        said.push_str(&format!(" +{}", files.len() - SHOWN));
+/// The mod files of a mod's folder as its row says them: the first few, and how many more.
+fn named(package: &Package) -> String {
+    const SHOWN: usize = 3;
+    let names: Vec<&str> = package.files().map(|m| &*m.name).collect();
+    let mut said = names[..names.len().min(SHOWN)].join(", ");
+    if names.len() > SHOWN {
+        said.push_str(&format!(" +{}", names.len() - SHOWN));
     }
     said
 }
 
-/// The downloads unpacked into the folder: why they do not load, and for the ones laid out as a
-/// layer's folder the button that moves their `mods` folder's entries up.
-fn inside(app: &mut App, ui: &mut egui::Ui, folder: &Path, nested: &[Nested]) {
-    caption(
-        ui,
-        tr("Not loaded: in a folder of their own"),
-        colour::AMBER,
-    );
-    ui.add_space(8.0);
-    dim(
-        ui,
-        tr(
-            "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
-        ),
-    );
-    let running = app.game.running();
-    let mut asked = None;
-    for n in nested {
-        ui.add_space(10.0);
-        ui.label(RichText::new(&n.name).color(colour::IVORY));
-        ui.add(egui::Label::new(RichText::new(named(&n.files)).color(colour::DIM)).truncate());
-        ui.add_space(4.0);
-        match &n.ready {
-            Some(from) => {
-                let button = egui::Button::new(tr("Move into the mods folder"));
-                let about = trf(
-                    "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
-                    &[&from.display()],
-                );
-                if ui
-                    .add_enabled(!running, button)
-                    .on_hover_text(about)
-                    .clicked()
-                {
-                    asked = Some((n, from));
-                }
-            }
-            None => dim(
-                ui,
-                tr("Not laid out as a mods folder: its own instructions say where its files go."),
-            ),
-        }
-    }
-    if let Some((n, from)) = asked {
-        app.mods.failed = mods::move_in(from, folder)
-            .err()
-            .map(|e| format!("{}: {e}", n.name));
-        app.mods.look_again();
-    }
+/// The mods that are on and bring a plugin host, by name: more than one hook the same game.
+fn hosts(packages: &[Package], loose: &[Mod]) -> Vec<String> {
+    let brings = |p: &&Package| p.on && p.files().any(|m| m.on && m.is_host());
+    let loose = mods::host(loose).map(|host| host.name.clone());
+    let folders = packages.iter().filter(brings).map(|p| p.name.clone());
+    loose.into_iter().chain(folders).collect()
 }
 
-/// The folder's native mods, each with its switch.
-fn files(app: &mut App, ui: &mut egui::Ui, folder: &Path, found: &Result<Vec<Mod>, String>) {
+/// What a row's switch asked for.
+enum Asked<'a> {
+    Folder(&'a Package, bool),
+    File(&'a Mod, bool),
+}
+
+/// One row of the list: a name, what is said of it, its size and its switch; whether the
+/// switch was moved, and to what.
+fn line(
+    ui: &mut egui::Ui,
+    n: usize,
+    (name, on): (&str, bool),
+    (said, about): (&str, &str),
+    bytes: u64,
+    running: bool,
+) -> Option<bool> {
+    // The name takes the room the rest leaves, and the rest keeps its width from one row to
+    // the next (the switch's is its rail and the longer of its two words).
+    let word = |text| super::text_width(ui, tr(text), tempo_theme::semibold(13.5));
+    let w_switch = 38.0 + 8.0 + word("On").max(word("Off")).ceil() + 2.0;
+    let w_part = (ui.available_width() * 0.36).floor();
+    let mut asked = None;
+    row(ui, n, 40.0, |ui| {
+        Flex::horizontal()
+            .w_full()
+            .gap(egui::vec2(12.0, 0.0))
+            .align_items(FlexAlign::Center)
+            .show(ui, |flex| {
+                // Text goes in with `add_ui`, which lays it from the cell's left: a widget
+                // added as one is centred in its cell.
+                let tone = if on { colour::IVORY } else { colour::DIM };
+                flex.add_ui(item().grow(1.0).basis(60.0), |ui| {
+                    let name = RichText::new(name).color(tone);
+                    ui.add(egui::Label::new(name).truncate())
+                        .on_hover_text(about);
+                });
+                flex.add_ui(item().basis(w_part), |ui| {
+                    let said = RichText::new(said).color(colour::DIM);
+                    ui.add(egui::Label::new(said).truncate());
+                });
+                flex.add_ui(item().basis(64.0), |ui| {
+                    ui.label(RichText::new(size(bytes)).color(colour::DIM));
+                });
+                flex.add_ui(item().basis(w_switch).enabled(!running), |ui| {
+                    let mut to = on;
+                    if switch(ui, &mut to) {
+                        asked = Some(to);
+                    }
+                });
+            });
+    });
+    asked
+}
+
+/// The folder's mods: a row for each mod in a folder of its own, then one for each loose file,
+/// each with its switch.
+fn files(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    folder: &Path,
+    found: &Result<(Vec<Package>, Vec<Mod>), String>,
+) {
     caption(ui, tr("In the folder"), colour::DIM);
     ui.add_space(8.0);
-    let found = match found {
+    let (packages, loose) = match found {
         Ok(found) => found,
         Err(e) => {
             ui.colored_label(colour::ERROR, format!("{}: {e}", folder.display()));
             return;
         }
     };
-    if found.is_empty() {
+    if packages.is_empty() && loose.is_empty() {
         dim(ui, tr("No .dll or .asi file in the folder."));
     }
     let running = app.game.running();
-    if running && !found.is_empty() {
+    if running && !(packages.is_empty() && loose.is_empty()) {
         ui.colored_label(
             colour::AMBER,
             tr("The game is running: a mod is turned on or off after it closes."),
         );
         ui.add_space(6.0);
     }
-    let host = mods::host(found);
-    let mut asked = None;
-    // A row a mod: its name takes the room the rest leaves, and the rest keeps its width from
-    // one row to the next (the switch's is its rail and the longer of its two words).
-    let word = |text| super::text_width(ui, tr(text), tempo_theme::semibold(13.5));
-    let w_switch = 38.0 + 8.0 + word("On").max(word("Off")).ceil() + 2.0;
-    let w_part = (ui.available_width() * 0.3).floor();
-    for (n, m) in found.iter().enumerate() {
-        row(ui, n, 40.0, |ui| {
-            Flex::horizontal()
-                .w_full()
-                .gap(egui::vec2(12.0, 0.0))
-                .align_items(FlexAlign::Center)
-                .show(ui, |flex| {
-                    // Text goes in with `add_ui`, which lays it from the cell's left: a widget
-                    // added as one is centred in its cell.
-                    let tone = if m.on { colour::IVORY } else { colour::DIM };
-                    flex.add_ui(item().grow(1.0).basis(60.0), |ui| {
-                        let name = RichText::new(&m.name).color(tone);
-                        ui.add(egui::Label::new(name).truncate())
-                            .on_hover_text(m.path.display().to_string());
-                    });
-                    flex.add_ui(item().basis(w_part), |ui| {
-                        let said = RichText::new(part(m, host)).color(colour::DIM);
-                        ui.add(egui::Label::new(said).truncate());
-                    });
-                    flex.add_ui(item().basis(64.0), |ui| {
-                        ui.label(RichText::new(size(m.size)).color(colour::DIM));
-                    });
-                    flex.add_ui(item().basis(w_switch).enabled(!running), |ui| {
-                        let mut on = m.on;
-                        if switch(ui, &mut on) {
-                            asked = Some((m, on));
-                        }
-                    });
-                });
-        });
+    let with_hosts = hosts(packages, loose);
+    if with_hosts.len() > 1 {
+        let said = trf(
+            "More than one of the mods that are on brings a plugin host ({0}). They hook the same game: tempo loads the first one's, and the others may not work beside it.",
+            &[&with_hosts.join(", ")],
+        );
+        ui.add(egui::Label::new(RichText::new(said).color(colour::AMBER)).wrap());
+        ui.add_space(6.0);
     }
-    if let Some((m, on)) = asked {
-        app.mods.failed = mods::set_on(m, on)
-            .err()
-            .map(|e| format!("{}: {e}", m.name));
+    let host = mods::host(loose);
+    let mut asked = None;
+    for (n, p) in packages.iter().enumerate() {
+        let bytes = p.files().map(|m| m.size).sum();
+        let about = p.path.display().to_string();
+        if let Some(to) = line(ui, n, (&p.name, p.on), (&named(p), &about), bytes, running) {
+            asked = Some(Asked::Folder(p, to));
+        }
+    }
+    for (n, m) in loose.iter().enumerate() {
+        let about = m.path.display().to_string();
+        let said = part(m, host);
+        let n = packages.len() + n;
+        if let Some(to) = line(ui, n, (&m.name, m.on), (&said, &about), m.size, running) {
+            asked = Some(Asked::File(m, to));
+        }
+    }
+    if let Some(asked) = asked {
+        let (name, done) = match asked {
+            Asked::Folder(p, on) => (&p.name, mods::set_package_on(p, on)),
+            Asked::File(m, on) => (&m.name, mods::set_on(m, on)),
+        };
+        app.mods.failed = done.err().map(|e| format!("{name}: {e}"));
         app.mods.look_again();
     }
     if let Some(why) = &app.mods.failed {
@@ -331,7 +335,7 @@ fn files(app: &mut App, ui: &mut egui::Ui, folder: &Path, found: &Result<Vec<Mod
     dim(
         ui,
         tr(
-            "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+            "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
         ),
     );
 }
@@ -347,13 +351,46 @@ mod tests {
         assert!(safe.choices.iter().any(|c| c.text == "on"));
     }
 
+    fn file(name: &str, on: bool) -> Mod {
+        Mod {
+            name: name.to_owned(),
+            path: name.into(),
+            on,
+            size: 0,
+        }
+    }
+
+    fn folder(name: &str, on: bool, files: &[&str]) -> Package {
+        Package {
+            name: name.to_owned(),
+            path: name.into(),
+            on,
+            folders: vec![files.iter().map(|f| file(f, true)).collect()],
+        }
+    }
+
     #[test]
-    fn a_download_s_files_are_said_by_the_first_few() {
-        let files: Vec<String> = ["a.dll", "b.asi", "c.asi", "d.asi", "e.asi", "f.asi"]
-            .map(str::to_owned)
-            .to_vec();
-        assert_eq!(named(&files[..2]), "a.dll, b.asi");
-        assert_eq!(named(&files), "a.dll, b.asi, c.asi, d.asi +2");
+    fn a_mod_s_files_are_said_by_the_first_few() {
+        assert_eq!(
+            named(&folder("a", true, &["a.dll", "b.asi"])),
+            "a.dll, b.asi"
+        );
+        let many = folder("a", true, &["a.dll", "b.asi", "c.asi", "d.asi", "e.asi"]);
+        assert_eq!(named(&many), "a.dll, b.asi, c.asi +2");
+    }
+
+    #[test]
+    fn the_mods_that_bring_a_plugin_host_are_the_ones_that_are_on() {
+        let packages = [
+            folder("Menu", true, &["ViceHook.dll", "menu.asi"]),
+            folder("Bundle", true, &["vicehook.dll", "core.dll"]),
+            folder("Off", false, &["ViceHook.dll"]),
+            folder("Plain", true, &["tool.dll"]),
+        ];
+        assert_eq!(hosts(&packages, &[]), ["Menu", "Bundle"]);
+        let loose = [file("ViceHook.dll", true)];
+        assert_eq!(hosts(&packages[3..], &loose), ["ViceHook.dll"]);
+        assert!(hosts(&packages[2..], &[file("ViceHook.dll", false)]).is_empty());
     }
 
     #[test]

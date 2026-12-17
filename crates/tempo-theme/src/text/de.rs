@@ -318,8 +318,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Von tempo genutzten Videospeicher begrenzen",
     ),
     (
-        "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
-        "Aufgelistet sind die .dll- und .asi-Dateien, die tempo lädt. Eine ausgeschaltete Datei bleibt mit einer anderen Endung (.off) an ihrem Platz. Was ein Plugin-Host aus seinen eigenen Ordnern lädt (Skripte, Daten), wird in seinem eigenen Menü oder Werkzeug ein- und ausgeschaltet.",
+        "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+        "Aufgeführt: ein Mod für jeden Ordner mit .dll- oder .asi-Dateien in ihm selbst oder in dem mods-Ordner, den er mitbringt, und die losen .dll- und .asi-Dateien; tempo lädt diese Dateien. Ein ausgeschalteter Mod bleibt an seinem Platz, mit einer anderen Endung (.off). Was ein Plugin-Host aus seinen eigenen Ordnern lädt (Skripte, Daten), wird in dessen eigenem Menü oder Werkzeug ein- und ausgeschaltet.",
     ),
     ("Load mods", "Mods laden"),
     ("Loaded by {0}", "Geladen von {0}"),
@@ -358,20 +358,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mods", "Mods"),
     ("Mods folder", "Mod-Ordner"),
     ("Monitor", "Monitor"),
+    (
+        "More than one of the mods that are on brings a plugin host ({0}). They hook the same game: tempo loads the first one's, and the others may not work beside it.",
+        "Mehr als einer der eingeschalteten Mods bringt einen Plugin-Host mit ({0}). Sie haken sich in dasselbe Spiel ein: tempo lädt den des ersten, und die anderen funktionieren daneben vielleicht nicht.",
+    ),
     ("Motion blur", "Bewegungsunschärfe"),
     ("Motion blur limit", "Grenze der Bewegungsunschärfe"),
     ("Motion blur scale", "Stärke der Bewegungsunschärfe"),
     ("Mouse", "Maus"),
     ("Mouse look", "Mausblick"),
     ("move", "bewegen"),
-    (
-        "Move into the mods folder",
-        "In den Mods-Ordner verschieben",
-    ),
-    (
-        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
-        "Verschiebt den Inhalt von {0} in den Mods-Ordner. Der Rest des Ordners bleibt, wo er ist.",
-    ),
     (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "Die Maus nach oben zu bewegen blickt nach unten. invert_y in controls.ini hat Vorrang.",
@@ -446,14 +442,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Not checked: {0}", "Nicht geprüft: {0}"),
     ("Not installed", "Nicht installiert"),
-    (
-        "Not laid out as a mods folder: its own instructions say where its files go.",
-        "Nicht wie ein Mods-Ordner aufgebaut: Die eigene Anleitung sagt, wohin die Dateien gehören.",
-    ),
-    (
-        "Not loaded: in a folder of their own",
-        "Nicht geladen: in einem eigenen Ordner",
-    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "Von diesem Launcher noch nicht vorkompiliert: Fehlende Shader werden kompiliert, während das Menü des Spiels zu sehen ist.",
@@ -541,10 +529,6 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Published on {0}, a download of {1} MB. {2}",
         "Veröffentlicht am {0}, Download von {1} MB. {2}",
-    ),
-    (
-        "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
-        "Lege die Dateien einer Mod hier ab, wie ihre Anleitung es für den Mod-Ordner einer Schicht beschreibt; ein Installer, der nach dem Ordner fragt, nimmt diesen Pfad. Ein Plugin-Host bewahrt hier auch seine Plugins, Skripte, Einstellungen und sein Log auf.",
     ),
     (
         "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
@@ -693,10 +677,6 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo ist für Windows 11 gemacht; dies ist Windows-Build {0}.",
     ),
     ("tempo is up to date", "tempo ist aktuell"),
-    (
-        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
-        "tempo lädt die .dll- und .asi-Dateien, die im Mods-Ordner selbst liegen. Diese Ordner enthalten solche Dateien weiter innen, wo nichts sie lädt.",
-    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "tempo wurde seit der letzten Vorkompilierung aktualisiert: Shader, deren Übersetzung sich geändert hat, werden beim nächsten Start neu kompiliert.",
@@ -980,6 +960,10 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra quality", "Ultra-Qualität"),
     ("Ultrawide", "Ultrawide"),
     ("Unknown build", "Unbekannte Version"),
+    (
+        "Unpack each mod's download here as a folder of its own: its files stay together, and it has its own switch below. Loose files put here as a mod's instructions say for a layer's mods folder load too, and an installer that asks for the folder takes this path.",
+        "Entpacke den Download jedes Mods hier in einen eigenen Ordner: Seine Dateien bleiben zusammen, und er hat unten seinen eigenen Schalter. Lose Dateien, die hier so abgelegt werden, wie die Anleitung eines Mods es für den Mods-Ordner einer Schicht sagt, werden ebenfalls geladen, und ein Installer, der nach dem Ordner fragt, nimmt diesen Pfad.",
+    ),
     ("Unpacking", "Wird entpackt"),
     ("Update available: {0}", "Update verfügbar: {0}"),
     ("Update to {0}", "Auf {0} aktualisieren"),

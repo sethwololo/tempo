@@ -1,20 +1,22 @@
-//! The mods folder: what is in it, which of its files are on, and in what order they load.
+//! The mods folder: what is in it, which of its mods are on, and in what order they load.
 //!
 //! A mod here is a native program by someone else, a `.dll` or an `.asi` (a DLL by another
-//! ending), that the layer loads into its own process before the title starts. They all live in
-//! one folder, `mods` in the data directory, side by side: that is the layout the mods
-//! themselves expect (a plugin host loads the `.asi` files beside it, and writes its log and its
-//! own folders there). A file is turned off by a second ending, `.off` (`menu.asi.off`), as other
-//! layers' launchers do it; `.disabled` is read as off too.
+//! ending), that the layer loads into its own process before the title starts. The folder is
+//! `mods` in the data directory. A mod is a folder of its own there, as its download unpacks
+//! (a [`Package`]): the layer loads the mod files of that folder and of the `mods` folder inside
+//! it, which is where a download laid out as a layer's folder keeps them. Loose files in the
+//! mods folder itself load too, the layout other layers have and installers write to. A plugin
+//! host loads the `.asi` files beside it, and writes its log and its own folders there, so a
+//! host and its plugins in one folder stay as they came.
 //!
-//! A download unpacked into the folder leaves its files a folder or two down, where nothing
-//! loads them: [`nested`] finds those, and [`move_in`] brings up the ones laid out as a layer's
-//! folder (their own `mods` folder holding the files).
+//! A file or a mod's folder is turned off by a second ending, `.off` (`menu.asi.off`), as other
+//! layers' launchers do it; `.disabled` is read as off too.
 //!
 //! The order of loading and the plugin host's part ([`load`], [`HOSTS`]) are ported from larp's
 //! `apps/larp/src/mods.rs` (github.com/larpcity/larp: `load_folders`, by gamingwithhomie, and
-//! `ASI_HOSTS`, by VicO), made for one folder.
+//! `ASI_HOSTS`, by VicO).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// The folder's name under the data directory.
@@ -32,7 +34,7 @@ pub fn folder(data: &Path) -> PathBuf {
     data.join(FOLDER)
 }
 
-/// One mod file of the folder.
+/// One mod file of a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mod {
     /// Its file name as a mod (`menu.asi`), without the ending that turns it off.
@@ -69,19 +71,23 @@ fn is_host(path: &Path) -> bool {
         .is_some_and(|n| HOSTS.iter().any(|h| n.eq_ignore_ascii_case(h)))
 }
 
+/// A name without the ending that turns it off, and whether it is on.
+fn switched(file: &str) -> (&str, bool) {
+    match file.rsplit_once('.') {
+        Some((name, _)) if ends_with(file, OFF) || ends_with(file, OFF_TOO) => (name, false),
+        _ => (file, true),
+    }
+}
+
 /// A file name read as a mod's: its name as a mod and whether it is on. Nothing for a file
 /// that is not a `.dll` or an `.asi`, on or off.
 fn read(file: &str) -> Option<(&str, bool)> {
-    let (name, on) = if ends_with(file, OFF) || ends_with(file, OFF_TOO) {
-        (file.rsplit_once('.')?.0, false)
-    } else {
-        (file, true)
-    };
+    let (name, on) = switched(file);
     (ends_with(name, "dll") || ends_with(name, "asi")).then_some((name, on))
 }
 
-/// The mods of `folder`, by name; none where there is no such folder. Of two files that are the
-/// same mod (one on, one off), the one that is on is listed.
+/// The mod files of `folder` itself, by name; none where there is no such folder. Of two files
+/// that are the same mod (one on, one off), the one that is on is listed.
 pub fn list(folder: &Path) -> std::io::Result<Vec<Mod>> {
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -118,60 +124,59 @@ pub fn list(folder: &Path) -> std::io::Result<Vec<Mod>> {
     Ok(mods)
 }
 
-/// Turns `m` on or off by renaming its file; the file's new path. Refused where a file of the
-/// name it would take is already there.
-pub fn set_on(m: &Mod, on: bool) -> std::io::Result<PathBuf> {
-    if m.on == on {
-        return Ok(m.path.clone());
-    }
+/// Renames `path`, whose name as a mod is `name`, to the name that is on or off; the new path.
+/// Refused where something of the name it would take is already there.
+fn rename(path: &Path, name: &str, on: bool) -> std::io::Result<PathBuf> {
     let named = if on {
-        m.name.clone()
+        name.to_owned()
     } else {
-        format!("{}.{OFF}", m.name)
+        format!("{name}.{OFF}")
     };
-    let to = m.path.with_file_name(named);
+    let to = path.with_file_name(named);
     if to.exists() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
             format!("{} is already there", to.display()),
         ));
     }
-    std::fs::rename(&m.path, &to)?;
+    std::fs::rename(path, &to)?;
     Ok(to)
 }
 
-/// The `.dll` and `.asi` files of `dir` itself, on or off, by name; none where it cannot be read.
-fn natives(dir: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| read(name).is_some())
-        .collect();
-    names.sort_by_key(|n| n.to_lowercase());
-    names
+/// Turns `m` on or off by renaming its file; the file's new path.
+pub fn set_on(m: &Mod, on: bool) -> std::io::Result<PathBuf> {
+    if m.on == on {
+        return Ok(m.path.clone());
+    }
+    rename(&m.path, &m.name, on)
 }
 
-/// A folder inside the mods folder with mod files in it, as a download unpacked there leaves
-/// them: the layer loads only the files of the mods folder itself, so these do not load.
+/// A mod in a folder of its own inside the mods folder, as its download unpacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Nested {
-    /// The folder's name.
+pub struct Package {
+    /// The folder's name as a mod, without the ending that turns it off.
     pub name: String,
-    /// Its own `mods` folder where that one holds the mod files: the download is laid out as a
-    /// layer's folder (its `mods` beside what goes elsewhere), and that folder's entries are
-    /// what belongs in the mods folder ([`move_in`]).
-    pub ready: Option<PathBuf>,
-    /// The mod files found, as paths from the folder (`mods\menu.asi`).
-    pub files: Vec<String>,
+    /// The folder as it is (`...\Menu-1.0.off` when off).
+    pub path: PathBuf,
+    /// Loaded at the next start.
+    pub on: bool,
+    /// Its mod files by the folder they are in: its own, then its `mods` folder's (a download
+    /// laid out as a layer's folder keeps them there). Each loads as a folder of loose files
+    /// does, a plugin host with the `.asi` files beside it.
+    pub folders: Vec<Vec<Mod>>,
 }
 
-/// The folders of `folder` that hold mod files, in themselves or in their own `mods` folder,
-/// by name; none where there is no such folder.
-pub fn nested(folder: &Path) -> std::io::Result<Vec<Nested>> {
+impl Package {
+    /// Its mod files, in the order of [`Self::folders`].
+    pub fn files(&self) -> impl Iterator<Item = &Mod> {
+        self.folders.iter().flatten()
+    }
+}
+
+/// The folders of `folder` that hold mod files, in themselves or in their own `mods` folder, by
+/// name; none where there is no such folder. A folder without one is not a mod: a plugin host's
+/// own folder of scripts or data, say.
+pub fn packages(folder: &Path) -> std::io::Result<Vec<Package>> {
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -183,47 +188,49 @@ pub fn nested(folder: &Path) -> std::io::Result<Vec<Nested>> {
         if !entry.file_type()?.is_dir() {
             continue;
         }
-        let inner = entry.path().join(FOLDER);
-        let within = natives(&inner);
-        let mut files: Vec<String> = within.iter().map(|n| format!("{FOLDER}\\{n}")).collect();
-        files.extend(natives(&entry.path()));
-        if files.is_empty() {
+        let path = entry.path();
+        let folders: Vec<Vec<Mod>> = [list(&path)?, list(&path.join(FOLDER))?]
+            .into_iter()
+            .filter(|files| !files.is_empty())
+            .collect();
+        if folders.is_empty() {
             continue;
         }
-        found.push(Nested {
-            name: entry.file_name().to_string_lossy().into_owned(),
-            ready: (!within.is_empty()).then_some(inner),
-            files,
+        let file = entry.file_name().to_string_lossy().into_owned();
+        let (name, on) = switched(&file);
+        found.push(Package {
+            name: name.to_owned(),
+            path,
+            on,
+            folders,
         });
     }
-    found.sort_by_key(|n| n.name.to_lowercase());
+    found.sort_by_key(|p| p.name.to_lowercase());
     Ok(found)
 }
 
-/// Moves every entry of `from` (a [`Nested::ready`] folder) into `folder`, and removes `from`
-/// once it is empty; how many were moved. Nothing is moved where `folder` already has an entry
-/// of one of the names: the error names them.
-pub fn move_in(from: &Path, folder: &Path) -> std::io::Result<usize> {
-    let mut entries = Vec::new();
-    for entry in std::fs::read_dir(from)? {
-        entries.push(entry?);
+/// Turns the mod `p` on or off by renaming its folder; the folder's new path.
+pub fn set_package_on(p: &Package, on: bool) -> std::io::Result<PathBuf> {
+    if p.on == on {
+        return Ok(p.path.clone());
     }
-    let there: Vec<String> = entries
-        .iter()
-        .filter(|e| folder.join(e.file_name()).exists())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    if !there.is_empty() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!("already in {}: {}", folder.display(), there.join(", ")),
-        ));
+    rename(&p.path, &p.name, on)
+}
+
+/// The files to load from the mods folder `folder`, a list for each folder they are in, in the
+/// order [`load`] takes them: the loose files that are on, then each mod that is on, by name,
+/// its own folder's files and then its `mods` folder's.
+pub fn to_load(folder: &Path) -> std::io::Result<Vec<Vec<PathBuf>>> {
+    let on = |files: &[Mod]| -> Vec<PathBuf> {
+        let files = files.iter().filter(|m| m.on);
+        files.map(|m| m.path.clone()).collect()
+    };
+    let mut folders = vec![on(&list(folder)?)];
+    for package in packages(folder)?.iter().filter(|p| p.on) {
+        folders.extend(package.folders.iter().map(|files| on(files)));
     }
-    for entry in &entries {
-        std::fs::rename(entry.path(), folder.join(entry.file_name()))?;
-    }
-    let _ = std::fs::remove_dir(from);
-    Ok(entries.len())
+    folders.retain(|files| !files.is_empty());
+    Ok(folders)
 }
 
 /// The plugin host that is on among `mods`, if there is one: the `.asi` files that are on are
@@ -242,18 +249,23 @@ pub enum Event {
     /// An `.asi` beside a plugin host that loaded: the host loads it. Loaded here as well, it
     /// would run twice, or fail with error 126 when it sorts before the host DLL it imports.
     LeftToHost { asi: PathBuf, host: PathBuf },
+    /// Not loaded: a file of its name was taken from an earlier folder.
+    Skipped(PathBuf),
 }
 
-/// Loads `files` (the folder's `.dll` and `.asi` files that are on) with `load`, by file name,
-/// and tells `event` what happened to each. With a plugin host among them, the `.asi` files
-/// wait for the host's result: left to the host once it has loaded, else loaded after it, as
-/// without a host.
+/// Loads the mods of `folders` (each one's `.dll` and `.asi` files that are on, the folders in
+/// the order of [`to_load`]) with `load`, by file name within a folder, and tells `event` what
+/// happened to each. A file name already seen in an earlier folder is skipped: two mods that
+/// each bring the plugin host load it once, and the later one's plugins find it loaded. In a
+/// folder with a plugin host that is loaded from it, the `.asi` files wait for the host's
+/// result: left to the host once it has loaded, else loaded after it, as without a host.
 pub fn load(
-    mut files: Vec<PathBuf>,
+    folders: Vec<Vec<PathBuf>>,
     mut load: impl FnMut(&Path) -> Result<(), u32>,
     mut event: impl FnMut(Event),
 ) {
-    files.sort();
+    let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    let mut seen: HashSet<String> = HashSet::new();
     let mut load_one = |path: PathBuf, event: &mut dyn FnMut(Event)| -> bool {
         match load(&path) {
             Ok(()) => {
@@ -266,29 +278,40 @@ pub fn load(
             }
         }
     };
-    let host = files.iter().find(|p| is_host(p)).cloned();
-    let mut waiting: Vec<PathBuf> = Vec::new();
-    let mut host_loaded = false;
-    for path in files {
-        let asi = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("asi"));
-        if host.is_some() && asi {
-            waiting.push(path);
-        } else if host.as_ref() == Some(&path) {
-            host_loaded = load_one(path, &mut event);
-        } else {
-            load_one(path, &mut event);
+    for mut files in folders {
+        files.sort();
+        let host = files
+            .iter()
+            .find(|p| is_host(p) && lower(p).is_some_and(|n| !seen.contains(&n)))
+            .cloned();
+        let mut waiting: Vec<PathBuf> = Vec::new();
+        let mut host_loaded = false;
+        for path in files {
+            let Some(name) = lower(&path) else { continue };
+            if !seen.insert(name) {
+                event(Event::Skipped(path));
+                continue;
+            }
+            let asi = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("asi"));
+            if host.is_some() && asi {
+                waiting.push(path);
+            } else if host.as_ref() == Some(&path) {
+                host_loaded = load_one(path, &mut event);
+            } else {
+                load_one(path, &mut event);
+            }
         }
-    }
-    for asi in waiting {
-        match &host {
-            Some(host) if host_loaded => event(Event::LeftToHost {
-                asi,
-                host: host.clone(),
-            }),
-            _ => {
-                load_one(asi, &mut event);
+        for asi in waiting {
+            match &host {
+                Some(host) if host_loaded => event(Event::LeftToHost {
+                    asi,
+                    host: host.clone(),
+                }),
+                _ => {
+                    load_one(asi, &mut event);
+                }
             }
         }
     }
@@ -299,9 +322,16 @@ mod tests {
     use super::*;
 
     fn run(files: &[&str], fail: &[&str]) -> Vec<Event> {
+        run_folders(&[files], fail)
+    }
+
+    fn run_folders(folders: &[&[&str]], fail: &[&str]) -> Vec<Event> {
         let mut events = Vec::new();
         load(
-            files.iter().map(PathBuf::from).collect(),
+            folders
+                .iter()
+                .map(|files| files.iter().map(PathBuf::from).collect())
+                .collect(),
             |p| {
                 if fail.iter().any(|f| p.ends_with(f)) {
                     Err(126)
@@ -348,12 +378,46 @@ mod tests {
     }
 
     #[test]
-    fn a_download_unpacked_in_the_folder_is_found_and_its_mods_folder_moved_in() {
-        let dir = std::env::temp_dir().join(format!("tempo-mods-nested-{}", std::process::id()));
+    fn a_name_loads_once_and_a_later_folder_s_plugins_find_the_host_loaded() {
+        // Two mods that each bring the host: the second one's is skipped, and its plugin is
+        // loaded here, since no host of its folder loads it.
+        assert_eq!(
+            run_folders(
+                &[
+                    &["a/mods/ViceHook.dll", "a/mods/menu.asi"],
+                    &["b/ViceHook.dll", "b/other.asi", "b/tool.dll"],
+                ],
+                &[]
+            ),
+            [
+                Event::Loaded("a/mods/ViceHook.dll".into()),
+                Event::LeftToHost {
+                    asi: "a/mods/menu.asi".into(),
+                    host: "a/mods/ViceHook.dll".into()
+                },
+                Event::Skipped("b/ViceHook.dll".into()),
+                Event::Loaded("b/other.asi".into()),
+                Event::Loaded("b/tool.dll".into()),
+            ]
+        );
+        // A plugin in a folder of its own, after the host's folder.
+        assert_eq!(
+            run_folders(&[&["host/ViceHook.dll"], &["menu/menu.asi"]], &[]),
+            [
+                Event::Loaded("host/ViceHook.dll".into()),
+                Event::Loaded("menu/menu.asi".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mod_is_a_folder_with_mod_files_in_it_or_in_its_mods_folder() {
+        let dir = std::env::temp_dir().join(format!("tempo-mods-folders-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let at = |name: &str| dir.join(name);
-        assert_eq!(nested(&at("none")).unwrap(), []);
-        // One laid out as a layer's folder, one with its files at its top, one with none.
+        assert_eq!(packages(&at("none")).unwrap(), []);
+        // One laid out as a layer's folder, one with its files at its top, one turned off, and
+        // a folder that is no mod.
         std::fs::create_dir_all(at("Menu-1.0/mods/Menu")).unwrap();
         std::fs::create_dir_all(at("Menu-1.0/bin")).unwrap();
         std::fs::write(at("Menu-1.0/mods/Menu.asi"), "m").unwrap();
@@ -362,42 +426,56 @@ mod tests {
         std::fs::write(at("Menu-1.0/bin/loader.dll"), "").unwrap();
         std::fs::create_dir_all(at("Other/plugins")).unwrap();
         std::fs::write(at("Other/core.dll"), "").unwrap();
+        std::fs::write(at("Other/side.dll.off"), "").unwrap();
         std::fs::write(at("Other/plugins/more.asi"), "").unwrap();
+        std::fs::create_dir_all(at("Third.off")).unwrap();
+        std::fs::write(at("Third.off/third.asi"), "").unwrap();
         std::fs::create_dir_all(at("scripts/one")).unwrap();
         std::fs::write(at("scripts/one/main.lua"), "").unwrap();
-        let found = nested(&dir).unwrap();
+        std::fs::write(at("loose.dll"), "").unwrap();
+
+        let found = packages(&dir).unwrap();
+        let said: Vec<(&str, bool, Vec<&str>)> = found
+            .iter()
+            .map(|p| (&*p.name, p.on, p.files().map(|m| &*m.name).collect()))
+            .collect();
         assert_eq!(
-            found,
+            said,
             [
-                Nested {
-                    name: "Menu-1.0".to_owned(),
-                    ready: Some(at("Menu-1.0").join("mods")),
-                    files: vec!["mods\\Menu.asi".to_owned(), "mods\\ViceHook.dll".to_owned()],
-                },
-                Nested {
-                    name: "Other".to_owned(),
-                    ready: None,
-                    files: vec!["core.dll".to_owned()],
-                },
+                ("Menu-1.0", true, vec!["Menu.asi", "ViceHook.dll"]),
+                ("Other", true, vec!["core.dll", "side.dll"]),
+                ("Third", false, vec!["third.asi"]),
             ]
         );
-        assert_eq!(list(&dir).unwrap(), []);
+        // What loads: the loose files, then each mod that is on, without its files that are off.
+        let names = |folders: Vec<Vec<PathBuf>>| -> Vec<Vec<String>> {
+            let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
+            folders
+                .iter()
+                .map(|f| f.iter().map(name).collect())
+                .collect()
+        };
+        assert_eq!(
+            names(to_load(&dir).unwrap()),
+            [
+                vec!["loose.dll"],
+                vec!["Menu.asi", "ViceHook.dll"],
+                vec!["core.dll"]
+            ]
+        );
 
-        // A name already in the folder: nothing moves.
-        std::fs::write(at("Menu.asi"), "old").unwrap();
-        let from = found[0].ready.clone().unwrap();
-        let refused = move_in(&from, &dir).unwrap_err();
-        assert!(refused.to_string().ends_with(": Menu.asi"), "{refused}");
-        assert!(from.join("ViceHook.dll").exists());
-
-        std::fs::remove_file(at("Menu.asi")).unwrap();
-        assert_eq!(move_in(&from, &dir).unwrap(), 3);
-        let names: Vec<String> = list(&dir).unwrap().into_iter().map(|m| m.name).collect();
-        assert_eq!(names, ["Menu.asi", "ViceHook.dll"]);
-        assert!(at("Menu/items.txt").exists() && !from.exists());
-        // What is left of the download holds no mod file where one is looked for.
-        let left: Vec<String> = nested(&dir).unwrap().into_iter().map(|n| n.name).collect();
-        assert_eq!(left, ["Other"]);
+        // Off and on again: the folder takes the ending, and gives it back.
+        let off = set_package_on(&found[0], false).unwrap();
+        assert_eq!(off, at("Menu-1.0.off"));
+        let found = packages(&dir).unwrap();
+        assert!(!found[0].on && found[0].name == "Menu-1.0");
+        assert_eq!(
+            names(to_load(&dir).unwrap()),
+            [vec!["loose.dll"], vec!["core.dll"]]
+        );
+        assert_eq!(set_package_on(&found[0], true).unwrap(), at("Menu-1.0"));
+        assert_eq!(set_package_on(&found[2], true).unwrap(), at("Third"));
+        assert_eq!(to_load(&dir).unwrap().len(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

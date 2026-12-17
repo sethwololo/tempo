@@ -315,8 +315,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Limitar a memória de vídeo que o tempo usa",
     ),
     (
-        "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
-        "Listados: os arquivos .dll e .asi, que o tempo carrega. Um arquivo desligado fica no mesmo lugar com outra terminação (.off). O que um host de plugins carrega das próprias pastas (scripts, dados) é ligado e desligado no menu ou na ferramenta dele.",
+        "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+        "Listados: um mod para cada pasta com arquivos .dll ou .asi dentro dela ou da pasta mods que ela traz, e os arquivos .dll e .asi soltos; o tempo carrega esses arquivos. Um mod desligado fica no mesmo lugar com outra terminação (.off). O que um host de plugins carrega das próprias pastas (scripts, dados) é ligado e desligado no menu ou na ferramenta dele.",
     ),
     ("Load mods", "Carregar mods"),
     ("Loaded by {0}", "Carregado por {0}"),
@@ -355,17 +355,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Mods", "Mods"),
     ("Mods folder", "Pasta de mods"),
     ("Monitor", "Monitor"),
+    (
+        "More than one of the mods that are on brings a plugin host ({0}). They hook the same game: tempo loads the first one's, and the others may not work beside it.",
+        "Mais de um dos mods ligados traz um host de plugins ({0}). Eles interceptam o mesmo jogo: o tempo carrega o do primeiro, e os outros podem não funcionar junto com ele.",
+    ),
     ("Motion blur", "Desfoque de movimento"),
     ("Motion blur limit", "Limite do desfoque de movimento"),
     ("Motion blur scale", "Escala do desfoque de movimento"),
     ("Mouse", "Mouse"),
     ("Mouse look", "Câmera com o mouse"),
     ("move", "mover"),
-    ("Move into the mods folder", "Mover para a pasta de mods"),
-    (
-        "Moves what is in {0} into the mods folder. The rest of the folder stays where it is.",
-        "Move o que está em {0} para a pasta de mods. O resto da pasta fica onde está.",
-    ),
     (
         "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
         "Mover o mouse para cima olha para baixo. O invert_y do controls.ini prevalece sobre isto.",
@@ -437,14 +436,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Not checked: {0}", "Não verificado: {0}"),
     ("Not installed", "Não instalado"),
-    (
-        "Not laid out as a mods folder: its own instructions say where its files go.",
-        "Não está organizado como uma pasta de mods: as instruções dele dizem onde os arquivos vão.",
-    ),
-    (
-        "Not loaded: in a folder of their own",
-        "Não carregados: em uma pasta própria",
-    ),
     (
         "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
         "Ainda não pré-compilado por este launcher: os shaders que faltam são compilados enquanto o menu do jogo aparece.",
@@ -535,10 +526,6 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Published on {0}, a download of {1} MB. {2}",
         "Publicada em {0}, download de {1} MB. {2}",
-    ),
-    (
-        "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
-        "Coloque aqui os arquivos de um mod como as instruções dele dizem para a pasta de mods de uma camada; um instalador que pede a pasta aceita este caminho. Um host de plugins também guarda aqui seus plugins, scripts, configurações e log.",
     ),
     (
         "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
@@ -681,10 +668,6 @@ pub const TEXT: &[(&str, &str)] = &[
         "O tempo é feito para o Windows 11; este é o Windows build {0}.",
     ),
     ("tempo is up to date", "O tempo está atualizado"),
-    (
-        "tempo loads the .dll and .asi files that are in the mods folder itself. These folders hold such files further in, where nothing loads them.",
-        "O tempo carrega os arquivos .dll e .asi que estão na própria pasta de mods. Estas pastas têm arquivos assim mais para dentro, onde nada os carrega.",
-    ),
     (
         "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
         "O tempo foi atualizado desde a última pré-compilação: os shaders cuja tradução mudou são compilados de novo na próxima inicialização.",
@@ -968,6 +951,10 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra quality", "Ultra qualidade"),
     ("Ultrawide", "Ultrawide"),
     ("Unknown build", "Versão desconhecida"),
+    (
+        "Unpack each mod's download here as a folder of its own: its files stay together, and it has its own switch below. Loose files put here as a mod's instructions say for a layer's mods folder load too, and an installer that asks for the folder takes this path.",
+        "Descompacte o download de cada mod aqui, em uma pasta própria: os arquivos dele ficam juntos, e ele tem o próprio interruptor abaixo. Arquivos soltos colocados aqui como as instruções de um mod dizem para a pasta de mods de uma camada também são carregados, e um instalador que pede a pasta aceita este caminho.",
+    ),
     ("Unpacking", "Extraindo"),
     ("Update available: {0}", "Atualização disponível: {0}"),
     ("Update to {0}", "Atualizar para a {0}"),
