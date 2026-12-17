@@ -309,6 +309,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_VIBRANCE_BALANCE=r,g,b` | Vibrance's weight per channel, 0 to 4 each. |
 | `TEMPO_STRETCH=1` | The picture stretched to a window of another shape, not letterboxed. |
 | `TEMPO_NVIDIA_SHADOW_REPLACE` | Which build of the NVIDIA shadow replacement: `o3`, `od`, or `off`. |
+| `TEMPO_SECOND_LOD_BIAS=0` | A sampler's secondary level bias (the second bias of the console's description, -2 to 31/16 of a level) is left out, as before, instead of added to the first as the console does (`level_bias` in `crates/tempo-gpu/src/sampler.rs`; Clancy's `CLANCY_SECOND_LOD_BIAS`, from VIctory Bogdy after hodenbaer's pull request #1578 to VODKA). Samplers written into shaders are not changed. For an A/B. |
 
 ### Measuring
 
