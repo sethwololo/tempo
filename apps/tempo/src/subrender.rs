@@ -685,10 +685,24 @@ fn tag_stub(s: &Subrender) -> Vec<u8> {
 }
 
 /// The recording threads to run, if more than the build's: what
-/// `TEMPO_SUBRENDER_WORKERS` asks for, else `most`.
+/// `TEMPO_SUBRENDER_WORKERS` asks for, else `most`, or the recording pool's count where
+/// the pools are sized from the processors and it is fewer (`TEMPO_THREADS_AUTO=1`,
+/// `tempo_gpu::cpus`: 8 from 16 logical processors on, 6 from 12, else the title's own).
+/// The count from the processors is after funk-larp (`apps/larp/src/subrender.rs`, its
+/// 0a9c7d8 by funkyraptorzz, itself after Kovak 9bc3709 by Diegodevcpp; GPL-3.0).
 fn asked(most: usize) -> Option<usize> {
-    let Ok(text) = std::env::var("TEMPO_SUBRENDER_WORKERS") else {
-        return (most > BUILT).then_some(most);
+    let text = std::env::var("TEMPO_SUBRENDER_WORKERS").ok();
+    let budget =
+        tempo_gpu::cpus::auto().then(|| tempo_gpu::cpus::threads(tempo_gpu::cpus::Pool::Recording));
+    asked_with(text.as_deref(), most, budget)
+}
+
+/// [`asked`] for `TEMPO_SUBRENDER_WORKERS`'s value `text` and the recording pool's count
+/// `budget` (none: the pools are not sized from the processors).
+fn asked_with(text: Option<&str>, most: usize, budget: Option<usize>) -> Option<usize> {
+    let Some(text) = text else {
+        let threads = budget.map_or(most, |b| b.min(most));
+        return (threads > BUILT).then_some(threads);
     };
     match text.trim().parse::<usize>() {
         Ok(n) if n == BUILT => None,
@@ -1014,4 +1028,32 @@ fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result
         &with_last(&s.count, &(threads as u32).to_le_bytes()),
     )?;
     Ok(s.replay.len())
+}
+
+#[cfg(test)]
+mod asked_tests {
+    use super::{BUILT, asked_with};
+
+    #[test]
+    fn unasked_threads_follow_the_processors_only_where_the_pools_do() {
+        // Pools as before: every thread the build can add.
+        assert_eq!(asked_with(None, 8, None), Some(8));
+        assert_eq!(asked_with(None, BUILT, None), None);
+        // Pools sized from the processors: the recording pool's count, never past `most`.
+        assert_eq!(asked_with(None, 8, Some(8)), Some(8));
+        assert_eq!(asked_with(None, 8, Some(6)), Some(6));
+        assert_eq!(asked_with(None, 6, Some(8)), Some(6));
+        assert_eq!(asked_with(None, 8, Some(BUILT)), None);
+    }
+
+    #[test]
+    fn asked_threads_are_obeyed_whatever_the_processors_are() {
+        assert_eq!(asked_with(Some("5"), 8, Some(8)), None);
+        assert_eq!(asked_with(Some(" 8 \r\n"), 8, Some(BUILT)), Some(8));
+        assert_eq!(asked_with(Some("7"), 8, None), Some(7));
+        // Outside the build's count to `most`, or not a number: the title's own.
+        assert_eq!(asked_with(Some("9"), 8, Some(8)), None);
+        assert_eq!(asked_with(Some("4"), 8, None), None);
+        assert_eq!(asked_with(Some("eight"), 8, None), None);
+    }
 }
