@@ -1,7 +1,10 @@
 //! The Mods page: the switch of the settings' `mods` row, the mods folder, and the native mods
-//! in it (`tempo_core::mods`): a folder for each mod, as its download unpacks, and the loose files,
-//! each with the switch that turns it off or on by its name's ending.
+//! in it (`tempo_core::mods`): a row for each mod, a folder as its download unpacks, which opens
+//! to its files where it has more than one, and one row for the loose files. A mod's switch
+//! turns its folder off or on and a file's its file, each by its name's ending, so neither
+//! changes the other.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -24,6 +27,9 @@ pub struct ModsPage {
     failed: Option<String>,
     /// The folder as it was last read, and when.
     read: Option<(Instant, Listing)>,
+    /// The mods whose files are shown under them, by name in lower case; the loose files' row
+    /// is the empty name.
+    open: BTreeSet<String>,
 }
 
 /// The mods folder as read: its mods in folders of their own and its loose mod files, or why
@@ -192,10 +198,10 @@ fn part(m: &Mod, host: Option<&Mod>) -> String {
     }
 }
 
-/// The mod files of a mod's folder as its row says them: the first few, and how many more.
-fn named(package: &Package) -> String {
+/// A mod's files as its row says them: the first few, and how many more.
+fn named<'a>(files: impl Iterator<Item = &'a Mod>) -> String {
     const SHOWN: usize = 3;
-    let names: Vec<&str> = package.files().map(|m| &*m.name).collect();
+    let names: Vec<&str> = files.map(|m| &*m.name).collect();
     let mut said = names[..names.len().min(SHOWN)].join(", ");
     if names.len() > SHOWN {
         said.push_str(&format!(" +{}", names.len() - SHOWN));
@@ -219,14 +225,25 @@ enum Asked<'a> {
     Move(&'a Package, bool),
 }
 
-/// What was done to a row: its switch moved to this, or its arrow up (`true`) or down pressed.
+/// What was done to a row: its switch moved to this, its arrow up (`true`) or down pressed, or
+/// its name pressed to show or hide its files.
 enum Did {
     Switch(bool),
     Move(bool),
+    Fold,
 }
 
-/// A small button with an arrowhead, up or down, painted: the launcher's fonts have no such
-/// sign of their own.
+/// An arrowhead painted around `c`, its point towards `to` (one step long) and `half` wide to
+/// each side: the launcher's fonts have no such sign of their own.
+fn head(ui: &egui::Ui, c: egui::Pos2, to: egui::Vec2, half: f32, tone: egui::Color32) {
+    let across = egui::vec2(-to.y, to.x) * half;
+    let (back, point) = (c - to * (half * 0.6), c + to * (half * 0.6));
+    let points = vec![back - across, point, back + across];
+    let stroke = egui::Stroke::new(1.6_f32, tone);
+    ui.painter().add(egui::Shape::line(points, stroke));
+}
+
+/// A small button with an arrowhead, up or down.
 fn arrow(ui: &mut egui::Ui, up: bool, enabled: bool) -> egui::Response {
     let sense = if enabled {
         egui::Sense::click()
@@ -243,36 +260,44 @@ fn arrow(ui: &mut egui::Ui, up: bool, enabled: bool) -> egui::Response {
         ui.painter()
             .rect_filled(rect, tempo_theme::RADIUS, colour::SURFACE);
     }
-    let (c, w, h) = (rect.center(), 5.0, if up { -3.0 } else { 3.0 });
-    let points = vec![
-        egui::pos2(c.x - w, c.y - h),
-        egui::pos2(c.x, c.y + h),
-        egui::pos2(c.x + w, c.y - h),
-    ];
-    let stroke = egui::Stroke::new(1.6_f32, tone);
-    ui.painter().add(egui::Shape::line(points, stroke));
+    let to = egui::vec2(0.0, if up { -1.0 } else { 1.0 });
+    head(ui, rect.center(), to, 5.0, tone);
     response
 }
 
-/// One row of the list: a name, what is said of it, its size, the arrows that move it in the
-/// order (`moves`: whether it can go up and down; none for a loose file) and its switch; what
-/// was done to it.
-fn line(
-    ui: &mut egui::Ui,
-    n: usize,
-    (name, on): (&str, bool),
-    (said, about): (&str, &str),
+/// One row of the list: a mod, or a file of the mod above it.
+struct Row<'a> {
+    name: &'a str,
+    /// Said under the pointer: where it is.
+    about: &'a str,
+    /// Said beside the name: a mod's files, or what a file is to its plugin host.
+    said: &'a str,
     bytes: u64,
+    /// Whether it reads as one that loads: a file of a mod turned off does not.
+    lit: bool,
+    /// Its switch as it stands; none for the row of several loose files, which has no folder
+    /// to turn off.
+    switch: Option<bool>,
+    /// Whether it can move up and down in the order; none for what has no place in it.
     moves: Option<(bool, bool)>,
-    running: bool,
-) -> Option<Did> {
+    /// Whether its files are shown under it; none for a row that has none to show.
+    open: Option<bool>,
+    /// A file of the mod above it.
+    child: bool,
+}
+
+/// The width of the mark before a mod's name that says whether its files are shown.
+const FOLD: f32 = 16.0;
+
+/// Draws one row of the list; what was done to it.
+fn line(ui: &mut egui::Ui, n: usize, r: &Row, running: bool) -> Option<Did> {
     // The name takes the room the rest leaves, and the rest keeps its width from one row to
     // the next (the switch's is its rail and the longer of its two words).
     let word = |text| super::text_width(ui, tr(text), tempo_theme::semibold(13.5));
     let w_switch = 38.0 + 8.0 + word("On").max(word("Off")).ceil() + 2.0;
     let w_part = (ui.available_width() * 0.32).floor();
     let mut asked = None;
-    row(ui, n, 40.0, |ui| {
+    row(ui, n, if r.child { 34.0 } else { 40.0 }, |ui| {
         Flex::horizontal()
             .w_full()
             .gap(egui::vec2(12.0, 0.0))
@@ -280,21 +305,49 @@ fn line(
             .show(ui, |flex| {
                 // Text goes in with `add_ui`, which lays it from the cell's left: a widget
                 // added as one is centred in its cell.
-                let tone = if on { colour::IVORY } else { colour::DIM };
                 flex.add_ui(item().grow(1.0).basis(60.0), |ui| {
-                    let name = RichText::new(name).color(tone);
-                    ui.add(egui::Label::new(name).truncate())
-                        .on_hover_text(about);
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.horizontal(|ui| {
+                        // A file stands under its mod's name, past the mark.
+                        if r.child {
+                            ui.add_space(FOLD + 6.0);
+                        }
+                        let sense = match r.open {
+                            Some(_) => egui::Sense::click(),
+                            None => egui::Sense::hover(),
+                        };
+                        let (mark, pressed) = ui.allocate_exact_size(egui::vec2(FOLD, 22.0), sense);
+                        let tone = if r.lit { colour::IVORY } else { colour::DIM };
+                        let name = RichText::new(r.name).color(tone);
+                        let name = ui
+                            .add(egui::Label::new(name).truncate().sense(sense))
+                            .on_hover_text(r.about);
+                        let Some(open) = r.open else { return };
+                        let over = pressed.hovered() || name.hovered();
+                        let to = if open {
+                            egui::vec2(0.0, 1.0)
+                        } else {
+                            egui::vec2(1.0, 0.0)
+                        };
+                        let tone = if over { colour::IVORY } else { colour::DIM };
+                        head(ui, mark.center(), to, 4.0, tone);
+                        if over {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if pressed.clicked() || name.clicked() {
+                            asked = Some(Did::Fold);
+                        }
+                    });
                 });
                 flex.add_ui(item().basis(w_part), |ui| {
-                    let said = RichText::new(said).color(colour::DIM);
+                    let said = RichText::new(r.said).color(colour::DIM);
                     ui.add(egui::Label::new(said).truncate());
                 });
                 flex.add_ui(item().basis(64.0), |ui| {
-                    ui.label(RichText::new(size(bytes)).color(colour::DIM));
+                    ui.label(RichText::new(size(r.bytes)).color(colour::DIM));
                 });
                 flex.add_ui(item().basis(48.0), |ui| {
-                    let Some((up, down)) = moves else { return };
+                    let Some((up, down)) = r.moves else { return };
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.horizontal(|ui| {
                         let earlier = arrow(ui, true, up && !running);
@@ -308,7 +361,7 @@ fn line(
                     });
                 });
                 flex.add_ui(item().basis(w_switch).enabled(!running), |ui| {
-                    let mut to = on;
+                    let Some(mut to) = r.switch else { return };
                     if switch(ui, &mut to) {
                         asked = Some(Did::Switch(to));
                     }
@@ -318,8 +371,39 @@ fn line(
     asked
 }
 
-/// The folder's mods: a row for each mod in a folder of its own, then one for each loose file,
-/// each with its switch.
+/// The rows of the files of one folder of a mod, under the mod's own: each with its switch,
+/// and dim while the mod (`on`) is off.
+fn under<'a>(
+    ui: &mut egui::Ui,
+    n: &mut usize,
+    files: &'a [Mod],
+    on: bool,
+    running: bool,
+    asked: &mut Option<Asked<'a>>,
+) {
+    let host = mods::host(files);
+    for m in files {
+        let (about, said) = (m.path.display().to_string(), part(m, host));
+        let r = Row {
+            name: &m.name,
+            about: &about,
+            said: &said,
+            bytes: m.size,
+            lit: on && m.on,
+            switch: Some(m.on),
+            moves: None,
+            open: None,
+            child: true,
+        };
+        if let Some(Did::Switch(to)) = line(ui, *n, &r, running) {
+            *asked = Some(Asked::File(m, to));
+        }
+        *n += 1;
+    }
+}
+
+/// The folder's mods: a row for the loose files, then one for each mod in a folder of its own,
+/// each with its switch and, where it is opened, a row for each of its files.
 fn files(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -355,35 +439,68 @@ fn files(
         ui.add(egui::Label::new(RichText::new(said).color(colour::AMBER)).wrap());
         ui.add_space(6.0);
     }
-    let host = mods::host(loose);
-    let mut asked = None;
-    // The loose files load first, then the mods from the top down.
-    for (n, m) in loose.iter().enumerate() {
-        let about = m.path.display().to_string();
-        let said = part(m, host);
-        let did = line(
-            ui,
-            n,
-            (&m.name, m.on),
-            (&said, &about),
-            m.size,
-            None,
-            running,
-        );
-        if let Some(Did::Switch(to)) = did {
-            asked = Some(Asked::File(m, to));
+    let (mut asked, mut fold, mut n) = (None, None, 0);
+    // The loose files load first, and stand under one row; then the mods from the top down.
+    // A row opens to its files where it has more than one, or one that is off in a mod that
+    // is on.
+    if let [first, ..] = &loose[..] {
+        let several = loose.len() > 1;
+        let open = several.then(|| app.mods.open.contains(""));
+        let (about, said) = (folder.display().to_string(), named(loose.iter()));
+        let r = Row {
+            name: tr("Loose files"),
+            about: &about,
+            said: &said,
+            bytes: loose.iter().map(|m| m.size).sum(),
+            lit: loose.iter().any(|m| m.on),
+            switch: (!several).then_some(first.on),
+            moves: None,
+            open,
+            child: false,
+        };
+        match line(ui, n, &r, running) {
+            Some(Did::Switch(to)) => asked = Some(Asked::File(first, to)),
+            Some(Did::Fold) => fold = Some(String::new()),
+            _ => {}
+        }
+        n += 1;
+        if open == Some(true) {
+            under(ui, &mut n, loose, true, running, &mut asked);
         }
     }
-    for (n, p) in packages.iter().enumerate() {
-        let bytes = p.files().map(|m| m.size).sum();
-        let about = p.path.display().to_string();
-        let moves = Some((n > 0, n + 1 < packages.len()));
-        let (name, said, n) = ((&*p.name, p.on), (&*named(p), &*about), loose.len() + n);
-        match line(ui, n, name, said, bytes, moves, running) {
+    for (at, p) in packages.iter().enumerate() {
+        let key = p.name.to_lowercase();
+        let opens = p.files().count() > 1 || p.files().any(|m| !m.on);
+        let open = opens.then(|| app.mods.open.contains(&key));
+        let (about, said) = (p.path.display().to_string(), named(p.files()));
+        let r = Row {
+            name: &p.name,
+            about: &about,
+            said: &said,
+            bytes: p.files().map(|m| m.size).sum(),
+            lit: p.on,
+            switch: Some(p.on),
+            moves: Some((at > 0, at + 1 < packages.len())),
+            open,
+            child: false,
+        };
+        match line(ui, n, &r, running) {
             Some(Did::Switch(to)) => asked = Some(Asked::Folder(p, to)),
             Some(Did::Move(up)) => asked = Some(Asked::Move(p, up)),
+            Some(Did::Fold) => fold = Some(key),
             None => {}
         }
+        n += 1;
+        if open == Some(true) {
+            for files in &p.folders {
+                under(ui, &mut n, files, p.on, running, &mut asked);
+            }
+        }
+    }
+    if let Some(key) = fold
+        && !app.mods.open.remove(&key)
+    {
+        app.mods.open.insert(key);
     }
     if let Some(asked) = asked {
         let (name, done) = match asked {
@@ -448,11 +565,11 @@ mod tests {
     #[test]
     fn a_mod_s_files_are_said_by_the_first_few() {
         assert_eq!(
-            named(&folder("a", true, &["a.dll", "b.asi"])),
+            named(folder("a", true, &["a.dll", "b.asi"]).files()),
             "a.dll, b.asi"
         );
         let many = folder("a", true, &["a.dll", "b.asi", "c.asi", "d.asi", "e.asi"]);
-        assert_eq!(named(&many), "a.dll, b.asi, c.asi +2");
+        assert_eq!(named(many.files()), "a.dll, b.asi, c.asi +2");
     }
 
     #[test]

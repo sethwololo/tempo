@@ -140,13 +140,15 @@ and an installer that asks for a layer's mods folder takes that path. The `.asi`
 plugin host (ViceHook) are left to the host, which loads them itself; a file name loads once, so
 two mods that each bring the host share the first one's.
 
-The launcher's *Mods* page lists them, each with a switch, which renames the mod's folder or file
-to `name.off` (the ending other layers' launchers use); *Load mods* (the `mods` row of the
-settings) and safe mode turn them all off. The loose files load first, then the mods in folders
-from the top of the list down: the arrows beside a mod move it in that order, which is kept in
-`tempo-order.txt` in the mods folder (a name a line; a mod it does not name loads after the
-rest, by name). The run's log names each mod file loaded, and so does every report in
-`crashes.log`.
+The launcher's *Mods* page lists them, a row for each mod and one for the loose files. A mod's
+switch turns all of it off by renaming its folder to `name.off` (the ending other layers'
+launchers use); a mod of more than one file opens to show them, each with a switch of its own
+that renames that file alone, so a mod turned back on finds its files as they were. *Load mods*
+(the `mods` row of the settings) and safe mode turn them all off. The loose files load first,
+then the mods in folders from the top of the list down: the arrows beside a mod move it in that
+order, which is kept in `tempo-order.txt` in the mods folder (a name a line; a mod it does not
+name loads after the rest, by name). The run's log names each mod file loaded, and so does every
+report in `crashes.log`.
 
 A mod is someone else's program running inside the game, with everything your account can reach:
 use only mods from people you trust. tempo does not download or check them, and nothing of theirs
