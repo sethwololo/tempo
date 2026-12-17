@@ -1585,7 +1585,7 @@ fn corner_index_mask() -> u32 {
 ///
 /// For a thread group of whole console waves that uses no group memory (the console waves of
 /// a group then share nothing; each is a host wave of the group's `threads / 2` host
-/// threads).
+/// threads), or of one console wave, whose group memory is its own.
 fn lane_pairs(
     c: &Container,
     native: &NativeProgram,

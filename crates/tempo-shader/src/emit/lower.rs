@@ -6837,3 +6837,77 @@ mod lds_fence_tests {
         assert_eq!(fences(false), 0, "no fence with the switch off");
     }
 }
+
+#[cfg(test)]
+mod lane_pair_lds_tests {
+    use super::{Parts, lower, with_lane_pairs};
+    use crate::native::{ComputeIo, HwStage, NativeProgram, RootParam, RootType, StageIo};
+    use crate::{io, ir, resource, structure};
+
+    const S_ENDPGM: u32 = 0xBF81_0000;
+
+    /// A 64-lane program that writes group memory and reads it back, in lane pairs, for a
+    /// group of `threads`.
+    fn paired(threads: [u32; 3]) -> Result<super::Lowered, crate::ShaderError> {
+        let words = [
+            0x7E02_0280,             // v_mov_b32 v1, 0
+            0x36 << 26 | 0x0D << 18, // ds_write_b32 v1, v1
+            1 << 8 | 1,
+            0x36 << 26 | 0x36 << 18, // ds_read_b32 v2, v1
+            2 << 24 | 1,
+            S_ENDPGM,
+        ];
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: true,
+            vgprs: 16,
+            layout: vec![RootParam {
+                root: RootType::Constants,
+                table_offset_dwords: 0,
+                sgprs: 2,
+                base_register: 0,
+                user_data: 0,
+                slot: 0,
+            }],
+            used: vec![],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 1 << 15 | 2 << 1,
+                threads,
+            }),
+            code: words.into_iter().flat_map(u32::to_le_bytes).collect(),
+            postfx: Vec::new(),
+        };
+        let p = ir::build(&native.code, true, 16).unwrap();
+        let st = structure::structure_wide(&p, &Default::default()).unwrap();
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+        let io = io::raise(&p, &native).unwrap();
+        with_lane_pairs(|| {
+            lower(&Parts {
+                native: &native,
+                p: &p,
+                st: &st,
+                io: &io,
+                res: &res,
+                inputs: vec![],
+                outputs: vec![],
+                prims: vec![],
+                mesh_stride: 0,
+            })
+        })
+    }
+
+    /// A thread group that is one console wave keeps its group memory in lane pairs: the
+    /// memory is that wave's own, and the wave is one host wave. A group of two console waves
+    /// shares it between host waves, which the form has no barrier for: refused.
+    #[test]
+    fn one_console_wave_keeps_its_group_memory_in_lane_pairs() {
+        let one = paired([8, 8, 1]).expect("a group of one console wave pairs its lanes");
+        assert_eq!(one.wave_size, Some(32));
+        let two = paired([16, 8, 1]);
+        assert!(
+            matches!(&two, Err(crate::ShaderError::Unsupported { what, .. }) if what.contains("group memory")),
+            "{:?}",
+            two.err()
+        );
+    }
+}

@@ -75,4 +75,9 @@
     // `crates/clancy-shader/src/emit/by_hash/idle_lds_reads.rs`; GPL-3.0-or-later): its idle
     // lanes keep float bits as the read's address.
     0x06cf47dbd76827cd, // CS_Emit_Static_Sphere
+    // - CS_TraceShadowRays_Full and CS_TraceShadowRays_Fullres, in lane pairs (`whole.rs`): the
+    //   wave-wide branches keep EXEC as a guard, so the lanes outside it stand at the reads
+    //   behind the walks (0x8d20; 0x1ef0, 0x2334) with addresses they did not make.
+    0x07c93bfb77fecebb, // CS_TraceShadowRays_Full
+    0x4e816e1ef600ddcf, // CS_TraceShadowRays_Fullres
 ]

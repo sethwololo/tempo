@@ -22,6 +22,7 @@ enum Rule {
 
 const WHOLE: &[(u64, Rule)] = include!("../src/emit/by_hash/whole.rs");
 const STRIPPED_GONE: &[u64] = include!("../src/emit/by_hash/stripped_gone.rs");
+const IDLE_LDS_READS: &[u64] = include!("../src/emit/by_hash/idle_lds_reads.rs");
 
 /// The tiled shadow variants with no code that moves values between lanes: on a host of
 /// 32-lane waves, in lane pairs before any other form (`by_hash::rule_of` is `WHOLE`'s
@@ -52,5 +53,20 @@ fn tiled_shadows_without_cross_lane_code_are_lane_pairs() {
             STRIPPED_GONE.contains(&hash),
             "{name} ({hash:016x}): its stripped form would lose its marks"
         );
+    }
+}
+
+/// The two 64-lane trace passes of the ray-traced local shadows are lane pairs, and since
+/// they read group memory their idle lanes' reads are guarded: in lane pairs every lane
+/// stands at every read.
+#[test]
+fn the_local_shadow_traces_of_64_lanes_are_lane_pairs_with_guarded_reads() {
+    for (hash, name) in [
+        (0x07c93bfb77fecebb, "CS_TraceShadowRays_Full"),
+        (0x4e816e1ef600ddcf, "CS_TraceShadowRays_Fullres"),
+    ] {
+        let rule = WHOLE.iter().find(|e| e.0 == hash).map(|e| e.1);
+        assert_eq!(rule, Some(Rule::LanePairs), "{name} ({hash:016x})");
+        assert!(IDLE_LDS_READS.contains(&hash), "{name} ({hash:016x})");
     }
 }
