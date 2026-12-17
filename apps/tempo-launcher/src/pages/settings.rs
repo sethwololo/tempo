@@ -359,7 +359,7 @@ fn value(ui: &mut egui::Ui, width: f32, s: &Setting, now: &Current) -> Option<Op
 
 /// The choices of an option that is on or off and whose default is one of the two: `off`'s and
 /// `on`'s. Such an option is shown as the switch.
-fn on_off(s: &Setting) -> Option<(usize, usize)> {
+pub(super) fn on_off(s: &Setting) -> Option<(usize, usize)> {
     let at = |text: &str| s.choices.iter().position(|c| c.text == text);
     let pair = (at("off")?, at("on")?);
     (s.choices.len() == 2 && s.default_choice().is_some()).then_some(pair)
@@ -367,7 +367,7 @@ fn on_off(s: &Setting) -> Option<(usize, usize)> {
 
 /// The switch of an option that is on or off; the new value if it was pressed, default where
 /// that is what was chosen.
-fn switched(
+pub(super) fn switched(
     ui: &mut egui::Ui,
     s: &Setting,
     now: Option<usize>,
@@ -637,7 +637,7 @@ impl Marks {
     }
 }
 
-fn write(path: &Path, text: &str) -> std::io::Result<()> {
+pub(super) fn write(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }

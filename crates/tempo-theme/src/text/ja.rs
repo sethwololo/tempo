@@ -15,6 +15,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "DualSense のアダプティブトリガー（武器、運転時のアクセルの抵抗、トリガーの振動）：接続されていれば常にオン（自動）、常にオン、またはオフ。",
     ),
     (
+        "A mod runs with the game and can do on this computer whatever you can: use only mods from people you trust. When the game crashes or looks wrong with mods on, try without them before reporting it.",
+        "MOD はゲームと一緒に動き、このコンピューターであなたにできることは何でもできます：信頼できる人の MOD だけを使ってください。MOD を有効にした状態でゲームが落ちたり表示がおかしくなったりしたら、報告の前に MOD なしで試してください。",
+    ),
+    (
         "A player of its own, with no saves.",
         "セーブのない、独立したプレイヤーです。",
     ),
@@ -44,6 +48,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "アップデートは、あなたが求めたときにだけ github.com からダウンロードされ、GitHub が公開している SHA-256 と照合してから、ここにあるプログラムと置き換えられます。その後、ランチャーが再起動します。プログラムは署名されていません：ハッシュが示すのはダウンロードが完全に届いたことであり、誰が作ったかではありません。設定、セーブ、コンポーネントはそのまま残り、置き換えられたバージョンは元に戻せるよう保存されます。",
     ),
     ("Another version", "別のバージョン"),
+    ("At the game's start", "ゲームの起動時"),
     ("At the start", "起動時"),
     ("Auto", "自動"),
     ("Auto-scroll", "自動スクロール"),
@@ -103,6 +108,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Controls", "操作"),
     ("Copied per frame", "フレームごとのコピー"),
     ("Copy", "コピー"),
+    ("Copy path", "パスをコピー"),
     ("Count again", "数え直す"),
     ("CPU load", "CPU 負荷"),
     ("Create", "作成"),
@@ -254,6 +260,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("HUD placement (ultrawide)", "HUD の位置（ウルトラワイド）"),
     ("HUD scale (ultrawide)", "HUD の大きさ（ウルトラワイド）"),
+    ("In the folder", "フォルダー内"),
     ("Info", "情報"),
     (
         "input waits until they are ready",
@@ -295,6 +302,16 @@ pub const TEXT: &[(&str, &str)] = &[
         "Limit the video memory tempo uses",
         "tempo が使うビデオメモリを制限",
     ),
+    (
+        "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+        "一覧には tempo が読み込む .dll と .asi ファイルが表示されます。オフにしたファイルは別の拡張子（.off）で同じ場所に残ります。プラグインホストが自分のフォルダーから読み込むもの（スクリプト、データ）は、そのホスト自身のメニューやツールでオン・オフします。",
+    ),
+    ("Load mods", "MOD を読み込む"),
+    ("Loaded by {0}", "{0} が読み込みます"),
+    (
+        "Loads the mods that are on in the mods folder before the game starts: programs by other people that run inside the game. The launcher's Mods page lists them.",
+        "ゲームの起動前に、MOD フォルダー内の有効な MOD を読み込みます。MOD は他の人が作った、ゲームの中で動くプログラムです。ランチャーの「MOD」ページに一覧があります。",
+    ),
     ("Log", "ログ"),
     ("Logs", "ログ"),
     (
@@ -322,6 +339,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Windows 標準より新しい、Microsoft の Direct3D 12 ランタイム：tempo はバイトオフセットによるバッファービューのために使います。ない場合は Windows のランタイムが使われ、ビューは要素単位で作られます。",
     ),
     ("Missing: {0}", "不足：{0}"),
+    ("Mods", "MOD"),
+    ("Mods folder", "MOD フォルダー"),
     ("Monitor", "モニター"),
     ("Motion blur", "モーションブラー"),
     ("Motion blur limit", "モーションブラーの上限"),
@@ -355,6 +374,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Ray Reconstruction をオンにする必要があります",
     ),
     ("New profile", "新しいプロファイル"),
+    (
+        "No .dll or .asi file in the folder.",
+        "フォルダーに .dll や .asi ファイルがありません。",
+    ),
     (
         "No cache directory.",
         "キャッシュディレクトリがありません。",
@@ -440,6 +463,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "HDR10 出力での、画面の白（SDR で白として表示される部分）の明るさ（nit）：大きいほど明るくなります。SDR では効果がありません。",
     ),
     ("On the desktop.", "デスクトップにあります。"),
+    ("Open folder", "フォルダーを開く"),
     ("Open its folder", "フォルダーを開く"),
     ("Open settings folder", "設定フォルダーを開く"),
     ("Open the logs folder", "ログフォルダーを開く"),
@@ -468,6 +492,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Play", "プレイ"),
     ("Play all", "すべて再生"),
     ("playing now", "プレイ中"),
+    ("Plugin host", "プラグインホスト"),
     ("Precompile", "プリコンパイル"),
     ("Precompile recommended", "プリコンパイルを推奨"),
     ("Precompiling", "プリコンパイル中"),
@@ -494,8 +519,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Profiles", "プロファイル"),
     ("Program", "プログラム"),
     (
+        "Programs by other people that run inside the game: script hooks, menus, plugins. tempo loads the ones that are on before the game starts.",
+        "他の人が作った、ゲームの中で動くプログラム：スクリプトフック、メニュー、プラグイン。tempo は有効なものをゲームの起動前に読み込みます。",
+    ),
+    (
         "Published on {0}, a download of {1} MB. {2}",
         "{0} 公開、ダウンロードは {1} MB。{2}",
+    ),
+    (
+        "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
+        "MOD の説明書がレイヤーの MOD フォルダーについて指示しているとおりに、MOD のファイルをここに置いてください。フォルダーを尋ねるインストーラーにはこのパスを指定できます。プラグインホストは、自分のプラグイン、スクリプト、設定、ログもここに置きます。",
     ),
     (
         "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
@@ -556,6 +589,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Microsoft、NVIDIA、AMD、Intel のランタイムと SDL ライブラリ。tempo が読み込みますが、同梱はしていません。それぞれ、あなたが求めたときにだけ提供元からそのライセンスのもとでダウンロードされ、ここで指定されたバージョン（提供元が署名している場合は署名も）と照合してから tempo.exe と同じ場所に置かれます。",
     ),
     ("Safe mode", "セーフモード"),
+    (
+        "Safe mode is on: no mod is loaded while it is.",
+        "セーフモードがオンです：オンの間は MOD を読み込みません。",
+    ),
     ("Saves · {0}", "セーブ · {0}"),
     ("Screen edges", "画面の端"),
     ("Screen overlay", "画面オーバーレイ"),
@@ -712,6 +749,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "ゲームが正常に終了しませんでした：理由はログにあります。",
     ),
     ("The game is running", "ゲームを実行中です"),
+    (
+        "The game is running: a mod is turned on or off after it closes.",
+        "ゲームを実行中です：MOD のオン・オフはゲームを閉じてから切り替わります。",
+    ),
     (
         "The game is running: the precompile and the clearing wait for it to end, as they use the same folders.",
         "ゲームを実行中です：プリコンパイルと消去は同じフォルダーを使うため、ゲームの終了を待ちます。",
@@ -924,8 +965,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Upscaler", "アップスケーラー"),
     ("Upscaler sharpening", "アップスケーラーのシャープ化"),
     (
-        "Upscaler, frame generation and Reflex off at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
-        "各項目の設定にかかわらず、次回起動時にアップスケーラー、フレーム生成、Reflex をオフにします：ゲームが起動しない、または画面がおかしい場合に使います。",
+        "Upscaler, frame generation and Reflex off and no mod loaded at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
+        "各項目の設定にかかわらず、次回起動時にアップスケーラー、フレーム生成、Reflex をオフにし、MOD も読み込みません：ゲームが起動しない、または画面がおかしい場合に使います。",
     ),
     ("Upscaling", "アップスケール"),
     ("Upscaling quality", "アップスケールの品質"),

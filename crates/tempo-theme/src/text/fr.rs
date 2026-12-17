@@ -15,6 +15,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Les gâchettes adaptatives d'une DualSense (armes, le cran de l'accélérateur en conduite, vibration des gâchettes) : actives dès qu'une manette est connectée (auto), toujours actives ou désactivées.",
     ),
     (
+        "A mod runs with the game and can do on this computer whatever you can: use only mods from people you trust. When the game crashes or looks wrong with mods on, try without them before reporting it.",
+        "Un mod s'exécute avec le jeu et peut faire sur cet ordinateur tout ce que vous pouvez faire : n'utilisez que des mods de personnes de confiance. Si le jeu plante ou s'affiche mal avec des mods activés, essayez sans eux avant de le signaler.",
+    ),
+    (
         "A player of its own, with no saves.",
         "Un joueur à part entière, sans sauvegardes.",
     ),
@@ -44,6 +48,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Une mise à jour n'est téléchargée depuis github.com que sur votre demande, vérifiée par rapport au SHA-256 que GitHub publie pour elle, puis mise à la place des programmes d'ici ; le launcher redémarre ensuite. Les programmes ne sont pas signés : le hash montre que le téléchargement est arrivé entier, pas qui l'a fait. Vos paramètres, sauvegardes et composants restent, et la version remplacée est conservée pour pouvoir y revenir.",
     ),
     ("Another version", "Autre version"),
+    ("At the game's start", "Au démarrage du jeu"),
     ("At the start", "Au démarrage"),
     ("Auto", "Auto"),
     ("Auto-scroll", "Défilement automatique"),
@@ -103,6 +108,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Controls", "Commandes"),
     ("Copied per frame", "Copié par image"),
     ("Copy", "Copier"),
+    ("Copy path", "Copier le chemin"),
     ("Count again", "Recompter"),
     ("CPU load", "Charge CPU"),
     ("Create", "Créer"),
@@ -257,6 +263,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("HUD placement (ultrawide)", "Position du HUD (ultralarge)"),
     ("HUD scale (ultrawide)", "Échelle du HUD (ultralarge)"),
+    ("In the folder", "Dans le dossier"),
     ("Info", "Infos"),
     (
         "input waits until they are ready",
@@ -298,6 +305,16 @@ pub const TEXT: &[(&str, &str)] = &[
         "Limit the video memory tempo uses",
         "Limiter la mémoire vidéo utilisée par tempo",
     ),
+    (
+        "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+        "Sont listés les fichiers .dll et .asi, que tempo charge. Un fichier désactivé reste à sa place sous une autre extension (.off). Ce qu'un hôte de plugins charge depuis ses propres dossiers (scripts, données) s'active et se désactive dans son propre menu ou outil.",
+    ),
+    ("Load mods", "Charger les mods"),
+    ("Loaded by {0}", "Chargé par {0}"),
+    (
+        "Loads the mods that are on in the mods folder before the game starts: programs by other people that run inside the game. The launcher's Mods page lists them.",
+        "Charge, avant le démarrage du jeu, les mods activés du dossier des mods : des programmes écrits par d'autres qui s'exécutent dans le jeu. La page Mods du launcher les liste.",
+    ),
     ("Log", "Journal"),
     ("Logs", "Journaux"),
     (
@@ -325,6 +342,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Le runtime Direct3D 12 de Microsoft, plus récent que celui de Windows : tempo en a besoin pour les vues de tampon par décalage en octets. Sans lui, le runtime de Windows est utilisé et ces vues sont faites par élément.",
     ),
     ("Missing: {0}", "Manquant : {0}"),
+    ("Mods", "Mods"),
+    ("Mods folder", "Dossier des mods"),
     ("Monitor", "Écran"),
     ("Motion blur", "Flou de mouvement"),
     ("Motion blur limit", "Limite du flou de mouvement"),
@@ -355,6 +374,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Nécessite Ray Reconstruction activé",
     ),
     ("New profile", "Nouveau profil"),
+    (
+        "No .dll or .asi file in the folder.",
+        "Aucun fichier .dll ou .asi dans le dossier.",
+    ),
     ("No cache directory.", "Pas de dossier de cache."),
     ("No card found", "Aucune carte trouvée"),
     ("No data directory: {0}", "Pas de dossier de données : {0}"),
@@ -434,6 +457,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Sur une sortie HDR10, la luminosité en nits du blanc de l'image (ce que le SDR affiche comme blanc) : plus c'est élevé, plus c'est lumineux. Sans effet en SDR.",
     ),
     ("On the desktop.", "Sur le bureau."),
+    ("Open folder", "Ouvrir le dossier"),
     ("Open its folder", "Ouvrir son dossier"),
     ("Open settings folder", "Ouvrir le dossier des paramètres"),
     ("Open the logs folder", "Ouvrir le dossier des journaux"),
@@ -462,6 +486,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Play", "Jouer"),
     ("Play all", "Tout lire"),
     ("playing now", "en jeu"),
+    ("Plugin host", "Hôte de plugins"),
     ("Precompile", "Précompiler"),
     ("Precompile recommended", "Précompilation recommandée"),
     ("Precompiling", "Précompilation"),
@@ -488,8 +513,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Profiles", "Profils"),
     ("Program", "Programme"),
     (
+        "Programs by other people that run inside the game: script hooks, menus, plugins. tempo loads the ones that are on before the game starts.",
+        "Des programmes écrits par d'autres qui s'exécutent dans le jeu : script hooks, menus, plugins. tempo charge ceux qui sont activés avant le démarrage du jeu.",
+    ),
+    (
         "Published on {0}, a download of {1} MB. {2}",
         "Publiée le {0}, téléchargement de {1} MB. {2}",
+    ),
+    (
+        "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
+        "Placez ici les fichiers d'un mod comme ses instructions l'indiquent pour le dossier des mods d'une couche ; un installateur qui demande le dossier accepte ce chemin. Un hôte de plugins y garde aussi ses plugins, scripts, réglages et journal.",
     ),
     (
         "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
@@ -550,6 +583,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Des runtimes de Microsoft, NVIDIA, AMD et Intel, et la bibliothèque SDL, que tempo charge mais ne distribue pas. Chacun n'est téléchargé chez son éditeur que sur votre demande, sous sa licence, et vérifié par rapport à la version épinglée ici (et à sa signature, lorsque l'éditeur le signe) avant d'être placé à côté de tempo.exe.",
     ),
     ("Safe mode", "Mode sans échec"),
+    (
+        "Safe mode is on: no mod is loaded while it is.",
+        "Le mode sans échec est activé : aucun mod n'est chargé tant qu'il l'est.",
+    ),
     ("Saves · {0}", "Sauvegardes · {0}"),
     ("Screen edges", "Bords de l'écran"),
     ("Screen overlay", "Surimpression d'écran"),
@@ -706,6 +743,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Le jeu ne s'est pas terminé proprement : son journal dit pourquoi.",
     ),
     ("The game is running", "Le jeu est en cours"),
+    (
+        "The game is running: a mod is turned on or off after it closes.",
+        "Le jeu est en cours : un mod s'active ou se désactive après sa fermeture.",
+    ),
     (
         "The game is running: the precompile and the clearing wait for it to end, as they use the same folders.",
         "Le jeu est en cours : la précompilation et le vidage attendent sa fin, car ils utilisent les mêmes dossiers.",
@@ -918,8 +959,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Upscaler", "Upscaler"),
     ("Upscaler sharpening", "Netteté de l'upscaler"),
     (
-        "Upscaler, frame generation and Reflex off at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
-        "Upscaler, génération d'images et Reflex désactivés au prochain démarrage, quoi que disent leurs lignes : pour un jeu qui ne démarre pas ou affiche une image incorrecte.",
+        "Upscaler, frame generation and Reflex off and no mod loaded at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
+        "Upscaler, génération d'images et Reflex désactivés et aucun mod chargé au prochain démarrage, quoi que disent leurs lignes : pour un jeu qui ne démarre pas ou affiche une image incorrecte.",
     ),
     ("Upscaling", "Mise à l'échelle"),
     ("Upscaling quality", "Qualité de la mise à l'échelle"),

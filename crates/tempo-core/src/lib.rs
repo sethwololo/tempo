@@ -12,6 +12,7 @@
 //!   whether a vendor's file is validly signed.
 //! * [`replacements`]: the folder of our replacement shaders, and the file
 //!   that turns them off.
+//! * [`mods`]: the mods folder, what is on in it and the order its files load in.
 //! * [`pad`]: gamepad controls and the keyboard keys that stand in for them
 //!   (the key-cap button prompts).
 //! * [`switch`]: on/off and word-valued environment variables (larpcity
@@ -19,6 +20,7 @@
 
 pub mod config;
 pub mod logging;
+pub mod mods;
 pub mod pad;
 pub mod policy;
 pub mod profiles;

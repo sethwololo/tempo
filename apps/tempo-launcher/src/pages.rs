@@ -3,6 +3,7 @@
 
 pub mod components;
 pub mod logs;
+pub mod mods;
 pub mod play;
 pub mod profiles;
 pub mod settings;
