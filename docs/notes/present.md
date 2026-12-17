@@ -52,3 +52,19 @@ Source: public: https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/ne-d
 https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html; observed: the images
 presented in a run of the title (two 3840 x 2160 targets of format 28, alternating).
 Used by: `tempo_gpu::present`.
+
+## In the first scene of play, the title's upscaler dispatch names no reactive or composition mask
+
+The upscale dispatch description of FidelityFX's API names, after the colour, depth, motion
+vectors and exposure, a reactive mask and a transparency and composition mask
+(`ffxDispatchDescUpscale` in `ffx_upscale.h`, each an `FfxApiResource` of 0x30 bytes, at 0xD8 and
+0x108 of the description). In a run at 3840x2160 with the title rendering 2224x1248 for the
+upscaler, standing still by day where play starts, both are null in every dispatch from the menus
+to the end of the run: the line that says which masks a dispatch names is logged once, with
+neither. So giving DLSS the title's reactive mask changes nothing in that scene; whether the title
+names one elsewhere (rain, night, a vehicle) is not known, and the line says it when it does.
+
+Source: observed: `upscaler: the masks the title's dispatch names` logged by `tempo run`
+(2026-12-17, one line, `reactive=false composition=false`); public: FidelityFX SDK,
+`ffx-api/include/ffx_api/ffx_upscale.h` (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK).
+Used by: `tempo_gpu::dlss::dispatch`, `tempo_gpu::dlss::reactive_input`.

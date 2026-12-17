@@ -1649,6 +1649,81 @@ pub(crate) fn output_resource<'a>(
     crate::resource::host_resource(resource)
 }
 
+/// The render size a feature is made for: the context's largest, held to
+/// the output size (NGX refuses a feature whose render size is past its
+/// output's), and no less than what this dispatch renders.
+///
+/// From Clancy (ka1qux, clancy-larp b601c23, `crates/clancy-gpu/src/dlss.rs`;
+/// GPL-3.0-or-later).
+fn feature_render_size(max_render: [u32; 2], render: [u32; 2], upscale: [u32; 2]) -> [u32; 2] {
+    [
+        max_render[0].min(upscale[0]).max(render[0]),
+        max_render[1].min(upscale[1]).max(render[1]),
+    ]
+}
+
+/// Where a dispatch names the title's reactive mask (the fifth
+/// `FfxApiResource`), and where that resource's state is.
+const MASK_OFFSET: usize = 0xD8;
+const MASK_STATE: usize = MASK_OFFSET + std::mem::offset_of!(crate::ffx::Resource, state);
+const _: () = assert!(MASK_STATE == 0x100);
+/// The legacy state a compute pass reads a texture in.
+const MASK_READ: u32 = 0x40;
+
+/// The title's reactive mask handed back to the layout its producer left
+/// it in when the evaluation's borrow ends, an early return included.
+struct RestoreMask<F: Fn(u32, u32)> {
+    transition: F,
+    before: u32,
+}
+
+impl<F: Fn(u32, u32)> Drop for RestoreMask<F> {
+    fn drop(&mut self) {
+        (self.transition)(MASK_READ, self.before);
+    }
+}
+
+/// The title's reactive mask for an evaluation, where the dispatch names
+/// one in `state` (None: no mask, or no host copy of it): the title may
+/// leave it in the layout its producer wrote it in, so it is moved to the
+/// one a compute pass reads (`transition`, from and to legacy states)
+/// before `input` states its use, and the guard given moves it back. No
+/// move where the state already reads, or for a format alias, whose copy
+/// the state does not describe; a state no texture can hold gives no mask.
+///
+/// From Clancy (ka1qux, clancy-larp 42c7341, `crates/clancy-gpu/src/dlss.rs`;
+/// GPL-3.0-or-later), after funk-larp 32cefbc (funkyraptorzz) and LarpCity's
+/// pull request #1558 (ZerefDragnee1l) as VODKA 0585b408 carries it.
+fn reactive_input<T, F: Fn(u32, u32)>(
+    state: Option<u32>,
+    placed_alias: bool,
+    transition: F,
+    input: impl FnOnce() -> Option<T>,
+) -> (Option<T>, Option<RestoreMask<F>>) {
+    let Some(state) = state else {
+        return (None, None);
+    };
+    let Some(before) = crate::ffx::texture_legacy_state(state) else {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(
+                state = format_args!("{state:#x}"),
+                "DLSS: the title's reactive mask is in a state no texture holds; the evaluation goes without it (said once)"
+            );
+        }
+        return (None, None);
+    };
+    let restore = (!placed_alias && before & MASK_READ == 0).then(|| {
+        transition(before, MASK_READ);
+        RestoreMask { transition, before }
+    });
+    match input() {
+        Some(resource) => (Some(resource), restore),
+        // Not found: the guard drops here and undoes the move.
+        None => (None, None),
+    }
+}
+
 /// `ffxDispatch(context, description)`: on an FSR context the runtime's
 /// dispatch ([`crate::fsr::dispatch`]), else DLSS evaluated where the
 /// title's list stands.
@@ -1674,11 +1749,12 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     let title_list = read::<usize>(desc, 0x10) as This;
     // `FfxApiResource`: the resource first, 0x30 bytes each.
     let resource = |offset: usize| read::<usize>(desc, offset) as This;
-    let (color, depth, vectors, exposure, out) = (
+    let (color, depth, vectors, exposure, title_mask, out) = (
         resource(0x18),
         resource(0x48),
         resource(0x78),
         resource(0xA8),
+        resource(MASK_OFFSET),
         resource(0x138),
     );
     let mut jitter: [f32; 2] = [read(desc, 0x168), read(desc, 0x16C)];
@@ -1745,6 +1821,24 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         pre_exposure,
         frame_ms,
     );
+    {
+        // Which masks the title names, said when that changes (the menus'
+        // dispatches name none): the reactive mask, then the transparency
+        // and composition mask.
+        static NAMED: AtomicU32 = AtomicU32::new(u32::MAX);
+        let composition = resource(MASK_OFFSET + 0x30);
+        let named = u32::from(!title_mask.is_null()) | u32::from(!composition.is_null()) << 1;
+        if NAMED.swap(named, Relaxed) != named {
+            tracing::info!(
+                reactive = !title_mask.is_null(),
+                reactive_state = format_args!("{:#x}", read::<u32>(desc, MASK_STATE)),
+                composition = !composition.is_null(),
+                composition_state = format_args!("{:#x}", read::<u32>(desc, MASK_STATE + 0x30)),
+                upscaler = ctx.backend.name(),
+                "upscaler: the masks the title's dispatch names (said when it changes)"
+            );
+        }
+    }
     if let Backend::Ffx(fsr) = &ctx.backend {
         return crate::fsr::dispatch(fsr, ctx.flags, desc, title_list);
     }
@@ -1836,11 +1930,44 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         if exposure.is_none() {
             NO_EXPOSURE.fetch_add(1, Relaxed);
         }
+        // The title's reactive mask (where its picture should follow the
+        // current frame: what FSR is given), in the layout a compute pass
+        // reads until the evaluation is recorded.
+        let mask_state = (tempo_switch::flag!("TEMPO_DLSS_REACTIVE_MASK", on)
+            && !title_mask.is_null()
+            && crate::resource::host_side(title_mask).is_some())
+        .then(|| read::<u32>(desc, MASK_STATE));
+        let mask_alias = mask_state.and_then(|_| crate::resource::alias_of(title_mask));
+        let (reactive, restore_mask) = reactive_input(
+            mask_state,
+            mask_alias.is_some(),
+            |from, to| {
+                crate::barriers::title_transition(list, title_mask as usize, u32::MAX, from, to);
+            },
+            || input(list, title_mask),
+        );
+        if reactive.is_some() {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::info!(
+                    state = ?mask_state.map(|s| format!("{s:#x}")),
+                    moved = restore_mask.is_some(),
+                    alias = mask_alias.is_some(),
+                    "DLSS: the title's reactive mask is given to the evaluation (TEMPO_DLSS_REACTIVE_MASK=0 leaves it out; said at the first one given)"
+                );
+            }
+        } else if !title_mask.is_null() {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::info!(
+                    host_copy = crate::resource::host_side(title_mask).is_some(),
+                    state = ?mask_state.map(|s| format!("{s:#x}")),
+                    "DLSS: a dispatch names a reactive mask the evaluation is not given (no host copy, a state no texture holds, or TEMPO_DLSS_REACTIVE_MASK=0; said once)"
+                );
+            }
+        }
         let raw = list.list.as_raw();
-        let wanted_render = [
-            ctx.max_render[0].max(render[0]),
-            ctx.max_render[1].max(render[1]),
-        ];
+        let wanted_render = feature_render_size(ctx.max_render, render, upscale);
         // Ray reconstruction where its guides and the title's camera are
         // there, else Super Resolution. A change of kind is a feature made
         // anew: its history starts over (the camera came or went).
@@ -1938,6 +2065,10 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
             map.set_resource(c"Depth", depth);
             map.set_resource(c"MotionVectors", vectors);
             map.set_resource(c"ExposureTexture", exposure.unwrap_or(std::ptr::null_mut()));
+            map.set_resource(
+                c"DLSS.Input.Bias.Current.Color.Mask",
+                reactive.unwrap_or(std::ptr::null_mut()),
+            );
             // ZerefDragnee1l 3c88d8940 / 1fd05bbf0: no NaN or infinity reaches NGX (one spreads as pink/white blobs).
             let safe_jitter = sanitize_jitter(jitter);
             let safe_scale = sanitize_mv_scale(scale);
@@ -1963,6 +2094,9 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
                 )
             }
         };
+        // The evaluation is recorded: the mask goes back to its producer's
+        // layout before anything else of the frame is.
+        drop(restore_mask);
         // NGX left the list in a state of its own.
         state.after_foreign(list);
         // The list's run needs the feature: released only after it.
@@ -2312,5 +2446,132 @@ mod nan_guard_tests {
         assert_eq!(sanitize_scalars(2.5, 8.3), (2.5, 8.3));
         assert_eq!(sanitize_scalars(0.0, -1.0), (1.0, 16.667));
         assert_eq!(sanitize_scalars(f32::NAN, f32::INFINITY), (1.0, 16.667));
+    }
+}
+
+/// From Clancy (ka1qux, clancy-larp 42c7341 and b601c23,
+/// `crates/clancy-gpu/src/dlss.rs`; GPL-3.0-or-later), the first after
+/// funk-larp 32cefbc.
+#[cfg(test)]
+mod reactive_mask_tests {
+    use super::{feature_render_size, reactive_input};
+
+    #[test]
+    fn a_feature_is_made_no_larger_than_its_output_and_covers_the_render() {
+        assert_eq!(
+            feature_render_size([2560, 1440], [1706, 960], [2560, 1440]),
+            [2560, 1440]
+        );
+        assert_eq!(
+            feature_render_size([3840, 2160], [1920, 1080], [2560, 1440]),
+            [2560, 1440]
+        );
+        assert_eq!(
+            feature_render_size([1920, 1080], [2560, 1440], [2560, 1440]),
+            [2560, 1440]
+        );
+        assert_eq!(
+            feature_render_size([3840, 2160], [2600, 1480], [2560, 1440]),
+            [2600, 1480]
+        );
+    }
+
+    #[test]
+    fn no_mask_or_a_state_no_texture_holds_gives_no_input_and_no_move() {
+        // None is a null resource or one with no host copy; a state that is
+        // not a texture's must not become the common state.
+        for state in [
+            None,
+            Some(0),
+            Some(1 << 7),
+            Some(1 << 6),
+            Some(0x8000_0004),
+            Some(2 | 4),
+        ] {
+            let (input, restore) = reactive_input::<u32, _>(
+                state,
+                false,
+                |_, _| panic!("a barrier for {state:?}"),
+                || panic!("an input for {state:?}"),
+            );
+            assert_eq!(input, None);
+            assert!(restore.is_none());
+        }
+    }
+
+    #[test]
+    fn a_format_alias_is_not_moved() {
+        let (input, restore) = reactive_input(
+            Some(crate::ffx::STATE_UNORDERED_ACCESS),
+            true,
+            |_, _| panic!("the producer's state does not describe the alias's copy"),
+            || Some(7),
+        );
+        assert_eq!(input, Some(7));
+        assert!(restore.is_none());
+    }
+
+    #[test]
+    fn a_mask_a_compute_pass_already_reads_is_not_moved() {
+        for state in [4, 4 | 8, 4 | 16] {
+            let (input, restore) =
+                reactive_input(Some(state), false, |_, _| panic!("a barrier"), || Some(7));
+            assert_eq!(input, Some(7));
+            assert!(restore.is_none());
+        }
+    }
+
+    #[test]
+    fn a_moved_mask_goes_back_when_the_borrow_ends_or_the_dispatch_leaves_early() {
+        use std::cell::RefCell;
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Step {
+            Barrier(u32, u32),
+            Lookup,
+            Evaluate,
+        }
+        use Step::*;
+        for (state, before) in [
+            (1, 0),
+            (2, 8),
+            (8, 0x80),
+            (16, 0x800),
+            (32, 0x400),
+            (256, 4),
+            (512, 0x10),
+        ] {
+            for (found, feature) in [(false, false), (true, false), (true, true)] {
+                let trace = RefCell::new(Vec::new());
+                let dispatch = || {
+                    let (input, restore) = reactive_input(
+                        Some(state),
+                        false,
+                        |from, to| trace.borrow_mut().push(Barrier(from, to)),
+                        || {
+                            trace.borrow_mut().push(Lookup);
+                            found.then_some(7)
+                        },
+                    );
+                    if !found {
+                        assert_eq!(input, None);
+                        assert!(restore.is_none());
+                        return;
+                    }
+                    assert_eq!(input, Some(7));
+                    if !feature {
+                        return; // no feature could be made
+                    }
+                    trace.borrow_mut().push(Evaluate);
+                    drop(restore);
+                };
+                dispatch();
+                let mut expected = vec![Barrier(before, 0x40), Lookup];
+                if feature {
+                    expected.push(Evaluate);
+                }
+                expected.push(Barrier(0x40, before));
+                assert_eq!(trace.into_inner(), expected);
+            }
+        }
     }
 }
