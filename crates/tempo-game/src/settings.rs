@@ -436,7 +436,8 @@ const QUALITY: &[Choice] = &[
     c("high", 2.0),
     c("ultra", 3.0),
 ];
-/// Ray-traced sun shadows: their Low gave blocky tiles (`tempo_hle::settings::floor`).
+/// Ray-traced sun shadows: their Low gave blocky tiles, so the row offers
+/// Medium up; left at default it keeps the title's own level.
 const QUALITY_MEDIUM_UP: &[Choice] = &[c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
 
 const fn field(at: usize, kind: Kind) -> Target {
