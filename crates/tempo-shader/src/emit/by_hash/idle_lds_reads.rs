@@ -56,4 +56,23 @@
     0xeae3498e6553afa8, // CS_CalcRasterClassificationListCounts
     0xe798cc38df9dabc0, // CS_LightMapPropagate
     0xf8f50ab85e7b10bb, // CS_DrawBatch
+    // From larp-frontier (cuddlyblanket's tree, 9b96193 by mythical,
+    // `crates/larp-shader/src/emit/by_hash/idle_lds_reads.rs`; GPL-3.0-or-later), after LarpCity's
+    // pull request #4059 as larp-xmem carries it (1b73a74, a22ff31). Reads seen out of the
+    // group's memory on a host (an LDS fault in an Aftermath capture), each from lanes outside
+    // EXEC:
+    // - CS_CullWaterPatchesUsingCalmingInfo, and the plane-shot program (a read past the
+    //   group's 131 dwords).
+    // - TemporalResolve1_Alpha: a read of the group's uint[385] followed by a select that keeps
+    //   the value only in the lanes that run.
+    // - CS_CalcRTClassificationListCounts: the same form on the group's uint[929], in two
+    //   captures; its raster sibling eae3498e6553afa8 is above.
+    0xcbf9b65f2249ba96, // CS_CullWaterPatchesUsingCalmingInfo
+    0xbad01f53f53248e5, // plane-shot
+    0x34992f2b65a789a5, // TemporalResolve1_Alpha
+    0x67353810417f6c19, // CS_CalcRTClassificationListCounts
+    // From Clancy (ka1qux, clancy-larp e565a71,
+    // `crates/clancy-shader/src/emit/by_hash/idle_lds_reads.rs`; GPL-3.0-or-later): its idle
+    // lanes keep float bits as the read's address.
+    0x06cf47dbd76827cd, // CS_Emit_Static_Sphere
 ]
