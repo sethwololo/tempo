@@ -466,6 +466,144 @@ const fn untested(
     }
 }
 
+/// A heading on a page, over the options of one kind: its title and their keys, in the order
+/// they are shown.
+pub struct Section {
+    pub page: Page,
+    pub title: &'static str,
+    pub keys: &'static [&'static str],
+}
+
+const fn section(page: Page, title: &'static str, keys: &'static [&'static str]) -> Section {
+    Section { page, title, keys }
+}
+
+/// The headings of the pages that have them, each page's in its order: a page with headings
+/// has every option of its under one (a test holds it to that); the others list theirs as
+/// [`SETTINGS`] has them.
+pub const SECTIONS: &[Section] = &[
+    section(
+        Page::Display,
+        "Screen",
+        &[
+            "resolution",
+            "display_mode",
+            "monitor",
+            "frame_rate",
+            "sync_interval",
+        ],
+    ),
+    section(Page::Display, "HDR", &["hdr", "hdr_paper_white"]),
+    section(Page::Display, "Ultrawide", &["hud_placement", "hud_scale"]),
+    section(
+        Page::Display,
+        "Performance overlay",
+        &[
+            "perf_overlay",
+            "perf_overlay_corner",
+            "perf_overlay_scale",
+            "perf_overlay_opacity",
+        ],
+    ),
+    section(
+        Page::Upscaling,
+        "Upscaler",
+        &[
+            "upscaler",
+            "upscaler_mode",
+            "upscaler_sharpening",
+            "sr_model",
+        ],
+    ),
+    section(
+        Page::Upscaling,
+        "Ray Reconstruction",
+        &["ray_reconstruction", "rr_model"],
+    ),
+    section(
+        Page::Upscaling,
+        "Frame generation",
+        &["frame_generation", "frame_generator", "fg_backend"],
+    ),
+    section(Page::Upscaling, "Latency", &["reflex"]),
+    section(Page::Upscaling, "The game's own", &["scaling_mode", "taa"]),
+    section(
+        Page::Effects,
+        "Brightness and colour",
+        &["exposure", "gamma", "vibrance", "luma_sharpen"],
+    ),
+    section(
+        Page::Effects,
+        "Motion blur",
+        &["motion_blur", "motion_blur_limit", "motion_blur_scale"],
+    ),
+    section(
+        Page::Effects,
+        "The game's screen effects",
+        &[
+            "depth_of_field",
+            "lens_flare",
+            "vignette",
+            "screen_gradient",
+            "screen_overlay",
+        ],
+    ),
+    section(Page::Effects, "Textures", &["texture_detail"]),
+    section(Page::Controls, "View", &["first_person"]),
+    section(
+        Page::Controls,
+        "Mouse",
+        &[
+            "mouse_look",
+            "mouse_sensitivity",
+            "mouse_invert",
+            "vehicle_camera",
+        ],
+    ),
+    section(Page::Controls, "Controller", &["prompts"]),
+    section(Page::Controls, "DualSense", &["ds_triggers", "ds_lightbar"]),
+    section(Page::Launch, "tempo", &["language", "log_level"]),
+    section(
+        Page::Launch,
+        "At the start",
+        &["movies", "warm_up", "safe_mode", "mods"],
+    ),
+    section(
+        Page::Launch,
+        "What the game sees",
+        &["console", "ultimate_edition"],
+    ),
+    section(
+        Page::Launch,
+        "Memory limits",
+        &["stream_budget", "card_budget"],
+    ),
+];
+
+/// The options of `page` in the order it shows them, each with the title of the heading it
+/// stands under (the same for the options of one heading, empty on a page without headings).
+pub fn laid_out(page: Page) -> Vec<(&'static str, &'static Setting)> {
+    let of = |key: &str| SETTINGS.iter().find(|s| s.key == key && s.page == page);
+    let headed: Vec<(&'static str, &'static Setting)> = SECTIONS
+        .iter()
+        .filter(|section| section.page == page)
+        .flat_map(|section| {
+            section
+                .keys
+                .iter()
+                .filter_map(move |key| Some((section.title, of(key)?)))
+        })
+        .collect();
+    if !headed.is_empty() {
+        return headed;
+    }
+    SETTINGS
+        .iter()
+        .filter(|s| s.page == page)
+        .map(|s| ("", s))
+        .collect()
+}
+
 /// Every option, in the order of the file and the menu. Left out of the
 /// title's graphics, advanced graphics and video parts: what the layer's
 /// presentation decides on this host (adapter and output, the other
@@ -2253,3 +2391,47 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
 ];
+
+#[cfg(test)]
+mod section_tests {
+    use super::{Page, SECTIONS, SETTINGS, laid_out};
+
+    #[test]
+    fn a_page_with_headings_has_each_of_its_options_under_one_once() {
+        for section in SECTIONS {
+            for key in section.keys {
+                let named = SETTINGS.iter().find(|s| s.key == *key);
+                assert_eq!(
+                    named.map(|s| s.page),
+                    Some(section.page),
+                    "{key} under {:?}",
+                    section.title
+                );
+            }
+        }
+        for page in Page::ALL {
+            let shown = laid_out(page);
+            let mut keys: Vec<&str> = shown.iter().map(|(_, s)| s.key).collect();
+            let mut all: Vec<&str> = SETTINGS
+                .iter()
+                .filter(|s| s.page == page)
+                .map(|s| s.key)
+                .collect();
+            keys.sort_unstable();
+            all.sort_unstable();
+            assert_eq!(keys, all, "{page:?}");
+            // The pages a player reads have headings; the advanced ones are plain lists.
+            let headed = shown.iter().all(|(title, _)| !title.is_empty());
+            assert_eq!(headed, !page.advanced(), "{page:?}");
+        }
+    }
+
+    #[test]
+    fn a_heading_s_options_stand_together() {
+        let shown = laid_out(Page::Controls);
+        let at = |key: &str| shown.iter().position(|(_, s)| s.key == key).unwrap();
+        assert_eq!(at("ds_lightbar"), at("ds_triggers") + 1);
+        assert_eq!(shown[at("ds_triggers")].0, "DualSense");
+        assert_eq!(shown[at("mouse_look")].0, "Mouse");
+    }
+}

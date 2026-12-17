@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
-use tempo_game::settings::{Control, Page, Setting, Target, When, file, shown};
+use tempo_game::settings::{Control, Page, Setting, Target, When, file, laid_out, shown};
 use tempo_gpu::overlay::{self, Picture};
 use tempo_theme::colour;
 use tempo_theme::text::{key, tr, trf};
@@ -98,6 +98,21 @@ const MOST_ROWS: usize = 30;
 
 fn visible() -> usize {
     ROWS.load(Ordering::Relaxed).max(1)
+}
+
+/// How many of the options whose headings are `headings`, from the first, fit in the room of
+/// `rows` rows. A heading stands over the first option shown and over each one whose heading
+/// is not that of the one before, and takes half a row ([`HEADING`]).
+fn fits(headings: impl Iterator<Item = &'static str>, rows: usize) -> usize {
+    let (mut room, mut over, mut n) = (2 * rows, "", 0);
+    for heading in headings {
+        let costs = if heading == over { 2 } else { 3 };
+        if costs > room {
+            break;
+        }
+        (room, over, n) = (room - costs, heading, n + 1);
+    }
+    n
 }
 
 #[derive(Default)]
@@ -187,9 +202,26 @@ fn on_page(s: &State, page: usize) -> Vec<usize> {
         };
         pick.map_or("default", |i| def.choices[i].text)
     };
-    (0..s.opts.len())
+    // In the order of the page's headings, as the launcher lists them.
+    let order = laid_out(PAGES[page]);
+    let place = |i: usize| {
+        order
+            .iter()
+            .position(|(_, def)| def.key == s.opts[i].def.key)
+    };
+    let mut list: Vec<usize> = (0..s.opts.len())
         .filter(|&i| s.opts[i].def.page == PAGES[page] && s.opts[i].def.listed(&chosen))
-        .collect()
+        .collect();
+    list.sort_by_key(|&i| place(i));
+    list
+}
+
+/// The heading each option of `list` (a page's, [`on_page`]) stands under, empty on a page
+/// without headings.
+fn headings(s: &State, page: usize, list: &[usize]) -> Vec<&'static str> {
+    let order = laid_out(PAGES[page]);
+    let of = |i: usize| order.iter().find(|(_, def)| def.key == s.opts[i].def.key);
+    list.iter().map(|&i| of(i).map_or("", |h| h.0)).collect()
 }
 
 /// Where `pick` stands in an option's picks: the default first.
@@ -422,11 +454,11 @@ fn act_on(s: &mut State, act: u32) {
         s.menu.advanced = Some(page);
     }
     let at = s.menu.cursor[page];
+    let headings = headings(s, page, &on_page(s, page));
     let top = &mut s.menu.top[page];
-    if at < *top {
-        *top = at;
-    } else if at >= *top + visible() {
-        *top = at + 1 - visible();
+    *top = (*top).min(at);
+    while at >= *top + fits(headings[*top..].iter().copied(), visible()) {
+        *top += 1;
     }
 }
 
@@ -580,6 +612,8 @@ enum Value {
 struct Line {
     /// Its place in the page's list.
     at: usize,
+    /// The heading it stands under, empty on a page without headings.
+    heading: &'static str,
     label: &'static str,
     /// What the default is, under the label.
     default: String,
@@ -725,6 +759,7 @@ fn view(s: &State) -> View {
     let list = on_page(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let top = s.menu.top[page];
+    let headings = headings(s, page, &list);
     let lines = list
         .iter()
         .enumerate()
@@ -735,6 +770,7 @@ fn view(s: &State) -> View {
             let selected = n == at;
             Line {
                 at: n,
+                heading: tr(headings[n]),
                 label: tr(opt.def.label),
                 default: default_said(opt),
                 value: value_of(opt, s.menu.edit.filter(|_| selected)),
@@ -907,6 +943,8 @@ const SUBTABS_H: f32 = 40.0;
 const PAGE_ABOUT_H: f32 = 26.0;
 /// An option's row, in points.
 const ROW: f32 = 52.0;
+/// A heading over the options of one kind: half a row ([`fits`] counts it so).
+const HEADING: f32 = ROW / 2.0;
 /// Text's sizes, in points.
 const LABEL: f32 = 18.0;
 const SMALL: f32 = 15.0;
@@ -1189,12 +1227,27 @@ fn ui_of(ui: &mut egui::Ui, view: &View, rows: usize) -> Vec<(Rect, Hit)> {
     y += SUBTABS_H + PAGE_ABOUT_H;
     // The options: the label, its default under it, the value's control.
     let value_x = inner.left() + inner.width() * 0.44;
-    for (n, line) in view.lines.iter().take(rows).enumerate() {
+    let shown = fits(view.lines.iter().map(|line| line.heading), rows);
+    let (mut over, mut under) = ("", 0);
+    for line in view.lines.iter().take(shown) {
+        // The stripes start anew under a heading.
+        if line.heading != over {
+            painter.text(
+                pos2(inner.left() + 16.0, y + HEADING / 2.0 - 1.0),
+                Align2::LEFT_CENTER,
+                line.heading.to_uppercase(),
+                tempo_theme::semibold(12.0),
+                colour::SAND,
+            );
+            y += HEADING;
+            (over, under) = (line.heading, 0);
+        }
+        under += 1;
         let row = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), ROW - 4.0));
         hits.push((row, Hit::Row(line.at)));
         if line.selected {
             look::selected(painter, row, view.device);
-        } else if n % 2 == 1 {
+        } else if under % 2 == 0 {
             painter.rect_filled(row, radius, colour::SURFACE);
         }
         let cy = row.center().y;
@@ -1428,6 +1481,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_heading_takes_half_a_row_of_the_room() {
+        let page = ["Screen", "Screen", "Screen", "HDR", "HDR", "Ultrawide"];
+        let from = |top: usize, rows| fits(page[top..].iter().copied(), rows);
+        // Four rows: a heading and three options, and half a row left for no other.
+        assert_eq!(from(0, 4), 3);
+        // Five: the second heading and one option under it.
+        assert_eq!(from(0, 5), 4);
+        assert_eq!(from(3, 4), 3);
+        // A page without headings shows a row for each.
+        assert_eq!(fits([""; 9].into_iter(), 4), 4);
+        assert_eq!(fits(["Screen"].into_iter(), 4), 1);
+    }
+
+    #[test]
     fn every_text_shown_over_the_game_is_in_the_tables() {
         let sources = [
             include_str!("menu.rs"),
@@ -1452,6 +1519,7 @@ mod tests {
     fn view(device: Device, editing: bool) -> View {
         let line = |at, label, value, selected| Line {
             at,
+            heading: if at == 0 { "Screen" } else { "HDR" },
             label,
             default: "Default: 60".to_owned(),
             value,

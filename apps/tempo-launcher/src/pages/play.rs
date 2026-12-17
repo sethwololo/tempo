@@ -99,8 +99,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
-/// The cards beside the run's: what this computer lacks, where it lacks something, and how the
-/// shaders stand.
+/// The cards beside the run's: what this computer lacks, where it lacks something, how the
+/// shaders stand, and how this version stands against the latest release.
 fn side(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, gap: f32) {
     if crate::pages::system::has_problems(app) {
         card(ui, |ui| {
@@ -113,6 +113,8 @@ fn side(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, gap: f32) {
         ui.add_space(gap);
     }
     card(ui, |ui| shaders(app, ui, ctx));
+    ui.add_space(gap);
+    card(ui, |ui| super::updates::brief(app, ui));
 }
 
 /// The title's settings file as it stands, for the game chosen: nothing written where there is

@@ -56,6 +56,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Borderless", "无边框"),
     ("Bottom left", "左下"),
     ("Bottom right", "右下"),
+    ("Brightness and colour", "亮度与色彩"),
     (
         "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
         "最终画面的亮度，以 EV 为单位；0.0 保持游戏原样。",
@@ -99,6 +100,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Compiling shaders", "正在编译着色器"),
     ("Components", "组件"),
     ("Console", "主机"),
+    ("Controller", "手柄"),
     ("Controls", "操控"),
     ("Copied per frame", "每帧复制"),
     ("Copy", "复制"),
@@ -275,6 +277,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Language, console, safe mode, intro movies, memory limits…",
         "语言、主机、安全模式、开场影片、内存限制…",
     ),
+    ("Latency", "延迟"),
     ("Launch", "启动"),
     ("Launch options", "启动选项"),
     ("Lens flare", "镜头光晕"),
@@ -316,6 +319,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Main", "主显示器"),
     ("Make the desktop shortcut again", "重新创建桌面快捷方式"),
     ("Manage profiles…", "管理档案…"),
+    ("Memory limits", "内存上限"),
     (
         "Microsoft's Direct3D 12 runtime, newer than Windows' own: the layer needs it for buffer views by byte offset. Without it, Windows' runtime is used and those views are made by element.",
         "微软的 Direct3D 12 运行时，比 Windows 自带的更新：tempo 需要它来按字节偏移创建缓冲区视图。没有它时使用 Windows 的运行时，这些视图按元素创建。",
@@ -327,6 +331,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Motion blur", "动态模糊"),
     ("Motion blur limit", "动态模糊上限"),
     ("Motion blur scale", "动态模糊强度"),
+    ("Mouse", "鼠标"),
     ("Mouse look", "鼠标视角"),
     ("move", "移动"),
     (
@@ -525,6 +530,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "安全模式已开启：开启期间不加载任何模组。",
     ),
     ("Saves · {0}", "存档 · {0}"),
+    ("Screen", "屏幕"),
     ("Screen edges", "屏幕边缘"),
     ("Screen overlay", "屏幕叠加层"),
     ("Select", "选择"),
@@ -547,6 +553,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Shaders ready", "着色器已就绪"),
     ("Shadows", "阴影"),
     ("Shared memory", "共享内存"),
+    ("Shared memory in use", "已用共享内存"),
     (
         "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
         "仅对最终画面亮度进行锐化，可配合任意超分辨率器或不使用：0.4 轻微，0.65 中等，1.0 强烈。",
@@ -607,6 +614,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo {0} 以 {1} 结束：请在管理员命令提示符中运行以查看原因。",
     ),
     ("tempo {0} is out", "tempo {0} 已发布"),
+    ("tempo's limit", "tempo 的上限"),
     ("Temporal anti-aliasing", "时间抗锯齿"),
     ("Texture detail", "纹理细节"),
     ("Texture distance", "纹理距离"),
@@ -697,6 +705,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The game's output: its size and rate, its window and monitor, HDR, and the HUD on an ultrawide screen.",
         "游戏的输出：尺寸与帧率、窗口与显示器、HDR，以及超宽屏上的 HUD。",
     ),
+    ("The game's own", "游戏自带"),
     (
         "The game's own render size as a share of the output's. Not used while an upscaler of the row above is chosen.",
         "游戏自身的渲染尺寸，占输出尺寸的比例。上一行选择了超分辨率器时不使用。",
@@ -705,6 +714,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The game's programs prepared to run here. Made again at the next start.",
         "为在此运行而准备的游戏程序。下次启动时重新生成。",
     ),
+    ("The game's screen effects", "游戏的屏幕效果"),
     (
         "The game's shaders are translated and compiled the first time, and kept. After a driver or tempo update, or once cleared, they are made again while the game's menu shows, which takes minutes: the precompile makes them beforehand.",
         "游戏的着色器在第一次运行时转译并编译，然后保存下来。驱动或 tempo 更新后，或清除之后，它们会在游戏菜单显示时重新生成，需要几分钟：预编译可以提前完成这一步。",
@@ -861,6 +871,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultimate Edition content", "Ultimate Edition 内容"),
     ("Ultra performance", "超高性能"),
     ("Ultra quality", "超高质量"),
+    ("Ultrawide", "超宽屏"),
     ("Unknown build", "未知版本"),
     ("Unpacking", "正在解压"),
     ("Update available: {0}", "有可用更新：{0}"),
@@ -868,6 +879,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Updated from {0} to {1}.", "已从 {0} 更新到 {1}。"),
     ("Updated to {0}", "已更新到 {0}"),
     ("Updates", "更新"),
+    ("Updates, on the System page", "更新，在“系统”页面"),
+    ("Updating", "正在更新"),
     (
         "Updating tempo: Play waits for it",
         "正在更新 tempo：完成后才能开始游戏",
@@ -889,6 +902,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("V-sync interval", "垂直同步间隔"),
     ("Vehicle camera", "载具镜头"),
     ("Vibrance", "Vibrance"),
+    ("View", "视角"),
     (
         "View and Menu together open and close it. A change is saved as it is made.",
         "同时按 View 和 Menu 可打开或关闭菜单。更改会立即保存。",
@@ -905,6 +919,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "生成这些帧的技术：DLSS（RTX 40 和 50；RTX 50 支持 3x 和 4x）、FSR（任意显卡）、MVFG（tempo 自带，任意显卡，最高 4x）、XeSS（任意显卡；可在启动器的“系统”页面安装）、Ditto（未随附）或 Skodar（通过 NVIDIA Streamline 的 DLSS）。Skodar 和 XeSS 在下次启动时生效。在 AMD 或 Intel 显卡上选择 DLSS 会改用 FSR。",
     ),
     ("What is new in {0}", "{0} 的新内容"),
+    ("What the game sees", "游戏所见"),
     (
         "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
         "运行日志保留的内容：全部（用于提交问题报告），或仅警告和错误。",
@@ -928,6 +943,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Windows' administrator prompt was declined.",
         "Windows 的管理员提示被拒绝。",
     ),
+    ("Windows' budget", "Windows 的预算"),
     (
         "Windows' own Direct3D 12 runtime is used: tempo prefers the Agility SDK's (Components installs it).",
         "当前使用 Windows 自带的 Direct3D 12 运行时：tempo 更倾向于使用 Agility SDK 的运行时（可在“组件”中安装）。",

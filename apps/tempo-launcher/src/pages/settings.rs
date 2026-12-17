@@ -21,7 +21,7 @@ use std::path::Path;
 
 use eframe::egui;
 use egui::{RichText, Stroke};
-use tempo_game::settings::{Control, Page, SAFE_MODE, SETTINGS, Setting, When, file};
+use tempo_game::settings::{Control, Page, SAFE_MODE, SETTINGS, Setting, When, file, laid_out};
 use tempo_theme::colour;
 use tempo_theme::text::{tr, trf};
 
@@ -127,7 +127,16 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 Ok(Some(i)) => s.choices[i].text,
                 _ => "default",
             };
-            for (n, s) in SETTINGS.iter().filter(|s| s.page == page).enumerate() {
+            // The page's headings, each over its options; the stripes start anew under one.
+            let (mut under, mut n) = ("", 0);
+            for (heading, s) in laid_out(page) {
+                if heading != under {
+                    ui.add_space(if under.is_empty() { 2.0 } else { 16.0 });
+                    caption(ui, tr(heading), colour::SAND);
+                    ui.add_space(6.0);
+                    (under, n) = (heading, 0);
+                }
+                n += 1;
                 let now = current(&parsed, s);
                 // An option of another one's choice is held without it.
                 let needs = unmet(s, &chosen);
@@ -148,7 +157,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 let marks = Marks::of(s, &now, safe);
                 let stacked = marks.stacked(ui, w_when);
                 let height = (about + 50.0).max(stacked.unwrap_or(0.0) + 16.0).max(ROW);
-                row(ui, n, height, |ui| {
+                row(ui, n - 1, height, |ui| {
                     name(ui, w_name, s, needs);
                     let asked = cell(ui, w_value, |ui| {
                         ui.add_enabled_ui(needs.is_none(), |ui| value(ui, w_value, s, &now))

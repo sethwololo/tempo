@@ -19,14 +19,17 @@ const PAD: f32 = 14.0;
 /// The compact strip's height, and the baseline of its text.
 const STRIP: f32 = 38.0;
 const STRIP_BASE: f32 = 25.5;
-/// The widths of the other two levels.
+/// The standard level's width; the detailed one is two columns, each [`COLUMN`] wide inside,
+/// [`BETWEEN`] apart with a line between them: the frame at the left, memory at the right.
 const STANDARD_W: f32 = 320.0;
-const DETAILED_W: f32 = 360.0;
+const COLUMN: f32 = 316.0;
+const BETWEEN: f32 = 28.0;
+const DETAILED_W: f32 = 2.0 * (PAD + COLUMN) + BETWEEN;
 /// The most a level takes (the compact one's width with frame generation's rate and five
 /// digits a figure; the others' heights with every row): the picture is cut to what is drawn.
 const COMPACT_MOST: (f32, f32) = (640.0, STRIP);
 const STANDARD_MOST_H: f32 = 290.0;
-const DETAILED_MOST_H: f32 = 700.0;
+const DETAILED_MOST_H: f32 = 460.0;
 /// A row of a name and its figure: its height, and its baseline below its top.
 const ROW: f32 = 24.0;
 const ROW_BASE: f32 = 17.0;
@@ -54,7 +57,7 @@ const ROUND: f32 = 7.0;
 /// points than theirs, and is read during play.
 const OWN: f32 = 7.0 / 6.0;
 /// The widest level, at that size.
-pub(super) const WIDEST: u32 = (COMPACT_MOST.0 * OWN) as u32 + 1;
+pub(super) const WIDEST: u32 = (DETAILED_W.max(COMPACT_MOST.0) * OWN) as u32 + 1;
 
 /// The rate frame generation presents at.
 const GENERATED: Color32 = colour::OK;
@@ -114,6 +117,15 @@ impl Face {
         match self {
             Face::Plain | Face::Semibold => 0.93,
             Face::Mono => 1.0,
+        }
+    }
+
+    /// How high its capitals and digits stand over the baseline, as a part of its size (the
+    /// same tables: 0.66 and 0.71).
+    fn capital(self) -> f32 {
+        match self {
+            Face::Plain | Face::Semibold => 0.66,
+            Face::Mono => 0.71,
         }
     }
 }
@@ -177,6 +189,14 @@ impl Pen<'_> {
                 .left();
         }
         x
+    }
+
+    /// A short name in capitals from `x`, before a figure `beside` points high whose baseline
+    /// is `y`: smaller than the figure, it stands at the middle of the figure's digits, not
+    /// on their baseline, where it would look dropped. Where it ends.
+    fn label(&self, x: f32, y: f32, text: &str, beside: f32) -> f32 {
+        let lift = (Face::Mono.capital() * beside - Face::Semibold.capital() * CAPS) / 2.0;
+        self.left(x, y - lift.max(0.0), &[caps(text)])
     }
 
     /// How wide `pieces` are, one after the other.
@@ -310,8 +330,8 @@ pub(super) fn paint(reading: &Reading, look: Look, output: (u32, u32)) -> Glass 
             let pen = Pen { painter, scale };
             let took = match look.level {
                 Level::Compact => compact(&pen, reading),
-                Level::Standard => panel(&pen, reading, STANDARD_W, false),
-                Level::Detailed => panel(&pen, reading, DETAILED_W, true),
+                Level::Standard => standard(&pen, reading),
+                Level::Detailed => detailed(&pen, reading),
             };
             painter.set(
                 under,
@@ -377,9 +397,12 @@ fn compact(pen: &Pen, r: &Reading) -> egui::Vec2 {
     x = pen.left(x, y, &[value(&figure(ms, 5, 1)), unit(" ms")]);
     x = between(x);
     let percent = |v: f32| format!("{}%", figure(v, 3, 0));
-    x = pen.left(x, y, &[caps("GPU "), value(&percent(r.busy))]);
+    let big = FIGURE + 1.0;
+    x = pen.label(x, y, "GPU ", big);
+    x = pen.left(x, y, &[value(&percent(r.busy))]);
     x = between(x);
-    x = pen.left(x, y, &[caps("CPU "), value(&percent(r.cpu_share))]);
+    x = pen.label(x, y, "CPU ", big);
+    x = pen.left(x, y, &[value(&percent(r.cpu_share))]);
     if let Some(v) = &r.vram {
         x = between(x);
         let used = format!("{:.1}/{:.1}", gb(v.used), gb(v.budget));
@@ -388,27 +411,46 @@ fn compact(pen: &Pen, r: &Reading) -> egui::Vec2 {
         } else {
             colour::IVORY
         };
-        x = pen.left(
-            x,
-            y,
-            &[
-                caps("VRAM "),
-                (Face::Mono, FIGURE + 1.0, tint, &used),
-                unit(" GB"),
-            ],
-        );
+        x = pen.label(x, y, "VRAM ", big);
+        x = pen.left(x, y, &[(Face::Mono, big, tint, &used), unit(" GB")]);
     }
     vec2(x + PAD, STRIP)
 }
 
-/// The standard level, and with `detailed` the detailed one: a panel `width` wide. The size
-/// it takes.
-fn panel(pen: &Pen, r: &Reading, width: f32, detailed: bool) -> egui::Vec2 {
-    let (x0, x1) = (PAD, width - PAD);
-    let mut y = PAD;
+/// A row of a name and, at the right, its figure.
+fn row(pen: &Pen, (x0, x1): (f32, f32), y: f32, label: &str, figure: &[Piece]) {
+    pen.left(x0, y + ROW_BASE, &[name(label)]);
+    pen.right(x1, y + ROW_BASE, figure);
+}
 
-    // The head: the title's rate, large, the rate frame generation presents at after it,
-    // and a frame's time at the right.
+/// A row of a short name, a bar and a figure with its unit, the three on one middle line.
+fn bar_row(
+    pen: &Pen,
+    (x0, x1): (f32, f32),
+    y: f32,
+    label: &str,
+    (parts, mark): (&[(f32, Color32)], Option<f32>),
+    figure: &[Piece],
+) {
+    pen.label(x0, y + ROW_BASE, label, FIGURE);
+    let middle = y + ROW_BASE - Face::Mono.capital() * FIGURE / 2.0;
+    pen.bar((x0 + BAR_FROM, x1 - BAR_FIGURE), middle, BAR_H, parts, mark);
+    pen.right(x1, y + ROW_BASE, figure);
+}
+
+fn percent(v: f32) -> String {
+    if v.is_finite() {
+        format!("{v:.0}%")
+    } else {
+        "-".to_owned()
+    }
+}
+
+/// The frame, from `x.0` to `x.1` under `y`: the title's rate, large, with the rate frame
+/// generation presents at after it and a frame's time at the right; the lows; the graph; the
+/// card's and the processor's time a frame; and, `detailed`, the rest of what is known of
+/// the frame. Where it ends.
+fn frames(pen: &Pen, r: &Reading, (x0, x1): (f32, f32), mut y: f32, detailed: bool) -> f32 {
     let (rate, ms) = r.rate.unwrap_or((f32::NAN, f32::NAN));
     let base = y + 28.0;
     let rate = if rate.is_finite() {
@@ -478,135 +520,138 @@ fn panel(pen: &Pen, r: &Reading, width: f32, detailed: bool) -> egui::Vec2 {
     graph(pen, r, (x0, x1), y);
     y += GRAPH_H + 8.0;
 
-    // A row of a short name, a bar and a figure with its unit.
-    let bar_row = |y: f32, label: &str, parts: &[(f32, Color32)], mark, figure: &[Piece]| {
-        pen.left(
-            x0,
-            y + ROW_BASE,
-            &[(Face::Semibold, CAPS, colour::DIM, label)],
-        );
-        pen.bar(
-            (x0 + BAR_FROM, x1 - BAR_FIGURE),
-            y + ROW_BASE - 5.0,
-            BAR_H,
-            parts,
-            mark,
-        );
-        pen.right(x1, y + ROW_BASE, figure);
-    };
     // The card's and the processor's time a frame, each bar its part of the frame's: the
     // fuller one is what the frame waits on.
     for (label, part) in [("GPU", r.gpu), ("CPU", r.cpu)] {
         bar_row(
+            pen,
+            (x0, x1),
             y,
             label,
-            &[(part / ms, colour::AMBER)],
-            None,
+            (&[(part / ms, colour::AMBER)], None),
             &[value(&time(part)), unit(" ms")],
         );
         y += ROW;
     }
-    // A row of a name and a figure.
-    let row = |y: f32, label: &str, figure: &[Piece]| {
-        pen.left(x0, y + ROW_BASE, &[name(label)]);
-        pen.right(x1, y + ROW_BASE, figure);
-    };
     if detailed {
-        let percent = |v: f32| {
-            if v.is_finite() {
-                format!("{v:.0}%")
-            } else {
-                "-".to_owned()
-            }
-        };
-        row(y, tr("GPU load"), &[value(&percent(r.busy))]);
+        row(pen, (x0, x1), y, tr("GPU load"), &[value(&percent(r.busy))]);
         y += ROW;
-        row(y, tr("GPU idle"), &[value(&time(r.idle)), unit(" ms")]);
+        let idle = time(r.idle);
+        let idle = [value(&idle), unit(" ms")];
+        row(pen, (x0, x1), y, tr("GPU idle"), &idle);
         y += ROW;
-        row(y, tr("CPU load"), &[value(&percent(r.cpu_share))]);
+        let load = percent(r.cpu_share);
+        row(pen, (x0, x1), y, tr("CPU load"), &[value(&load)]);
         y += ROW;
         let copied = if r.copied.is_finite() {
             format!("{:.0}", r.copied)
         } else {
             "-".to_owned()
         };
-        row(y, tr("Copied per frame"), &[value(&copied), unit(" MB")]);
+        let copied = [value(&copied), unit(" MB")];
+        row(pen, (x0, x1), y, tr("Copied per frame"), &copied);
         y += ROW;
-        row(
+    }
+    y
+}
+
+/// The shaders being compiled, if any, from `x.0` to `x.1` under `y`: how many, and
+/// `detailed`, how many now and how many wait. Where it ends.
+fn compiling(pen: &Pen, r: &Reading, (x0, x1): (f32, f32), mut y: f32, detailed: bool) -> f32 {
+    if r.making + r.queued == 0 {
+        return y;
+    }
+    let count = if detailed {
+        trf("{0} now, {1} queued", &[&r.making, &r.queued])
+    } else {
+        (r.making + r.queued).to_string()
+    };
+    let label = [(Face::Plain, NAME, colour::ORANGE, tr("Compiling shaders"))];
+    let face = if detailed { Face::Plain } else { Face::Mono };
+    let count = [(face, FIGURE, colour::ORANGE, count.as_str())];
+    pen.left(x0, y + ROW_BASE, &label);
+    // Where a language's words leave the count no room beside them, it goes under.
+    if pen.width(&label) + pen.width(&count) + 10.0 > x1 - x0 {
+        y += ROW - 3.0;
+    }
+    pen.right(x1, y + ROW_BASE, &count);
+    y + ROW
+}
+
+/// The card's memory in use over its budget: orange past it.
+fn over(used: u64, budget: u64) -> Color32 {
+    if used > budget {
+        colour::ORANGE
+    } else {
+        colour::IVORY
+    }
+}
+
+/// The standard level: one column. The size it takes.
+fn standard(pen: &Pen, r: &Reading) -> egui::Vec2 {
+    let x = (PAD, STANDARD_W - PAD);
+    let mut y = frames(pen, r, x, PAD, false);
+    if let Some(v) = &r.vram {
+        // In use of the budget, with a mark at what the layer aims to keep under.
+        let whole = v.budget.max(v.used).max(1) as f32;
+        let used = format!("{:.1}/{:.1}", gb(v.used), gb(v.budget));
+        let fill = if v.used > v.budget {
+            colour::ORANGE
+        } else {
+            colour::SAND
+        };
+        bar_row(
+            pen,
+            x,
             y,
-            "RAM",
-            &[value(&format!("{:.1}", gb(r.ram))), unit(" GB")],
+            "VRAM",
+            (
+                &[(v.used as f32 / whole, fill)],
+                Some(v.target as f32 / whole),
+            ),
+            &[
+                (Face::Mono, FIGURE, over(v.used, v.budget), &used),
+                unit(" GB"),
+            ],
         );
         y += ROW;
     }
+    y = compiling(pen, r, x, y, false);
+    vec2(STANDARD_W, y + PAD - 4.0)
+}
 
+/// The detailed level: the frame in a column at the left, memory and what is being made in
+/// one at the right, a line between them. The size it takes.
+fn detailed(pen: &Pen, r: &Reading) -> egui::Vec2 {
+    let left = (PAD, PAD + COLUMN);
+    let right = (left.1 + BETWEEN, left.1 + BETWEEN + COLUMN);
+    let a = frames(pen, r, left, PAD, true);
+    let mut b = PAD;
     if let Some(v) = &r.vram {
-        let over = |used: u64, budget: u64| {
-            if used > budget {
-                colour::ORANGE
-            } else {
-                colour::IVORY
-            }
-        };
-        if detailed {
-            y = memory(pen, v, (x0, x1), y);
-        } else {
-            // In use of the budget, with a mark at what the layer aims to keep under.
-            let whole = v.budget.max(v.used).max(1) as f32;
-            let used = format!("{:.1}/{:.1}", gb(v.used), gb(v.budget));
-            let fill = if v.used > v.budget {
-                colour::ORANGE
-            } else {
-                colour::SAND
-            };
-            bar_row(
-                y,
-                "VRAM",
-                &[(v.used as f32 / whole, fill)],
-                Some(v.target as f32 / whole),
-                &[
-                    (Face::Mono, FIGURE, over(v.used, v.budget), &used),
-                    unit(" GB"),
-                ],
-            );
-            y += ROW;
-        }
-        if let (true, Some((used, budget))) = (detailed, v.shared) {
-            let shared = format!("{:.1} / {:.1}", gb(used), gb(budget));
-            row(
-                y,
-                tr("Shared memory"),
-                &[
-                    (Face::Mono, FIGURE, over(used, budget), &shared),
-                    unit(" GB"),
-                ],
-            );
-            y += ROW;
+        b = memory(pen, v, right, b);
+        if let Some((used, budget)) = v.shared {
+            let (figure, of) = size(used);
+            let shared = [(Face::Mono, FIGURE, over(used, budget), &*figure), unit(of)];
+            row(pen, right, b, tr("Shared memory in use"), &shared);
+            b += ROW;
         }
     }
-
-    if detailed {
-        row(y, tr("Pipelines"), &[value(&r.pipelines.to_string())]);
-        y += ROW;
-    }
-    if r.making + r.queued > 0 {
-        let count = if detailed {
-            trf("{0} now, {1} queued", &[&r.making, &r.queued])
-        } else {
-            (r.making + r.queued).to_string()
-        };
-        let label = [(Face::Plain, NAME, colour::ORANGE, tr("Compiling shaders"))];
-        let face = if detailed { Face::Plain } else { Face::Mono };
-        let count = [(face, FIGURE, colour::ORANGE, count.as_str())];
-        pen.left(x0, y + ROW_BASE, &label);
-        // Where a language's words leave the count no room beside them, it goes under.
-        if pen.width(&label) + pen.width(&count) + 10.0 > x1 - x0 {
-            y += ROW - 3.0;
-        }
-        pen.right(x1, y + ROW_BASE, &count);
-        y += ROW;
-    }
-    vec2(width, y + PAD - 4.0)
+    let ram = format!("{:.1}", gb(r.ram));
+    row(pen, right, b, "RAM", &[value(&ram), unit(" GB")]);
+    b += ROW;
+    row(
+        pen,
+        right,
+        b,
+        tr("Pipelines"),
+        &[value(&r.pipelines.to_string())],
+    );
+    b += ROW;
+    b = compiling(pen, r, right, b, true);
+    let bottom = a.max(b);
+    let line = left.1 + BETWEEN / 2.0;
+    pen.fill(line, PAD, line + pen.pixel(), bottom - 4.0, GUIDE);
+    vec2(DETAILED_W, bottom + PAD - 4.0)
 }
 
 /// The last frames' times from `x.0` to `x.1` under `top`, the newest at the right: a bar
@@ -649,42 +694,24 @@ fn graph(pen: &Pen, r: &Reading, (x0, x1): (f32, f32), top: f32) {
     }
 }
 
-/// The card's memory at the detailed level, from `x.0` to `x.1` under `y`: in use, what the
-/// layer aims to keep under and the budget; a bar of the groups one after the other,
-/// largest first, on a scale whose whole is the largest of those, with a mark at the
-/// target; and a row for each group. Where it ends.
+/// The card's memory at the detailed level, from `x.0` to `x.1` under `y`: what is in use,
+/// large, on the baseline the frame's rate has in its column; a bar of the groups one after
+/// the other, largest first, on a scale whose whole is the largest of what is in use, the
+/// limit and the budget, with a mark at the limit; the limit the layer keeps under and the
+/// budget Windows gives, each named; and a row for each group. Where it ends.
 fn memory(pen: &Pen, v: &Vram, (x0, x1): (f32, f32), mut y: f32) -> f32 {
-    let tint = if v.used > v.budget {
-        colour::ORANGE
-    } else {
-        colour::IVORY
-    };
-    let figures = format!(
-        "{:.1} / {:.1} / {:.1}",
-        gb(v.used),
-        gb(v.target),
-        gb(v.budget)
-    );
-    pen.left(
-        x0,
-        y + ROW_BASE,
-        &[(Face::Semibold, CAPS, colour::DIM, "VRAM")],
-    );
+    let base = y + 28.0;
+    let used = format!("{:.1}", gb(v.used));
+    pen.label(x0, base, "VRAM", HEAD - 12.0);
     pen.right(
         x1,
-        y + ROW_BASE,
+        base,
         &[
-            (Face::Mono, FIGURE, tint, &figures),
-            (Face::Plain, UNIT, colour::DIM, " GB"),
+            (Face::Mono, HEAD - 12.0, over(v.used, v.budget), &used),
+            (Face::Semibold, CAPS + 1.0, colour::DIM, " GB"),
         ],
     );
-    y += ROW;
-    pen.right(
-        x1,
-        y + 9.0,
-        &[(Face::Plain, 12.5, colour::DIM, tr("used / target / budget"))],
-    );
-    y += 20.0;
+    y = base + 18.0;
     let held: u64 = v.groups.iter().map(|g| g.1).sum();
     let whole = v.budget.max(v.used).max(held).max(1) as f32;
     let parts: Vec<(f32, Color32)> = v
@@ -693,7 +720,24 @@ fn memory(pen: &Pen, v: &Vram, (x0, x1): (f32, f32), mut y: f32) -> f32 {
         .map(|&(g, bytes)| (bytes as f32 / whole, group_colour(g)))
         .collect();
     pen.bar((x0, x1), y, 8.0, &parts, Some(v.target as f32 / whole));
-    y += 12.0;
+    y += 10.0;
+    // The bar's two measures, each by its sign on the bar: the mark, and the bar's whole.
+    for (label, bytes, limit) in [
+        (tr("tempo's limit"), v.target, true),
+        (tr("Windows' budget"), v.budget, false),
+    ] {
+        let base = y + ROW_BASE;
+        if limit {
+            pen.fill(x0 + 3.0, base - 11.0, x0 + 5.0, base + 1.0, colour::IVORY);
+        } else {
+            pen.fill(x0, base - 8.0, x0 + 9.0, base - 2.0, GUIDE);
+        }
+        pen.left(x0 + 16.0, base, &[name(label)]);
+        let figure = format!("{:.1}", gb(bytes));
+        pen.right(x1, base, &[value(&figure), unit(" GB")]);
+        y += ROW;
+    }
+    y += 2.0;
     for &(group, bytes) in &v.groups {
         let base = y + 15.0;
         pen.fill(x0, base - 9.0, x0 + 9.0, base, group_colour(group));
@@ -807,6 +851,7 @@ mod tests {
             "{detailed:?}"
         );
         assert!(detailed.1 > standard.1 && standard.1 > compact.1);
+        assert!(detailed.0 > 2.0 * standard.0, "two columns: {detailed:?}");
     }
 
     #[test]

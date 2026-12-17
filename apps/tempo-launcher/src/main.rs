@@ -625,7 +625,9 @@ mod tests {
     /// that is not all capitals (an acronym), and is not a name written alike in every
     /// language.
     fn words(text: &str) -> bool {
-        const NAMES: [&str; 9] = [
+        const NAMES: [&str; 11] = [
+            "tempo",
+            "DualSense",
             "Series X",
             "Series S",
             "PlayStation",
@@ -644,12 +646,14 @@ mod tests {
 
     #[test]
     fn the_settings_texts_are_in_the_tables() {
-        use tempo_game::settings::{Page, SETTINGS, shown};
+        use tempo_game::settings::{Page, SECTIONS, SETTINGS, shown};
         let mut texts = Vec::new();
         for page in Page::ALL {
             texts.push(page.name().to_owned());
             texts.push(page.about().to_owned());
         }
+        let headings = SECTIONS.iter().map(|section| section.title);
+        texts.extend(headings.filter(|t| words(t)).map(str::to_owned));
         // The pages under Advanced keep their options' texts in English: only their names
         // and the line under them are shown in the language.
         for s in SETTINGS.iter().filter(|s| !s.page.advanced()) {

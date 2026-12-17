@@ -59,6 +59,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Borderless", "Без рамки"),
     ("Bottom left", "Снизу слева"),
     ("Bottom right", "Снизу справа"),
+    ("Brightness and colour", "Яркость и цвет"),
     (
         "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
         "Яркость готового изображения, в шагах EV; 0.0 оставляет его таким, каким его делает игра.",
@@ -105,6 +106,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Compiling shaders", "Компиляция шейдеров"),
     ("Components", "Компоненты"),
     ("Console", "Консоль"),
+    ("Controller", "Контроллер"),
     ("Controls", "Управление"),
     ("Copied per frame", "Копируется за кадр"),
     ("Copy", "Копировать"),
@@ -290,6 +292,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Language, console, safe mode, intro movies, memory limits…",
         "Язык, консоль, безопасный режим, вступительные ролики, ограничения памяти…",
     ),
+    ("Latency", "Задержка"),
     ("Launch", "Запуск"),
     ("Launch options", "Параметры запуска"),
     ("Lens flare", "Блики объектива"),
@@ -337,6 +340,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Создать ярлык на рабочем столе заново",
     ),
     ("Manage profiles…", "Управление профилями…"),
+    ("Memory limits", "Пределы памяти"),
     (
         "Microsoft's Direct3D 12 runtime, newer than Windows' own: the layer needs it for buffer views by byte offset. Without it, Windows' runtime is used and those views are made by element.",
         "Среда выполнения Direct3D 12 от Microsoft, новее встроенной в Windows: tempo она нужна для представлений буферов по байтовому смещению. Без неё используется среда Windows, и эти представления создаются поэлементно.",
@@ -348,6 +352,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Motion blur", "Размытие в движении"),
     ("Motion blur limit", "Предел размытия в движении"),
     ("Motion blur scale", "Масштаб размытия в движении"),
+    ("Mouse", "Мышь"),
     ("Mouse look", "Обзор мышью"),
     ("move", "перемещение"),
     (
@@ -576,6 +581,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Включён безопасный режим: пока он включён, моды не загружаются.",
     ),
     ("Saves · {0}", "Сохранения · {0}"),
+    ("Screen", "Экран"),
     ("Screen edges", "Края экрана"),
     ("Screen overlay", "Экранное наложение"),
     ("Select", "Выбрать"),
@@ -601,6 +607,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Shaders ready", "Шейдеры готовы"),
     ("Shadows", "Тени"),
     ("Shared memory", "Общая память"),
+    ("Shared memory in use", "Общая память занято"),
     (
         "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
         "Резкость только по яркости готового изображения, с любым апскейлером или без него: 0.4 — слабо, 0.65 — средне, 1.0 — сильно.",
@@ -664,6 +671,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo {0} завершился с кодом {1}: запустите его из командной строки администратора, чтобы узнать причину.",
     ),
     ("tempo {0} is out", "Вышел tempo {0}"),
+    ("tempo's limit", "Предел tempo"),
     ("Temporal anti-aliasing", "Временное сглаживание"),
     ("Texture detail", "Детализация текстур"),
     ("Texture distance", "Дальность текстур"),
@@ -757,6 +765,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The game's output: its size and rate, its window and monitor, HDR, and the HUD on an ultrawide screen.",
         "Вывод игры: размер и частота, окно и монитор, HDR и HUD на ультрашироком экране.",
     ),
+    ("The game's own", "Средства самой игры"),
     (
         "The game's own render size as a share of the output's. Not used while an upscaler of the row above is chosen.",
         "Собственный размер рендеринга игры как доля размера вывода. Не используется, пока в строке выше выбран апскейлер.",
@@ -765,6 +774,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The game's programs prepared to run here. Made again at the next start.",
         "Программы игры, подготовленные для запуска здесь. Создаются заново при следующем запуске.",
     ),
+    ("The game's screen effects", "Экранные эффекты игры"),
     (
         "The game's shaders are translated and compiled the first time, and kept. After a driver or tempo update, or once cleared, they are made again while the game's menu shows, which takes minutes: the precompile makes them beforehand.",
         "Шейдеры игры переводятся и компилируются в первый раз и сохраняются. После обновления драйвера или tempo либо после очистки они создаются заново, пока показано меню игры, что занимает минуты: предкомпиляция делает это заранее.",
@@ -927,6 +937,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultimate Edition content", "Контент Ultimate Edition"),
     ("Ultra performance", "Ультрапроизводительность"),
     ("Ultra quality", "Ультракачество"),
+    ("Ultrawide", "Сверхширокий экран"),
     ("Unknown build", "Неизвестная версия"),
     ("Unpacking", "Распаковка"),
     ("Update available: {0}", "Доступно обновление: {0}"),
@@ -934,6 +945,11 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Updated from {0} to {1}.", "Обновлено с {0} до {1}."),
     ("Updated to {0}", "Обновлено до {0}"),
     ("Updates", "Обновления"),
+    (
+        "Updates, on the System page",
+        "Обновления — на странице «Система»",
+    ),
+    ("Updating", "Обновление"),
     (
         "Updating tempo: Play waits for it",
         "Обновление tempo: «Играть» ждёт его окончания",
@@ -955,6 +971,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("V-sync interval", "Интервал V-sync"),
     ("Vehicle camera", "Камера в транспорте"),
     ("Vibrance", "Vibrance"),
+    ("View", "Вид"),
     (
         "View and Menu together open and close it. A change is saved as it is made.",
         "View и Menu вместе открывают и закрывают меню. Каждое изменение сохраняется сразу.",
@@ -971,6 +988,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Что их создаёт: DLSS (RTX 40 и 50; 3x и 4x на RTX 50), FSR (любая карта), MVFG (собственный у tempo, любая карта, до 4x), XeSS (любая карта; устанавливается на странице «Система» лаунчера), Ditto (не входит в комплект) или Skodar (DLSS через NVIDIA Streamline). Skodar и XeSS применяются при следующем запуске. DLSS на карте AMD или Intel даёт FSR.",
     ),
     ("What is new in {0}", "Что нового в {0}"),
+    ("What the game sees", "Что видит игра"),
     (
         "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
         "Что сохраняется в журнале запуска: всё (для отчётов об ошибках) или только предупреждения и ошибки.",
@@ -994,6 +1012,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Windows' administrator prompt was declined.",
         "Запрос прав администратора Windows был отклонён.",
     ),
+    ("Windows' budget", "Бюджет Windows"),
     (
         "Windows' own Direct3D 12 runtime is used: tempo prefers the Agility SDK's (Components installs it).",
         "Используется собственная среда выполнения Direct3D 12 из Windows: tempo предпочитает среду из Agility SDK (её устанавливают «Компоненты»).",
