@@ -12,6 +12,7 @@ mod hooks;
 mod inspect;
 mod mfg;
 mod mips;
+mod mods;
 mod pieces;
 mod precompile;
 mod run;
@@ -444,7 +445,7 @@ fn main() -> Result<()> {
     tempo_core::logging::init();
     if safe {
         tracing::info!(
-            "safe mode: the upscaler, frame generation and Reflex are off for this run, whatever the settings say"
+            "safe mode: the upscaler, frame generation and Reflex are off for this run and no mod is loaded, whatever the settings say"
         );
     }
     if let Err(why) = dpi {
@@ -536,6 +537,8 @@ fn main() -> Result<()> {
             if execute {
                 // Before the D3D12 device, NGX and Streamline are made in `run`.
                 mfg::load();
+                // Before the title's image is loaded.
+                mods::load();
             }
             run::run(
                 &exe,

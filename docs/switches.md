@@ -50,7 +50,8 @@ start.
 | `TEMPO_TEXTURE_DETAIL` | Streamed textures 0, 1 or 2 levels coarser. |
 | `TEMPO_LANGUAGE` | The language of tempo's own texts (`tempo_theme::text`): `auto` (the language Windows is shown in), `en`, `pt-br`, `es`, `fr`, `de`, `it`, `ru`, `zh-cn` or `ja`. Set for the launcher, it wins over the settings file there too. |
 | `TEMPO_CONSOLE` | The console the title sees where `tempo run --console` does not say: `series-x`, `series-s`, `pc` or `devkit`. |
-| `TEMPO_SAFE_MODE` | `1`: the upscaler, frame generation and Reflex off for the run (`TEMPO_UPSCALER=off`, `TEMPO_FRAME_GENERATION=0`, `TEMPO_REFLEX=off` are set over what they held). |
+| `TEMPO_SAFE_MODE` | `1`: the upscaler, frame generation and Reflex off for the run, and no mod loaded (`TEMPO_UPSCALER=off`, `TEMPO_FRAME_GENERATION=0`, `TEMPO_REFLEX=off`, `TEMPO_NO_MODS=1` are set over what they held). |
+| `TEMPO_NO_MODS=1` | No mod is loaded: the `.dll` and `.asi` files of the mods folder (`mods` in the data directory) stay out of the run (the settings' `mods` row; `apps/tempo/src/mods.rs`). |
 | `TEMPO_STREAM_BUDGET`, `TEMPO_CARD_BUDGET` | The title's budget for streamed memory and the budget of the card's memory the layer goes by, in MB, where `tempo run --stream-budget` and `--card-budget` do not say. |
 | `TEMPO_ULTIMATE` | `1`: the player owns the Ultimate Edition, whose add-on's licence the store then finds valid (`tempo_hle` `xstore`). |
 | `TEMPO_NATIVE_OUTPUT`, `TEMPO_NATIVE_SIZE` | Older names of `TEMPO_RESOLUTION`, read where it is unset. |

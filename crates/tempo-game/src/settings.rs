@@ -412,12 +412,17 @@ const fn launch(
 }
 
 /// What safe mode gives the run, each a variable that wins over the settings file: the layer's own
-/// picture options off. `tempo run` sets them where the `safe_mode` option's variable is on.
+/// picture options off, and no mod loaded. `tempo run` sets them where the `safe_mode` option's
+/// variable is on.
 pub const SAFE_MODE: &[(&str, &str)] = &[
     ("TEMPO_UPSCALER", "off"),
     ("TEMPO_FRAME_GENERATION", "0"),
     ("TEMPO_REFLEX", "off"),
+    (NO_MODS_VAR, "1"),
 ];
+
+/// The variable of the `mods` option: set, no mod is loaded.
+pub const NO_MODS_VAR: &str = "TEMPO_NO_MODS";
 
 /// The variable of the `safe_mode` option.
 pub const SAFE_MODE_VAR: &str = "TEMPO_SAFE_MODE";
@@ -1078,10 +1083,19 @@ pub const SETTINGS: &[Setting] = &[
         Page::Launch,
         "safe_mode",
         "Safe mode",
-        "Upscaler, frame generation and Reflex off at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
+        "Upscaler, frame generation and Reflex off and no mod loaded at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
         SAFE_MODE_VAR,
         "off",
         &[v("off", 0.0, ""), v("on", 1.0, "1")],
+    ),
+    launch(
+        Page::Launch,
+        "mods",
+        "Mods",
+        "Loads the mods that are on in the mods folder before the game starts: programs by other people that run inside the game. The launcher's Mods page lists them.",
+        NO_MODS_VAR,
+        "on",
+        &[v("on", 1.0, ""), v("off", 0.0, "1")],
     ),
     launch(
         Page::Launch,

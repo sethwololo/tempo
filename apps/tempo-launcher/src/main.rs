@@ -112,6 +112,7 @@ fn message_box(text: &str) {
 enum Page {
     Play,
     Settings,
+    Mods,
     System,
     Logs,
     /// Not in the bar: opened from the profile on Play.
@@ -120,13 +121,20 @@ enum Page {
 
 impl Page {
     /// The pages of the bar, in its order.
-    const BAR: [Page; 4] = [Page::Play, Page::Settings, Page::System, Page::Logs];
+    const BAR: [Page; 5] = [
+        Page::Play,
+        Page::Settings,
+        Page::Mods,
+        Page::System,
+        Page::Logs,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Page::Play => tr("Play"),
             Page::Profiles => tr("Profiles"),
             Page::Settings => tr("Settings"),
+            Page::Mods => tr("Mods"),
             Page::System => tr("System"),
             Page::Logs => tr("Logs"),
         }
@@ -156,6 +164,7 @@ pub struct App {
     settings_tab: usize,
     settings_advanced: usize,
     logs: pages::logs::LogsPage,
+    mods: pages::mods::ModsPage,
     /// The System page's tab, and what its tabs keep.
     system_tab: pages::system::Tab,
     system_page: pages::system::SystemPage,
@@ -195,6 +204,7 @@ impl App {
             settings_tab: 0,
             settings_advanced: 0,
             logs: Default::default(),
+            mods: Default::default(),
             system_tab: pages::system::Tab::Shaders,
             system_page: Default::default(),
             shaders: Default::default(),
@@ -547,6 +557,7 @@ impl eframe::App for App {
                     Page::Play => pages::play::ui(self, ui),
                     Page::Profiles => pages::profiles::ui(self, ui),
                     Page::Settings => pages::settings::ui(self, ui),
+                    Page::Mods => pages::mods::ui(self, ui),
                     Page::System => pages::system::ui(self, ui),
                     Page::Logs => pages::logs::ui(self, ui),
                 }

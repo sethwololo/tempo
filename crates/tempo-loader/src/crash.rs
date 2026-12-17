@@ -61,6 +61,16 @@ pub fn log_crash(text: &str) {
     append_to_log(&text);
 }
 
+/// The mods loaded into the process, for the crash reports: a crash with them is first theirs.
+static MODS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Keeps the names of the mods loaded, which every report in the crash log then starts with.
+pub fn note_mods(names: &[String]) {
+    if !names.is_empty() {
+        let _ = MODS.set(format!("  mods loaded: {}\n", names.join(", ")));
+    }
+}
+
 fn append_to_log(text: &str) {
     use std::io::Write;
     let Some(file) = LOG.get() else { return };
@@ -74,8 +84,9 @@ fn append_to_log(text: &str) {
     if let Ok(mut f) = opened {
         let _ = write!(
             f,
-            "unix time {now}, process {}\n{text}\n",
-            std::process::id()
+            "unix time {now}, process {}\n{}{text}\n",
+            std::process::id(),
+            MODS.get().map_or("", String::as_str)
         );
     }
 }

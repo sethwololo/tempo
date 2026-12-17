@@ -61,7 +61,7 @@ profiles and settings are kept: they live in `%LOCALAPPDATA%\tempo`, not in temp
 - **After a graphics driver update**, starts are slow again: on the *Shaders* page, prepare the
   shaders ahead before playing.
 - **The game crashes or shows errors**: try again with *Safe mode* on (on the *Play* page), which
-  turns off the upscaler, frame generation and Reflex for that run.
+  turns off the upscaler, frame generation and Reflex for that run, and loads no mod.
 - **To report a problem**, open an issue here with what you did, your graphics card and driver,
   and the log of that run: the *Logs* page shows it, and the files are in
   `%LOCALAPPDATA%\tempo\data\logs`.
@@ -80,6 +80,7 @@ The rest of this page is for those who want the details.
   says what it does and its default, and can be reset. *Launch* holds how the run starts:
   tempo's language, the console to present (Series X or S), safe mode, the intro movies, memory
   limits.
+- **Mods**: the mods folder and the native mods in it, each with its switch (below).
 - **System**: the shader caches and the precompile (the pipelines earlier runs used made ahead,
   after a driver update or a cleared cache), the vendors' runtimes the layer loads but does not
   ship (below), this computer against what the layer needs, and the launcher's version and its
@@ -127,6 +128,24 @@ are made again, as after any update).
 
 The programs are not signed: the hash shows that the download arrived whole, not who made it.
 `tempo.exe` itself never uses the network.
+
+### Mods
+
+tempo loads the native mods of one folder, `%LOCALAPPDATA%\tempo\data\mods`, into its process
+before the game starts: every `.dll` and `.asi` there, by name. It is the layout the mods made for
+this game's layers expect, so a mod's files go there as its instructions say for a layer's mods
+folder, and an installer that asks for the folder takes that path. The `.asi` plugins beside a
+plugin host (ViceHook) are left to the host, which loads them itself.
+
+The launcher's *Mods* page lists them. A mod is turned off by a switch there, which renames its
+file to `name.asi.off` (the ending other layers' launchers use); *Load mods* (the `mods` row of
+the settings) and safe mode turn them all off. The run's log names each mod loaded, and so does
+every report in `crashes.log`.
+
+A mod is someone else's program running inside the game, with everything your account can reach:
+use only mods from people you trust. tempo does not download or check them, and nothing of theirs
+is part of tempo. With mods on, try without them before reporting a problem. No mod has been run
+under tempo yet by us: reports of what works are welcome.
 
 ### Command line
 

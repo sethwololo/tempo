@@ -15,6 +15,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "DualSense 的自适应扳机（武器、驾驶时油门的阻力点、扳机振动）：连接时即开启（自动）、始终开启或关闭。",
     ),
     (
+        "A mod runs with the game and can do on this computer whatever you can: use only mods from people you trust. When the game crashes or looks wrong with mods on, try without them before reporting it.",
+        "模组随游戏一起运行，能在这台电脑上做你能做的任何事：只使用你信任的人提供的模组。如果启用模组后游戏崩溃或画面不正常，请先在不加载模组的情况下重试，再报告问题。",
+    ),
+    (
         "A player of its own, with no saves.",
         "一个独立的玩家，没有存档。",
     ),
@@ -41,6 +45,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "更新只在你要求时才从 github.com 下载，与 GitHub 为其公布的 SHA-256 核对后，替换此处的程序；随后启动器会重新启动。这些程序没有签名：哈希值只能说明下载完整，不能说明由谁制作。你的设置、存档和组件都会保留，被替换的版本会保存下来以便回退。",
     ),
     ("Another version", "其他版本"),
+    ("At the game's start", "游戏启动时"),
     ("At the start", "启动时"),
     ("Auto", "自动"),
     ("Auto-scroll", "自动滚动"),
@@ -97,6 +102,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Controls", "操控"),
     ("Copied per frame", "每帧复制"),
     ("Copy", "复制"),
+    ("Copy path", "复制路径"),
     ("Count again", "重新统计"),
     ("CPU load", "CPU 负载"),
     ("Create", "创建"),
@@ -245,6 +251,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("HUD placement (ultrawide)", "HUD 位置（超宽屏）"),
     ("HUD scale (ultrawide)", "HUD 缩放（超宽屏）"),
+    ("In the folder", "文件夹中"),
     ("Info", "信息"),
     ("input waits until they are ready", "准备完成前暂不接受输入"),
     ("Install", "安装"),
@@ -280,6 +287,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Lighting", "光照"),
     ("Limit the game's streaming", "限制游戏的流式加载"),
     ("Limit the video memory tempo uses", "限制 tempo 使用的显存"),
+    (
+        "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+        "这里列出由 tempo 加载的 .dll 和 .asi 文件。停用的文件留在原处，只是多了一个后缀（.off）。插件宿主从它自己的文件夹加载的内容（脚本、数据）要在它自己的菜单或工具中启用和停用。",
+    ),
+    ("Load mods", "加载模组"),
+    ("Loaded by {0}", "由 {0} 加载"),
+    (
+        "Loads the mods that are on in the mods folder before the game starts: programs by other people that run inside the game. The launcher's Mods page lists them.",
+        "在游戏启动前加载模组文件夹中已启用的模组：由他人编写、在游戏内部运行的程序。启动器的“模组”页面会列出它们。",
+    ),
     ("Log", "日志"),
     ("Logs", "日志"),
     (
@@ -304,6 +321,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "微软的 Direct3D 12 运行时，比 Windows 自带的更新：tempo 需要它来按字节偏移创建缓冲区视图。没有它时使用 Windows 的运行时，这些视图按元素创建。",
     ),
     ("Missing: {0}", "缺少：{0}"),
+    ("Mods", "模组"),
+    ("Mods folder", "模组文件夹"),
     ("Monitor", "显示器"),
     ("Motion blur", "动态模糊"),
     ("Motion blur limit", "动态模糊上限"),
@@ -325,6 +344,10 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Needs frame generation on", "需要开启帧生成"),
     ("Needs Ray Reconstruction on", "需要开启 Ray Reconstruction"),
     ("New profile", "新建档案"),
+    (
+        "No .dll or .asi file in the folder.",
+        "文件夹中没有 .dll 或 .asi 文件。",
+    ),
     ("No cache directory.", "没有缓存目录。"),
     ("No card found", "未找到显卡"),
     ("No data directory: {0}", "没有数据目录：{0}"),
@@ -392,6 +415,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "在 HDR10 输出下，画面白色（SDR 中显示为白色的部分）的亮度，单位为尼特：越高越亮。SDR 下无效。",
     ),
     ("On the desktop.", "已在桌面上。"),
+    ("Open folder", "打开文件夹"),
     ("Open its folder", "打开所在文件夹"),
     ("Open settings folder", "打开设置文件夹"),
     ("Open the logs folder", "打开日志文件夹"),
@@ -411,6 +435,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Play", "开始游戏"),
     ("Play all", "全部播放"),
     ("playing now", "正在游玩"),
+    ("Plugin host", "插件宿主"),
     ("Precompile", "预编译"),
     ("Precompile recommended", "建议预编译"),
     ("Precompiling", "正在预编译"),
@@ -434,8 +459,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Profiles", "档案"),
     ("Program", "程序"),
     (
+        "Programs by other people that run inside the game: script hooks, menus, plugins. tempo loads the ones that are on before the game starts.",
+        "由他人编写、在游戏内部运行的程序：脚本钩子、菜单、插件。tempo 会在游戏启动前加载已启用的模组。",
+    ),
+    (
         "Published on {0}, a download of {1} MB. {2}",
         "发布于 {0}，下载大小 {1} MB。{2}",
+    ),
+    (
+        "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
+        "按模组说明中关于兼容层模组文件夹的做法，把模组文件放在这里；需要指定文件夹的安装程序可以使用这个路径。插件宿主也会把它的插件、脚本、设置和日志放在这里。",
     ),
     (
         "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
@@ -487,6 +520,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "来自微软、NVIDIA、AMD 和 Intel 的运行时以及 SDL 库，tempo 会加载它们但不随附。每一项只在你要求时才从其厂商下载，遵循其许可证，并在放到 tempo.exe 旁之前与此处指定的版本核对（厂商有签名时也核对签名）。",
     ),
     ("Safe mode", "安全模式"),
+    (
+        "Safe mode is on: no mod is loaded while it is.",
+        "安全模式已开启：开启期间不加载任何模组。",
+    ),
     ("Saves · {0}", "存档 · {0}"),
     ("Screen edges", "屏幕边缘"),
     ("Screen overlay", "屏幕叠加层"),
@@ -634,6 +671,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "游戏未正常结束：原因见其日志。",
     ),
     ("The game is running", "游戏正在运行"),
+    (
+        "The game is running: a mod is turned on or off after it closes.",
+        "游戏正在运行：模组要在游戏关闭后才能启用或停用。",
+    ),
     (
         "The game is running: the precompile and the clearing wait for it to end, as they use the same folders.",
         "游戏正在运行：预编译和清除要等它结束，因为它们使用相同的文件夹。",
@@ -834,8 +875,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Upscaler", "超分辨率器"),
     ("Upscaler sharpening", "超分辨率锐化"),
     (
-        "Upscaler, frame generation and Reflex off at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
-        "下次启动时关闭超分辨率器、帧生成和 Reflex，无论它们各自的选项如何：用于游戏无法启动或画面不正常的情况。",
+        "Upscaler, frame generation and Reflex off and no mod loaded at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
+        "下次启动时关闭超分辨率器、帧生成和 Reflex，并且不加载任何模组，无论它们各自的选项如何：用于游戏无法启动或画面不正常的情况。",
     ),
     ("Upscaling", "超分辨率"),
     ("Upscaling quality", "超分辨率质量"),

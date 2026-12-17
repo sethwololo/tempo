@@ -15,6 +15,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "I grilletti adattivi di un DualSense (armi, lo scatto dell'acceleratore alla guida, vibrazione dei grilletti): attivi ogni volta che ce n'è uno collegato (auto), sempre attivi o disattivati.",
     ),
     (
+        "A mod runs with the game and can do on this computer whatever you can: use only mods from people you trust. When the game crashes or looks wrong with mods on, try without them before reporting it.",
+        "Una mod gira insieme al gioco e può fare su questo computer tutto ciò che puoi fare tu: usa solo mod di persone di cui ti fidi. Se il gioco si blocca o si vede male con le mod attive, prova senza prima di segnalarlo.",
+    ),
+    (
         "A player of its own, with no saves.",
         "Un giocatore a sé, senza salvataggi.",
     ),
@@ -44,6 +48,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Un aggiornamento viene scaricato da github.com solo quando lo chiedi, verificato rispetto allo SHA-256 che GitHub pubblica per esso e messo al posto dei programmi presenti qui; poi il launcher si riavvia. I programmi non sono firmati: l'hash mostra che il download è arrivato intero, non chi lo ha creato. Le tue impostazioni, i salvataggi e i componenti restano, e la versione sostituita viene conservata per poterci tornare.",
     ),
     ("Another version", "Altra versione"),
+    ("At the game's start", "All'avvio del gioco"),
     ("At the start", "All'avvio"),
     ("Auto", "Auto"),
     ("Auto-scroll", "Scorrimento automatico"),
@@ -103,6 +108,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Controls", "Comandi"),
     ("Copied per frame", "Copiato per fotogramma"),
     ("Copy", "Copia"),
+    ("Copy path", "Copia il percorso"),
     ("Count again", "Riconta"),
     ("CPU load", "Carico CPU"),
     ("Create", "Crea"),
@@ -260,6 +266,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Posizione dell'HUD (ultrawide)",
     ),
     ("HUD scale (ultrawide)", "Scala dell'HUD (ultrawide)"),
+    ("In the folder", "Nella cartella"),
     ("Info", "Info"),
     (
         "input waits until they are ready",
@@ -304,6 +311,16 @@ pub const TEXT: &[(&str, &str)] = &[
         "Limit the video memory tempo uses",
         "Limita la memoria video usata da tempo",
     ),
+    (
+        "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+        "Sono elencati i file .dll e .asi, che tempo carica. Un file disattivato resta al suo posto con un'altra estensione (.off). Ciò che un host di plugin carica dalle proprie cartelle (script, dati) si attiva e disattiva nel suo menu o strumento.",
+    ),
+    ("Load mods", "Carica le mod"),
+    ("Loaded by {0}", "Caricata da {0}"),
+    (
+        "Loads the mods that are on in the mods folder before the game starts: programs by other people that run inside the game. The launcher's Mods page lists them.",
+        "Carica, prima dell'avvio del gioco, le mod attive nella cartella delle mod: programmi di altre persone che girano dentro il gioco. La pagina Mod del launcher le elenca.",
+    ),
     ("Log", "Log"),
     ("Logs", "Log"),
     (
@@ -331,6 +348,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Il runtime Direct3D 12 di Microsoft, più recente di quello di Windows: tempo ne ha bisogno per le viste di buffer con offset in byte. Senza, viene usato il runtime di Windows e quelle viste sono create per elemento.",
     ),
     ("Missing: {0}", "Mancante: {0}"),
+    ("Mods", "Mod"),
+    ("Mods folder", "Cartella delle mod"),
     ("Monitor", "Monitor"),
     ("Motion blur", "Sfocatura di movimento"),
     ("Motion blur limit", "Limite della sfocatura di movimento"),
@@ -358,6 +377,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Richiede Ray Reconstruction attivo",
     ),
     ("New profile", "Nuovo profilo"),
+    (
+        "No .dll or .asi file in the folder.",
+        "Nessun file .dll o .asi nella cartella.",
+    ),
     ("No cache directory.", "Nessuna cartella di cache."),
     ("No card found", "Nessuna scheda trovata"),
     ("No data directory: {0}", "Nessuna cartella dei dati: {0}"),
@@ -434,6 +457,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Su un'uscita HDR10, la luminosità in nit del bianco dell'immagine (ciò che l'SDR mostra come bianco): più alto è più luminoso. Nessun effetto in SDR.",
     ),
     ("On the desktop.", "Sul desktop."),
+    ("Open folder", "Apri la cartella"),
     ("Open its folder", "Apri la cartella"),
     (
         "Open settings folder",
@@ -465,6 +489,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Play", "Gioca"),
     ("Play all", "Riproduci tutto"),
     ("playing now", "in gioco ora"),
+    ("Plugin host", "Host di plugin"),
     ("Precompile", "Precompila"),
     ("Precompile recommended", "Precompilazione consigliata"),
     ("Precompiling", "Precompilazione"),
@@ -491,8 +516,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Profiles", "Profili"),
     ("Program", "Programma"),
     (
+        "Programs by other people that run inside the game: script hooks, menus, plugins. tempo loads the ones that are on before the game starts.",
+        "Programmi di altre persone che girano dentro il gioco: script hook, menu, plugin. tempo carica quelle attive prima dell'avvio del gioco.",
+    ),
+    (
         "Published on {0}, a download of {1} MB. {2}",
         "Pubblicata il {0}, download di {1} MB. {2}",
+    ),
+    (
+        "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
+        "Metti qui i file di una mod come dicono le sue istruzioni per la cartella delle mod di un layer; un installer che chiede la cartella accetta questo percorso. Un host di plugin tiene qui anche i suoi plugin, script, impostazioni e log.",
     ),
     (
         "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
@@ -556,6 +589,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Runtime di Microsoft, NVIDIA, AMD e Intel, e la libreria SDL, che tempo carica ma non distribuisce. Ciascuno viene scaricato dal suo produttore solo quando lo chiedi, sotto la sua licenza, e verificato rispetto alla versione fissata qui (e alla sua firma, dove il produttore lo firma) prima di essere messo accanto a tempo.exe.",
     ),
     ("Safe mode", "Modalità provvisoria"),
+    (
+        "Safe mode is on: no mod is loaded while it is.",
+        "La modalità provvisoria è attiva: finché lo è non viene caricata nessuna mod.",
+    ),
     ("Saves · {0}", "Salvataggi · {0}"),
     ("Screen edges", "Bordi dello schermo"),
     ("Screen overlay", "Sovrapposizione a schermo"),
@@ -712,6 +749,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Il gioco non è terminato correttamente: il suo log dice perché.",
     ),
     ("The game is running", "Il gioco è in esecuzione"),
+    (
+        "The game is running: a mod is turned on or off after it closes.",
+        "Il gioco è in esecuzione: una mod si attiva o disattiva dopo la sua chiusura.",
+    ),
     (
         "The game is running: the precompile and the clearing wait for it to end, as they use the same folders.",
         "Il gioco è in esecuzione: la precompilazione e lo svuotamento attendono che termini, perché usano le stesse cartelle.",
@@ -927,8 +968,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Upscaler", "Upscaler"),
     ("Upscaler sharpening", "Nitidezza dell'upscaler"),
     (
-        "Upscaler, frame generation and Reflex off at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
-        "Upscaler, generazione di fotogrammi e Reflex disattivati al prossimo avvio, qualunque cosa dicano le loro righe: per un gioco che non si avvia o mostra un'immagine sbagliata.",
+        "Upscaler, frame generation and Reflex off and no mod loaded at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
+        "Upscaler, generazione di fotogrammi e Reflex disattivati e nessuna mod caricata al prossimo avvio, qualunque cosa dicano le loro righe: per un gioco che non si avvia o mostra un'immagine sbagliata.",
     ),
     ("Upscaling", "Upscaling"),
     ("Upscaling quality", "Qualità dell'upscaling"),

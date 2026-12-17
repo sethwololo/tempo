@@ -15,6 +15,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Адаптивные триггеры DualSense (оружие, упор педали газа при вождении, вибрация триггеров): включены, когда контроллер подключён (авто), всегда включены или выключены.",
     ),
     (
+        "A mod runs with the game and can do on this computer whatever you can: use only mods from people you trust. When the game crashes or looks wrong with mods on, try without them before reporting it.",
+        "Мод работает вместе с игрой и может делать на этом компьютере всё, что можете вы: используйте только моды от тех, кому доверяете. Если с модами игра вылетает или выглядит неправильно, сначала попробуйте без них, а потом сообщайте о проблеме.",
+    ),
+    (
         "A player of its own, with no saves.",
         "Отдельный игрок, без сохранений.",
     ),
@@ -44,6 +48,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Обновление скачивается с github.com только по вашему запросу, сверяется с SHA-256, который GitHub публикует для него, и ставится на место здешних программ; затем лаунчер запускается заново. Программы не подписаны: хеш показывает, что загрузка пришла целиком, а не кто её создал. Ваши настройки, сохранения и компоненты остаются, а заменённая версия сохраняется, чтобы к ней можно было вернуться.",
     ),
     ("Another version", "Другая версия"),
+    ("At the game's start", "При запуске игры"),
     ("At the start", "При запуске"),
     ("Auto", "Авто"),
     ("Auto-scroll", "Автопрокрутка"),
@@ -103,6 +108,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Controls", "Управление"),
     ("Copied per frame", "Копируется за кадр"),
     ("Copy", "Копировать"),
+    ("Copy path", "Копировать путь"),
     ("Count again", "Пересчитать"),
     ("CPU load", "Загрузка CPU"),
     ("Create", "Создать"),
@@ -257,6 +263,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("HUD placement (ultrawide)", "Положение HUD (ультраширокий)"),
     ("HUD scale (ultrawide)", "Масштаб HUD (ультраширокий)"),
+    ("In the folder", "В папке"),
     ("Info", "Инфо"),
     (
         "input waits until they are ready",
@@ -298,6 +305,16 @@ pub const TEXT: &[(&str, &str)] = &[
         "Limit the video memory tempo uses",
         "Ограничить видеопамять, которую использует tempo",
     ),
+    (
+        "Listed: the .dll and .asi files, which tempo loads. A file turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
+        "В списке файлы .dll и .asi, которые загружает tempo. Выключенный файл остаётся на месте с другим окончанием (.off). То, что хост плагинов загружает из своих папок (скрипты, данные), включается и выключается в его меню или инструменте.",
+    ),
+    ("Load mods", "Загружать моды"),
+    ("Loaded by {0}", "Загружает {0}"),
+    (
+        "Loads the mods that are on in the mods folder before the game starts: programs by other people that run inside the game. The launcher's Mods page lists them.",
+        "Перед запуском игры загружает включённые моды из папки модов: чужие программы, которые работают внутри игры. Страница «Моды» в лаунчере показывает их список.",
+    ),
     ("Log", "Журнал"),
     ("Logs", "Журналы"),
     (
@@ -325,6 +342,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Среда выполнения Direct3D 12 от Microsoft, новее встроенной в Windows: tempo она нужна для представлений буферов по байтовому смещению. Без неё используется среда Windows, и эти представления создаются поэлементно.",
     ),
     ("Missing: {0}", "Отсутствует: {0}"),
+    ("Mods", "Моды"),
+    ("Mods folder", "Папка модов"),
     ("Monitor", "Монитор"),
     ("Motion blur", "Размытие в движении"),
     ("Motion blur limit", "Предел размытия в движении"),
@@ -355,6 +374,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Нужна включённая Ray Reconstruction",
     ),
     ("New profile", "Новый профиль"),
+    (
+        "No .dll or .asi file in the folder.",
+        "В папке нет файлов .dll или .asi.",
+    ),
     ("No cache directory.", "Нет каталога кэша."),
     ("No card found", "Карта не найдена"),
     ("No data directory: {0}", "Нет каталога данных: {0}"),
@@ -428,6 +451,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "При выводе HDR10 — яркость в нитах для белого цвета изображения (того, что SDR показывает как белый): чем выше, тем ярче. В SDR не действует.",
     ),
     ("On the desktop.", "На рабочем столе."),
+    ("Open folder", "Открыть папку"),
     ("Open its folder", "Открыть папку"),
     ("Open settings folder", "Открыть папку настроек"),
     ("Open the logs folder", "Открыть папку журналов"),
@@ -456,6 +480,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Play", "Играть"),
     ("Play all", "Воспроизвести все"),
     ("playing now", "сейчас играет"),
+    ("Plugin host", "Хост плагинов"),
     ("Precompile", "Предкомпилировать"),
     ("Precompile recommended", "Рекомендуется предкомпиляция"),
     ("Precompiling", "Предкомпиляция"),
@@ -482,8 +507,16 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Profiles", "Профили"),
     ("Program", "Программа"),
     (
+        "Programs by other people that run inside the game: script hooks, menus, plugins. tempo loads the ones that are on before the game starts.",
+        "Чужие программы, которые работают внутри игры: скрипт-хуки, меню, плагины. tempo загружает включённые перед запуском игры.",
+    ),
+    (
         "Published on {0}, a download of {1} MB. {2}",
         "Опубликовано {0}, загрузка {1} MB. {2}",
+    ),
+    (
+        "Put a mod's files here as its instructions say for a layer's mods folder; an installer that asks for the folder takes this path. A plugin host keeps its plugins, scripts, settings and log here too.",
+        "Кладите сюда файлы мода так, как его инструкция говорит о папке модов слоя; установщик, который спрашивает папку, принимает этот путь. Хост плагинов хранит здесь и свои плагины, скрипты, настройки и журнал.",
     ),
     (
         "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
@@ -538,6 +571,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Среды выполнения от Microsoft, NVIDIA, AMD и Intel и библиотека SDL, которые tempo загружает, но не распространяет. Каждая скачивается у производителя только по вашему запросу, на условиях его лицензии, и сверяется с закреплённой здесь версией (и с подписью, если производитель подписывает), прежде чем попасть в папку рядом с tempo.exe.",
     ),
     ("Safe mode", "Безопасный режим"),
+    (
+        "Safe mode is on: no mod is loaded while it is.",
+        "Включён безопасный режим: пока он включён, моды не загружаются.",
+    ),
     ("Saves · {0}", "Сохранения · {0}"),
     ("Screen edges", "Края экрана"),
     ("Screen overlay", "Экранное наложение"),
@@ -691,6 +728,10 @@ pub const TEXT: &[(&str, &str)] = &[
         "Игра завершилась некорректно: причина указана в её журнале.",
     ),
     ("The game is running", "Игра запущена"),
+    (
+        "The game is running: a mod is turned on or off after it closes.",
+        "Игра запущена: мод включается и выключается после её закрытия.",
+    ),
     (
         "The game is running: the precompile and the clearing wait for it to end, as they use the same folders.",
         "Игра запущена: предкомпиляция и очистка ждут её завершения, так как используют те же папки.",
@@ -900,8 +941,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Upscaler", "Апскейлер"),
     ("Upscaler sharpening", "Резкость апскейлера"),
     (
-        "Upscaler, frame generation and Reflex off at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
-        "Апскейлер, генерация кадров и Reflex выключены при следующем запуске, что бы ни стояло в их строках: для игры, которая не запускается или показывает неверное изображение.",
+        "Upscaler, frame generation and Reflex off and no mod loaded at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
+        "Апскейлер, генерация кадров и Reflex выключены и моды не загружаются при следующем запуске, что бы ни стояло в их строках: для игры, которая не запускается или показывает неверное изображение.",
     ),
     ("Upscaling", "Масштабирование"),
     ("Upscaling quality", "Качество масштабирования"),
