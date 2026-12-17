@@ -25,6 +25,13 @@
 //! Anything else (a wave operation inside a per-lane region, a lane ending the program inside
 //! one, group memory, a barrier) is refused with its reason, and the program keeps its other
 //! forms.
+//!
+//! Group memory and barriers are kept where the thread group is one console wave: the memory
+//! then is that wave's own, which is one host wave here. A store, an atomic and a barrier
+//! are instructions with an effect (each lane of the thread in turn, in the program's order),
+//! a load is a value like any other. What one lane writes and another reads later with no
+//! barrier between is in order as far as the host runs a wave's lanes in step, as for a
+//! console wave of 32 lanes run as one host wave.
 
 use std::collections::{HashMap, HashSet};
 
@@ -179,11 +186,19 @@ impl Module {
     /// consecutive thread indices, so the waves count themselves: every thread zeroes the
     /// dword, the group meets, each wave's first lane adds 64 and the wave takes what it
     /// found. In the entry block, which every thread runs.
-    pub fn pair_lanes(&mut self, counter: Option<(V, u32, u32)>) -> Result<(), Why> {
-        // (no group memory but the counter's)
+    ///
+    /// `one_wave`: the thread group is one console wave, whose group memory and barriers are
+    /// kept (the module notes).
+    pub fn pair_lanes(
+        &mut self,
+        counter: Option<(V, u32, u32)>,
+        one_wave: bool,
+    ) -> Result<(), Why> {
+        // (no group memory but the counter's, or a group that is one console wave's)
         let own = counter.map(|c| c.0);
-        if (0..self.globals.len())
-            .any(|g| self.globals[g].init.is_none() && own != Some(V::Global(g as u32)))
+        if !one_wave
+            && (0..self.globals.len())
+                .any(|g| self.globals[g].init.is_none() && own != Some(V::Global(g as u32)))
         {
             return Err(MEMORY);
         }
@@ -314,7 +329,9 @@ impl Module {
         for &b in &rpo {
             for &i in self.blocks[b].phis.iter().chain(&self.blocks[b].body) {
                 let inst = &self.insts[i as usize];
-                if matches!(inst.op, Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..)) {
+                if !one_wave
+                    && matches!(inst.op, Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..))
+                {
                     return Err(MEMORY);
                 }
                 let Some(code) = self.dx_code(i) else {
@@ -331,7 +348,8 @@ impl Module {
                     return Err(NOT_KNOWN);
                 }
                 match code {
-                    BARRIER => return Err(MEMORY),
+                    BARRIER if !one_wave => return Err(MEMORY),
+                    BARRIER if head[b].is_some() => return Err(IN_REGION),
                     THREAD_ID
                     | THREAD_ID_IN_GROUP
                     | WAVE_IS_FIRST_LANE

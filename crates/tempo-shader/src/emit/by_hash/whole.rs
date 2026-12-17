@@ -379,4 +379,50 @@
     // that wrote last left the other half's pixels flat (8 x 4 blocks in local lights' shadows
     // with ray-traced local shadows above Low). Same source.
     (0xeb9a_057a_81d1_8c42, Rule::WaveWide),
+    // CS_RTConstantCostShadowsTileClassificationNormalCones, which gives each 8 x 8 tile of
+    // the ray-traced local shadows its ray rate (8 x 8 threads, one console wave a tile, no
+    // group memory): seven reservations by the wave's lane count (`s_bcnt1_i32_b64` and
+    // `s_ff1_i32_b64` of a ballot, `v_mbcnt` places, `buffer_atomic_add`, 0x2980-0x2e70) that
+    // the allocation idiom's proof (`lower::wave_local`) does not take, so its only form on a
+    // host of 32-lane waves was approximate local waves, each 8 x 4 half of a tile taking its
+    // own wave-wide values. Seen in play (2026-12-17, at night on the first scene's balcony,
+    // 3840 x 2160, ray-traced local shadows at Medium, High and Ultra; the row's default does
+    // not run the pass): lit surfaces crossed by shadowed bands half a tile tall, their ends
+    // in 8 x 4 steps. In lane pairs a host wave is the tile and the bands are gone; the
+    // group-memory fence (`TEMPO_LDS_WAVE_FENCE`) alone leaves them. Still there afterwards,
+    // with or without the fence: shadow edges of thin geometry in tile-sized steps.
+    (0x2620618869072a85, Rule::LanePairs), // CS_RTConstantCostShadowsTileClassificationNormalCones
+    // The two 64-lane trace passes of the same shadows that had no rule,
+    // CS_TraceShadowRays_Full and CS_TraceShadowRays_Fullres, one console wave an 8 x 8 tile
+    // (the walks are host ray queries, `sites`). Behind the walks the wave decides for the
+    // tile: first-lane reads, ballots read as numbers, lane reads and wave reductions (Full
+    // 0x7c34-0x8c48, its reductions at 0x8808, 0x885c, 0x88b0 and 0x891c; Fullres
+    // 0x1c74-0x249c, its reductions at 0x1cf4, 0x1e1c and 0x1e74), and a lane's record goes
+    // to the others through group memory with no barrier (Fullres: written at 0xc4, read at
+    // 0x1ef0 and 0x2334; Full reads dword 1024 at 0x8d20). Without a rule both came out as
+    // approximate local waves, the two 8 x 4 halves meeting around the group memory and each
+    // taking its own ballots, minima and sums. Clancy 1537706 says what that is in the
+    // picture for its replacements of the same two programs: each half decides the tile's
+    // nearest occluder, its uniformity and its variance alone, and the mean counts 32 lanes.
+    // In lane pairs a host wave is the tile. The group is one console wave, so its group
+    // memory is that wave's own (`Shader::pair_lanes`), and both are in `IDLE_LDS_READS`: the
+    // wave-wide branches leave every lane at the reads, the idle ones with whatever their
+    // address registers held (0x1ef0 with a squared visibility, by the same Clancy commit).
+    // Not seen in play: the balcony's light runs neither at any value of the row (the Half,
+    // Quarter, Eighth and FullAdaptive passes run). The translations validate and make
+    // their pipelines.
+    (0x07c93bfb77fecebb, Rule::LanePairs), // CS_TraceShadowRays_Full
+    (0x4e816e1ef600ddcf, Rule::LanePairs), // CS_TraceShadowRays_Fullres
+    // The other three programs whose only form on a host of 32-lane waves was approximate
+    // local waves, all without group memory and whole console waves to a group; in lane
+    // pairs they translate as the console runs them. Not seen in play (no scene of the short
+    // runs draws them): the translations validate and make their pipelines.
+    // - ptfx_CS_lightAtlas_Trail (64 x 1): values moved between the halves with
+    //   `v_permlanex16_b32`, `v_readlane_b32` and `v_writelane_b32` (0x3220-0x3384, 0x5c80).
+    // - The two CS_EntityFireResolve_Scalarized (64 x 1): the value of the first lane of a
+    //   ballot, `s_ff1_i32_b64` then `v_readlane_b32` (0x344 / 0x34c and 0x1e70 / 0x1e7c;
+    //   0x368 / 0x370 and 0x1ea0 / 0x1eac), and first-lane reads where not every lane runs.
+    (0xc06aa62112ffba4c, Rule::LanePairs), // ptfx_CS_lightAtlas_Trail
+    (0x2e92491c2ae5472b, Rule::LanePairs), // CS_EntityFireResolve_Scalarized
+    (0xda903250b26c2b55, Rule::LanePairs), // CS_EntityFireResolve_Scalarized
 ]
