@@ -318,6 +318,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
         "Listados: um mod para cada pasta com arquivos .dll ou .asi dentro dela ou da pasta mods que ela traz, e os arquivos .dll e .asi soltos; o tempo carrega esses arquivos. Um mod desligado fica no mesmo lugar com outra terminação (.off). O que um host de plugins carrega das próprias pastas (scripts, dados) é ligado e desligado no menu ou na ferramenta dele.",
     ),
+    ("Load earlier", "Carregar antes"),
+    ("Load later", "Carregar depois"),
     ("Load mods", "Carregar mods"),
     ("Loaded by {0}", "Carregado por {0}"),
     (
@@ -829,6 +831,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The model DLSS upscales with (the upscaler on DLSS): K, L or M, the transformer models. The default is M, and K at 100% (DLAA), which M is not made for.",
         "O modelo com que o DLSS faz o upscaling (upscaler em DLSS): K, L ou M, os modelos transformer. O padrão é M, e K em 100% (DLAA), para o qual o M não foi feito.",
+    ),
+    (
+        "The mods load from the top down, and the arrows move one in that order: of a file two of them bring, the upper one's is loaded.",
+        "Os mods são carregados de cima para baixo, e as setas mudam a posição de um deles nessa ordem: de um arquivo que dois deles trazem, é carregado o do que está mais acima.",
     ),
     (
         "The most memory the game fills with the textures and models it loads as you move: it loads less detail to stay under it, as on a smaller console. For a card with less memory than the game asks for, where the VRAM line of the performance overlay (F9) reaches its budget.",

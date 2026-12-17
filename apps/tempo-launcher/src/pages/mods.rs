@@ -211,27 +211,66 @@ fn hosts(packages: &[Package], loose: &[Mod]) -> Vec<String> {
     loose.into_iter().chain(folders).collect()
 }
 
-/// What a row's switch asked for.
+/// What a row asked for.
 enum Asked<'a> {
     Folder(&'a Package, bool),
     File(&'a Mod, bool),
+    /// The mod one place earlier (`true`) or later in the order they load in.
+    Move(&'a Package, bool),
 }
 
-/// One row of the list: a name, what is said of it, its size and its switch; whether the
-/// switch was moved, and to what.
+/// What was done to a row: its switch moved to this, or its arrow up (`true`) or down pressed.
+enum Did {
+    Switch(bool),
+    Move(bool),
+}
+
+/// A small button with an arrowhead, up or down, painted: the launcher's fonts have no such
+/// sign of their own.
+fn arrow(ui: &mut egui::Ui, up: bool, enabled: bool) -> egui::Response {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), sense);
+    let tone = match (enabled, response.hovered()) {
+        (false, _) => colour::LINE,
+        (true, true) => colour::IVORY,
+        (true, false) => colour::DIM,
+    };
+    if enabled && response.hovered() {
+        ui.painter()
+            .rect_filled(rect, tempo_theme::RADIUS, colour::SURFACE);
+    }
+    let (c, w, h) = (rect.center(), 5.0, if up { -3.0 } else { 3.0 });
+    let points = vec![
+        egui::pos2(c.x - w, c.y - h),
+        egui::pos2(c.x, c.y + h),
+        egui::pos2(c.x + w, c.y - h),
+    ];
+    let stroke = egui::Stroke::new(1.6_f32, tone);
+    ui.painter().add(egui::Shape::line(points, stroke));
+    response
+}
+
+/// One row of the list: a name, what is said of it, its size, the arrows that move it in the
+/// order (`moves`: whether it can go up and down; none for a loose file) and its switch; what
+/// was done to it.
 fn line(
     ui: &mut egui::Ui,
     n: usize,
     (name, on): (&str, bool),
     (said, about): (&str, &str),
     bytes: u64,
+    moves: Option<(bool, bool)>,
     running: bool,
-) -> Option<bool> {
+) -> Option<Did> {
     // The name takes the room the rest leaves, and the rest keeps its width from one row to
     // the next (the switch's is its rail and the longer of its two words).
     let word = |text| super::text_width(ui, tr(text), tempo_theme::semibold(13.5));
     let w_switch = 38.0 + 8.0 + word("On").max(word("Off")).ceil() + 2.0;
-    let w_part = (ui.available_width() * 0.36).floor();
+    let w_part = (ui.available_width() * 0.32).floor();
     let mut asked = None;
     row(ui, n, 40.0, |ui| {
         Flex::horizontal()
@@ -254,10 +293,24 @@ fn line(
                 flex.add_ui(item().basis(64.0), |ui| {
                     ui.label(RichText::new(size(bytes)).color(colour::DIM));
                 });
+                flex.add_ui(item().basis(48.0), |ui| {
+                    let Some((up, down)) = moves else { return };
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.horizontal(|ui| {
+                        let earlier = arrow(ui, true, up && !running);
+                        if earlier.on_hover_text(tr("Load earlier")).clicked() {
+                            asked = Some(Did::Move(true));
+                        }
+                        let later = arrow(ui, false, down && !running);
+                        if later.on_hover_text(tr("Load later")).clicked() {
+                            asked = Some(Did::Move(false));
+                        }
+                    });
+                });
                 flex.add_ui(item().basis(w_switch).enabled(!running), |ui| {
                     let mut to = on;
                     if switch(ui, &mut to) {
-                        asked = Some(to);
+                        asked = Some(Did::Switch(to));
                     }
                 });
             });
@@ -304,25 +357,39 @@ fn files(
     }
     let host = mods::host(loose);
     let mut asked = None;
-    for (n, p) in packages.iter().enumerate() {
-        let bytes = p.files().map(|m| m.size).sum();
-        let about = p.path.display().to_string();
-        if let Some(to) = line(ui, n, (&p.name, p.on), (&named(p), &about), bytes, running) {
-            asked = Some(Asked::Folder(p, to));
-        }
-    }
+    // The loose files load first, then the mods from the top down.
     for (n, m) in loose.iter().enumerate() {
         let about = m.path.display().to_string();
         let said = part(m, host);
-        let n = packages.len() + n;
-        if let Some(to) = line(ui, n, (&m.name, m.on), (&said, &about), m.size, running) {
+        let did = line(
+            ui,
+            n,
+            (&m.name, m.on),
+            (&said, &about),
+            m.size,
+            None,
+            running,
+        );
+        if let Some(Did::Switch(to)) = did {
             asked = Some(Asked::File(m, to));
+        }
+    }
+    for (n, p) in packages.iter().enumerate() {
+        let bytes = p.files().map(|m| m.size).sum();
+        let about = p.path.display().to_string();
+        let moves = Some((n > 0, n + 1 < packages.len()));
+        let (name, said, n) = ((&*p.name, p.on), (&*named(p), &*about), loose.len() + n);
+        match line(ui, n, name, said, bytes, moves, running) {
+            Some(Did::Switch(to)) => asked = Some(Asked::Folder(p, to)),
+            Some(Did::Move(up)) => asked = Some(Asked::Move(p, up)),
+            None => {}
         }
     }
     if let Some(asked) = asked {
         let (name, done) = match asked {
-            Asked::Folder(p, on) => (&p.name, mods::set_package_on(p, on)),
-            Asked::File(m, on) => (&m.name, mods::set_on(m, on)),
+            Asked::Folder(p, on) => (&p.name, mods::set_package_on(p, on).map(drop)),
+            Asked::File(m, on) => (&m.name, mods::set_on(m, on).map(drop)),
+            Asked::Move(p, up) => (&p.name, mods::move_package(folder, &p.name, up)),
         };
         app.mods.failed = done.err().map(|e| format!("{name}: {e}"));
         app.mods.look_again();
@@ -330,6 +397,15 @@ fn files(
     if let Some(why) = &app.mods.failed {
         ui.add_space(6.0);
         ui.add(egui::Label::new(RichText::new(why).color(colour::ERROR)).wrap());
+    }
+    if packages.len() > 1 {
+        ui.add_space(8.0);
+        dim(
+            ui,
+            tr(
+                "The mods load from the top down, and the arrows move one in that order: of a file two of them bring, the upper one's is loaded.",
+            ),
+        );
     }
     ui.add_space(8.0);
     dim(

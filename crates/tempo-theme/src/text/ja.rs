@@ -315,6 +315,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
         "一覧：フォルダー自体、またはその中の mods フォルダーに .dll か .asi ファイルがあるフォルダーごとに MOD 1 つ、加えてばらの .dll と .asi ファイル。tempo はこれらのファイルを読み込みます。オフにした MOD は別の拡張子（.off）が付いて同じ場所に残ります。プラグインホストが自分のフォルダーから読み込むもの（スクリプト、データ）は、そのホストのメニューやツールでオン・オフします。",
     ),
+    ("Load earlier", "先に読み込む"),
+    ("Load later", "後で読み込む"),
     ("Load mods", "MOD を読み込む"),
     ("Loaded by {0}", "{0} が読み込みます"),
     (
@@ -850,6 +852,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The model DLSS upscales with (the upscaler on DLSS): K, L or M, the transformer models. The default is M, and K at 100% (DLAA), which M is not made for.",
         "DLSS がアップスケールに使うモデル（アップスケーラーが DLSS のとき）：K、L または M、いずれも transformer モデルです。既定は M で、100%（DLAA）では K になります（M は 100% 向けではないため）。",
+    ),
+    (
+        "The mods load from the top down, and the arrows move one in that order: of a file two of them bring, the upper one's is loaded.",
+        "MOD は上から順に読み込まれ、矢印でその順番を変えられます。2 つの MOD が同じファイルを含む場合は、上にある MOD のものが読み込まれます。",
     ),
     (
         "The most memory the game fills with the textures and models it loads as you move: it loads less detail to stay under it, as on a smaller console. For a card with less memory than the game asks for, where the VRAM line of the performance overlay (F9) reaches its budget.",

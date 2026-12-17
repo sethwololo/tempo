@@ -318,6 +318,8 @@ pub const TEXT: &[(&str, &str)] = &[
         "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
         "В списке: по одному моду на каждую папку, в которой (или во вложенной в неё папке mods) лежат файлы .dll или .asi, и отдельные файлы .dll и .asi; tempo загружает эти файлы. Выключенный мод остаётся на месте с другим окончанием имени (.off). То, что хост плагинов загружает из своих папок (скрипты, данные), включается и выключается в его собственном меню или инструменте.",
     ),
+    ("Load earlier", "Загружать раньше"),
+    ("Load later", "Загружать позже"),
     ("Load mods", "Загружать моды"),
     ("Loaded by {0}", "Загружает {0}"),
     (
@@ -829,6 +831,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "The model DLSS upscales with (the upscaler on DLSS): K, L or M, the transformer models. The default is M, and K at 100% (DLAA), which M is not made for.",
         "Модель, которой DLSS масштабирует (апскейлер — DLSS): K, L или M, модели-трансформеры. По умолчанию M, а при 100% (DLAA) — K, для которого M не предназначена.",
+    ),
+    (
+        "The mods load from the top down, and the arrows move one in that order: of a file two of them bring, the upper one's is loaded.",
+        "Моды загружаются сверху вниз, а стрелки перемещают мод в этом порядке: если один и тот же файл есть в двух модах, загружается файл того, что выше.",
     ),
     (
         "The most memory the game fills with the textures and models it loads as you move: it loads less detail to stay under it, as on a smaller console. For a card with less memory than the game asks for, where the VRAM line of the performance overlay (F9) reaches its budget.",
