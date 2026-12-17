@@ -59,6 +59,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Borderless", "Sem bordas"),
     ("Bottom left", "Inferior esquerdo"),
     ("Bottom right", "Inferior direito"),
+    ("Brightness and colour", "Brilho e cor"),
     (
         "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
         "Brilho da imagem final, em passos de EV; 0.0 deixa como o jogo a faz.",
@@ -105,6 +106,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Compiling shaders", "Compilando shaders"),
     ("Components", "Componentes"),
     ("Console", "Console"),
+    ("Controller", "Controle"),
     ("Controls", "Controles"),
     ("Copied per frame", "Copiado por quadro"),
     ("Copy", "Copiar"),
@@ -290,6 +292,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Language, console, safe mode, intro movies, memory limits…",
         "Idioma, console, modo de segurança, vídeos de abertura, limites de memória…",
     ),
+    ("Latency", "Latência"),
     ("Launch", "Inicialização"),
     ("Launch options", "Opções de inicialização"),
     ("Lens flare", "Lens flare"),
@@ -337,6 +340,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Recriar o atalho na área de trabalho",
     ),
     ("Manage profiles…", "Gerenciar perfis…"),
+    ("Memory limits", "Limites de memória"),
     (
         "Microsoft's Direct3D 12 runtime, newer than Windows' own: the layer needs it for buffer views by byte offset. Without it, Windows' runtime is used and those views are made by element.",
         "O runtime do Direct3D 12 da Microsoft, mais novo que o do Windows: o tempo precisa dele para views de buffer por deslocamento em bytes. Sem ele, usa-se o runtime do Windows e essas views são feitas por elemento.",
@@ -348,6 +352,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Motion blur", "Desfoque de movimento"),
     ("Motion blur limit", "Limite do desfoque de movimento"),
     ("Motion blur scale", "Escala do desfoque de movimento"),
+    ("Mouse", "Mouse"),
     ("Mouse look", "Câmera com o mouse"),
     ("move", "mover"),
     (
@@ -573,6 +578,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "O modo de segurança está ligado: nenhum mod é carregado enquanto ele estiver.",
     ),
     ("Saves · {0}", "Saves · {0}"),
+    ("Screen", "Tela"),
     ("Screen edges", "Bordas da tela"),
     ("Screen overlay", "Sobreposição de tela"),
     ("Select", "Selecionar"),
@@ -598,6 +604,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Shaders ready", "Shaders prontos"),
     ("Shadows", "Sombras"),
     ("Shared memory", "Memória compartilhada"),
+    ("Shared memory in use", "Memória compartilhada em uso"),
     (
         "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
         "Nitidez só do brilho da imagem final, com qualquer upscaler ou nenhum: 0.4 é leve, 0.65 médio, 1.0 forte.",
@@ -661,6 +668,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo {0} terminou com {1}: execute-o em um prompt de administrador para ver o motivo.",
     ),
     ("tempo {0} is out", "O tempo {0} saiu"),
+    ("tempo's limit", "Limite do tempo"),
     ("Temporal anti-aliasing", "Anti-aliasing temporal"),
     ("Texture detail", "Detalhe das texturas"),
     ("Texture distance", "Distância das texturas"),
@@ -757,6 +765,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The game's output: its size and rate, its window and monitor, HDR, and the HUD on an ultrawide screen.",
         "A saída do jogo: tamanho e taxa, janela e monitor, HDR e o HUD em tela ultrawide.",
     ),
+    ("The game's own", "Do próprio jogo"),
     (
         "The game's own render size as a share of the output's. Not used while an upscaler of the row above is chosen.",
         "O tamanho de renderização do próprio jogo, como fração do tamanho de saída. Não é usado enquanto um upscaler da linha acima está escolhido.",
@@ -765,6 +774,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The game's programs prepared to run here. Made again at the next start.",
         "Os programas do jogo preparados para rodar aqui. São refeitos na próxima inicialização.",
     ),
+    ("The game's screen effects", "Efeitos de tela do jogo"),
     (
         "The game's shaders are translated and compiled the first time, and kept. After a driver or tempo update, or once cleared, they are made again while the game's menu shows, which takes minutes: the precompile makes them beforehand.",
         "Os shaders do jogo são traduzidos e compilados na primeira vez, e guardados. Depois de atualizar o driver ou o tempo, ou de limpá-los, eles são refeitos enquanto o menu do jogo aparece, o que leva minutos: a pré-compilação os faz antes.",
@@ -930,6 +940,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultimate Edition content", "Conteúdo da Ultimate Edition"),
     ("Ultra performance", "Ultra desempenho"),
     ("Ultra quality", "Ultra qualidade"),
+    ("Ultrawide", "Ultrawide"),
     ("Unknown build", "Versão desconhecida"),
     ("Unpacking", "Extraindo"),
     ("Update available: {0}", "Atualização disponível: {0}"),
@@ -937,6 +948,11 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Updated from {0} to {1}.", "Atualizado da {0} para a {1}."),
     ("Updated to {0}", "Atualizado para a {0}"),
     ("Updates", "Atualizações"),
+    (
+        "Updates, on the System page",
+        "Atualizações, na página Sistema",
+    ),
+    ("Updating", "Atualizando"),
     (
         "Updating tempo: Play waits for it",
         "Atualizando o tempo: Jogar espera terminar",
@@ -958,6 +974,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("V-sync interval", "Intervalo do V-sync"),
     ("Vehicle camera", "Câmera do veículo"),
     ("Vibrance", "Vibrance"),
+    ("View", "Visão"),
     (
         "View and Menu together open and close it. A change is saved as it is made.",
         "View e Menu juntos abrem e fecham o menu. Cada alteração é salva na hora.",
@@ -974,6 +991,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "O que gera os quadros: DLSS (RTX 40 e 50; 3x e 4x na RTX 50), FSR (qualquer placa), MVFG (do próprio tempo, qualquer placa, até 4x), XeSS (qualquer placa; a página Sistema do launcher o instala), Ditto (não incluído) ou Skodar (DLSS pelo NVIDIA Streamline). Skodar e XeSS valem a partir da próxima inicialização. DLSS em uma placa AMD ou Intel vira FSR.",
     ),
     ("What is new in {0}", "Novidades da {0}"),
+    ("What the game sees", "O que o jogo vê"),
     (
         "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
         "O que o log da execução guarda: tudo (para relatos de bugs), ou só avisos e erros.",
@@ -997,6 +1015,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Windows' administrator prompt was declined.",
         "O pedido de administrador do Windows foi recusado.",
     ),
+    ("Windows' budget", "Orçamento do Windows"),
     (
         "Windows' own Direct3D 12 runtime is used: tempo prefers the Agility SDK's (Components installs it).",
         "O runtime do Direct3D 12 do próprio Windows está em uso: o tempo prefere o do Agility SDK (Componentes o instala).",

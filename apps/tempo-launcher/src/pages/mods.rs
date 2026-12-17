@@ -5,13 +5,14 @@ use std::path::Path;
 
 use eframe::egui;
 use egui::RichText;
+use egui_flex::{Flex, FlexAlign, item};
 use tempo_core::mods::{self, Mod};
 use tempo_game::settings::{SETTINGS, Setting, file};
 use tempo_theme::colour;
 use tempo_theme::text::{tr, trf};
 
 use super::settings::{current, on_off, switched, write};
-use super::{caption, card, cell, dim, row, switch, title};
+use super::{caption, card, dim, row, switch, title};
 use crate::App;
 
 /// What the page keeps between frames.
@@ -170,34 +171,40 @@ fn files(app: &mut App, ui: &mut egui::Ui, folder: &Path) {
     }
     let host = mods::host(&found);
     let mut asked = None;
+    // A row a mod: its name takes the room the rest leaves, and the rest keeps its width from
+    // one row to the next (the switch's is its rail and the longer of its two words).
+    let word = |text| super::text_width(ui, tr(text), tempo_theme::semibold(13.5));
+    let w_switch = 38.0 + 8.0 + word("On").max(word("Off")).ceil() + 2.0;
+    let w_part = (ui.available_width() * 0.3).floor();
     for (n, m) in found.iter().enumerate() {
         row(ui, n, 40.0, |ui| {
-            let gaps = 3.0 * ui.spacing().item_spacing.x;
-            let room = ui.available_width() - gaps;
-            // The switch's rail and the longer of its two words, in whatever language.
-            let word = |text| super::text_width(ui, tr(text), tempo_theme::semibold(13.5));
-            let w_switch = 38.0 + 8.0 + word("On").max(word("Off")).ceil() + 2.0;
-            let w_size = 76.0;
-            let w_part = ((room - w_switch - w_size) * 0.4).floor();
-            let w_name = room - w_switch - w_size - w_part;
-            cell(ui, w_name, |ui| {
-                let tone = if m.on { colour::IVORY } else { colour::DIM };
-                ui.add(egui::Label::new(RichText::new(&m.name).color(tone)).truncate())
-                    .on_hover_text(m.path.display().to_string());
-            });
-            cell(ui, w_part, |ui| {
-                let said = part(m, host);
-                ui.add(egui::Label::new(RichText::new(said).color(colour::DIM)).truncate());
-            });
-            cell(ui, w_size, |ui| {
-                ui.label(RichText::new(size(m.size)).color(colour::DIM));
-            });
-            cell(ui, w_switch, |ui| {
-                let mut on = m.on;
-                if ui.add_enabled_ui(!running, |ui| switch(ui, &mut on)).inner {
-                    asked = Some((m, on));
-                }
-            });
+            Flex::horizontal()
+                .w_full()
+                .gap(egui::vec2(12.0, 0.0))
+                .align_items(FlexAlign::Center)
+                .show(ui, |flex| {
+                    // Text goes in with `add_ui`, which lays it from the cell's left: a widget
+                    // added as one is centred in its cell.
+                    let tone = if m.on { colour::IVORY } else { colour::DIM };
+                    flex.add_ui(item().grow(1.0).basis(60.0), |ui| {
+                        let name = RichText::new(&m.name).color(tone);
+                        ui.add(egui::Label::new(name).truncate())
+                            .on_hover_text(m.path.display().to_string());
+                    });
+                    flex.add_ui(item().basis(w_part), |ui| {
+                        let said = RichText::new(part(m, host)).color(colour::DIM);
+                        ui.add(egui::Label::new(said).truncate());
+                    });
+                    flex.add_ui(item().basis(64.0), |ui| {
+                        ui.label(RichText::new(size(m.size)).color(colour::DIM));
+                    });
+                    flex.add_ui(item().basis(w_switch).enabled(!running), |ui| {
+                        let mut on = m.on;
+                        if switch(ui, &mut on) {
+                            asked = Some((m, on));
+                        }
+                    });
+                });
         });
     }
     if let Some((m, on)) = asked {

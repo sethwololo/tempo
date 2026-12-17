@@ -111,6 +111,85 @@ pub fn notice(app: &App) -> Option<(String, egui::Color32)> {
         .map(|_| (trf("Updated to {0}", &[&current]), colour::OK))
 }
 
+/// On the Play page: how this version stands against the latest release in a headline and a
+/// line, the check, and the way to this tab, where an update is asked for.
+pub fn brief(app: &mut App, ui: &mut egui::Ui) {
+    use egui_flex::{Flex, item};
+    let ctx = ui.ctx().clone();
+    caption(ui, tr("Updates"), colour::DIM);
+    ui.add_space(6.0);
+    let current = Version::current();
+    let this = trf("This is tempo {0}.", &[&current]);
+    let headline = |ui: &mut egui::Ui, text: String, tone| {
+        let text = RichText::new(text)
+            .font(tempo_theme::bold(17.0))
+            .color(tone);
+        ui.add(egui::Label::new(text).wrap());
+    };
+    let page = &app.updates;
+    let asked = page.latest.as_ref().map(|asked| asked.get());
+    let checking = matches!(asked, Some(None));
+    let newer = page.newer().map(|release| release.version);
+    if page.running() {
+        headline(ui, tr("Updating").to_owned(), colour::AMBER);
+    } else if let Some(version) = newer {
+        headline(ui, trf("tempo {0} is out", &[&version]), colour::AMBER);
+        dim(ui, &this);
+    } else {
+        match asked {
+            Some(Some(Ok(_))) => {
+                headline(ui, tr("tempo is up to date").to_owned(), colour::OK);
+                dim(ui, &this);
+            }
+            Some(Some(Err(why))) => {
+                headline(ui, this, colour::IVORY);
+                let said = trf("Not checked: {0}", &[why]);
+                ui.add(egui::Label::new(RichText::new(said).color(colour::AMBER)).wrap());
+            }
+            Some(None) => {
+                headline(ui, this, colour::IVORY);
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.weak(tr("Checking…"));
+                });
+            }
+            None => {
+                headline(ui, this, colour::IVORY);
+                dim(ui, tr("Not checked for updates yet."));
+            }
+        }
+    }
+    ui.add_space(10.0);
+    // The button for what stands, then the way to the tab: on one row, or wrapped.
+    let (mut check, mut open) = (false, false);
+    Flex::horizontal()
+        .wrap(true)
+        .gap(egui::vec2(12.0, 8.0))
+        .align_items(egui_flex::FlexAlign::Center)
+        .show(ui, |flex| {
+            if let Some(version) = newer {
+                let label = RichText::new(trf("Update to {0}", &[&version]))
+                    .font(tempo_theme::semibold(14.5))
+                    .color(colour::BLACK);
+                let button = egui::Button::new(label).fill(colour::AMBER);
+                open |= flex.add(item(), button).clicked();
+            } else {
+                let button = egui::Button::new(tr("Check for updates"));
+                let item = item().enabled(!checking && !app.updates.running());
+                check = flex.add(item, button).clicked();
+            }
+            let link = egui::Link::new(tr("Updates, on the System page"));
+            open |= flex.add(item(), link).clicked();
+        });
+    if check {
+        app.updates.failed = None;
+        app.updates.latest = Some(update::check(move || ctx.request_repaint()));
+    }
+    if open {
+        app.open_system(super::system::Tab::Updates);
+    }
+}
+
 /// What keeps an update from starting now, if anything.
 fn busy(app: &App) -> Option<&'static str> {
     (app.game.running() || app.precompile.running() || app.components.installing())

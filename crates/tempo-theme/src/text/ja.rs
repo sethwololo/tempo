@@ -59,6 +59,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Borderless", "ボーダーレス"),
     ("Bottom left", "左下"),
     ("Bottom right", "右下"),
+    ("Brightness and colour", "明るさと色"),
     (
         "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
         "最終的な画面の明るさ（EV 単位）。0.0 はゲームのままです。",
@@ -105,6 +106,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Compiling shaders", "シェーダーをコンパイル中"),
     ("Components", "コンポーネント"),
     ("Console", "コンソール"),
+    ("Controller", "コントローラー"),
     ("Controls", "操作"),
     ("Copied per frame", "フレームごとのコピー"),
     ("Copy", "コピー"),
@@ -287,6 +289,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Language, console, safe mode, intro movies, memory limits…",
         "言語、コンソール、セーフモード、オープニングムービー、メモリの上限…",
     ),
+    ("Latency", "遅延"),
     ("Launch", "起動"),
     ("Launch options", "起動オプション"),
     ("Lens flare", "レンズフレア"),
@@ -334,6 +337,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "デスクトップのショートカットを作り直す",
     ),
     ("Manage profiles…", "プロファイルを管理…"),
+    ("Memory limits", "メモリの上限"),
     (
         "Microsoft's Direct3D 12 runtime, newer than Windows' own: the layer needs it for buffer views by byte offset. Without it, Windows' runtime is used and those views are made by element.",
         "Windows 標準より新しい、Microsoft の Direct3D 12 ランタイム：tempo はバイトオフセットによるバッファービューのために使います。ない場合は Windows のランタイムが使われ、ビューは要素単位で作られます。",
@@ -345,6 +349,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Motion blur", "モーションブラー"),
     ("Motion blur limit", "モーションブラーの上限"),
     ("Motion blur scale", "モーションブラーの強さ"),
+    ("Mouse", "マウス"),
     ("Mouse look", "マウス視点"),
     ("move", "移動"),
     (
@@ -594,6 +599,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "セーフモードがオンです：オンの間は MOD を読み込みません。",
     ),
     ("Saves · {0}", "セーブ · {0}"),
+    ("Screen", "画面"),
     ("Screen edges", "画面の端"),
     ("Screen overlay", "画面オーバーレイ"),
     ("Select", "選択"),
@@ -619,6 +625,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Shaders ready", "シェーダーの準備完了"),
     ("Shadows", "影"),
     ("Shared memory", "共有メモリ"),
+    ("Shared memory in use", "共有メモリ使用量"),
     (
         "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
         "最終的な画面の明るさだけをシャープにします。どのアップスケーラーとも、なしでも使えます：0.4 は弱、0.65 は中、1.0 は強。",
@@ -682,6 +689,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo {0} は {1} で終了しました：理由を見るには管理者のコマンドプロンプトから実行してください。",
     ),
     ("tempo {0} is out", "tempo {0} が公開されました"),
+    ("tempo's limit", "tempo の上限"),
     ("Temporal anti-aliasing", "テンポラルアンチエイリアシング"),
     ("Texture detail", "テクスチャのディテール"),
     ("Texture distance", "テクスチャの距離"),
@@ -778,6 +786,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The game's output: its size and rate, its window and monitor, HDR, and the HUD on an ultrawide screen.",
         "ゲームの出力：サイズとフレームレート、ウィンドウとモニター、HDR、ウルトラワイド画面での HUD。",
     ),
+    ("The game's own", "ゲーム独自"),
     (
         "The game's own render size as a share of the output's. Not used while an upscaler of the row above is chosen.",
         "ゲーム自体の描画サイズ。出力サイズに対する割合です。上の行でアップスケーラーを選んでいる間は使われません。",
@@ -786,6 +795,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The game's programs prepared to run here. Made again at the next start.",
         "ここで動かすために準備されたゲームのプログラム。次回起動時に作り直されます。",
     ),
+    ("The game's screen effects", "ゲームの画面効果"),
     (
         "The game's shaders are translated and compiled the first time, and kept. After a driver or tempo update, or once cleared, they are made again while the game's menu shows, which takes minutes: the precompile makes them beforehand.",
         "ゲームのシェーダーは初回に変換・コンパイルされ、保存されます。ドライバーや tempo の更新後、または消去後は、ゲームのメニュー表示中に数分かけて作り直されます：プリコンパイルはそれを事前に済ませます。",
@@ -948,6 +958,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultimate Edition content", "Ultimate Edition のコンテンツ"),
     ("Ultra performance", "ウルトラパフォーマンス"),
     ("Ultra quality", "ウルトラクオリティ"),
+    ("Ultrawide", "ウルトラワイド"),
     ("Unknown build", "不明なビルド"),
     ("Unpacking", "展開中"),
     ("Update available: {0}", "アップデートあり：{0}"),
@@ -958,6 +969,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ),
     ("Updated to {0}", "{0} にアップデート済み"),
     ("Updates", "アップデート"),
+    ("Updates, on the System page", "更新は「システム」ページ"),
+    ("Updating", "更新中"),
     (
         "Updating tempo: Play waits for it",
         "tempo をアップデート中：終わるまでプレイできません",
@@ -979,6 +992,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("V-sync interval", "垂直同期の間隔"),
     ("Vehicle camera", "乗り物のカメラ"),
     ("Vibrance", "Vibrance"),
+    ("View", "視点"),
     (
         "View and Menu together open and close it. A change is saved as it is made.",
         "View と Menu の同時押しで開閉します。変更はその場で保存されます。",
@@ -995,6 +1009,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "フレームを生成する技術：DLSS（RTX 40 と 50。3x と 4x は RTX 50）、FSR（どのカードでも）、MVFG（tempo 独自、どのカードでも、最大 4x）、XeSS（どのカードでも。ランチャーの「システム」ページでインストール）、Ditto（同梱されていません）、または Skodar（NVIDIA Streamline 経由の DLSS）。Skodar と XeSS は次回起動時に反映されます。AMD や Intel のカードで DLSS を選ぶと FSR になります。",
     ),
     ("What is new in {0}", "{0} の新機能"),
+    ("What the game sees", "ゲームから見えるもの"),
     (
         "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
         "実行ログに残す内容：すべて（不具合報告用）、または警告とエラーのみ。",
@@ -1018,6 +1033,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Windows' administrator prompt was declined.",
         "Windows の管理者確認が拒否されました。",
     ),
+    ("Windows' budget", "Windows の予算"),
     (
         "Windows' own Direct3D 12 runtime is used: tempo prefers the Agility SDK's (Components installs it).",
         "Windows 標準の Direct3D 12 ランタイムを使っています：tempo は Agility SDK のものを推奨します（「コンポーネント」でインストールできます）。",

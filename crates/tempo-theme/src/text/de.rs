@@ -59,6 +59,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Borderless", "Rahmenlos"),
     ("Bottom left", "Unten links"),
     ("Bottom right", "Unten rechts"),
+    ("Brightness and colour", "Helligkeit und Farbe"),
     (
         "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
         "Helligkeit des fertigen Bilds in EV-Schritten; 0.0 lässt es, wie das Spiel es erzeugt.",
@@ -105,6 +106,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Compiling shaders", "Shader werden kompiliert"),
     ("Components", "Komponenten"),
     ("Console", "Konsole"),
+    ("Controller", "Controller"),
     ("Controls", "Steuerung"),
     ("Copied per frame", "Kopiert pro Frame"),
     ("Copy", "Kopieren"),
@@ -290,6 +292,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Language, console, safe mode, intro movies, memory limits…",
         "Sprache, Konsole, abgesicherter Modus, Intro-Videos, Speichergrenzen…",
     ),
+    ("Latency", "Latenz"),
     ("Launch", "Start"),
     ("Launch options", "Startoptionen"),
     ("Lens flare", "Linsenreflexe"),
@@ -340,6 +343,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Desktop-Verknüpfung neu anlegen",
     ),
     ("Manage profiles…", "Profile verwalten…"),
+    ("Memory limits", "Speichergrenzen"),
     (
         "Microsoft's Direct3D 12 runtime, newer than Windows' own: the layer needs it for buffer views by byte offset. Without it, Windows' runtime is used and those views are made by element.",
         "Microsofts Direct3D-12-Laufzeit, neuer als die von Windows: tempo braucht sie für Puffer-Views nach Byte-Offset. Ohne sie wird die Laufzeit von Windows verwendet, und diese Views werden pro Element gebildet.",
@@ -351,6 +355,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Motion blur", "Bewegungsunschärfe"),
     ("Motion blur limit", "Grenze der Bewegungsunschärfe"),
     ("Motion blur scale", "Stärke der Bewegungsunschärfe"),
+    ("Mouse", "Maus"),
     ("Mouse look", "Mausblick"),
     ("move", "bewegen"),
     (
@@ -582,6 +587,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Der abgesicherte Modus ist an: Solange er an ist, wird keine Mod geladen.",
     ),
     ("Saves · {0}", "Spielstände · {0}"),
+    ("Screen", "Bildschirm"),
     ("Screen edges", "Bildschirmränder"),
     ("Screen overlay", "Bildschirm-Overlay"),
     ("Select", "Auswählen"),
@@ -607,6 +613,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Shaders ready", "Shader bereit"),
     ("Shadows", "Schatten"),
     ("Shared memory", "Gemeinsamer Speicher"),
+    ("Shared memory in use", "Gemeinsamer Speicher belegt"),
     (
         "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
         "Schärfung nur der Helligkeit des fertigen Bilds, mit jedem Upscaler oder ohne: 0.4 ist leicht, 0.65 mittel, 1.0 stark.",
@@ -670,6 +677,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "tempo {0} endete mit {1}: Führe es in einer Administrator-Eingabeaufforderung aus, um den Grund zu sehen.",
     ),
     ("tempo {0} is out", "tempo {0} ist da"),
+    ("tempo's limit", "Grenze von tempo"),
     ("Temporal anti-aliasing", "Temporales Anti-Aliasing"),
     ("Texture detail", "Texturdetails"),
     ("Texture distance", "Texturdistanz"),
@@ -766,6 +774,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The game's output: its size and rate, its window and monitor, HDR, and the HUD on an ultrawide screen.",
         "Die Ausgabe des Spiels: Größe und Bildrate, Fenster und Monitor, HDR und das HUD auf einem Ultrawide-Bildschirm.",
     ),
+    ("The game's own", "Vom Spiel selbst"),
     (
         "The game's own render size as a share of the output's. Not used while an upscaler of the row above is chosen.",
         "Die eigene Rendergröße des Spiels als Anteil der Ausgabegröße. Nicht verwendet, solange in der Zeile darüber ein Upscaler gewählt ist.",
@@ -774,6 +783,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The game's programs prepared to run here. Made again at the next start.",
         "Die Programme des Spiels, für die Ausführung hier vorbereitet. Werden beim nächsten Start neu erstellt.",
     ),
+    ("The game's screen effects", "Bildschirmeffekte des Spiels"),
     (
         "The game's shaders are translated and compiled the first time, and kept. After a driver or tempo update, or once cleared, they are made again while the game's menu shows, which takes minutes: the precompile makes them beforehand.",
         "Die Shader des Spiels werden beim ersten Mal übersetzt und kompiliert und dann aufbewahrt. Nach einem Treiber- oder tempo-Update oder nach dem Leeren werden sie neu erstellt, während das Menü des Spiels zu sehen ist, was Minuten dauert: Die Vorkompilierung erledigt das vorab.",
@@ -939,6 +949,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultimate Edition content", "Inhalte der Ultimate Edition"),
     ("Ultra performance", "Ultra-Leistung"),
     ("Ultra quality", "Ultra-Qualität"),
+    ("Ultrawide", "Ultrawide"),
     ("Unknown build", "Unbekannte Version"),
     ("Unpacking", "Wird entpackt"),
     ("Update available: {0}", "Update verfügbar: {0}"),
@@ -946,6 +957,11 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Updated from {0} to {1}.", "Von {0} auf {1} aktualisiert."),
     ("Updated to {0}", "Auf {0} aktualisiert"),
     ("Updates", "Updates"),
+    (
+        "Updates, on the System page",
+        "Updates, auf der Seite System",
+    ),
+    ("Updating", "Aktualisierung läuft"),
     (
         "Updating tempo: Play waits for it",
         "tempo wird aktualisiert: Spielen wartet darauf",
@@ -967,6 +983,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("V-sync interval", "V-Sync-Intervall"),
     ("Vehicle camera", "Fahrzeugkamera"),
     ("Vibrance", "Vibrance"),
+    ("View", "Ansicht"),
     (
         "View and Menu together open and close it. A change is saved as it is made.",
         "View und Menu zusammen öffnen und schließen es. Jede Änderung wird sofort gespeichert.",
@@ -983,6 +1000,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Was sie erzeugt: DLSS (RTX 40 und 50; 3x und 4x auf RTX 50), FSR (jede Karte), MVFG (tempos eigener, jede Karte, bis 4x), XeSS (jede Karte; die Seite „System“ des Launchers installiert es), Ditto (nicht enthalten) oder Skodar (DLSS über NVIDIA Streamline). Skodar und XeSS gelten ab dem nächsten Start. DLSS auf einer AMD- oder Intel-Karte ergibt FSR.",
     ),
     ("What is new in {0}", "Neu in {0}"),
+    ("What the game sees", "Was das Spiel sieht"),
     (
         "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
         "Was das Protokoll des Laufs festhält: alles (für Fehlerberichte) oder nur Warnungen und Fehler.",
@@ -1006,6 +1024,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "Windows' administrator prompt was declined.",
         "Die Administratorabfrage von Windows wurde abgelehnt.",
     ),
+    ("Windows' budget", "Budget von Windows"),
     (
         "Windows' own Direct3D 12 runtime is used: tempo prefers the Agility SDK's (Components installs it).",
         "Windows' eigene Direct3D-12-Laufzeit wird verwendet: tempo bevorzugt die des Agility SDK (Komponenten installiert sie).",

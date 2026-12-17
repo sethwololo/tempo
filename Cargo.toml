@@ -35,6 +35,9 @@ egui = "0.34"
 egui_software_backend = { version = "0.0.3", default-features = false, features = ["std"] }
 # The launcher's window (MIT OR Apache-2.0), drawn with OpenGL.
 eframe = { version = "0.34", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+# Rows of the launcher's pages laid out as flex boxes: what grows, what wraps (MIT; the version
+# made for egui 0.34).
+egui_flex = "0.6"
 # The launcher's file dialogs (MIT).
 rfd = "0.18"
 # The launcher's icon put in its executable, a Windows resource (MIT).

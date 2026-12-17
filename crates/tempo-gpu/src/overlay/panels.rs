@@ -24,7 +24,7 @@
 //! and whichever corner it stands in), the GPU panel in the top right
 //! corner, both at the corner panels' scale; a panel that does not fit
 //! the output is not shown. At 1920 x 1080 and the scale of 96 DPI the
-//! two take 558 and 594 pixels of the width, and the overlay's room 560.
+//! two take 558 and 594 pixels of the width, and the overlay's room 598.
 
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, OnceLock};
