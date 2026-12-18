@@ -428,10 +428,26 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Off", "关"),
     ("Off in safe mode", "安全模式下关闭"),
     ("On", "开"),
+    ("HDR brightness", "HDR 亮度"),
+    ("HDR peak brightness", "HDR 峰值亮度"),
+    ("HDR black level", "HDR 黑位"),
     (
-        "On an HDR10 output, the brightness in nits of the picture's white (what SDR shows as white): higher is brighter. Nothing in SDR.",
-        "在 HDR10 输出下，画面白色（SDR 中显示为白色的部分）的亮度，单位为尼特：越高越亮。SDR 下无效。",
+        "On an HDR10 output, how bright the game makes its picture, from 0 to 100: the game's own setting. Nothing in SDR.",
+        "在 HDR10 输出下，游戏把画面调得多亮，从 0 到 100：这是游戏自身的设置。SDR 下无效。",
     ),
+    (
+        "On an HDR10 output, the brightest the game lets a highlight go, in nits: the game's own setting, the display's peak unless chosen. Nothing in SDR.",
+        "在 HDR10 输出下，游戏允许高光达到的最高亮度，单位为尼特：这是游戏自身的设置，未选择时为显示器的峰值亮度。SDR 下无效。",
+    ),
+    (
+        "On an HDR10 output, how far the game lifts its darkest tones, from 0 (black is black) to 100: the game's own setting. Nothing in SDR.",
+        "在 HDR10 输出下，游戏把最暗的色调抬高多少，从 0（黑就是黑）到 100：这是游戏自身的设置。SDR 下无效。",
+    ),
+    (
+        "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
+        "在 HDR10 输出下，本菜单和 tempo 其他面板中的白色亮度，以及游戏把界面与场景分开交出时界面中的白色亮度，单位为尼特。SDR 下无效。",
+    ),
+    ("Needs HDR on", "需要开启 HDR"),
     ("On the desktop.", "已在桌面上。"),
     ("Open folder", "打开文件夹"),
     ("Open its folder", "打开所在文件夹"),

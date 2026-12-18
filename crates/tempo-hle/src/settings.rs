@@ -22,7 +22,7 @@ mod menu;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use tempo_game::hooks::SettingsManager;
 use tempo_game::settings::{
@@ -306,6 +306,12 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             t => t.parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
         },
+        // A number of nits.
+        Target::HdrPaperWhite => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| (80.0..=500.0).contains(v)),
         // One of the option's own values, by its text.
         Target::Reflex | Target::RayReconstruction => s
             .choices
@@ -375,6 +381,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::UpscalerScale => tempo_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
         Target::Sharpening => tempo_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::Exposure => tempo_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
+        Target::HdrPaperWhite => tempo_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
         Target::HudPlacement => tempo_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
         Target::HudScale => tempo_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::PerfOverlay(part) => {
@@ -395,15 +402,20 @@ fn ours(target: Target, value: Option<f64>) {
 
 /// How one of the layer's own options stands, where it can say: a line
 /// for the menu, empty with nothing to say.
-fn ours_status(target: Target) -> String {
-    match target {
+fn ours_status(def: &Setting) -> String {
+    match def.target {
+        // The one option given at the launch that can say how it stands.
+        Target::Launch { .. } if def.key == "hdr" => tempo_gpu::hdr::status(),
         Target::Reflex => tempo_gpu::reflex::status(),
         Target::FrameGeneration => tempo_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => tempo_gpu::dlss::status(),
         Target::RayReconstruction => tempo_gpu::dlss::rr_status(),
         Target::Sharpening => tempo_gpu::sharpen::status(),
         Target::Exposure => tempo_gpu::planes::exposure_status(),
-        Target::HudPlacement | Target::HudScale | Target::PerfOverlay(_) => String::new(),
+        Target::HudPlacement
+        | Target::HudScale
+        | Target::PerfOverlay(_)
+        | Target::HdrPaperWhite => String::new(),
         Target::FrameGenerator => tempo_gpu::dlssfg::status(),
         Target::TextureDetail => tempo_gpu::cardmem::texture_drop_status(),
         Target::FirstPerson
@@ -746,6 +758,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::Exposure
+            | Target::HdrPaperWhite
             | Target::HudPlacement
             | Target::HudScale
             | Target::PerfOverlay(_)
@@ -782,6 +795,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::Exposure
+            | Target::HdrPaperWhite
             | Target::HudPlacement
             | Target::HudScale
             | Target::PerfOverlay(_)
@@ -985,6 +999,10 @@ pub unsafe fn updating(manager: usize) {
 pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
+    if HDR_AGAIN.load(Ordering::Relaxed) < 2 && tempo_gpu::hdr::hdr_active() {
+        // SAFETY: the caller's.
+        unsafe { hdr_again(manager) };
+    }
     if !QUEUED.load(Ordering::Acquire) {
         return;
     }
@@ -1052,6 +1070,74 @@ pub unsafe fn asking(manager: usize) {
         }
     );
     drop(copy);
+}
+
+/// The title's HDR values given to it again ([`hdr_again`]): 0 not yet, 1 its brightness given
+/// one off, 2 done.
+static HDR_AGAIN: AtomicU8 = AtomicU8::new(0);
+/// The brightness the second step gives back.
+static HDR_BRIGHTNESS: AtomicU32 = AtomicU32::new(0);
+
+/// Under an HDR10 output, once in a run: the title's HDR brightness goes to the manager's set
+/// one off and, at the next frame, back as it was. The manager's listener of the three HDR
+/// numbers (brightness, peak, black level) puts all three into the picture at an apply that
+/// changes one of them, and at the start that is not enough: the apply that brings the title's
+/// calibration is its third, in the first seconds, and in four starts of six the picture did
+/// not have it (it kept the title's own brightness and peak, with no black level) until one
+/// of the three was changed (`docs/notes/hdr.md`). A change by one for one frame is the least
+/// that makes the listener run.
+///
+/// # Safety
+/// As [`asking`].
+unsafe fn hdr_again(manager: usize) {
+    let stage = HDR_AGAIN.load(Ordering::Relaxed);
+    let Some(m) = state().as_ref().and_then(|s| s.manager) else {
+        return;
+    };
+    let at = |key| {
+        SETTINGS.iter().find_map(|s| match s.target {
+            Target::Field { at, .. } if s.key == key => Some(at),
+            _ => None,
+        })
+    };
+    let (Some(brightness), Some(peak), Some(black)) =
+        (at("hdr_brightness"), at("hdr_peak"), at("hdr_black_level"))
+    else {
+        HDR_AGAIN.store(2, Ordering::Relaxed);
+        return;
+    };
+    // SAFETY: the manager's flag bytes and current block (the caller; offsets of the table);
+    // the copy is ours, aligned as the title's blocks, and the set only reads it.
+    unsafe {
+        if ((manager + m.pending_flag_at) as *const u8).read() != 0
+            || ((manager + m.restart_flag_at) as *const u8).read() != 0
+        {
+            return;
+        }
+        let mut copy = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+        let block = copy.as_mut_ptr().cast::<u8>();
+        std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE);
+        let now = read(block, brightness, Kind::U32) as u32;
+        let give = if stage == 0 {
+            HDR_BRIGHTNESS.store(now, Ordering::Relaxed);
+            if now == 0 { 1 } else { now - 1 }
+        } else {
+            HDR_BRIGHTNESS.load(Ordering::Relaxed)
+        };
+        write(block, brightness, Kind::U32, f64::from(give));
+        let vtable = *(manager as *const usize);
+        let set: extern "system" fn(usize, usize) -> u8 =
+            std::mem::transmute(*((vtable + m.set_slot) as *const usize));
+        set(manager, block as usize);
+        if stage == 1 {
+            println!(
+                "settings       the title's HDR values given to its settings manager again: brightness {give}, peak {} nits, black level {}",
+                read(block, peak, Kind::U32),
+                read(block, black, Kind::U32)
+            );
+        }
+    }
+    HDR_AGAIN.store(stage + 1, Ordering::Relaxed);
 }
 
 /// The calling thread, for the log.

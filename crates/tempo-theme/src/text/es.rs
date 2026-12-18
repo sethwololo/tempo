@@ -470,10 +470,26 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Off", "Desactivado"),
     ("Off in safe mode", "Desactivado en modo seguro"),
     ("On", "Activado"),
+    ("HDR brightness", "Brillo HDR"),
+    ("HDR peak brightness", "Brillo máximo HDR"),
+    ("HDR black level", "Nivel de negro HDR"),
     (
-        "On an HDR10 output, the brightness in nits of the picture's white (what SDR shows as white): higher is brighter. Nothing in SDR.",
-        "En una salida HDR10, el brillo en nits del blanco de la imagen (lo que SDR muestra como blanco): cuanto mayor, más brillante. Nada en SDR.",
+        "On an HDR10 output, how bright the game makes its picture, from 0 to 100: the game's own setting. Nothing in SDR.",
+        "En una salida HDR10, cuánto ilumina el juego su imagen, de 0 a 100: es el ajuste del propio juego. Nada en SDR.",
     ),
+    (
+        "On an HDR10 output, the brightest the game lets a highlight go, in nits: the game's own setting, the display's peak unless chosen. Nothing in SDR.",
+        "En una salida HDR10, el brillo máximo en nits que el juego deja alcanzar a un reflejo: es el ajuste del propio juego, el pico de la pantalla si no se elige nada. Nada en SDR.",
+    ),
+    (
+        "On an HDR10 output, how far the game lifts its darkest tones, from 0 (black is black) to 100: the game's own setting. Nothing in SDR.",
+        "En una salida HDR10, cuánto eleva el juego sus tonos más oscuros, de 0 (el negro es negro) a 100: es el ajuste del propio juego. Nada en SDR.",
+    ),
+    (
+        "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
+        "En una salida HDR10, el brillo en nits del blanco en este menú y en los demás paneles de tempo, y en la interfaz del juego cuando el juego la entrega separada de la escena. Nada en SDR.",
+    ),
+    ("Needs HDR on", "Requiere HDR activado"),
     ("On the desktop.", "En el escritorio."),
     ("Open folder", "Abrir la carpeta"),
     ("Open its folder", "Abrir su carpeta"),

@@ -464,10 +464,26 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Off", "Выкл."),
     ("Off in safe mode", "Выкл. в безопасном режиме"),
     ("On", "Вкл."),
+    ("HDR brightness", "Яркость HDR"),
+    ("HDR peak brightness", "Пиковая яркость HDR"),
+    ("HDR black level", "Уровень чёрного HDR"),
     (
-        "On an HDR10 output, the brightness in nits of the picture's white (what SDR shows as white): higher is brighter. Nothing in SDR.",
-        "При выводе HDR10 — яркость в нитах для белого цвета изображения (того, что SDR показывает как белый): чем выше, тем ярче. В SDR не действует.",
+        "On an HDR10 output, how bright the game makes its picture, from 0 to 100: the game's own setting. Nothing in SDR.",
+        "При выводе HDR10 — насколько ярким игра делает изображение, от 0 до 100: собственная настройка игры. В SDR не действует.",
     ),
+    (
+        "On an HDR10 output, the brightest the game lets a highlight go, in nits: the game's own setting, the display's peak unless chosen. Nothing in SDR.",
+        "При выводе HDR10 — наибольшая яркость в нитах, которую игра позволяет бликам: собственная настройка игры; если не выбрано, пиковая яркость дисплея. В SDR не действует.",
+    ),
+    (
+        "On an HDR10 output, how far the game lifts its darkest tones, from 0 (black is black) to 100: the game's own setting. Nothing in SDR.",
+        "При выводе HDR10 — насколько игра приподнимает самые тёмные тона, от 0 (чёрный остаётся чёрным) до 100: собственная настройка игры. В SDR не действует.",
+    ),
+    (
+        "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
+        "При выводе HDR10 — яркость в нитах для белого цвета в этом меню и других панелях tempo, а также в интерфейсе игры, когда игра передаёт его отдельно от сцены. В SDR не действует.",
+    ),
+    ("Needs HDR on", "Нужен включённый HDR"),
     ("On the desktop.", "На рабочем столе."),
     ("Open folder", "Открыть папку"),
     ("Open its folder", "Открыть папку"),

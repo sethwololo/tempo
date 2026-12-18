@@ -461,10 +461,26 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Off", "Desligado"),
     ("Off in safe mode", "Desligado no modo de segurança"),
     ("On", "Ligado"),
+    ("HDR brightness", "Brilho do HDR"),
+    ("HDR peak brightness", "Brilho de pico do HDR"),
+    ("HDR black level", "Nível de preto do HDR"),
     (
-        "On an HDR10 output, the brightness in nits of the picture's white (what SDR shows as white): higher is brighter. Nothing in SDR.",
-        "Em uma saída HDR10, o brilho em nits do branco da imagem (o que o SDR mostra como branco): quanto maior, mais claro. Nada em SDR.",
+        "On an HDR10 output, how bright the game makes its picture, from 0 to 100: the game's own setting. Nothing in SDR.",
+        "Em uma saída HDR10, o quanto o jogo clareia a imagem, de 0 a 100: é a configuração do próprio jogo. Nada em SDR.",
     ),
+    (
+        "On an HDR10 output, the brightest the game lets a highlight go, in nits: the game's own setting, the display's peak unless chosen. Nothing in SDR.",
+        "Em uma saída HDR10, o brilho máximo que o jogo deixa um realce atingir, em nits: é a configuração do próprio jogo, o pico do monitor se nada for escolhido. Nada em SDR.",
+    ),
+    (
+        "On an HDR10 output, how far the game lifts its darkest tones, from 0 (black is black) to 100: the game's own setting. Nothing in SDR.",
+        "Em uma saída HDR10, o quanto o jogo levanta os tons mais escuros, de 0 (preto é preto) a 100: é a configuração do próprio jogo. Nada em SDR.",
+    ),
+    (
+        "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
+        "Em uma saída HDR10, o brilho em nits do branco neste menu e nos outros painéis do tempo, e na interface do jogo quando o jogo a entrega separada da cena. Nada em SDR.",
+    ),
+    ("Needs HDR on", "Requer o HDR ligado"),
     ("On the desktop.", "Na área de trabalho."),
     ("Open folder", "Abrir a pasta"),
     ("Open its folder", "Abrir a pasta"),

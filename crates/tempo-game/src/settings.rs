@@ -69,6 +69,9 @@ pub enum Target {
     FirstPerson,
     /// The finished picture's brightness offset in EV (`tempo_gpu::planes`): -2.0 to +2.0.
     Exposure,
+    /// On an HDR10 output, the brightness in nits of white in what is drawn as SDR
+    /// (`tempo_gpu::hdr` `ask_paper_white`): 80 to 500.
+    HdrPaperWhite,
     /// The radar on a native ultrawide output (`tempo_gpu::hud_layout`): 0 centered with the rest of
     /// the HUD, 1 at the screen's left edge.
     HudPlacement,
@@ -109,6 +112,7 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
             Target::Exposure => Some("0.0 EV"),
+            Target::HdrPaperWhite => Some("203 nits"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::PerfOverlay(Overlay::Level) => Some("compact"),
@@ -134,6 +138,7 @@ impl Target {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::Exposure
+            | Target::HdrPaperWhite
             | Target::HudPlacement
             | Target::HudScale
             | Target::PerfOverlay(_)
@@ -494,7 +499,17 @@ pub const SECTIONS: &[Section] = &[
             "sync_interval",
         ],
     ),
-    section(Page::Display, "HDR", &["hdr", "hdr_paper_white"]),
+    section(
+        Page::Display,
+        "HDR",
+        &[
+            "hdr",
+            "hdr_brightness",
+            "hdr_peak",
+            "hdr_black_level",
+            "hdr_paper_white",
+        ],
+    ),
     section(Page::Display, "Ultrawide", &["hud_placement", "hud_scale"]),
     section(
         Page::Display,
@@ -605,11 +620,36 @@ pub fn laid_out(page: Page) -> Vec<(&'static str, &'static Setting)> {
         .collect()
 }
 
+/// 0 to 100 in fives, for a field of the title's that is a percentage.
+const HUNDRED_BY_FIVE: &[Choice] = &[
+    c("0", 0.0),
+    c("5", 5.0),
+    c("10", 10.0),
+    c("15", 15.0),
+    c("20", 20.0),
+    c("25", 25.0),
+    c("30", 30.0),
+    c("35", 35.0),
+    c("40", 40.0),
+    c("45", 45.0),
+    c("50", 50.0),
+    c("55", 55.0),
+    c("60", 60.0),
+    c("65", 65.0),
+    c("70", 70.0),
+    c("75", 75.0),
+    c("80", 80.0),
+    c("85", 85.0),
+    c("90", 90.0),
+    c("95", 95.0),
+    c("100", 100.0),
+];
+
 /// Every option, in the order of the file and the menu. Left out of the
 /// title's graphics, advanced graphics and video parts: what the layer's
 /// presentation decides on this host (adapter and output, the other
 /// resolutions, refresh rate, the window, triple buffering) and the HDR
-/// fields (the layer's swap chain is not an HDR one).
+/// switch (the title asks about the display once, as it starts: the `hdr` row).
 pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "resolution",
@@ -1042,25 +1082,73 @@ pub const SETTINGS: &[Setting] = &[
         "off",
         &[v("off", 0.0, ""), v("on", 1.0, "1")],
     ),
-    launch(
-        Page::Display,
-        "hdr_paper_white",
-        "HDR paper white",
-        "On an HDR10 output, the brightness in nits of the picture's white (what SDR shows as white): higher is brighter. Nothing in SDR.",
-        "TEMPO_HDR_PAPER_WHITE",
-        "203 nits",
-        &[
+    // The title's own HDR settings (`docs/notes/hdr.md`): three numbers of the graphics part,
+    // which the settings manager's listeners put in the picture at every apply that changes
+    // them. Left at default they are the title's: its calibration of the display it was told
+    // of.
+    Setting {
+        key: "hdr_brightness",
+        page: Page::Display,
+        label: "HDR brightness",
+        about: "On an HDR10 output, how bright the game makes its picture, from 0 to 100: the game's own setting. Nothing in SDR.",
+        target: field(0x474, Kind::U32),
+        choices: HUNDRED_BY_FIVE,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "hdr_peak",
+        page: Page::Display,
+        label: "HDR peak brightness",
+        about: "On an HDR10 output, the brightest the game lets a highlight go, in nits: the game's own setting, the display's peak unless chosen. Nothing in SDR.",
+        target: field(0x484, Kind::U32),
+        choices: &[
+            c("400", 400.0),
+            c("500", 500.0),
+            c("600", 600.0),
+            c("700", 700.0),
+            c("800", 800.0),
+            c("1000", 1000.0),
+            c("1200", 1200.0),
+            c("1400", 1400.0),
+            c("1600", 1600.0),
+            c("2000", 2000.0),
+            c("3000", 3000.0),
+            c("4000", 4000.0),
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "hdr_black_level",
+        page: Page::Display,
+        label: "HDR black level",
+        about: "On an HDR10 output, how far the game lifts its darkest tones, from 0 (black is black) to 100: the game's own setting. Nothing in SDR.",
+        target: field(0x488, Kind::U32),
+        choices: HUNDRED_BY_FIVE,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "hdr_paper_white",
+        page: Page::Display,
+        label: "HDR paper white",
+        about: "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
+        target: Target::HdrPaperWhite,
+        choices: &[
             c("80", 80.0),
             c("100", 100.0),
             c("120", 120.0),
             c("150", 150.0),
-            v("203", 203.0, ""),
+            c("203", 203.0),
             c("250", 250.0),
             c("300", 300.0),
             c("400", 400.0),
             c("500", 500.0),
         ],
-    ),
+        when: When::Now,
+        env: Some("TEMPO_HDR_PAPER_WHITE"),
+    },
     launch(
         Page::Display,
         "display_mode",

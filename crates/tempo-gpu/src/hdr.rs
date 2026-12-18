@@ -6,7 +6,7 @@
 //! their ST 2084 tests and the HDR display pick (#129) also from Darner.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
@@ -28,7 +28,7 @@ pub fn hdr_enabled() -> bool {
 
 /// Whether a `TEMPO_HDR` value asks for HDR10: `1`, the spaces around it
 /// left out (a cmd line's `set TEMPO_HDR=1 && ...` leaves `1 `, which kept
-/// HDR off with nothing said), as `TEMPO_HDR_PAPER_WHITE` is read.
+/// HDR off with nothing said).
 fn asked_on(value: &str) -> bool {
     value.trim() == "1"
 }
@@ -38,19 +38,44 @@ pub fn hdr_active() -> bool {
     HDR_ACTIVE.load(Ordering::Relaxed)
 }
 
-/// The brightness in nits of the picture's white (what SDR shows as white:
-/// the interface, the layer's panels) on an HDR10 output:
-/// `TEMPO_HDR_PAPER_WHITE`, 80 to 500, else [`PAPER_WHITE`].
+/// The paper white the settings ask for, as an `f32`'s bits; 0 for none.
+static PAPER_WHITE_ASKED: AtomicU32 = AtomicU32::new(0);
+
+/// The settings' `hdr_paper_white` row, in nits (80 to 500); `None` for
+/// [`PAPER_WHITE`]. From any thread: the planes' composer and the layer's
+/// panels read it at every present, so a change shows in the next frame.
+pub fn ask_paper_white(nits: Option<f32>) {
+    let bits = match nits {
+        Some(v) if v.is_finite() => v.clamp(80.0, 500.0).to_bits(),
+        _ => 0,
+    };
+    PAPER_WHITE_ASKED.store(bits, Ordering::Relaxed);
+}
+
+/// The brightness in nits of white in what is drawn as SDR on an HDR10
+/// output (the interface where the title hands it over as a plane of its
+/// own, the layer's panels): what the settings ask ([`ask_paper_white`]),
+/// else [`PAPER_WHITE`].
 pub fn paper_white() -> f32 {
-    static NITS: OnceLock<f32> = OnceLock::new();
-    *NITS.get_or_init(|| {
-        std::env::var("TEMPO_HDR_PAPER_WHITE")
-            .ok()
-            .and_then(|s| s.trim().parse::<f32>().ok())
-            .filter(|v| v.is_finite())
-            .unwrap_or(PAPER_WHITE)
-            .clamp(80.0, 500.0)
-    })
+    match PAPER_WHITE_ASKED.load(Ordering::Relaxed) {
+        0 => PAPER_WHITE,
+        bits => f32::from_bits(bits),
+    }
+}
+
+/// For the settings menu: how the HDR output stands against what was asked;
+/// empty with nothing to say.
+pub fn status() -> String {
+    if !hdr_enabled() {
+        return String::new();
+    }
+    match display_info() {
+        Some([_, max, _]) if hdr_active() => {
+            format!("HDR10, the display's peak {max:.0} nits.")
+        }
+        Some(_) => "The title has made no HDR10 picture yet.".to_owned(),
+        None => "Windows' HDR is off for this display: the picture is SDR.".to_owned(),
+    }
 }
 
 /// The paper white where none is asked: 203 nits, the reference level of
@@ -293,6 +318,20 @@ mod tests {
         // Pure BT.709 red stays inside BT.2020: green and blue get a little.
         let red = pq_word([255, 0, 0], 150.0);
         assert!(red & 1023 > (red >> 10) & 1023 && (red >> 10) & 1023 > (red >> 20) & 1023);
+    }
+
+    #[test]
+    fn the_paper_white_asked_is_held_to_its_range_and_none_is_203() {
+        ask_paper_white(Some(900.0));
+        assert_eq!(paper_white(), 500.0);
+        ask_paper_white(Some(20.0));
+        assert_eq!(paper_white(), 80.0);
+        ask_paper_white(Some(150.0));
+        assert_eq!(paper_white(), 150.0);
+        ask_paper_white(Some(f32::NAN));
+        assert_eq!(paper_white(), PAPER_WHITE);
+        ask_paper_white(None);
+        assert_eq!(paper_white(), 203.0);
     }
 
     #[test]

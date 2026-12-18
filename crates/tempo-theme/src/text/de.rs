@@ -470,10 +470,26 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Off", "Aus"),
     ("Off in safe mode", "Aus im abgesicherten Modus"),
     ("On", "An"),
+    ("HDR brightness", "HDR-Helligkeit"),
+    ("HDR peak brightness", "HDR-Spitzenhelligkeit"),
+    ("HDR black level", "HDR-Schwarzwert"),
     (
-        "On an HDR10 output, the brightness in nits of the picture's white (what SDR shows as white): higher is brighter. Nothing in SDR.",
-        "Bei HDR10-Ausgabe die Helligkeit in Nits für das Weiß des Bilds (was SDR als Weiß zeigt): höher ist heller. Ohne Wirkung in SDR.",
+        "On an HDR10 output, how bright the game makes its picture, from 0 to 100: the game's own setting. Nothing in SDR.",
+        "Bei HDR10-Ausgabe, wie hell das Spiel sein Bild macht, von 0 bis 100: die Einstellung des Spiels selbst. Ohne Wirkung in SDR.",
     ),
+    (
+        "On an HDR10 output, the brightest the game lets a highlight go, in nits: the game's own setting, the display's peak unless chosen. Nothing in SDR.",
+        "Bei HDR10-Ausgabe die größte Helligkeit in Nits, die das Spiel einem Glanzlicht lässt: die Einstellung des Spiels selbst, ohne Auswahl die Spitzenhelligkeit des Displays. Ohne Wirkung in SDR.",
+    ),
+    (
+        "On an HDR10 output, how far the game lifts its darkest tones, from 0 (black is black) to 100: the game's own setting. Nothing in SDR.",
+        "Bei HDR10-Ausgabe, wie weit das Spiel seine dunkelsten Töne anhebt, von 0 (Schwarz bleibt Schwarz) bis 100: die Einstellung des Spiels selbst. Ohne Wirkung in SDR.",
+    ),
+    (
+        "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
+        "Bei HDR10-Ausgabe die Helligkeit in Nits für Weiß in diesem Menü und den anderen Anzeigen von tempo sowie in der Oberfläche des Spiels, wo das Spiel sie getrennt von der Szene übergibt. Ohne Wirkung in SDR.",
+    ),
+    ("Needs HDR on", "Benötigt eingeschaltetes HDR"),
     ("On the desktop.", "Auf dem Desktop."),
     ("Open folder", "Ordner öffnen"),
     ("Open its folder", "Ordner öffnen"),
