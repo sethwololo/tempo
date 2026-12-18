@@ -200,7 +200,6 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_OBJECT_ONCE=1` | Each object goes up once a submission, however many of its lists use it. |
 | `TEMPO_OPT_LIST_REUSE=1` | No second clear of a list at its reset; recycled lists' locks taken once a batch. |
 | `TEMPO_PREALLOC=1` | The submitting thread's vectors of lists made with room for the whole submission, and kept for the next. |
-| `TEMPO_BIND_LEAN=1` | A pipeline change to a pipeline the host list already holds sets it without keeping it and its root signature again. |
 | `TEMPO_ROOT_SHARE=1` | One root signature object per distinct blob, so a bind between pipelines of one layout sends no root signature or argument again. |
 | `TEMPO_FAST_HEAP_TABLES=1` | The heap tables of a draw answer the same list and heaps as last time without a look at the heap. |
 | `TEMPO_HEAP_PASS_THREADS=<n>` | The heap pass's looks at the slots made by n threads (1 to 8; 1). |
