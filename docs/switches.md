@@ -228,6 +228,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_BUFFER_AHEAD_LEAD_MS`, `TEMPO_BUFFER_AHEAD_FRAME_MB`, `TEMPO_BUFFER_AHEAD_FRAME_N`, `TEMPO_BUFFER_AHEAD_IDLE_MB` | Bounds of `TEMPO_BUFFER_AHEAD`'s copies made ahead: the lead (5 ms), per frame (32 MiB, 32 copies) and undrawn (128 MiB). |
 | `TEMPO_COPY_SLABS_MB`, `TEMPO_COPY_SLABS_CARD_MB` | Bounds of `TEMPO_COPY_SLABS`' heaps: in all (256 MiB) and on the card (1024 MiB). |
 | `TEMPO_COPY_SLABS_MEM=card` | The slabs in the card's memory (a GPU upload heap), not the PC's (`pc`, the default). |
+| `TEMPO_FEED_DIRECT=0` | The title's graphics heap is fed through the copy queue, as on a card with no memory the CPU maps, instead of written where the card reads it. |
 | `TEMPO_FEED_HEAP=system` | Measuring: the fed heap's buffer in the PC's memory, not the card's. |
 | `TEMPO_FEED_HOLD=lean` | Announcements to the fed heap do less inside its lock. |
 | `TEMPO_FEED_PATH=tickets` | Announcements take a ticket and queue in their thread's lane, with no feed lock. |

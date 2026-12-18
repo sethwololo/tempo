@@ -123,6 +123,10 @@ pub(crate) struct Shadow {
     /// up to it at its making and at each range the title announces
     /// written; what shaders write stays in it.
     fed: bool,
+    /// Of the fed heap: where the CPU maps `buffer`'s bytes, if its heap is in card memory the CPU maps
+    /// ([`Shadow::fed_copy`]); 0 otherwise. Written where it lies by the feed alone (`crate::heapfeed`), never
+    /// read.
+    fed_mapped: usize,
     /// Of the fed heap: the host heap `buffer` is placed over, for buffers
     /// of the same bytes on another element grid ([`Shadow::on_element`]).
     lines: Option<Lines>,
@@ -2074,6 +2078,7 @@ impl Shadow {
             taken: false,
             pieces: false,
             fed: false,
+            fed_mapped: 0,
             lines: None,
             uploaded: None,
             readback: None,
@@ -2222,10 +2227,25 @@ impl Shadow {
     /// ([`Shadow::refresh`], [`Shadow::gpu_writes`], [`Shadow::update`]);
     /// its bytes go up from title memory through the feed. Not counted with
     /// the copies of memory the GPU owns.
+    ///
+    /// Where the host has card memory the CPU maps, the heap is made there and the buffer stays mapped
+    /// ([`Shadow::fed_mapped`]): the feed writes the title's bytes where the card reads them, with no upload
+    /// memory and no copy queue between (`crate::heapfeed`, its direct path; larp-more-better,
+    /// `crates/larp-gpu/src/shadow.rs`, `fed_copy`).
     fn fed_copy(start: u64, len: u64) -> Option<Shadow> {
         let size = len.next_multiple_of(1 << 16);
-        let (buffer, heap) =
-            host()?.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size, LEAD)?;
+        let host = host()?;
+        let mapped = crate::heapfeed::direct_asked()
+            .then(|| host.uav_buffer_in_mapped_heap(crate::hostmem::Pool::FedHeap, size, LEAD))
+            .flatten();
+        let (buffer, heap, fed_mapped) = match mapped {
+            Some((buffer, heap, data)) => (buffer, heap, data as usize),
+            None => {
+                let (buffer, heap) =
+                    host.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size, LEAD)?;
+                (buffer, heap, 0)
+            }
+        };
         crate::host::name(&buffer, || {
             format!("the title's graphics heap {start:#x}+{len:#x}, fed in the card's memory")
         });
@@ -2235,6 +2255,7 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.fed = true;
+        shadow.fed_mapped = fed_mapped;
         shadow.lines = Some(Lines {
             heap,
             bytes: size,
@@ -2328,6 +2349,11 @@ impl Shadow {
     /// Whether this is the fed heap ([`Shadow::fed_copy`]).
     pub(crate) fn fed(&self) -> bool {
         self.fed
+    }
+
+    /// Of the fed heap: where the CPU maps its buffer's bytes, or 0 (a buffer no CPU maps).
+    pub(crate) fn fed_mapped(&self) -> usize {
+        self.fed_mapped
     }
 
     /// Whether what shaders write stays in the host buffer with nothing to

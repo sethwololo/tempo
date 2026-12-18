@@ -11508,6 +11508,79 @@ impl Host {
         Some((buffer, heap))
     }
 
+    /// [`Host::uav_buffer_in_heap`], in card memory the CPU maps (a `GPU_UPLOAD` heap, which the host has with
+    /// a large BAR: `GPUUploadHeapSupported`), with the buffer's bytes mapped for the run: written from the
+    /// CPU where they lie (write-combined: never read), with no upload memory and no copy between. `None`
+    /// where the host has no such heaps, or refuses the heap or the mapping.
+    ///
+    /// larp-more-better (`crates/larp-gpu/src/host.rs`, `uav_buffer_in_gpu_upload_heap`), a fork of
+    /// larp-frontier.
+    #[track_caller]
+    pub(crate) fn uav_buffer_in_mapped_heap(
+        &self,
+        pool: Pool,
+        size: u64,
+        lead: u64,
+    ) -> Option<(ID3D12Resource, ID3D12Heap, *mut u8)> {
+        let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+        // SAFETY: a plain query into a struct of its size.
+        let asked = unsafe {
+            self.device.CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS16,
+                (&raw mut options).cast(),
+                size_of_val(&options) as u32,
+            )
+        };
+        if asked.is_err() || !options.GPUUploadHeapSupported.as_bool() {
+            return None;
+        }
+        let desc = D3D12_HEAP_DESC {
+            SizeInBytes: lead.saturating_add(size).max(1),
+            Properties: D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_GPU_UPLOAD,
+                ..Default::default()
+            },
+            Alignment: 0,
+            Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        };
+        let mut heap: Option<ID3D12Heap> = None;
+        // SAFETY: plain creation.
+        let made = unsafe { self.device.par_made(5).CreateHeap(&desc, &mut heap) };
+        let heap = match made.ok().and(heap) {
+            Some(heap) => heap,
+            None => {
+                tracing::warn!(
+                    size,
+                    "host buffers: no heap in card memory the CPU maps for an unordered-access buffer"
+                );
+                return None;
+            }
+        };
+        let buffer = self.uav_buffer_from(&heap, lead, size)?;
+        let nothing_read = D3D12_RANGE { Begin: 0, End: 0 };
+        let mut data = std::ptr::null_mut();
+        // SAFETY: a live buffer in a heap the CPU maps; it stays mapped while it lives.
+        let mapped = unsafe { buffer.Map(0, Some(&nothing_read), Some(&mut data)) };
+        if mapped.is_err() || data.is_null() {
+            tracing::warn!(
+                size,
+                "host buffers: an unordered-access buffer in card memory the CPU maps could not be mapped"
+            );
+            return None;
+        }
+        crate::made::at("card buffer", size);
+        MADE[4].fetch_add(1, Ordering::Relaxed);
+        MADE[5].fetch_add(size, Ordering::Relaxed);
+        crate::hostmem::heap(pool, &heap);
+        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
+        note_buffer(
+            "unordered access, over a heap of its own the CPU maps",
+            &buffer,
+            size,
+        );
+        Some((buffer, heap, data.cast()))
+    }
+
     /// A buffer as [`Host::uav_buffer`]'s of `size` bytes placed at byte
     /// `from` (a multiple of 64 KiB) of `heap`, a heap of
     /// [`Host::uav_buffer_in_heap`]'s: it takes no memory of its own and
