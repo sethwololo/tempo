@@ -464,8 +464,10 @@ pub(crate) struct State {
     part: u64,
     /// Vectors a bind fills and empties again ([`Scratch`]).
     scratch: Scratch,
-    /// bandaid (`TEMPO_BIND_LEAN=1`): the host list (its id) and the host pipelines it was told of and holds
-    /// already: a pipeline change to one of them names it and keeps it and its root signature no more.
+    /// The host list (its id) and the host pipelines it was told of and
+    /// holds already: a pipeline change to one of them names it and keeps
+    /// it and its root signature no more (from bandaid, its
+    /// `TEMPO_BIND_LEAN`).
     pipes_told: (u64, crate::host::FastSet<usize>),
     /// The host list (its id) and the copies in its scratch memory, filled
     /// at its submission, of tables' constant views read through root CBVs
@@ -487,7 +489,7 @@ pub(crate) struct State {
     /// The host copies those recordings named (whether the index buffer's,
     /// the copy, the address and bytes asked): a draw that records nothing
     /// again still notes its use of each ([`crate::shadow::Shadow::used_by`]).
-    input_copies: Vec<(bool, std::sync::Arc<crate::shadow::Shadow>, u64, u64)>,
+    input_copies: Vec<(bool, Found, u64, u64)>,
     /// bandaid (`TEMPO_HOST_DEDUPE`): the fixed-function state the host list has from our sends.
     fixed: HostFixed,
     /// bandaid (counted with `TEMPO_PAR_WAITS`): the list's last indirect execution: host list, kind, stride,
@@ -584,6 +586,28 @@ struct Memo {
     frame: u64,
 }
 
+/// A host copy [`Memo::find`] answers with: the fed heap's, lent with no
+/// count taken (it lives for the run, `crate::heapfeed::copy_holding`), or
+/// one the answer holds. Most answers are the fed heap's, and a count taken
+/// and given back for each is one line of memory every translating thread
+/// writes (measured 2026-12-17 by samples of those threads in a scene of
+/// 12,700 draws: 1.5% of their time at the taking alone).
+enum Found {
+    Fed(&'static std::sync::Arc<crate::shadow::Shadow>),
+    Held(std::sync::Arc<crate::shadow::Shadow>),
+}
+
+impl std::ops::Deref for Found {
+    type Target = std::sync::Arc<crate::shadow::Shadow>;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Found::Fed(copy) => copy,
+            Found::Held(copy) => copy,
+        }
+    }
+}
+
 impl Memo {
     fn clear(&mut self) {
         if self.filled > 0 {
@@ -595,12 +619,7 @@ impl Memo {
     /// The copy `crate::shadow::find(address, len)` gives now: kept, or
     /// found and kept.
     #[track_caller]
-    fn find(
-        &mut self,
-        address: u64,
-        len: u64,
-        asker: Asker,
-    ) -> Option<std::sync::Arc<crate::shadow::Shadow>> {
+    fn find(&mut self, address: u64, len: u64, asker: Asker) -> Option<Found> {
         #[cfg(feature = "diagnostics")]
         use crate::descriptor::host::drawstat;
         #[cfg(not(feature = "diagnostics"))]
@@ -625,7 +644,7 @@ impl Memo {
                     fresh.as_ref().map(|f| (f, address, len)),
                 );
             }
-            return Some(fed.clone());
+            return Some(Found::Fed(fed));
         }
         // Before the find: a change it does not see moves the count after.
         let seq = crate::descriptor::stage::seq();
@@ -660,7 +679,7 @@ impl Memo {
                 );
             }
             shadow.used_again();
-            return Some(shadow.clone());
+            return Some(Found::Held(shadow.clone()));
         }
         #[cfg(feature = "diagnostics")]
         drawstat::add(
@@ -677,7 +696,7 @@ impl Memo {
             }
             self.slots[i] = Some((address, len, shadow.clone()));
         }
-        found
+        found.map(Found::Held)
     }
 }
 
@@ -1778,20 +1797,6 @@ fn bytes_check() -> bool {
     })
 }
 
-/// bandaid: `TEMPO_BIND_LEAN=1` (off by default), read once.
-fn bind_lean() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_BIND_LEAN");
-        if on {
-            tracing::info!(
-                "draws: a host list is told of a pipeline and holds it once (TEMPO_BIND_LEAN=1)"
-            );
-        }
-        on
-    })
-}
-
 /// bandaid: `TEMPO_HEAP_PASS_THREADS` (1, today's: the pass's looks on one thread), read once and said.
 fn heap_pass_threads() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -2293,7 +2298,7 @@ fn view_bias(
     roots: &[Root],
     blocks: &[UploadBlock],
     slot: u8,
-    find: impl FnOnce(u64) -> Option<std::sync::Arc<crate::shadow::Shadow>>,
+    find: impl FnOnce(u64) -> Option<Found>,
 ) -> u32 {
     let Some(&Root::View(address, _)) = roots.get(usize::from(slot)) else {
         return 0;
@@ -3961,7 +3966,7 @@ impl State {
             // ([`view_bias`]; a bind takes it with the list's memo,
             // `State::bind`.)
             return view_bias(self.roots_ref(compute), &self.upload_blocks, slot, |a| {
-                crate::shadow::find(a, 1)
+                crate::shadow::find(a, 1).map(Found::Held)
             });
         }
         if kind.wrapping_sub(tempo_shader::emit::sites::USER_RTAS)
@@ -4432,9 +4437,13 @@ impl State {
             }
             hostcalls::add(hostcalls::PIPELINE_SETS, 1);
             self.host_pipeline = p.pso.as_raw() as usize;
-            // bandaid (`TEMPO_BIND_LEAN=1`): once per host list and pipeline (the list's own sets do the same with
-            // a lock, a string hash and two set inserts at every change: thousands a frame).
-            let told = bind_lean() && {
+            // Once per host list and pipeline: the list's own sets do the
+            // same with a lock, a string hash and two set inserts at every
+            // change, thousands a frame (measured 2026-12-17 by samples of
+            // the translating threads in a scene of 12,700 draws: 2.0% of
+            // their time, 0.4% so). A list's id is new at each reset, when
+            // what it kept goes.
+            let told = {
                 let id = list.id();
                 if self.pipes_told.0 != id {
                     self.pipes_told.0 = id;
