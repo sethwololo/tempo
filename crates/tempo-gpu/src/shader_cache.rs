@@ -112,6 +112,15 @@ pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, St
     translation(container, "shader-quad-mask.dxil", translate)
 }
 
+/// The Ray Reconstruction variant of a program's translation
+/// (`tempo_shader::emit::translate_rr_variant`), from the cache when there is
+/// one: an entry of its own, beside the program's translation.
+pub(crate) fn host_shader_rr_variant(container: &[u8]) -> Result<HostShader, String> {
+    let translate =
+        |c: &[u8]| tempo_shader::emit::translate_rr_variant(c).map_err(|e| e.to_string());
+    translation(container, "shader-rr.dxil", translate)
+}
+
 /// The translation of a container with no table view or image read through
 /// a binding of its own (`tempo_shader::emit::without_promotion`), for a
 /// program whose code is a replacement made against that interface

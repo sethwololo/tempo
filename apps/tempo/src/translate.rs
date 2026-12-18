@@ -256,7 +256,13 @@ pub struct Asked {
     pub record: Option<PathBuf>,
     /// A file written so before, the outcomes are compared with.
     pub against: Option<PathBuf>,
+    /// Programs that have a Ray Reconstruction variant are translated as it
+    /// (`emit::translate_rr_variant`).
+    pub rr_variant: bool,
 }
+
+/// [`Asked::rr_variant`], for every worker.
+static RR_VARIANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
     let Asked {
@@ -266,7 +272,9 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         jobs,
         record,
         against,
+        rr_variant,
     } = asked;
+    RR_VARIANT.store(rr_variant, std::sync::atomic::Ordering::Relaxed);
     let recording = record.is_some() || against.is_some();
     // Read first: a file that cannot be read stops the run before its minutes are spent.
     let earlier = against
@@ -793,7 +801,13 @@ fn translate_programs(
     for (i, p) in programs.into_iter().enumerate() {
         let key = format!("{hash} {i} {:?}", p.stage);
         let mut one = t.fresh();
-        translate_program(container, hash, &p, example, &mut one, checks);
+        if RR_VARIANT.load(std::sync::atomic::Ordering::Relaxed) {
+            emit::as_rr_variant(|| {
+                translate_program(container, hash, &p, example, &mut one, checks)
+            });
+        } else {
+            translate_program(container, hash, &p, example, &mut one, checks);
+        }
         if t.recording {
             t.record.push((key, Outcome::of(&one)));
         }

@@ -2102,6 +2102,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
                     },
                 );
                 HIT_DISTANCES.fetch_add(u64::from(hit), Relaxed);
+                RR_FRAME.store(crate::frame::current() + 1, Relaxed);
                 let mut kept = feature.camera.lock().unwrap_or_else(|e| e.into_inner());
                 *kept = *camera;
                 // The feature's own copy: it lives as long as the map.
@@ -2210,6 +2211,19 @@ static HIT_DISTANCES: AtomicU64 = AtomicU64::new(0);
 /// G-buffer and has not given up.
 pub(crate) fn rr_active() -> bool {
     crate::gbuffer::watching() && !RR_BROKEN.load(Relaxed)
+}
+
+/// The frame after the last one ray reconstruction evaluated in (0: none yet).
+static RR_FRAME: AtomicU64 = AtomicU64::new(0);
+
+/// Ray reconstruction did the upscaling of the last frames, so the title's
+/// own denoising of what it is given can be held back
+/// (`crate::pipeline::rr_pipeline`). Not where Super Resolution takes its
+/// place (a guide missing, a failed call): the title's denoiser runs then,
+/// from a few frames after the last evaluation.
+pub(crate) fn rr_denoising() -> bool {
+    let last = RR_FRAME.load(Relaxed);
+    rr_active() && last != 0 && crate::frame::current() < last + crate::gbuffer::FRESH_FRAMES
 }
 
 /// Notes why this dispatch is not ray reconstruction's; a line when that

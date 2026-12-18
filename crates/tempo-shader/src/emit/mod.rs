@@ -723,6 +723,29 @@ pub fn translate_quad_masked(container: &[u8]) -> Result<HostShader, ShaderError
     lower::with_quad_mask(|| translate(container))
 }
 
+/// Whether the program whose hash is `hash` (the first 8 bytes of its
+/// container's BLAKE3, big-endian) has a Ray Reconstruction variant
+/// ([`translate_rr_variant`]).
+pub fn has_rr_variant(hash: u64) -> bool {
+    by_hash::rr_variant_of(hash) != by_hash::RrReflections::default()
+}
+
+/// [`translate`] of a container as its Ray Reconstruction variant: the temporal
+/// resolve of the title's opaque ray-traced reflections ([`has_rr_variant`])
+/// with its history held to fewer frames, for the frames DLSS Ray
+/// Reconstruction denoises (`bitcode::opt`'s `rr_reflections`,
+/// `docs/notes/rt-reflection-denoiser.md`). Any other program translates as by
+/// [`translate`].
+pub fn translate_rr_variant(container: &[u8]) -> Result<HostShader, ShaderError> {
+    as_rr_variant(|| translate(container))
+}
+
+/// Runs `f` (a [`translate`] or [`emit`]) as the translation of a program's Ray
+/// Reconstruction variant ([`translate_rr_variant`]).
+pub fn as_rr_variant<R>(f: impl FnOnce() -> R) -> R {
+    by_hash::as_rr_variant(f)
+}
+
 /// Runs `f` (a [`translate`] or [`emit`]) with no table view or image read
 /// through a binding of its own (`lower::without_promotion`): the
 /// translation's user data and root views are those it had before promoted

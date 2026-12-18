@@ -133,6 +133,10 @@ enum Command {
         /// that differ (a change that should not change the translation lists none).
         #[arg(long)]
         against: Option<PathBuf>,
+        /// Translate the programs that have a Ray Reconstruction variant (the temporal resolve
+        /// of the title's ray-traced reflections) as that variant.
+        #[arg(long)]
+        rr_variant: bool,
     },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
@@ -486,6 +490,7 @@ fn main() -> Result<()> {
             jobs,
             record,
             against,
+            rr_variant,
         } => {
             // `TEMPO_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
             // there, with the end of the title's slots that follows from it.
@@ -502,6 +507,7 @@ fn main() -> Result<()> {
                 jobs,
                 record,
                 against,
+                rr_variant,
             };
             translate::run(paths, asked)
         }
