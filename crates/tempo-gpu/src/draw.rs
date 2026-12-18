@@ -5979,7 +5979,7 @@ impl State {
     /// `capture::draw_bytes` (`frame-<n>-bytes.txt`).
     ///
     /// `arguments`: an indirect execution's record, read with the first
-    /// named stage. Of a dispatch only that is read.
+    /// named stage. A dispatch's views are read from the compute roots.
     #[cfg(feature = "diagnostics")]
     fn draw_bytes(&self, list: &HostList, arguments: Option<crate::capture::ByteView>) {
         let Some(wanted) = crate::capture::bytes_wanted() else {
@@ -6001,14 +6001,7 @@ impl State {
                 continue;
             }
             let follows: Vec<&crate::capture::Follow> = entries.flat_map(|w| &w.follows).collect();
-            let (notes, mut views) = if p.compute {
-                (
-                    vec!["a dispatch: only its arguments are read".to_owned()],
-                    Vec::new(),
-                )
-            } else {
-                self.bytes_of(stage, &follows)
-            };
+            let (notes, mut views) = self.bytes_of(stage, p.compute, &follows);
             if let Some(arguments) = arguments.take() {
                 views.insert(0, arguments);
             }
@@ -6026,6 +6019,7 @@ impl State {
     fn bytes_of(
         &self,
         stage: &crate::pipeline::host::Stage,
+        compute: bool,
         follows: &[&crate::capture::Follow],
     ) -> (Vec<String>, Vec<crate::capture::ByteView>) {
         use crate::capture::ByteView;
@@ -6076,7 +6070,8 @@ impl State {
                     continue;
                 }
                 let name = format!("root{slot} {what}");
-                let Some(&Root::View(address, size)) = self.roots_ref(false).get(usize::from(slot))
+                let Some(&Root::View(address, size)) =
+                    self.roots_ref(compute).get(usize::from(slot))
                 else {
                     notes.push(format!("{name}: not set"));
                     continue;
@@ -6125,7 +6120,7 @@ impl State {
         {
             let kind = format!("{:?}", u.kind).to_ascii_lowercase();
             let name = format!("s{}+{} {kind}", u.slot, u.table_offset_dwords);
-            let Some(Root::Table(table)) = self.roots_ref(false).get(usize::from(u.slot)) else {
+            let Some(Root::Table(table)) = self.roots_ref(compute).get(usize::from(u.slot)) else {
                 notes.push(format!("{name}: table not set"));
                 continue;
             };

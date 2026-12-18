@@ -119,6 +119,7 @@ start.
 | `TEMPO_STACKS=<seconds>,...` | Every thread's stack at those times (diagnostics). |
 | `TEMPO_CAPTURE=<folder>` | Presented frames as PNG (each power of two, and on demand with F5 in a build with diagnostics). |
 | `TEMPO_CAPTURE_FRAMES` | Frames to capture too (a list), or the run of frames after an on-demand one (a count). |
+| `TEMPO_CAPTURE_FULL=1` | The pictures are saved whole, not at half size (every other pixel): for a pattern a pixel wide. |
 | `TEMPO_CAPTURE_WORLD` | Captures at set frames after the first 3D frame, and every 16th before it. |
 | `TEMPO_CAPTURE_WORLD_EVERY` | In the world, every nth frame (default 8). |
 | `TEMPO_DUMP_TARGETS` | The render targets, changed cells and bytes of every captured frame (diagnostics). |
