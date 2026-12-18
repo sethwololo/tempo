@@ -121,7 +121,7 @@ fn paint(
             let words = painter.text(
                 pos2(x, middle),
                 Align2::LEFT_CENTER,
-                format!("{} · ", tr("Preparing shaders")),
+                format!("{} · ", tr("overlay.progress.preparing_shaders")),
                 FontId::proportional(TEXT),
                 colour::TEXT,
             );
@@ -136,7 +136,10 @@ fn paint(
                 painter.text(
                     pos2(count.right(), middle),
                     Align2::LEFT_CENTER,
-                    format!(" · {}", tr("input waits until they are ready")),
+                    format!(
+                        " · {}",
+                        tr("overlay.progress.input_waits_until_they_are_ready")
+                    ),
                     FontId::proportional(TEXT),
                     colour::TEXT,
                 )
@@ -235,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_s_words_are_in_the_tables() {
+    fn the_panel_s_ids_are_texts() {
         for text in tempo_theme::text::literals(include_str!("progress.rs")) {
             assert!(tempo_theme::text::known(&text), "lacks {text:?}");
         }

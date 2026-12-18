@@ -2,42 +2,51 @@
 //! the settings menu's over the game, and the names and descriptions of the
 //! settings.
 //!
-//! A text is written in the code in English, and that English text is its
-//! key: [`tr`] gives the same text in the language in use, or the English
-//! one where that language has none. A text with parts that change
-//! ([`trf`]) holds `{0}`, `{1}`, ... where they go, so a language can put
-//! them in its own order. What is not for a player (the log, a program's
-//! output, an error of the system's) stays in English.
+//! A text has an id, which stays when its words change: `launcher.play.play`,
+//! `menu.reset`, `settings.hdr_peak.about`. Each language, English too, is a
+//! file of `locales/` (`en.json`, `pt-BR.json`, ...): one JSON object, an id
+//! and its text to a line, sorted by id. The files are part of the program
+//! as it is built; nothing is read from the disk as it runs.
 //!
-//! Each language is a table of pairs, English then its own, in a file of
-//! `text/`. The language is the `language` option of the settings
-//! (`TEMPO_LANGUAGE` for a run), and Windows' own display language where
-//! that is left at `auto`.
+//! [`tr`] gives an id's text in the language in use, or the English one
+//! where that language has none. A text with parts that change ([`trf`])
+//! holds `{0}`, `{1}`, ... where they go, so a language can put them in its
+//! own order. What is not for a player (the log, a program's output, an
+//! error of the system's) stays in English, written in the code.
 //!
-//! To add a text: write it in the code inside `tr("...")`, `trf("...", ..)`
-//! or [`key`], and add its pair to every table (the tests name what is
-//! missing). To add a language: a table of its own with every key, a
-//! variant of [`Language`], and its name in `tempo_game::settings::shown`.
+//! The ids are named by where the text is shown: `launcher.<page>.`,
+//! `menu.`, `picker.`, `overlay.`, and `common.` for one shown in more than
+//! one of them. The settings' own (`tempo_game::settings`) are made from
+//! what the tables there already name: `settings.<key>.label` and `.about`,
+//! `pages.<section>.name` and `.about`, `sections.<id>`, `needs.<id>` and
+//! `choices.<the choice's text in the file>`. Those tables keep their
+//! English, which the settings file's comments use, so [`tr_or`] is given
+//! it: it is what the advanced pages' options show in every language (they
+//! have no ids in the files), and a test holds `en.json` to it for the
+//! others.
 //!
-//! A table's file says whether a native speaker has reviewed it; most were
-//! written without one, and corrections are welcome.
+//! The language is the `language` option of the settings (`TEMPO_LANGUAGE`
+//! for a run), and Windows' own display language where that is left at
+//! `auto`.
+//!
+//! To add a text: give it an id inside `tr("...")`, `trf("...", ..)` or
+//! [`key`], and add the id with its text to `en.json` and to every other
+//! file (the tests name what is missing, and an id no code shows). To
+//! change a text's English words, change them in `en.json` alone. To add a
+//! language: a file of its own with every id, a variant of [`Language`],
+//! and its name in `tempo_game::settings::shown`.
+//!
+//! Brazilian Portuguese, Spanish, French, German, Italian, Russian,
+//! Simplified Chinese and Japanese were written without a native speaker's
+//! review, and corrections are welcome.
 
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-mod de;
-mod es;
-mod fr;
-mod it;
-mod ja;
-mod pt_br;
-mod ru;
-mod zh_cn;
-
-/// A language's table: a text in English, and in the language.
-type Table = &'static [(&'static str, &'static str)];
+/// A language's texts by their ids.
+type Table = HashMap<String, String>;
 
 /// The variable that names the language of a run: a [`Language::code`], or
 /// `auto` (or nothing) for Windows' own.
@@ -134,25 +143,35 @@ impl Language {
         }
     }
 
-    fn table(self) -> Table {
+    /// The language's file of `locales/`, as it was when the program was built.
+    fn file(self) -> &'static str {
         match self {
-            Language::En => &[],
-            Language::PtBr => pt_br::TEXT,
-            Language::Es => es::TEXT,
-            Language::Fr => fr::TEXT,
-            Language::De => de::TEXT,
-            Language::It => it::TEXT,
-            Language::Ru => ru::TEXT,
-            Language::ZhCn => zh_cn::TEXT,
-            Language::Ja => ja::TEXT,
+            Language::En => include_str!("../locales/en.json"),
+            Language::PtBr => include_str!("../locales/pt-BR.json"),
+            Language::Es => include_str!("../locales/es.json"),
+            Language::Fr => include_str!("../locales/fr.json"),
+            Language::De => include_str!("../locales/de.json"),
+            Language::It => include_str!("../locales/it.json"),
+            Language::Ru => include_str!("../locales/ru.json"),
+            Language::ZhCn => include_str!("../locales/zh-CN.json"),
+            Language::Ja => include_str!("../locales/ja.json"),
         }
     }
 
-    /// The table as a map, made the first time the language is used.
-    fn map(self) -> &'static HashMap<&'static str, &'static str> {
-        static MAPS: [OnceLock<HashMap<&'static str, &'static str>>; 9] =
-            [const { OnceLock::new() }; 9];
-        MAPS[self as usize].get_or_init(|| self.table().iter().copied().collect())
+    /// The language's texts, read from its file the first time the language is used. The
+    /// file is the program's own and the tests read every one: one that is no JSON object
+    /// of texts is a fault of the build.
+    fn table(self) -> &'static Table {
+        static TABLES: [OnceLock<Table>; 9] = [const { OnceLock::new() }; 9];
+        TABLES[self as usize].get_or_init(|| {
+            serde_json::from_str(self.file())
+                .unwrap_or_else(|e| panic!("locales: the file of {self:?} is not read: {e}"))
+        })
+    }
+
+    /// The text of `id` in the language, where its file has one.
+    fn text(self, id: &str) -> Option<&'static str> {
+        self.table().get(id).map(String::as_str)
     }
 }
 
@@ -182,16 +201,25 @@ pub fn language() -> Language {
     }
 }
 
-/// `text` in the language in use; `text` itself where the language has
-/// none for it.
-pub fn tr(text: &str) -> &str {
-    language().map().get(text).copied().unwrap_or(text)
+/// The text of `id` in the language in use, else in English; `id` itself where it is none's
+/// (the tests hold every id the code shows to the files).
+pub fn tr(id: &str) -> &str {
+    tr_or(id, id)
 }
 
-/// `text` in the language in use, its `{0}`, `{1}`, ... replaced by `with`'s
+/// The text of `id` in the language in use, else in English; `english` where the files have
+/// no such id: a text of the settings' tables, which hold their English themselves.
+pub fn tr_or<'a>(id: &str, english: &'a str) -> &'a str {
+    language()
+        .text(id)
+        .or_else(|| Language::En.text(id))
+        .unwrap_or(english)
+}
+
+/// The text of `id` in the language in use, its `{0}`, `{1}`, ... replaced by `with`'s
 /// items in that order.
-pub fn trf(text: &str, with: &[&dyn Display]) -> String {
-    fill(tr(text), with)
+pub fn trf(id: &str, with: &[&dyn Display]) -> String {
+    fill(tr(id), with)
 }
 
 /// `text` with each `{n}` replaced by `with[n]`; one past `with`'s end stays
@@ -221,21 +249,31 @@ fn fill(text: &str, with: &[&dyn Display]) -> String {
     out
 }
 
-/// Marks `text` as one a language's table holds, where it is shown through
-/// [`tr`] elsewhere (a field of a table, an arm of a match).
-pub const fn key(text: &'static str) -> &'static str {
-    text
+/// Marks `id` as a text's, where it is shown through [`tr`] elsewhere (a field of a table,
+/// an arm of a match).
+pub const fn key(id: &'static str) -> &'static str {
+    id
 }
 
-/// Whether the tables hold `text` (the Brazilian Portuguese one is asked:
-/// the tests hold every table to its keys).
-pub fn known(text: &str) -> bool {
-    Language::PtBr.map().contains_key(text)
+/// Whether `id` is a text's (the English file is asked: the tests hold every file to its
+/// ids).
+pub fn known(id: &str) -> bool {
+    Language::En.text(id).is_some()
 }
 
-/// The texts `source` (a Rust file) shows through [`tr`], [`trf`] or
-/// [`key`]: the string that is their first argument. For the tests of the
-/// crates that show texts, which hold each to the tables.
+/// The English text of `id`, where it is a text's.
+pub fn english(id: &str) -> Option<&'static str> {
+    Language::En.text(id)
+}
+
+/// Every id, in no order: for the tests of the crates that show texts.
+pub fn ids() -> impl Iterator<Item = &'static str> {
+    Language::En.table().keys().map(String::as_str)
+}
+
+/// The ids `source` (a Rust file) shows through [`tr`], [`trf`] or [`key`]: the string that
+/// is their first argument. For the tests of the crates that show texts, which hold each
+/// to the files.
 pub fn literals(source: &str) -> Vec<String> {
     let mut found = Vec::new();
     for call in ["tr(", "trf(", "key("] {
@@ -302,30 +340,97 @@ mod tests {
         found
     }
 
+    /// The ids of a file as its lines write them: one `"id": "text"` to a line.
+    fn written(file: &str) -> Vec<&str> {
+        file.lines()
+            .filter_map(|line| {
+                line.trim_start()
+                    .strip_prefix('"')?
+                    .split_once("\": \"")
+                    .map(|p| p.0)
+            })
+            .collect()
+    }
+
     #[test]
-    fn every_language_has_every_key_once() {
-        let keys: Vec<&str> = pt_br::TEXT.iter().map(|(k, _)| *k).collect();
-        for language in Language::ALL.into_iter().skip(1) {
+    fn every_language_has_every_id_once() {
+        let english = Language::En.table();
+        assert!(!english.is_empty());
+        for language in Language::ALL {
             let table = language.table();
+            let lines = written(language.file());
+            // (a JSON object read into a map keeps the last of an id written twice)
             let mut seen = std::collections::HashSet::new();
-            for (k, _) in table {
-                assert!(seen.insert(*k), "{language:?} has {k:?} twice");
-                assert!(keys.contains(k), "{language:?} has {k:?}, which is no key");
+            for id in &lines {
+                assert!(seen.insert(*id), "{language:?} has {id:?} twice");
             }
-            for k in &keys {
-                assert!(seen.contains(k), "{language:?} lacks {k:?}");
+            assert_eq!(lines.len(), table.len(), "{language:?}: an id to a line");
+            let mut sorted = lines.clone();
+            sorted.sort_unstable();
+            assert_eq!(lines, sorted, "{language:?}: its ids are not in order");
+            for id in table.keys() {
+                assert!(
+                    english.contains_key(id),
+                    "{language:?} has {id:?}, which is no id"
+                );
+            }
+            for id in english.keys() {
+                assert!(table.contains_key(id), "{language:?} lacks {id:?}");
             }
         }
     }
 
     #[test]
+    fn an_id_is_lower_case_words_joined_by_dots() {
+        for id in ids() {
+            let parts: Vec<&str> = id.split('.').collect();
+            let word = |p: &&str| {
+                !p.is_empty()
+                    && p.chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            };
+            assert!(parts.len() >= 2 && parts.iter().all(word), "{id:?}");
+        }
+    }
+
+    #[test]
     fn a_text_keeps_its_places_in_every_language() {
-        for language in Language::ALL.into_iter().skip(1) {
-            for (k, v) in language.table() {
-                assert!(!v.trim().is_empty(), "{language:?}: {k:?} is empty");
-                assert_eq!(places(k), places(v), "{language:?}: {k:?}");
+        let english = Language::En.table();
+        for language in Language::ALL {
+            for (id, text) in language.table() {
+                assert!(!text.trim().is_empty(), "{language:?}: {id:?} is empty");
+                assert_eq!(places(&english[id]), places(text), "{language:?}: {id:?}");
             }
         }
+    }
+
+    /// The Rust sources below `dir`, read.
+    fn sources(dir: &std::path::Path, out: &mut String) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                out.push_str(&std::fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn every_id_is_shown_by_some_code() {
+        // The settings' ids are made from their tables (`tempo_game::settings::shown`); the
+        // launcher's tests hold those to the tables. Every other is written in a source.
+        const MADE: [&str; 5] = ["settings.", "pages.", "sections.", "needs.", "choices."];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut all = String::new();
+        sources(&root.join("apps"), &mut all);
+        sources(&root.join("crates"), &mut all);
+        let mut unused: Vec<&str> = ids()
+            .filter(|id| !MADE.iter().any(|made| id.starts_with(made)))
+            .filter(|id| !all.contains(&format!("\"{id}\"")))
+            .collect();
+        unused.sort_unstable();
+        assert!(unused.is_empty(), "ids no code shows: {unused:#?}");
     }
 
     #[test]
@@ -361,18 +466,18 @@ mod tests {
     #[test]
     fn the_texts_of_a_source_are_found_with_their_escapes_read() {
         let source = r#"
-            ui.label(tr("Play"));
+            ui.label(tr("a.play"));
             let a = trf(
-                "{0} of {1} \"lines\"",
+                "a.of \"lines\"",
                 &[&1, &2],
             );
-            const B: &str = key("\u{2039} Back");
+            const B: &str = key("\u{2039} back");
             let not = str("no"); look::key(painter, "no");
             let dynamic = tr(label);
         "#;
         assert_eq!(
             literals(source),
-            ["Play", "{0} of {1} \"lines\"", "\u{2039} Back"]
+            ["a.play", "a.of \"lines\"", "\u{2039} back"]
         );
     }
 }

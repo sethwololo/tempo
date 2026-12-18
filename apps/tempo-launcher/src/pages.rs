@@ -13,22 +13,22 @@ pub mod updates;
 
 use eframe::egui;
 use egui::{RichText, Stroke};
-use tempo_game::settings::{Setting, shown};
+use tempo_game::settings::{Setting, shown_in};
 use tempo_theme::colour;
-use tempo_theme::text::{tr, trf};
+use tempo_theme::text::{tr, tr_or, trf};
 
 /// A choice's text as the controls show it, in the language in use: a name as it is written,
 /// a word in the language.
 pub fn choice(text: &str) -> String {
-    tr(&shown(text)).to_owned()
+    shown_in(text, tr_or)
 }
 
 /// What an option's default is, as said under its name: `Default: <value>`, or `Default` alone
 /// for a field of the game's whose own value is not known.
 pub fn default_said(s: &Setting) -> String {
     match s.default_value() {
-        Some(value) => trf("Default: {0}", &[&choice(value)]),
-        None => tr("Default").to_owned(),
+        Some(value) => trf("common.default_value", &[&choice(value)]),
+        None => tr("common.default").to_owned(),
     }
 }
 
@@ -97,7 +97,11 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> bool {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         let (rect, rail) = ui.allocate_exact_size(SIZE, egui::Sense::click());
-        let said = if *on { tr("On") } else { tr("Off") };
+        let said = if *on {
+            tr("common.on")
+        } else {
+            tr("common.off")
+        };
         rail.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, said)
         });

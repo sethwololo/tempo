@@ -39,11 +39,11 @@ impl Kind {
 
     fn label(self) -> &'static str {
         match self {
-            Kind::Error => tr("Errors"),
-            Kind::Warn => tr("Warnings"),
-            Kind::Info => tr("Info"),
-            Kind::Debug => tr("Debug"),
-            Kind::Other => tr("Other"),
+            Kind::Error => tr("launcher.logs.errors"),
+            Kind::Warn => tr("launcher.logs.warnings"),
+            Kind::Info => tr("launcher.logs.info"),
+            Kind::Debug => tr("launcher.logs.debug"),
+            Kind::Other => tr("common.other"),
         }
     }
 
@@ -116,7 +116,7 @@ impl LogsPage {
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let Ok(data) = app.data.clone() else { return };
-    title(ui, tr("Logs"), "");
+    title(ui, tr("common.logs"), "");
     let log = app.game.log.clone();
     let log = log.lock().unwrap();
     let page = &mut app.logs;
@@ -126,7 +126,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.add(
             egui::TextEdit::singleline(&mut page.filter)
-                .hint_text(tr("Filter"))
+                .hint_text(tr("launcher.logs.filter"))
                 .desired_width(220.0)
                 .margin(egui::Margin::symmetric(8, 5)),
         );
@@ -143,22 +143,36 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             filter(ui, &mut page.kinds[i], kind.label(), tone);
         }
         let gap = ui.spacing().item_spacing.x;
-        let chip = text_width(ui, tr("Auto-scroll"), egui::FontId::proportional(13.5))
-            + 2.0 * ui.spacing().button_padding.x;
+        let chip = text_width(
+            ui,
+            tr("launcher.logs.auto_scroll"),
+            egui::FontId::proportional(13.5),
+        ) + 2.0 * ui.spacing().button_padding.x;
         let need = chip
-            + button_width(ui, tr("Open the logs folder"))
-            + button_width(ui, tr("Copy"))
+            + button_width(ui, tr("launcher.logs.open_the_logs_folder"))
+            + button_width(ui, tr("launcher.logs.copy"))
             + 2.0 * gap;
         trailing(ui, need);
-        filter(ui, &mut page.follow, tr("Auto-scroll"), colour::AMBER);
-        if ui.button(tr("Open the logs folder")).clicked() {
+        filter(
+            ui,
+            &mut page.follow,
+            tr("launcher.logs.auto_scroll"),
+            colour::AMBER,
+        );
+        if ui
+            .button(tr("launcher.logs.open_the_logs_folder"))
+            .clicked()
+        {
             let folder = data.join("logs");
             let _ = std::fs::create_dir_all(&folder);
             crate::open_folder(&folder);
         }
         if ui
-            .add_enabled(!page.shown.is_empty(), egui::Button::new(tr("Copy")))
-            .on_hover_text(tr("The lines shown."))
+            .add_enabled(
+                !page.shown.is_empty(),
+                egui::Button::new(tr("launcher.logs.copy")),
+            )
+            .on_hover_text(tr("launcher.logs.the_lines_shown"))
             .clicked()
         {
             let text: Vec<&str> = page
@@ -173,10 +187,13 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     page.update(&log);
     ui.horizontal_wrapped(|ui| {
         let total = log.dropped + log.lines.len();
-        let mut said = trf("{0} of {1} lines", &[&page.shown.len(), &total]);
+        let mut said = trf("launcher.logs.of_lines", &[&page.shown.len(), &total]);
         if log.dropped > 0 {
             said.push_str("; ");
-            said.push_str(&trf("the first {0} are only in the file", &[&log.dropped]));
+            said.push_str(&trf(
+                "launcher.logs.the_first_are_only_in_the",
+                &[&log.dropped],
+            ));
         }
         ui.label(RichText::new(said).size(12.5).color(colour::DIM));
         if let Some(path) = &log.path {
@@ -189,7 +206,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(6.0);
     if log.lines.is_empty() {
-        ui.label(RichText::new(tr("No run yet.")).color(colour::DIM));
+        ui.label(RichText::new(tr("launcher.logs.no_run_yet")).color(colour::DIM));
         return;
     }
     let font = egui::TextStyle::Monospace.resolve(ui.style());

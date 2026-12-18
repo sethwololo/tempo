@@ -20,10 +20,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
-use tempo_game::settings::{Control, Page, Setting, Target, When, file, laid_out, shown};
+use tempo_game::settings::{
+    Control, Page, Setting, Target, When, file, heading_in, laid_out, shown_in,
+};
 use tempo_gpu::overlay::{self, Picture};
 use tempo_theme::colour;
-use tempo_theme::text::{key, tr, trf};
+use tempo_theme::text::{key, tr, tr_or, trf};
 
 use super::{Opt, Pick, QUEUED, State, state};
 use crate::look::{self, Button, Device, Hint, Key, Marks};
@@ -364,8 +366,8 @@ fn act_on(s: &mut State, act: u32) {
             _ => {
                 s.menu.reset_asked = Some((page, now));
                 s.menu.note = Some(trf(
-                    "Press it again to set every option of {0} to its default.",
-                    &[&tr(PAGES[page].name())],
+                    "menu.press_it_again_to_set_every",
+                    &[&PAGES[page].name_in(tr_or)],
                 ));
             }
         }
@@ -376,15 +378,15 @@ fn act_on(s: &mut State, act: u32) {
         let opt = &s.opts[o];
         s.menu.note = Some(
             match (opt.def.env.filter(|_| opt.env.is_some()), opt.wanted) {
-                (Some(var), _) => trf(
-                    "Fixed by {0} in the environment: not changed here.",
-                    &[&var],
+                (Some(var), _) => trf("menu.fixed_by_in_the_environment_not", &[&var]),
+                (None, None) => trf(
+                    "menu.is_at_its_default_already",
+                    &[&opt.def.label_in(tr_or)],
                 ),
-                (None, None) => trf("{0} is at its default already.", &[&tr(opt.def.label)]),
                 (None, Some(_)) => {
-                    let label = opt.def.label;
+                    let label = opt.def.label_in(tr_or);
                     change(s, o, None);
-                    trf("{0} is back to its default.", &[&tr(label)])
+                    trf("menu.is_back_to_its_default", &[&label])
                 }
             },
         );
@@ -436,12 +438,7 @@ fn act_on(s: &mut State, act: u32) {
         s.menu.page = turn_sub(s, page, true);
     } else if act & CONFIRM != 0 {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
-            Some(var) => {
-                s.menu.note = Some(trf(
-                    "Fixed by {0} in the environment: not changed here.",
-                    &[&var],
-                ))
-            }
+            Some(var) => s.menu.note = Some(trf("menu.fixed_by_in_the_environment_not", &[&var])),
             None => s.menu.edit = Some(edit_start(&s.opts[o])),
         }
     } else if act & BACK != 0 {
@@ -504,12 +501,12 @@ fn reset_page(s: &mut State, page: usize) {
     }
     s.menu.note = Some(match reset {
         0 => trf(
-            "{0}: every option was at its default already.",
-            &[&tr(PAGES[page].name())],
+            "menu.every_option_was_at_its_default",
+            &[&PAGES[page].name_in(tr_or)],
         ),
         n => trf(
-            "{0}: options set to their default: {1}.",
-            &[&tr(PAGES[page].name()), &n],
+            "menu.options_set_to_their_default",
+            &[&PAGES[page].name_in(tr_or), &n],
         ),
     });
 }
@@ -664,14 +661,14 @@ fn tabs_of(
     let with = |advanced: bool| -> Vec<(&'static str, usize, bool)> {
         (0..PAGES.len())
             .filter(|&p| PAGES[p].advanced() == advanced && !on_page(s, p).is_empty())
-            .map(|p| (tr(PAGES[p].name()), p, p == page))
+            .map(|p| (PAGES[p].name_in(tr_or), p, p == page))
             .collect()
     };
     let mut tabs = with(false);
     let advanced = with(true);
     let in_advanced = PAGES[page].advanced();
     if let Some(&(_, first, _)) = advanced.first() {
-        tabs.push((tr("Advanced"), first, in_advanced));
+        tabs.push((tr("common.advanced"), first, in_advanced));
     }
     (tabs, if in_advanced { advanced } else { Vec::new() })
 }
@@ -688,15 +685,15 @@ fn pick_text(opt: &Opt, pick: Pick) -> String {
 /// A choice's text as the controls show it, in the language in use: a name as it is written,
 /// a word in the language.
 fn choice(text: &str) -> String {
-    tr(&shown(text)).to_owned()
+    shown_in(text, tr_or)
 }
 
 /// What `opt`'s default is, as its row says it: `Default: <value>`, the value this run has for
 /// it where the title's own is read, or `Default` alone where none is known.
 fn default_said(opt: &Opt) -> String {
     match opt.text(None).strip_prefix("default: ") {
-        Some(value) => trf("Default: {0}", &[&choice(value)]),
-        None => tr("Default").to_owned(),
+        Some(value) => trf("common.default_value", &[&choice(value)]),
+        None => tr("common.default").to_owned(),
     }
 }
 
@@ -704,9 +701,9 @@ fn default_said(opt: &Opt) -> String {
 /// `file::when`).
 fn when_said(when: When) -> &'static str {
     match when {
-        When::Now => tr("Takes effect at once."),
-        When::Reset => tr("Takes effect at once: the game makes its renderer's resources again."),
-        When::Start(_) => tr("Takes effect at the next start."),
+        When::Now => tr("menu.takes_effect_at_once"),
+        When::Reset => tr("menu.takes_effect_at_once_the_game"),
+        When::Start(_) => tr("menu.takes_effect_at_the_next_start"),
     }
 }
 
@@ -721,7 +718,7 @@ fn value_of(opt: &Opt, edit: Option<usize>) -> Value {
     let showing = edit.unwrap_or(now);
     match def.control() {
         Control::Segments => Value::Segments {
-            items: std::iter::once((tr("Default").to_owned(), 0))
+            items: std::iter::once((tr("common.default").to_owned(), 0))
                 .chain(
                     def.choices
                         .iter()
@@ -770,8 +767,8 @@ fn view(s: &State) -> View {
             let selected = n == at;
             Line {
                 at: n,
-                heading: tr(headings[n]),
-                label: tr(opt.def.label),
+                heading: heading_in(PAGES[page], headings[n], tr_or),
+                label: opt.def.label_in(tr_or),
                 default: default_said(opt),
                 value: value_of(opt, s.menu.edit.filter(|_| selected)),
                 selected,
@@ -779,13 +776,13 @@ fn view(s: &State) -> View {
         })
         .collect();
     let selected = list.get(at).map(|&o| &s.opts[o]);
-    let about = selected.map_or_else(String::new, |o| tr(o.def.about).to_owned());
+    let about = selected.map_or_else(String::new, |o| o.def.about_in(tr_or).to_owned());
     let (effect, state) = match selected {
         Some(o) => match (&o.env, o.def.env) {
             (Some((text, _)), Some(var)) => (
                 (
                     trf(
-                        "Fixed by {0} in the environment; the file's value is not used.",
+                        "menu.fixed_by_in_the_environment_the",
                         &[&format!("{var}={text}")],
                     ),
                     colour::ORANGE,
@@ -795,7 +792,7 @@ fn view(s: &State) -> View {
             _ => {
                 let when = o.when(s.live);
                 let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
-                    trf("This run: {0}.", &[&pick_text(o, o.running)])
+                    trf("menu.this_run", &[&pick_text(o, o.running)])
                 } else {
                     super::ours_status(o.def)
                 };
@@ -806,7 +803,7 @@ fn view(s: &State) -> View {
     };
     let state = if s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
         (
-            tr("No hooks for this build: the game's settings are not changed.").to_owned(),
+            tr("menu.no_hooks_for_this_build_the").to_owned(),
             colour::ORANGE,
         )
     } else {
@@ -816,7 +813,7 @@ fn view(s: &State) -> View {
     View {
         tabs,
         subtabs,
-        page_about: tr(PAGES[page].about()),
+        page_about: PAGES[page].about_in(tr_or),
         lines,
         position: if list.is_empty() {
             String::new()
@@ -1008,7 +1005,7 @@ const BROWSE: [(Hint, u32); 5] = [
         Hint {
             pad: &[Button::UpDown],
             keys: &[Key::Up, Key::Down],
-            what: key("move"),
+            what: key("common.move"),
         },
         0,
     ),
@@ -1016,7 +1013,7 @@ const BROWSE: [(Hint, u32); 5] = [
         Hint {
             pad: &[Button::A],
             keys: &[Key::Named("Enter")],
-            what: key("change"),
+            what: key("menu.change"),
         },
         CONFIRM,
     ),
@@ -1024,7 +1021,7 @@ const BROWSE: [(Hint, u32); 5] = [
         Hint {
             pad: &[Button::X],
             keys: &[Key::Named("Del")],
-            what: key("default"),
+            what: key("menu.default"),
         },
         RESET_ONE,
     ),
@@ -1032,7 +1029,7 @@ const BROWSE: [(Hint, u32); 5] = [
         Hint {
             pad: &[Button::Y],
             keys: &[Key::Named("R")],
-            what: key("reset page"),
+            what: key("menu.reset_page"),
         },
         RESET_PAGE,
     ),
@@ -1040,7 +1037,7 @@ const BROWSE: [(Hint, u32); 5] = [
         Hint {
             pad: &[Button::B],
             keys: &[Key::Named("Esc")],
-            what: key("close"),
+            what: key("menu.close"),
         },
         BACK,
     ),
@@ -1050,7 +1047,7 @@ const CHOOSE: [(Hint, u32); 3] = [
         Hint {
             pad: &[Button::LeftRight],
             keys: &[Key::Left, Key::Right],
-            what: key("choose"),
+            what: key("common.choose"),
         },
         0,
     ),
@@ -1058,7 +1055,7 @@ const CHOOSE: [(Hint, u32); 3] = [
         Hint {
             pad: &[Button::A],
             keys: &[Key::Named("Enter")],
-            what: key("set"),
+            what: key("menu.set"),
         },
         CONFIRM,
     ),
@@ -1066,7 +1063,7 @@ const CHOOSE: [(Hint, u32); 3] = [
         Hint {
             pad: &[Button::B],
             keys: &[Key::Named("Esc")],
-            what: key("cancel"),
+            what: key("menu.cancel"),
         },
         BACK,
     ),
@@ -1131,18 +1128,14 @@ fn ui_of(ui: &mut egui::Ui, view: &View, rows: usize) -> Vec<(Rect, Hit)> {
     painter.text(
         inner.left_top(),
         Align2::LEFT_TOP,
-        tr("Settings"),
+        tr("common.settings"),
         tempo_theme::bold(26.0),
         colour::IVORY,
     );
     let opens = match view.device {
-        Device::Keys => tr("F10 opens and closes it. A change is saved as it is made."),
-        Device::Pad(Marks::Xbox) => {
-            tr("View and Menu together open and close it. A change is saved as it is made.")
-        }
-        Device::Pad(Marks::PlayStation) => {
-            tr("Create and Options together open and close it. A change is saved as it is made.")
-        }
+        Device::Keys => tr("menu.f10_opens_and_closes_it_a"),
+        Device::Pad(Marks::Xbox) => tr("menu.view_and_menu_together_open_and"),
+        Device::Pad(Marks::PlayStation) => tr("menu.create_and_options_together_open_and"),
     };
     painter.text(
         inner.left_top() + vec2(0.0, 36.0),
@@ -1495,7 +1488,7 @@ mod tests {
     }
 
     #[test]
-    fn every_text_shown_over_the_game_is_in_the_tables() {
+    fn every_id_shown_over_the_game_is_a_text_s() {
         let sources = [
             include_str!("menu.rs"),
             include_str!("../picker.rs"),
@@ -1511,7 +1504,7 @@ mod tests {
         lacking.dedup();
         assert!(
             lacking.is_empty(),
-            "the tables of tempo_theme::text:\n{}",
+            "the files of tempo_theme::text:\n{}",
             lacking.join("\n")
         );
     }

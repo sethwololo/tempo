@@ -43,27 +43,19 @@ impl Cache {
 
     fn label(self) -> &'static str {
         match self {
-            Cache::Translations => tr("Translated shaders"),
-            Cache::Pipelines => tr("Compiled shaders"),
-            Cache::Images => tr("Prepared programs"),
-            Cache::DirectStorage => tr("Decoded data"),
+            Cache::Translations => tr("launcher.shaders.translated_shaders"),
+            Cache::Pipelines => tr("launcher.shaders.compiled_shaders"),
+            Cache::Images => tr("launcher.shaders.prepared_programs"),
+            Cache::DirectStorage => tr("launcher.shaders.decoded_data"),
         }
     }
 
     fn about(self) -> &'static str {
         match self {
-            Cache::Translations => tr(
-                "The game's shaders translated for this computer. Made again by the precompile or the next start.",
-            ),
-            Cache::Pipelines => tr(
-                "The shaders as the driver compiled them. Made again by the precompile or the next start; the lists of the game's shaders stay, so the precompile still knows them.",
-            ),
-            Cache::Images => {
-                tr("The game's programs prepared to run here. Made again at the next start.")
-            }
-            Cache::DirectStorage => tr(
-                "The game's data as DirectStorage decoded it. Decoded again as the game reads it.",
-            ),
+            Cache::Translations => tr("launcher.shaders.the_games_shaders_translated_for_this"),
+            Cache::Pipelines => tr("launcher.shaders.the_shaders_as_the_driver_compiled"),
+            Cache::Images => tr("launcher.shaders.the_games_programs_prepared_to_run"),
+            Cache::DirectStorage => tr("launcher.shaders.the_games_data_as_directstorage_decoded"),
         }
     }
 
@@ -143,13 +135,11 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     dim(
         ui,
-        tr(
-            "The game's shaders are translated and compiled the first time, and kept. After a driver or tempo update, or once cleared, they are made again while the game's menu shows, which takes minutes: the precompile makes them beforehand.",
-        ),
+        tr("launcher.shaders.the_games_shaders_are_translated_and"),
     );
     ui.add_space(10.0);
     let Some(cache) = app.cache.clone() else {
-        ui.colored_label(colour::ERROR, tr("No cache directory."));
+        ui.colored_label(colour::ERROR, tr("common.no_cache_directory"));
         return;
     };
     egui::ScrollArea::vertical()
@@ -181,15 +171,11 @@ pub fn thousands(n: u64) -> String {
 /// anything.
 fn busy(app: &App) -> Option<&'static str> {
     if app.game.running() {
-        Some(tr(
-            "The game is running: the precompile and the clearing wait for it to end, as they use the same folders.",
-        ))
+        Some(tr("launcher.shaders.the_game_is_running_the_precompile"))
     } else if !app.tempo.is_file() {
-        Some(tr("No tempo.exe beside the launcher"))
+        Some(tr("common.no_tempo_exe_beside_the_launcher"))
     } else if app.updates.running() {
-        Some(tr(
-            "tempo is being updated: the precompile and the clearing wait for it to end.",
-        ))
+        Some(tr("launcher.shaders.tempo_is_being_updated_the_precompile"))
     } else {
         None
     }
@@ -213,9 +199,12 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
     }
     let sizes = app.shaders.sizes.as_ref().and_then(|s| s.get()).cloned();
     ui.horizontal(|ui| {
-        caption(ui, tr("Caches"), colour::DIM);
+        caption(ui, tr("launcher.shaders.caches"), colour::DIM);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button(tr("Count again")).clicked() {
+            if ui
+                .small_button(tr("launcher.shaders.count_again"))
+                .clicked()
+            {
                 app.shaders.sizes = None;
             }
             if let Some(sizes) = &sizes {
@@ -224,7 +213,7 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
                     .fold((0, 0), |(b, f), (sb, sf)| (b + sb, f + sf));
                 ui.label(
                     RichText::new(trf(
-                        "{0} GB in {1} files",
+                        "launcher.shaders.gb_in_files",
                         &[&format!("{:.2}", bytes as f64 / 1e9), &thousands(files)],
                     ))
                     .color(colour::TEXT),
@@ -275,7 +264,7 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
                                     .monospace()
                                     .color(colour::IVORY),
                             );
-                            let files = trf("{0} files", &[&thousands(sizes[i].1)]);
+                            let files = trf("launcher.shaders.files", &[&thousands(sizes[i].1)]);
                             let files = RichText::new(files).size(12.5).color(colour::DIM);
                             ui.add(egui::Label::new(files).truncate());
                         });
@@ -289,15 +278,15 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if clearing == Some(*c) {
-                    ui.label(RichText::new(tr("Clearing…")).color(colour::DIM));
+                    ui.label(RichText::new(tr("launcher.shaders.clearing")).color(colour::DIM));
                     ui.spinner();
                     return;
                 }
                 let can = blocked.is_none() && !app.precompile.running() && clearing.is_none();
                 let clear = ui
-                    .add_enabled(can, egui::Button::new(tr("Clear")))
+                    .add_enabled(can, egui::Button::new(tr("launcher.shaders.clear")))
                     .on_disabled_hover_text(blocked.unwrap_or_else(|| {
-                        tr("Not while the precompile or another clearing runs.")
+                        tr("launcher.shaders.not_while_the_precompile_or_another")
                     }));
                 if clear.clicked() {
                     app.shaders.asked = Some(*c);
@@ -317,7 +306,7 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
                 .monospace()
                 .color(colour::DIM),
         );
-        if ui.small_button(tr("Open its folder")).clicked() {
+        if ui.small_button(tr("common.open_its_folder")).clicked() {
             crate::open_folder(cache);
         }
     });
@@ -365,12 +354,17 @@ pub fn summary(app: &App) -> Option<Summary> {
     if app.precompile.running() {
         let about = match progress_now(app) {
             Some((made, of)) => trf(
-                "{0} of {1} shaders. Play waits for it to end.",
+                "launcher.shaders.of_shaders_play_waits_for_it",
                 &[&thousands(made), &thousands(of)],
             ),
-            None => tr("Reading the lists of earlier runs. Play waits for it to end.").to_owned(),
+            None => tr("launcher.shaders.reading_the_lists_of_earlier_runs").to_owned(),
         };
-        return Some(said(tr("Precompiling"), colour::AMBER, about, false));
+        return Some(said(
+            tr("launcher.shaders.precompiling"),
+            colour::AMBER,
+            about,
+            false,
+        ));
     }
     let driver = app.driver();
     let facts = crate::precompiled::facts(&app.tempo, cache, driver.as_deref());
@@ -383,64 +377,51 @@ pub fn summary(app: &App) -> Option<Summary> {
     let suggest = standing.wants_precompile();
     Some(match standing {
         Standing::Made { pipelines, at } => said(
-            tr("Shaders ready"),
+            tr("launcher.shaders.shaders_ready"),
             colour::OK,
             trf(
-                "All {0} shaders were made {1}, with this driver and this build of tempo.",
+                "launcher.shaders.all_shaders_were_made_with_this",
                 &[&thousands(pipelines), &crate::precompiled::ago(at)],
             ),
             suggest,
         ),
         Standing::NewListed { pipelines, at } => said(
-            tr("Shaders ready"),
+            tr("launcher.shaders.shaders_ready"),
             colour::OK,
             trf(
-                "{0} shaders were made {1}; runs since listed a few more, which the next start makes as the game asks.",
+                "launcher.shaders.shaders_were_made_runs_since_listed",
                 &[&thousands(pipelines), &crate::precompiled::ago(at)],
             ),
             suggest,
         ),
         Standing::NoList => said(
-            tr("No shaders listed yet"),
+            tr("launcher.shaders.no_shaders_listed_yet"),
             colour::DIM,
-            tr(
-                "The first start lists and compiles them while the game's menu shows, which takes minutes. The precompile is for the starts after a driver or tempo update.",
-            )
-            .to_owned(),
+            tr("launcher.shaders.the_first_start_lists_and_compiles").to_owned(),
             suggest,
         ),
         Standing::Never => said(
-            tr("Precompile recommended"),
+            tr("launcher.shaders.precompile_recommended"),
             colour::AMBER,
-            tr(
-                "Not precompiled from this launcher yet: shaders not made are compiled while the game's menu shows.",
-            )
-            .to_owned(),
+            tr("launcher.shaders.not_precompiled_from_this_launcher_yet").to_owned(),
             suggest,
         ),
         Standing::Cleared => said(
-            tr("Precompile recommended"),
+            tr("launcher.shaders.precompile_recommended"),
             colour::AMBER,
-            tr("The compiled shaders were cleared: the next start compiles them all again.")
-                .to_owned(),
+            tr("launcher.shaders.the_compiled_shaders_were_cleared_the").to_owned(),
             suggest,
         ),
         Standing::NewDriver => said(
-            tr("Precompile recommended"),
+            tr("launcher.shaders.precompile_recommended"),
             colour::AMBER,
-            tr(
-                "The driver changed since the last precompile: it compiles every shader again, for minutes, at the next start.",
-            )
-            .to_owned(),
+            tr("launcher.shaders.the_driver_changed_since_the_last").to_owned(),
             suggest,
         ),
         Standing::NewTempo => said(
-            tr("Precompile recommended"),
+            tr("launcher.shaders.precompile_recommended"),
             colour::AMBER,
-            tr(
-                "tempo was updated since the last precompile: shaders whose translation changed are compiled again at the next start.",
-            )
-            .to_owned(),
+            tr("launcher.shaders.tempo_was_updated_since_the_last").to_owned(),
             suggest,
         ),
     })
@@ -456,7 +437,7 @@ pub fn cannot_precompile(app: &App) -> Option<&'static str> {
             .list
             .is_some()
     });
-    (!listed).then(|| tr("No shaders listed yet: a first start lists them."))
+    (!listed).then(|| tr("launcher.shaders.no_shaders_listed_yet_a_first"))
 }
 
 /// Starts the precompile.
@@ -474,7 +455,7 @@ pub fn start_precompile(app: &mut App, ctx: &egui::Context) {
 pub fn precompile_button(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, size: [f32; 2]) {
     if app.precompile.running() {
         let stop = egui::Button::new(
-            RichText::new(tr("Stop"))
+            RichText::new(tr("common.stop"))
                 .font(tempo_theme::semibold(15.0))
                 .color(colour::ERROR),
         )
@@ -486,7 +467,7 @@ pub fn precompile_button(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, 
         return;
     }
     let go = egui::Button::new(
-        RichText::new(tr("Precompile"))
+        RichText::new(tr("launcher.shaders.precompile"))
             .font(tempo_theme::bold(15.0))
             .color(colour::BLACK),
     )
@@ -525,23 +506,23 @@ fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             .collect()
     };
     let running = app.precompile.running();
-    caption(ui, tr("Precompile"), colour::DIM);
+    caption(ui, tr("launcher.shaders.precompile"), colour::DIM);
     ui.add_space(4.0);
     // What the last precompile of this session came to, where it went
     // wrong; else how the pipelines stand.
     let (headline, tone, about) = match &app.precompile.state {
         State::Stopped { .. } if !running => (
-            tr("Stopped").to_owned(),
+            tr("launcher.shaders.stopped").to_owned(),
             colour::AMBER,
-            tr("What was made is kept; the precompile goes on from there.").to_owned(),
+            tr("launcher.shaders.what_was_made_is_kept_the").to_owned(),
         ),
         State::Ended { code, .. } if !running && *code != Some(0) => (
-            tr("The last precompile failed").to_owned(),
+            tr("launcher.shaders.the_last_precompile_failed").to_owned(),
             colour::ERROR,
             crate::status(&app.precompile.state),
         ),
         State::Failed(_) => (
-            tr("The precompile did not start").to_owned(),
+            tr("launcher.shaders.the_precompile_did_not_start").to_owned(),
             colour::ERROR,
             crate::status(&app.precompile.state),
         ),
@@ -587,7 +568,7 @@ fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             );
         }
         if ui
-            .link(tr("Show the whole output in the logs folder"))
+            .link(tr("launcher.shaders.show_the_whole_output_in_the"))
             .clicked()
             && let Ok(data) = &app.data
         {
@@ -612,12 +593,12 @@ fn progress(line: &str) -> Option<(u64, u64)> {
 fn confirm(app: &mut App, ctx: &egui::Context, cache: &Path, c: Cache) {
     let modal = egui::Modal::new(egui::Id::new("clear cache")).show(ctx, |ui| {
         ui.set_width(400.0);
-        ui.heading(trf("Clear: {0}?", &[&c.label()]));
+        ui.heading(trf("launcher.shaders.clear_ask", &[&c.label()]));
         ui.add_space(6.0);
         ui.label(c.about());
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button(tr("Clear")).clicked() {
+            if ui.button(tr("launcher.shaders.clear")).clicked() {
                 let done = Arc::new(OnceLock::new());
                 let (dir, out, ctx) = (cache.to_owned(), done.clone(), ctx.clone());
                 std::thread::spawn(move || {
@@ -629,7 +610,7 @@ fn confirm(app: &mut App, ctx: &egui::Context, cache: &Path, c: Cache) {
                 app.shaders.was_clearing = true;
                 app.shaders.asked = None;
             }
-            if ui.button(tr("Cancel")).clicked() {
+            if ui.button(tr("common.cancel")).clicked() {
                 app.shaders.asked = None;
             }
         });

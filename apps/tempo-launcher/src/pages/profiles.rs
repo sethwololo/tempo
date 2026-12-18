@@ -32,16 +32,14 @@ const GAP: f32 = 16.0;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let Ok(data) = app.data.clone() else { return };
-    if ui.link(format!("\u{2039} {}", tr("Play"))).clicked() {
+    if ui.link(format!("\u{2039} {}", tr("common.play"))).clicked() {
         app.page = crate::Page::Play;
     }
     ui.add_space(6.0);
     title(
         ui,
-        tr("Profiles"),
-        tr(
-            "Each profile is a player of its own, with its own saves. The game starts with the one selected; its account picker (Y at its prompt) switches between them while it runs.",
-        ),
+        tr("common.profiles"),
+        tr("launcher.profiles.each_profile_is_a_player_of"),
     );
     let saves = app.title_folder().map(|t| t.join("saves"));
     let mut changed = false;
@@ -143,13 +141,12 @@ fn profile(
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if selected {
-                    badge(ui, tr("Selected"), colour::AMBER)
-                        .on_hover_text(tr("The game starts with this profile."));
+                    badge(ui, tr("launcher.profiles.selected"), colour::AMBER)
+                        .on_hover_text(tr("launcher.profiles.the_game_starts_with_this_profile"));
                 }
                 if default {
-                    badge(ui, tr("Default"), colour::DIM).on_hover_text(tr(
-                        "The first profile: it can be neither renamed nor removed.",
-                    ));
+                    badge(ui, tr("common.default"), colour::DIM)
+                        .on_hover_text(tr("launcher.profiles.the_first_profile_it_can_be"));
                 }
             });
         });
@@ -161,17 +158,19 @@ fn profile(
             .size(12.0)
             .color(colour::DIM),
     )
-    .on_hover_text(tr("Its XUID: the folder its saves are kept in."));
+    .on_hover_text(tr("launcher.profiles.its_xuid_the_folder_its_saves"));
     match saves {
         Some(saves) => {
             let folder = saves.join(format!("{:016X}", p.xuid));
             match size(&folder) {
                 0 => {
-                    ui.label(RichText::new(tr("No saves yet")).color(colour::DIM));
+                    ui.label(
+                        RichText::new(tr("launcher.profiles.no_saves_yet")).color(colour::DIM),
+                    );
                 }
                 bytes => {
                     let link = ui
-                        .link(trf("Saves · {0}", &[&megabytes(bytes)]))
+                        .link(trf("launcher.profiles.saves", &[&megabytes(bytes)]))
                         .on_hover_text(folder.display().to_string());
                     if link.clicked() {
                         crate::open_folder(&folder);
@@ -180,19 +179,22 @@ fn profile(
             }
         }
         None => {
-            ui.label(RichText::new(tr("Choose the game to see its saves")).color(colour::DIM));
+            ui.label(
+                RichText::new(tr("launcher.profiles.choose_the_game_to_see_its"))
+                    .color(colour::DIM),
+            );
         }
     }
     ui.add_space(10.0);
     ui.horizontal_wrapped(|ui| {
-        if !selected && ui.button(tr("Select")).clicked() {
+        if !selected && ui.button(tr("launcher.profiles.select")).clicked() {
             app.choices.profile = (!default).then(|| p.gamertag.clone());
         }
         if !default {
-            if ui.button(tr("Rename")).clicked() {
+            if ui.button(tr("launcher.profiles.rename")).clicked() {
                 app.profiles_page.renaming = Some((p.xuid, p.gamertag.clone()));
             }
-            if ui.button(tr("Remove")).clicked() {
+            if ui.button(tr("common.remove")).clicked() {
                 app.profiles_page.removing = Some(p.clone());
             }
         }
@@ -211,11 +213,11 @@ fn new_profile(
 ) -> (egui::Color32, egui::Color32) {
     let page = &mut app.profiles_page;
     ui.label(
-        RichText::new(tr("New profile"))
+        RichText::new(tr("common.new_profile"))
             .font(tempo_theme::semibold(16.0))
             .color(colour::IVORY),
     );
-    ui.label(RichText::new(tr("A player of its own, with no saves.")).color(colour::DIM));
+    ui.label(RichText::new(tr("launcher.profiles.a_player_of_its_own_with")).color(colour::DIM));
     ui.add_space(8.0);
     let hint = profiles::suggest(data).unwrap_or_default();
     let field = ui.add(
@@ -228,7 +230,7 @@ fn new_profile(
     let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     ui.add_space(6.0);
     let make = egui::Button::new(
-        RichText::new(tr("Create"))
+        RichText::new(tr("launcher.profiles.create"))
             .font(tempo_theme::semibold(14.0))
             .color(colour::BLACK),
     )
@@ -340,24 +342,22 @@ fn remove(
 ) {
     let modal = egui::Modal::new(egui::Id::new("remove profile")).show(ctx, |ui| {
         ui.set_width(380.0);
-        ui.heading(trf("Remove {0}?", &[&p.gamertag]));
+        ui.heading(trf("common.remove_ask", &[&p.gamertag]));
         ui.add_space(6.0);
-        ui.label(tr(
-            "It leaves the list. Its saves are not deleted, and no new profile will be given them.",
-        ));
+        ui.label(tr("launcher.profiles.it_leaves_the_list_its_saves"));
         if let Some(saves) = saves {
             ui.weak(saves.join(format!("{:016X}", p.xuid)).display().to_string());
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button(tr("Remove")).clicked() {
+            if ui.button(tr("common.remove")).clicked() {
                 if let Err(e) = profiles::remove(data, p.xuid) {
                     app.profiles_page.refused = Some(format!("{e:#}"));
                 }
                 app.profiles_page.removing = None;
                 *changed = true;
             }
-            if ui.button(tr("Cancel")).clicked() {
+            if ui.button(tr("common.cancel")).clicked() {
                 app.profiles_page.removing = None;
             }
         });

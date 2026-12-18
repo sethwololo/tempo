@@ -12,7 +12,7 @@
 pub mod file;
 mod shown;
 
-pub use shown::{Control, Needs, capital, number, shown};
+pub use shown::{Control, Needs, capital, choice_id, heading_in, number, shown, shown_in};
 
 /// The size of a settings block.
 pub const BLOCK_SIZE: usize = 0x6F8;
@@ -516,12 +516,26 @@ const fn untested(
 /// they are shown.
 pub struct Section {
     pub page: Page,
+    /// What names the heading in the languages' files (`sections.<id>`): it stays when the
+    /// title's words change.
+    pub id: &'static str,
+    /// The title, in English.
     pub title: &'static str,
     pub keys: &'static [&'static str],
 }
 
-const fn section(page: Page, title: &'static str, keys: &'static [&'static str]) -> Section {
-    Section { page, title, keys }
+const fn section(
+    page: Page,
+    id: &'static str,
+    title: &'static str,
+    keys: &'static [&'static str],
+) -> Section {
+    Section {
+        page,
+        id,
+        title,
+        keys,
+    }
 }
 
 /// The headings of the pages that have them, each page's in its order: a page with headings
@@ -530,6 +544,7 @@ const fn section(page: Page, title: &'static str, keys: &'static [&'static str])
 pub const SECTIONS: &[Section] = &[
     section(
         Page::Display,
+        "screen",
         "Screen",
         &[
             "resolution",
@@ -541,6 +556,7 @@ pub const SECTIONS: &[Section] = &[
     ),
     section(
         Page::Display,
+        "hdr",
         "HDR",
         &[
             "hdr",
@@ -551,9 +567,15 @@ pub const SECTIONS: &[Section] = &[
             "hdr_tonemap",
         ],
     ),
-    section(Page::Display, "Ultrawide", &["hud_placement", "hud_scale"]),
     section(
         Page::Display,
+        "ultrawide",
+        "Ultrawide",
+        &["hud_placement", "hud_scale"],
+    ),
+    section(
+        Page::Display,
+        "performance_overlay",
         "Performance overlay",
         &[
             "perf_overlay",
@@ -564,6 +586,7 @@ pub const SECTIONS: &[Section] = &[
     ),
     section(
         Page::Upscaling,
+        "upscaler",
         "Upscaler",
         &[
             "upscaler",
@@ -574,28 +597,38 @@ pub const SECTIONS: &[Section] = &[
     ),
     section(
         Page::Upscaling,
+        "ray_reconstruction",
         "Ray Reconstruction",
         &["ray_reconstruction", "rr_model"],
     ),
     section(
         Page::Upscaling,
+        "frame_generation",
         "Frame generation",
         &["frame_generation", "frame_generator", "fg_backend"],
     ),
-    section(Page::Upscaling, "Latency", &["reflex"]),
-    section(Page::Upscaling, "The game's own", &["scaling_mode", "taa"]),
+    section(Page::Upscaling, "latency", "Latency", &["reflex"]),
+    section(
+        Page::Upscaling,
+        "the_games_own",
+        "The game's own",
+        &["scaling_mode", "taa"],
+    ),
     section(
         Page::Effects,
+        "brightness_and_colour",
         "Brightness and colour",
         &["exposure", "gamma", "vibrance", "luma_sharpen"],
     ),
     section(
         Page::Effects,
+        "motion_blur",
         "Motion blur",
         &["motion_blur", "motion_blur_limit", "motion_blur_scale"],
     ),
     section(
         Page::Effects,
+        "the_games_screen_effects",
         "The game's screen effects",
         &[
             "depth_of_field",
@@ -605,10 +638,11 @@ pub const SECTIONS: &[Section] = &[
             "screen_overlay",
         ],
     ),
-    section(Page::Effects, "Textures", &["texture_detail"]),
-    section(Page::Controls, "View", &["first_person"]),
+    section(Page::Effects, "textures", "Textures", &["texture_detail"]),
+    section(Page::Controls, "view", "View", &["first_person"]),
     section(
         Page::Controls,
+        "mouse",
         "Mouse",
         &[
             "mouse_look",
@@ -617,21 +651,29 @@ pub const SECTIONS: &[Section] = &[
             "vehicle_camera",
         ],
     ),
-    section(Page::Controls, "Controller", &["prompts"]),
-    section(Page::Controls, "DualSense", &["ds_triggers", "ds_lightbar"]),
-    section(Page::Launch, "tempo", &["language", "log_level"]),
+    section(Page::Controls, "controller", "Controller", &["prompts"]),
+    section(
+        Page::Controls,
+        "dualsense",
+        "DualSense",
+        &["ds_triggers", "ds_lightbar"],
+    ),
+    section(Page::Launch, "tempo", "tempo", &["language", "log_level"]),
     section(
         Page::Launch,
+        "at_the_start",
         "At the start",
         &["movies", "warm_up", "shader_math", "safe_mode", "mods"],
     ),
     section(
         Page::Launch,
+        "what_the_game_sees",
         "What the game sees",
         &["console", "ultimate_edition"],
     ),
     section(
         Page::Launch,
+        "memory_limits",
         "Memory limits",
         &["stream_budget", "card_budget"],
     ),

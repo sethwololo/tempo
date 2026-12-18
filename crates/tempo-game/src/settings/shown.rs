@@ -2,8 +2,19 @@
 //! game: the control its choices call for ([`Control`]), the choice that
 //! stands for its default, its choices' texts as written for a player,
 //! and what each page holds.
+//!
+//! The texts here and in the tables of the settings are English, as the
+//! settings file's comments are. What shows them in the player's language
+//! (`tempo_theme::text`) asks for each by an id that stays when its words
+//! change: [`Setting::label_id`] and [`Setting::about_id`] from the option's
+//! key, [`Page::name_id`] and [`Page::about_id`] from the page's section,
+//! [`Section::title_id`], [`Needs::reason_id`] and [`choice_id`] from a
+//! choice's text in the file. The English is what is shown where a
+//! language's file has no text for the id (the advanced pages' options).
+//! The `_in` functions give a text through such a lookup, which is asked
+//! for the id and handed the English (`tempo_theme::text::tr_or`).
 
-use super::{Page, Setting, title_default};
+use super::{Page, Section, Setting, title_default};
 
 /// The most a row of buttons holds: its choices and Default, and their
 /// texts' letters in all.
@@ -83,19 +94,101 @@ pub fn shown(text: &str) -> String {
 pub struct Needs {
     pub key: &'static str,
     pub any_of: &'static [&'static str],
+    /// What names the reason in the languages' files (`needs.<id>`).
+    pub id: &'static str,
     /// What to choose for it, said to the player: "Needs DLSS as the upscaler".
     pub reason: &'static str,
+}
+
+impl Needs {
+    /// The id of the reason's text in the languages' files.
+    pub fn reason_id(&self) -> String {
+        format!("needs.{}", self.id)
+    }
+
+    /// The reason as `text` gives it.
+    pub fn reason_in(&self, text: impl Fn(&str, &'static str) -> &'static str) -> &'static str {
+        text(&self.reason_id(), self.reason)
+    }
+}
+
+/// The id, in the languages' files, of a choice's text as the controls show it ([`shown`]):
+/// `choices.` and the choice's text in the settings file, its letters and digits kept and
+/// what lies between them an underscore (`skip intros` is `choices.skip_intros`).
+pub fn choice_id(text: &str) -> String {
+    let mut id = String::from("choices.");
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            id.push(c.to_ascii_lowercase());
+        } else if c != '\'' && !id.ends_with(['_', '.']) {
+            id.push('_');
+        }
+    }
+    let kept = id.trim_end_matches('_').len();
+    id.truncate(kept);
+    id
+}
+
+/// A choice's text as the controls show it ([`shown`]), as `text` gives it: a name as it is
+/// written, a word in the language.
+pub fn shown_in(choice: &str, text: impl for<'a> Fn(&str, &'a str) -> &'a str) -> String {
+    text(&choice_id(choice), &shown(choice)).to_owned()
+}
+
+/// The title of a heading of `page` ([`super::laid_out`]'s) as `text` gives it; a title that
+/// is no heading's as it is.
+pub fn heading_in(
+    page: Page,
+    title: &'static str,
+    text: impl Fn(&str, &'static str) -> &'static str,
+) -> &'static str {
+    super::SECTIONS
+        .iter()
+        .find(|section| section.page == page && section.title == title)
+        .map_or(title, |section| text(&section.title_id(), title))
+}
+
+impl Section {
+    /// The id of the heading's title in the languages' files.
+    pub fn title_id(&self) -> String {
+        format!("sections.{}", self.id)
+    }
 }
 
 /// Every upscaler of the layer's (the default is the title's own, off).
 const AN_UPSCALER: &[&str] = &["dlss", "fsr", "dittosr", "xess"];
 
 impl Setting {
+    /// The id of its label in the languages' files.
+    pub fn label_id(&self) -> String {
+        format!("settings.{}.label", self.key)
+    }
+
+    /// The id of its line of what it does in the languages' files.
+    pub fn about_id(&self) -> String {
+        format!("settings.{}.about", self.key)
+    }
+
+    /// Its label as `text` gives it.
+    pub fn label_in(&self, text: impl Fn(&str, &'static str) -> &'static str) -> &'static str {
+        text(&self.label_id(), self.label)
+    }
+
+    /// Its line of what it does as `text` gives it.
+    pub fn about_in(&self, text: impl Fn(&str, &'static str) -> &'static str) -> &'static str {
+        text(&self.about_id(), self.about)
+    }
+
     /// What it needs to be listed, in the launcher and the menu alike: an option that only
     /// does something with another one's choice is not shown without it.
     pub fn needs(&self) -> Option<Needs> {
-        let (key, any_of, reason): (_, &'static [&'static str], _) = match self.key {
-            "ray_reconstruction" => ("upscaler", &["dlss"], "Needs DLSS as the upscaler"),
+        let (key, any_of, id, reason): (_, &'static [&'static str], _, _) = match self.key {
+            "ray_reconstruction" => (
+                "upscaler",
+                &["dlss"],
+                "dlss_upscaler",
+                "Needs DLSS as the upscaler",
+            ),
             "hdr_brightness"
             | "hdr_peak"
             | "hdr_black_level"
@@ -106,25 +199,41 @@ impl Setting {
             | "hdr_shadows"
             | "hdr_flare"
             | "hdr_saturation"
-            | "hdr_highlight_saturation" => ("hdr", &["on"], "Needs HDR on"),
+            | "hdr_highlight_saturation" => ("hdr", &["on"], "hdr_on", "Needs HDR on"),
             "hdr_blowout" | "hdr_hue_correction" | "hdr_white_clip" => (
                 "hdr_tonemap",
                 &["RenoDRT"],
+                "renodrt_tone_mapper",
                 "Needs RenoDRT as the HDR tone mapper",
             ),
-            "rr_model" => ("ray_reconstruction", &["on"], "Needs Ray Reconstruction on"),
-            "sr_model" => ("upscaler", &["dlss"], "Needs DLSS as the upscaler"),
-            "upscaler_mode" | "upscaler_sharpening" => {
-                ("upscaler", AN_UPSCALER, "Needs an upscaler chosen")
-            }
+            "rr_model" => (
+                "ray_reconstruction",
+                &["on"],
+                "ray_reconstruction_on",
+                "Needs Ray Reconstruction on",
+            ),
+            "sr_model" => (
+                "upscaler",
+                &["dlss"],
+                "dlss_upscaler",
+                "Needs DLSS as the upscaler",
+            ),
+            "upscaler_mode" | "upscaler_sharpening" => (
+                "upscaler",
+                AN_UPSCALER,
+                "an_upscaler",
+                "Needs an upscaler chosen",
+            ),
             "frame_generator" => (
                 "frame_generation",
                 &["2x", "3x", "4x"],
+                "frame_generation_on",
                 "Needs frame generation on",
             ),
             "fg_backend" => (
                 "frame_generator",
                 &["default", "dlss"],
+                "dlss_frame_generator",
                 "Needs DLSS as the frame generator",
             ),
             _ => return None,
@@ -132,6 +241,7 @@ impl Setting {
         Some(Needs {
             key,
             any_of,
+            id,
             reason,
         })
     }
@@ -210,6 +320,31 @@ impl Setting {
 }
 
 impl Page {
+    /// The id of the page's name in the languages' files.
+    pub fn name_id(self) -> String {
+        format!("pages.{}.name", self.section())
+    }
+
+    /// The id of the line under the page's tab in the languages' files: the page's own, or
+    /// the one the advanced pages of the title's fields share.
+    pub fn about_id(self) -> String {
+        if self.advanced() && self != Page::HdrGrading {
+            "pages.advanced.about".to_owned()
+        } else {
+            format!("pages.{}.about", self.section())
+        }
+    }
+
+    /// The page's name as `text` gives it.
+    pub fn name_in(self, text: impl Fn(&str, &'static str) -> &'static str) -> &'static str {
+        text(&self.name_id(), self.name())
+    }
+
+    /// The line under the page's tab as `text` gives it.
+    pub fn about_in(self, text: impl Fn(&str, &'static str) -> &'static str) -> &'static str {
+        text(&self.about_id(), self.about())
+    }
+
     /// What the page's options are, in a line under its tab.
     pub fn about(self) -> &'static str {
         match self {
@@ -337,6 +472,67 @@ mod tests {
         assert!(setting("upscaler_mode").listed(&with("xess", "default")));
         assert!(!setting("frame_generator").listed(&with("dlss", "default")));
         assert!(setting("resolution").listed(&with("off", "default")));
+    }
+
+    #[test]
+    fn an_id_is_made_of_what_stays_when_the_words_change() {
+        assert_eq!(setting("hdr_peak").label_id(), "settings.hdr_peak.label");
+        assert_eq!(setting("hdr_peak").about_id(), "settings.hdr_peak.about");
+        assert_eq!(
+            setting("hdr_peak").needs().unwrap().reason_id(),
+            "needs.hdr_on"
+        );
+        assert_eq!(Page::RayTracing.name_id(), "pages.ray_tracing.name");
+        assert_eq!(Page::Display.about_id(), "pages.display.about");
+        assert_eq!(Page::Water.about_id(), "pages.advanced.about");
+        assert_eq!(Page::HdrGrading.about_id(), "pages.hdr_grading.about");
+        assert_eq!(choice_id("skip intros"), "choices.skip_intros");
+        assert_eq!(choice_id("the game's"), "choices.the_games");
+        assert_eq!(choice_id("pc (experimental)"), "choices.pc_experimental");
+        assert_eq!(choice_id("1/1"), "choices.1_1");
+        // Two headings of one page have ids of their own.
+        for (i, a) in crate::settings::SECTIONS.iter().enumerate() {
+            for b in &crate::settings::SECTIONS[i + 1..] {
+                assert!(
+                    a.id != b.id || a.title == b.title,
+                    "{} and {}",
+                    a.title,
+                    b.title
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_is_asked_for_by_its_id_and_handed_the_english() {
+        let english = |_: &str, english: &'static str| english;
+        assert_eq!(setting("hdr_peak").label_in(english), "HDR peak brightness");
+        let ids = |id: &str, _: &'static str| -> &'static str {
+            match id {
+                "settings.hdr_peak.label" => "label",
+                "pages.display.name" => "page",
+                "sections.hdr" => "heading",
+                "needs.hdr_on" => "reason",
+                _ => "?",
+            }
+        };
+        assert_eq!(setting("hdr_peak").label_in(ids), "label");
+        assert_eq!(Page::Display.name_in(ids), "page");
+        assert_eq!(heading_in(Page::Display, "HDR", ids), "heading");
+        assert_eq!(heading_in(Page::Display, "", ids), "");
+        assert_eq!(
+            setting("hdr_peak").needs().unwrap().reason_in(ids),
+            "reason"
+        );
+        assert_eq!(shown_in("skip intros", |_, english| english), "Skip intros");
+        assert_eq!(
+            shown_in("skip intros", |id, _| if id == "choices.skip_intros" {
+                "x"
+            } else {
+                "?"
+            }),
+            "x"
+        );
     }
 
     #[test]

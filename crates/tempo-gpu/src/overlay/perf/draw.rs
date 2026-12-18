@@ -83,14 +83,14 @@ fn group_colour(group: Group) -> Color32 {
 
 fn group_name(group: Group) -> &'static str {
     match group {
-        Group::Streamed => tr("Streamed textures"),
-        Group::Textures => tr("Textures"),
-        Group::Mirror => tr("Game memory mirror"),
-        Group::Geometry => tr("Geometry"),
-        Group::RayTracing => tr("Ray tracing"),
-        Group::FrameGen => tr("Frame generation"),
-        Group::Other => tr("Other"),
-        Group::Free => tr("Free"),
+        Group::Streamed => tr("overlay.perf.streamed_textures"),
+        Group::Textures => tr("overlay.perf.textures"),
+        Group::Mirror => tr("overlay.perf.game_memory_mirror"),
+        Group::Geometry => tr("overlay.perf.geometry"),
+        Group::RayTracing => tr("overlay.perf.ray_tracing"),
+        Group::FrameGen => tr("overlay.perf.frame_generation"),
+        Group::Other => tr("common.other"),
+        Group::Free => tr("overlay.perf.free"),
     }
 }
 
@@ -507,12 +507,27 @@ fn frames(pen: &Pen, r: &Reading, (x0, x1): (f32, f32), mut y: f32, detailed: bo
             }
         }
     };
-    rate_and_time(y, tr("1% low"), r.lows.map(|l| l[0]), colour::IVORY);
+    rate_and_time(
+        y,
+        tr("overlay.perf.1_low"),
+        r.lows.map(|l| l[0]),
+        colour::IVORY,
+    );
     y += ROW;
     if detailed {
-        rate_and_time(y, tr("0.1% low"), r.lows.map(|l| l[1]), colour::IVORY);
+        rate_and_time(
+            y,
+            tr("overlay.perf.0_1_low"),
+            r.lows.map(|l| l[1]),
+            colour::IVORY,
+        );
         y += ROW;
-        rate_and_time(y, tr("Longest frame"), r.lows.map(|l| l[2]), colour::TEXT);
+        rate_and_time(
+            y,
+            tr("overlay.perf.longest_frame"),
+            r.lows.map(|l| l[2]),
+            colour::TEXT,
+        );
         y += ROW;
     }
 
@@ -534,14 +549,26 @@ fn frames(pen: &Pen, r: &Reading, (x0, x1): (f32, f32), mut y: f32, detailed: bo
         y += ROW;
     }
     if detailed {
-        row(pen, (x0, x1), y, tr("GPU load"), &[value(&percent(r.busy))]);
+        row(
+            pen,
+            (x0, x1),
+            y,
+            tr("overlay.perf.gpu_load"),
+            &[value(&percent(r.busy))],
+        );
         y += ROW;
         let idle = time(r.idle);
         let idle = [value(&idle), unit(" ms")];
-        row(pen, (x0, x1), y, tr("GPU idle"), &idle);
+        row(pen, (x0, x1), y, tr("overlay.perf.gpu_idle"), &idle);
         y += ROW;
         let load = percent(r.cpu_share);
-        row(pen, (x0, x1), y, tr("CPU load"), &[value(&load)]);
+        row(
+            pen,
+            (x0, x1),
+            y,
+            tr("overlay.perf.cpu_load"),
+            &[value(&load)],
+        );
         y += ROW;
         let copied = if r.copied.is_finite() {
             format!("{:.0}", r.copied)
@@ -549,7 +576,13 @@ fn frames(pen: &Pen, r: &Reading, (x0, x1): (f32, f32), mut y: f32, detailed: bo
             "-".to_owned()
         };
         let copied = [value(&copied), unit(" MB")];
-        row(pen, (x0, x1), y, tr("Copied per frame"), &copied);
+        row(
+            pen,
+            (x0, x1),
+            y,
+            tr("overlay.perf.copied_per_frame"),
+            &copied,
+        );
         y += ROW;
     }
     y
@@ -562,11 +595,16 @@ fn compiling(pen: &Pen, r: &Reading, (x0, x1): (f32, f32), mut y: f32, detailed:
         return y;
     }
     let count = if detailed {
-        trf("{0} now, {1} queued", &[&r.making, &r.queued])
+        trf("overlay.perf.now_queued", &[&r.making, &r.queued])
     } else {
         (r.making + r.queued).to_string()
     };
-    let label = [(Face::Plain, NAME, colour::ORANGE, tr("Compiling shaders"))];
+    let label = [(
+        Face::Plain,
+        NAME,
+        colour::ORANGE,
+        tr("overlay.perf.compiling_shaders"),
+    )];
     let face = if detailed { Face::Plain } else { Face::Mono };
     let count = [(face, FIGURE, colour::ORANGE, count.as_str())];
     pen.left(x0, y + ROW_BASE, &label);
@@ -632,7 +670,13 @@ fn detailed(pen: &Pen, r: &Reading) -> egui::Vec2 {
         if let Some((used, budget)) = v.shared {
             let (figure, of) = size(used);
             let shared = [(Face::Mono, FIGURE, over(used, budget), &*figure), unit(of)];
-            row(pen, right, b, tr("Shared memory in use"), &shared);
+            row(
+                pen,
+                right,
+                b,
+                tr("overlay.perf.shared_memory_in_use"),
+                &shared,
+            );
             b += ROW;
         }
     }
@@ -643,7 +687,7 @@ fn detailed(pen: &Pen, r: &Reading) -> egui::Vec2 {
         pen,
         right,
         b,
-        tr("Pipelines"),
+        tr("overlay.perf.pipelines"),
         &[value(&r.pipelines.to_string())],
     );
     b += ROW;
@@ -723,8 +767,8 @@ fn memory(pen: &Pen, v: &Vram, (x0, x1): (f32, f32), mut y: f32) -> f32 {
     y += 10.0;
     // The bar's two measures, each by its sign on the bar: the mark, and the bar's whole.
     for (label, bytes, limit) in [
-        (tr("tempo's limit"), v.target, true),
-        (tr("Windows' budget"), v.budget, false),
+        (tr("overlay.perf.tempos_limit"), v.target, true),
+        (tr("overlay.perf.windows_budget"), v.budget, false),
     ] {
         let base = y + ROW_BASE;
         if limit {
@@ -821,7 +865,7 @@ mod tests {
     const LEVELS: [Level; 3] = [Level::Compact, Level::Standard, Level::Detailed];
 
     #[test]
-    fn the_overlay_s_words_are_in_the_tables() {
+    fn the_overlay_s_ids_are_texts() {
         for text in tempo_theme::text::literals(include_str!("draw.rs")) {
             assert!(tempo_theme::text::known(&text), "lacks {text:?}");
         }

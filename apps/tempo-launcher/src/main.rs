@@ -131,12 +131,12 @@ impl Page {
 
     fn label(self) -> &'static str {
         match self {
-            Page::Play => tr("Play"),
-            Page::Profiles => tr("Profiles"),
-            Page::Settings => tr("Settings"),
-            Page::Mods => tr("Mods"),
-            Page::System => tr("System"),
-            Page::Logs => tr("Logs"),
+            Page::Play => tr("common.play"),
+            Page::Profiles => tr("common.profiles"),
+            Page::Settings => tr("common.settings"),
+            Page::Mods => tr("common.mods"),
+            Page::System => tr("common.system"),
+            Page::Logs => tr("common.logs"),
         }
     }
 }
@@ -389,10 +389,11 @@ impl App {
             // The precompile holds Play back: said on every page.
             if self.precompile.running() && !self.game.running() {
                 let shown = match pages::shaders::progress_now(self) {
-                    Some((made, of)) => {
-                        trf("Precompiling shaders · {0}%", &[&(made * 100 / of.max(1))])
-                    }
-                    None => tr("Precompiling shaders").to_owned(),
+                    Some((made, of)) => trf(
+                        "launcher.main.precompiling_shaders_percent",
+                        &[&(made * 100 / of.max(1))],
+                    ),
+                    None => tr("launcher.main.precompiling_shaders").to_owned(),
                 };
                 ui.add_space(6.0);
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
@@ -458,19 +459,20 @@ impl App {
         }
         let modal = egui::Modal::new(egui::Id::new("closing")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.heading(tr("The game is running"));
+            ui.heading(tr("launcher.main.the_game_is_running"));
             ui.add_space(6.0);
-            ui.label(tr(
-                "Closing the launcher stops it, as a crash would: what it has not saved is lost.",
-            ));
+            ui.label(tr("launcher.main.closing_the_launcher_stops_it_as"));
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button(tr("Stop the game and close")).clicked() {
+                if ui
+                    .button(tr("launcher.main.stop_the_game_and_close"))
+                    .clicked()
+                {
                     self.game.stop();
                     self.closing = false;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                if ui.button(tr("Cancel")).clicked() {
+                if ui.button(tr("common.cancel")).clicked() {
                     self.closing = false;
                 }
             });
@@ -484,21 +486,21 @@ impl App {
 /// One line on how the run stands.
 fn status(state: &State) -> String {
     match state {
-        State::Idle => tr("Not running").to_owned(),
-        State::Running { since } => trf("Running, {0}", &[&clock(since.elapsed())]),
+        State::Idle => tr("launcher.main.not_running").to_owned(),
+        State::Running { since } => trf("launcher.main.running", &[&clock(since.elapsed())]),
         State::Ended {
             code: Some(0) | None,
             after,
-        } => trf("Ended after {0}", &[&clock(*after)]),
+        } => trf("launcher.main.ended_after", &[&clock(*after)]),
         State::Ended {
             code: Some(code),
             after,
         } => trf(
-            "Ended after {0} with code {1}",
+            "launcher.main.ended_after_with_code",
             &[&clock(*after), &format!("{code:#X}")],
         ),
-        State::Stopped { after } => trf("Stopped after {0}", &[&clock(*after)]),
-        State::Failed(_) => tr("Did not start").to_owned(),
+        State::Stopped { after } => trf("launcher.main.stopped_after", &[&clock(*after)]),
+        State::Failed(_) => tr("launcher.main.did_not_start").to_owned(),
     }
 }
 
@@ -549,7 +551,7 @@ impl eframe::App for App {
                 if let Err(why) = &self.data {
                     ui.colored_label(
                         ui.visuals().error_fg_color,
-                        trf("No data directory: {0}", &[why]),
+                        trf("launcher.main.no_data_directory", &[why]),
                     );
                     return;
                 }
@@ -585,20 +587,8 @@ impl eframe::App for App {
 mod tests {
     use super::*;
 
-    /// The texts of `texts` the tables lack, one to a line; empty when they hold them all.
-    fn lacking(texts: impl IntoIterator<Item = String>) -> String {
-        let mut lacking: Vec<String> = texts
-            .into_iter()
-            .filter(|t| !text::known(t))
-            .map(|t| format!("lacks {t:?}"))
-            .collect();
-        lacking.sort();
-        lacking.dedup();
-        lacking.join("\n")
-    }
-
     #[test]
-    fn every_text_the_launcher_shows_is_in_the_tables() {
+    fn every_id_the_launcher_shows_is_a_text_s() {
         fn sources(dir: &std::path::Path, out: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
                 let path = entry.path();
@@ -612,12 +602,18 @@ mod tests {
         let mut files = Vec::new();
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         sources(&src, &mut files);
-        let shown = files.iter().flat_map(|f| text::literals(f));
-        // (this file's own tests name texts that are none)
-        let lacking = lacking(shown.filter(|t| !t.starts_with("no text: ")));
+        let mut lacking: Vec<String> = files
+            .iter()
+            .flat_map(|f| text::literals(f))
+            .filter(|id| !text::known(id))
+            .map(|id| format!("lacks {id:?}"))
+            .collect();
+        lacking.sort();
+        lacking.dedup();
         assert!(
             lacking.is_empty(),
-            "the tables of tempo_theme::text:\n{lacking}"
+            "the files of tempo_theme::text:\n{}",
+            lacking.join("\n")
         );
     }
 
@@ -645,29 +641,57 @@ mod tests {
         word && !NAMES.contains(&text) && text::Language::ALL.iter().all(|l| l.name() != text)
     }
 
-    #[test]
-    fn the_settings_texts_are_in_the_tables() {
-        use tempo_game::settings::{Page, SECTIONS, SETTINGS, shown};
+    /// The settings' texts that are shown in the player's language, each with its id: the
+    /// pages' names and the lines under them, the headings and, for the options of the pages
+    /// that are not advanced (those keep their texts in English), their names, what they do,
+    /// what they need and their choices that are words.
+    fn settings_texts() -> Vec<(String, String)> {
+        use tempo_game::settings::{Page, SECTIONS, SETTINGS, choice_id, shown};
         let mut texts = Vec::new();
         for page in Page::ALL {
-            texts.push(page.name().to_owned());
-            texts.push(page.about().to_owned());
+            texts.push((page.name_id(), page.name().to_owned()));
+            texts.push((page.about_id(), page.about().to_owned()));
         }
-        let headings = SECTIONS.iter().map(|section| section.title);
-        texts.extend(headings.filter(|t| words(t)).map(str::to_owned));
-        // The pages under Advanced keep their options' texts in English: only their names
-        // and the line under them are shown in the language.
+        for section in SECTIONS.iter().filter(|s| words(s.title)) {
+            texts.push((section.title_id(), section.title.to_owned()));
+        }
         for s in SETTINGS.iter().filter(|s| !s.page.advanced()) {
-            texts.push(s.label.to_owned());
-            texts.push(s.about.to_owned());
-            texts.extend(s.needs().map(|n| n.reason.to_owned()));
+            texts.push((s.label_id(), s.label.to_owned()));
+            texts.push((s.about_id(), s.about.to_owned()));
+            texts.extend(s.needs().map(|n| (n.reason_id(), n.reason.to_owned())));
             let values = s.choices.iter().map(|c| c.text).chain(s.default_value());
-            texts.extend(values.map(shown).filter(|t| words(t)));
+            let values = values.filter(|v| words(&shown(v)));
+            texts.extend(values.map(|v| (choice_id(v), shown(v))));
         }
-        let lacking = lacking(texts);
+        texts
+    }
+
+    #[test]
+    fn the_settings_texts_are_in_the_files_as_the_settings_write_them() {
+        let texts = settings_texts();
+        let mut wrong = Vec::new();
+        for (id, english) in &texts {
+            match text::english(id) {
+                Some(file) if file == english => {}
+                Some(file) => wrong.push(format!(
+                    "{id}: en.json has {file:?}, the settings {english:?}"
+                )),
+                None => wrong.push(format!("lacks {id} ({english:?})")),
+            }
+        }
+        // And the ids of the settings' kinds are all of some text of theirs.
+        const MADE: [&str; 5] = ["settings.", "pages.", "sections.", "needs.", "choices."];
+        for id in text::ids().filter(|id| MADE.iter().any(|made| id.starts_with(made))) {
+            if !texts.iter().any(|(made, _)| made == id) {
+                wrong.push(format!("{id} is no text of the settings"));
+            }
+        }
+        wrong.sort();
+        wrong.dedup();
         assert!(
-            lacking.is_empty(),
-            "the tables of tempo_theme::text:\n{lacking}"
+            wrong.is_empty(),
+            "the files of tempo_theme::text:\n{}",
+            wrong.join("\n")
         );
     }
 

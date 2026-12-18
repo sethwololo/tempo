@@ -56,7 +56,7 @@ impl System {
     pub fn card(&self) -> String {
         let mut line = self
             .get("adapter")
-            .unwrap_or_else(|| tr("No card found"))
+            .unwrap_or_else(|| tr("launcher.system.no_card_found"))
             .to_owned();
         if let Some(mb) = self
             .get("memory")
@@ -66,7 +66,7 @@ impl System {
         }
         if let Some(driver) = self.get("driver") {
             line.push_str(", ");
-            line.push_str(&trf("driver {0}", &[&driver]));
+            line.push_str(&trf("launcher.system.driver", &[&driver]));
             if self.nvidia()
                 && let Some(release) = nvidia_release(driver)
             {
@@ -85,7 +85,7 @@ impl System {
     /// The processor in one line.
     pub fn processor(&self) -> String {
         trf(
-            "{0}, {1} threads",
+            "launcher.system.threads",
             &[
                 &self.get("processor").unwrap_or("?"),
                 &self.get("threads").unwrap_or("?"),
@@ -101,20 +101,20 @@ impl System {
                 if self.get("barriers") != Some("yes") {
                     out.push((
                         Weight::Blocks,
-                        tr("The card's driver has no Direct3D 12 enhanced barriers, which tempo requires: update the driver.").to_owned(),
+                        tr("launcher.system.the_cards_driver_has_no_direct3d").to_owned(),
                     ));
                 }
                 if self.get("mesh") != Some("yes") {
                     out.push((
                         Weight::Warns,
-                        tr("No mesh shaders at shader model 6.6: the game's mesh shaders are skipped, and what they draw is missing.").to_owned(),
+                        tr("launcher.system.no_mesh_shaders_at_shader_model").to_owned(),
                     ));
                 }
             }
             Some(no) => out.push((
                 Weight::Blocks,
                 trf(
-                    "No Direct3D 12 device on this card ({0}).",
+                    "launcher.system.no_direct3d_12_device_on_this",
                     &[&no.trim_start_matches("no: ")],
                 ),
             )),
@@ -123,7 +123,7 @@ impl System {
         if self.get("vendor").is_some() && !self.nvidia() {
             out.push((
                 Weight::Warns,
-                tr("tempo is made for NVIDIA cards: this one is untested.").to_owned(),
+                tr("launcher.system.tempo_is_made_for_nvidia_cards").to_owned(),
             ));
         }
         if self.shader_heap_small() {
@@ -134,7 +134,7 @@ impl System {
             out.push((
                 Weight::Warns,
                 trf(
-                    "NVIDIA's driver gives tempo's heap for shaders {0}: once the shaders fill it, after some minutes of play, the game stops. Set shader heap raises it to 1 GiB (Windows asks for administrator).",
+                    "launcher.system.nvidias_driver_gives_tempos_heap_for",
                     &[&why],
                 ),
             ));
@@ -144,17 +144,14 @@ impl System {
         {
             out.push((
                 Weight::Warns,
-                trf(
-                    "tempo is made for Windows 11; this is Windows build {0}.",
-                    &[&build],
-                ),
+                trf("launcher.system.tempo_is_made_for_windows_11", &[&build]),
             ));
         }
         if let Some(missing) = self.get("software").filter(|s| *s != "none") {
             out.push((
                 Weight::Notes,
                 trf(
-                    "This processor lacks some of the console's instructions ({0}): tempo does them in software, more slowly.",
+                    "launcher.system.this_processor_lacks_some_of_the",
                     &[&missing],
                 ),
             ));
@@ -164,17 +161,20 @@ impl System {
         {
             out.push((
                 Weight::Notes,
-                tr("Windows' own Direct3D 12 runtime is used: tempo prefers the Agility SDK's (Components installs it).").to_owned(),
+                tr("launcher.system.windows_own_direct3d_12_runtime_is").to_owned(),
             ));
         }
         if let Some(why) = self.get("dlss").and_then(|v| v.strip_prefix("no: ")) {
-            out.push((Weight::Notes, trf("No DLSS upscaling: {0}.", &[&why])));
+            out.push((
+                Weight::Notes,
+                trf("launcher.system.no_dlss_upscaling", &[&why]),
+            ));
         }
         if let Some(why) = self.get("streamline").and_then(|v| v.strip_prefix("no: ")) {
             out.push((
                 Weight::Notes,
                 trf(
-                    "No DLSS frame generation, which needs NVIDIA Streamline (Components installs it): {0}.",
+                    "launcher.system.no_dlss_frame_generation_which_needs",
                     &[&why],
                 ),
             ));
@@ -264,9 +264,11 @@ fn run_as_administrator(program: &Path, arguments: &str) -> Result<(), String> {
     if unsafe { ShellExecuteExW(&mut info) } == 0 {
         // SAFETY: no arguments.
         return Err(match unsafe { GetLastError() } {
-            ERROR_CANCELLED => tr("Windows' administrator prompt was declined.").to_owned(),
+            ERROR_CANCELLED => {
+                tr("launcher.system.windows_administrator_prompt_was_declined").to_owned()
+            }
             e => trf(
-                "{0} could not be started as administrator (error {1}).",
+                "launcher.system.could_not_be_started_as_administrator",
                 &[&program.display(), &e],
             ),
         });
@@ -281,7 +283,7 @@ fn run_as_administrator(program: &Path, arguments: &str) -> Result<(), String> {
     match code {
         0 => Ok(()),
         c => Err(trf(
-            "tempo {0} ended with {1}: run it from an administrator prompt to see why.",
+            "launcher.system.tempo_ended_with_run_it_from",
             &[&arguments, &c],
         )),
     }

@@ -197,10 +197,10 @@ pub fn made(line: &str) -> Option<u64> {
 pub fn ago(at: u64) -> String {
     let s = now().saturating_sub(at);
     match s {
-        0..60 => tr("just now").to_owned(),
-        60..3600 => trf("{0} min ago", &[&(s / 60)]),
-        3600..86_400 => trf("{0} h ago", &[&(s / 3600)]),
-        _ => trf("{0} days ago", &[&(s / 86_400)]),
+        0..60 => tr("launcher.precompiled.just_now").to_owned(),
+        60..3600 => trf("launcher.precompiled.min_ago", &[&(s / 60)]),
+        3600..86_400 => trf("launcher.precompiled.h_ago", &[&(s / 3600)]),
+        _ => trf("launcher.precompiled.days_ago", &[&(s / 86_400)]),
     }
 }
 

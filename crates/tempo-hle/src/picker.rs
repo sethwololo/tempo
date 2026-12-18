@@ -443,7 +443,7 @@ fn name_input(view: &mut View, act: u32, new_keys: &[u8], shift: bool) -> Option
             None
         }
         None => {
-            view.note = Some(tr("No data folder to keep profiles in").to_owned());
+            view.note = Some(tr("picker.no_data_folder_to_keep_profiles").to_owned());
             None
         }
     }
@@ -508,7 +508,7 @@ const LIST: [(Hint, u32); 3] = [
         Hint {
             pad: &[Button::UpDown],
             keys: &[look::Key::Up, look::Key::Down],
-            what: key("move"),
+            what: key("common.move"),
         },
         0,
     ),
@@ -516,7 +516,7 @@ const LIST: [(Hint, u32); 3] = [
         Hint {
             pad: &[Button::A],
             keys: &[look::Key::Named("Enter")],
-            what: key("choose"),
+            what: key("common.choose"),
         },
         CONFIRM,
     ),
@@ -524,7 +524,7 @@ const LIST: [(Hint, u32); 3] = [
         Hint {
             pad: &[Button::B],
             keys: &[look::Key::Named("Esc")],
-            what: key("back"),
+            what: key("picker.back"),
         },
         BACK,
     ),
@@ -534,7 +534,7 @@ const NAMING: [(Hint, u32); 4] = [
         Hint {
             pad: &[Button::A],
             keys: &[look::Key::Named("A\u{2013}Z")],
-            what: key("type"),
+            what: key("picker.type"),
         },
         0,
     ),
@@ -542,7 +542,7 @@ const NAMING: [(Hint, u32); 4] = [
         Hint {
             pad: &[Button::X],
             keys: &[look::Key::Named("Backspace")],
-            what: key("erase"),
+            what: key("picker.erase"),
         },
         ERASE,
     ),
@@ -550,7 +550,7 @@ const NAMING: [(Hint, u32); 4] = [
         Hint {
             pad: &[Button::Menu],
             keys: &[look::Key::Named("Enter")],
-            what: key("done"),
+            what: key("picker.done"),
         },
         DONE,
     ),
@@ -558,7 +558,7 @@ const NAMING: [(Hint, u32); 4] = [
         Hint {
             pad: &[Button::B],
             keys: &[look::Key::Named("Esc")],
-            what: key("back"),
+            what: key("picker.back"),
         },
         BACK,
     ),
@@ -578,9 +578,9 @@ fn ui_of(ui: &mut egui::Ui, view: &View) -> Vec<(Rect, Hit)> {
     );
     let inner = whole.shrink(MARGIN);
     let heading = if view.naming.is_some() {
-        tr("Name the new profile")
+        tr("picker.name_the_new_profile")
     } else {
-        tr("Choose a profile")
+        tr("picker.choose_a_profile")
     };
     painter.text(
         Pos2::new(inner.left(), inner.top()),
@@ -641,7 +641,7 @@ fn list_ui(
     mut at: f32,
     view: &View,
 ) -> f32 {
-    let new = format!("+ {}", tr("New profile"));
+    let new = format!("+ {}", tr("common.new_profile"));
     let texts = view
         .profiles
         .iter()
@@ -649,7 +649,7 @@ fn list_ui(
             (
                 p.gamertag.as_str(),
                 if p.xuid == view.current {
-                    tr("playing now")
+                    tr("picker.playing_now")
                 } else {
                     ""
                 },
