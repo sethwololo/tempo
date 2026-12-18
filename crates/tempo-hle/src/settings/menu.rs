@@ -797,7 +797,7 @@ fn view(s: &State) -> View {
                 let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
                     trf("This run: {0}.", &[&pick_text(o, o.running)])
                 } else {
-                    super::ours_status(o.def.target)
+                    super::ours_status(o.def)
                 };
                 ((when_said(when).to_owned(), when_tone(when)), running)
             }

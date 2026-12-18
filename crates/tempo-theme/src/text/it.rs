@@ -470,10 +470,26 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Off", "Disattivato"),
     ("Off in safe mode", "Disattivato in modalità provvisoria"),
     ("On", "Attivato"),
+    ("HDR brightness", "Luminosità HDR"),
+    ("HDR peak brightness", "Luminosità di picco HDR"),
+    ("HDR black level", "Livello del nero HDR"),
     (
-        "On an HDR10 output, the brightness in nits of the picture's white (what SDR shows as white): higher is brighter. Nothing in SDR.",
-        "Su un'uscita HDR10, la luminosità in nit del bianco dell'immagine (ciò che l'SDR mostra come bianco): più alto è più luminoso. Nessun effetto in SDR.",
+        "On an HDR10 output, how bright the game makes its picture, from 0 to 100: the game's own setting. Nothing in SDR.",
+        "Su un'uscita HDR10, quanto il gioco schiarisce l'immagine, da 0 a 100: è l'impostazione del gioco stesso. Nessun effetto in SDR.",
     ),
+    (
+        "On an HDR10 output, the brightest the game lets a highlight go, in nits: the game's own setting, the display's peak unless chosen. Nothing in SDR.",
+        "Su un'uscita HDR10, la luminosità massima in nit che il gioco lascia raggiungere a un riflesso: è l'impostazione del gioco stesso, il picco dello schermo se non si sceglie nulla. Nessun effetto in SDR.",
+    ),
+    (
+        "On an HDR10 output, how far the game lifts its darkest tones, from 0 (black is black) to 100: the game's own setting. Nothing in SDR.",
+        "Su un'uscita HDR10, quanto il gioco alza i toni più scuri, da 0 (il nero resta nero) a 100: è l'impostazione del gioco stesso. Nessun effetto in SDR.",
+    ),
+    (
+        "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
+        "Su un'uscita HDR10, la luminosità in nit del bianco in questo menu e negli altri pannelli di tempo, e nell'interfaccia del gioco quando il gioco la consegna separata dalla scena. Nessun effetto in SDR.",
+    ),
+    ("Needs HDR on", "Richiede l'HDR attivo"),
     ("On the desktop.", "Sul desktop."),
     ("Open folder", "Apri la cartella"),
     ("Open its folder", "Apri la cartella"),

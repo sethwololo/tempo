@@ -476,10 +476,26 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Off", "オフ"),
     ("Off in safe mode", "セーフモードではオフ"),
     ("On", "オン"),
+    ("HDR brightness", "HDR の明るさ"),
+    ("HDR peak brightness", "HDR のピーク輝度"),
+    ("HDR black level", "HDR の黒レベル"),
     (
-        "On an HDR10 output, the brightness in nits of the picture's white (what SDR shows as white): higher is brighter. Nothing in SDR.",
-        "HDR10 出力での、画面の白（SDR で白として表示される部分）の明るさ（nit）：大きいほど明るくなります。SDR では効果がありません。",
+        "On an HDR10 output, how bright the game makes its picture, from 0 to 100: the game's own setting. Nothing in SDR.",
+        "HDR10 出力での、ゲームが映像をどれだけ明るくするか（0～100）：ゲーム自身の設定です。SDR では効果がありません。",
     ),
+    (
+        "On an HDR10 output, the brightest the game lets a highlight go, in nits: the game's own setting, the display's peak unless chosen. Nothing in SDR.",
+        "HDR10 出力での、ゲームがハイライトに許す最大の明るさ（nit）：ゲーム自身の設定で、選ばなければディスプレイのピーク輝度になります。SDR では効果がありません。",
+    ),
+    (
+        "On an HDR10 output, how far the game lifts its darkest tones, from 0 (black is black) to 100: the game's own setting. Nothing in SDR.",
+        "HDR10 出力での、ゲームが最も暗い階調をどれだけ持ち上げるか（0 は黒のまま、100 まで）：ゲーム自身の設定です。SDR では効果がありません。",
+    ),
+    (
+        "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
+        "HDR10 出力での、このメニューや tempo のほかのパネル、およびゲームがシーンとは別に渡すインターフェースの白の明るさ（nit）。SDR では効果がありません。",
+    ),
+    ("Needs HDR on", "HDR をオンにする必要があります"),
     ("On the desktop.", "デスクトップにあります。"),
     ("Open folder", "フォルダーを開く"),
     ("Open its folder", "フォルダーを開く"),

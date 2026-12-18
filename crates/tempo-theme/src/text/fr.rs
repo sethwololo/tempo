@@ -470,10 +470,26 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Off", "Désactivé"),
     ("Off in safe mode", "Désactivé en mode sans échec"),
     ("On", "Activé"),
+    ("HDR brightness", "Luminosité HDR"),
+    ("HDR peak brightness", "Luminosité de crête HDR"),
+    ("HDR black level", "Niveau de noir HDR"),
     (
-        "On an HDR10 output, the brightness in nits of the picture's white (what SDR shows as white): higher is brighter. Nothing in SDR.",
-        "Sur une sortie HDR10, la luminosité en nits du blanc de l'image (ce que le SDR affiche comme blanc) : plus c'est élevé, plus c'est lumineux. Sans effet en SDR.",
+        "On an HDR10 output, how bright the game makes its picture, from 0 to 100: the game's own setting. Nothing in SDR.",
+        "Sur une sortie HDR10, à quel point le jeu éclaircit son image, de 0 à 100 : le réglage du jeu lui-même. Sans effet en SDR.",
     ),
+    (
+        "On an HDR10 output, the brightest the game lets a highlight go, in nits: the game's own setting, the display's peak unless chosen. Nothing in SDR.",
+        "Sur une sortie HDR10, la luminosité maximale en nits que le jeu laisse atteindre à un reflet : le réglage du jeu lui-même, la crête de l'écran si rien n'est choisi. Sans effet en SDR.",
+    ),
+    (
+        "On an HDR10 output, how far the game lifts its darkest tones, from 0 (black is black) to 100: the game's own setting. Nothing in SDR.",
+        "Sur une sortie HDR10, à quel point le jeu relève ses tons les plus sombres, de 0 (le noir reste noir) à 100 : le réglage du jeu lui-même. Sans effet en SDR.",
+    ),
+    (
+        "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
+        "Sur une sortie HDR10, la luminosité en nits du blanc dans ce menu et les autres panneaux de tempo, et dans l'interface du jeu quand le jeu la fournit séparément de la scène. Sans effet en SDR.",
+    ),
+    ("Needs HDR on", "Nécessite le HDR activé"),
     ("On the desktop.", "Sur le bureau."),
     ("Open folder", "Ouvrir le dossier"),
     ("Open its folder", "Ouvrir son dossier"),

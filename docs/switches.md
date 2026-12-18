@@ -57,7 +57,8 @@ start.
 | `TEMPO_NATIVE_OUTPUT`, `TEMPO_NATIVE_SIZE` | Older names of `TEMPO_RESOLUTION`, read where it is unset. |
 | `TEMPO_DISPLAY_MODE` | `borderless`: the window starts borderless over its monitor; else a window with a frame (Alt+Enter switches). |
 | `TEMPO_MONITOR` | The display the window opens on, by its Windows number (`main`, `2`, `3`, `4`). |
-| `TEMPO_HDR_PAPER_WHITE` | On an HDR10 output, the brightness of the picture's white in nits (203 by default). |
+| `TEMPO_HDR=1` | HDR10 output where Windows has the display in HDR, at the title's start: the title asks about the display once, as it starts (`docs/notes/hdr.md`). |
+| `TEMPO_HDR_PAPER_WHITE` | On an HDR10 output, the brightness in nits of white in the layer's panels and in the interface where the title hands it over as a plane of its own: 80 to 500 (203 by default). The scene's brightness, peak and black level are the title's own settings (the `hdr_brightness`, `hdr_peak` and `hdr_black_level` rows; `docs/notes/hdr.md`). |
 | `TEMPO_DLSS_RR_PRESET` | Ray Reconstruction's model: `d`, `e` or `f` (the driver's by default). |
 | `TEMPO_FG_BACKEND` | DLSS frame generation's path: the layer's own (`native`, the default) or `streamline`. |
 | `TEMPO_NO_VIGNETTE=1` | The title's darkening toward the corners left out. |

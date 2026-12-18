@@ -96,6 +96,9 @@ impl Setting {
     pub fn needs(&self) -> Option<Needs> {
         let (key, any_of, reason): (_, &'static [&'static str], _) = match self.key {
             "ray_reconstruction" => ("upscaler", &["dlss"], "Needs DLSS as the upscaler"),
+            "hdr_brightness" | "hdr_peak" | "hdr_black_level" | "hdr_paper_white" => {
+                ("hdr", &["on"], "Needs HDR on")
+            }
             "rr_model" => ("ray_reconstruction", &["on"], "Needs Ray Reconstruction on"),
             "sr_model" => ("upscaler", &["dlss"], "Needs DLSS as the upscaler"),
             "upscaler_mode" | "upscaler_sharpening" => {
