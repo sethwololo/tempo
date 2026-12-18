@@ -1009,6 +1009,34 @@ impl Shader {
         // outputs too.
         self.m
             .set_fast_fp(super::shader_opt() & super::bitcode::opt::FAST != 0);
+        // What is left out of the reflections' denoiser for Ray
+        // Reconstruction (`by_hash::rr_reflections_of`), before the clean-up,
+        // which then takes away what nothing reads any more. (larp-frontier
+        // `crates/larp-shader/src/emit/shader.rs`, GPL-3.0-or-later, after
+        // rickestrickster/larp v1.3.0-rr-release.)
+        let rr = super::by_hash::rr_reflections_of(super::by_hash::current_hash());
+        let mut left_out = 0;
+        if rr.no_blur {
+            left_out += self.m.bypass_rt_spatial_filter();
+        }
+        if let Some(cap) = rr.history_cap {
+            left_out += self.m.cap_rt_temporal_resolve(cap);
+        }
+        if rr != super::by_hash::RrReflections::default() {
+            // (0 places: the translation has not the shape the passes look
+            // for, and the program runs as the title's.)
+            super::sites::note(
+                super::by_hash::current_hash(),
+                &format!(
+                    "the reflections' denoiser for Ray Reconstruction (TEMPO_RR_RT_BLEND): {left_out} places changed"
+                ),
+            );
+        }
+        let passes = if left_out > 0 {
+            passes | super::bitcode::opt::FOLD | super::bitcode::opt::DEAD
+        } else {
+            passes
+        };
         if passes != 0 {
             self.m.optimise(passes);
             // A compute program's private work behind groups of selects,

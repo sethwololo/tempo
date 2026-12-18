@@ -176,6 +176,7 @@ mod idioms;
 mod pressure;
 #[cfg(test)]
 mod random_tests;
+mod rr_reflections;
 mod view_id;
 mod waves;
 use pressure::{CseScope, DescMode, LicmMode, OptConfig, SinkRematMode};

@@ -542,6 +542,53 @@ pub(super) fn opt_passes_of(h: u64) -> Option<u32> {
     OPT_PASSES.iter().find(|e| e.0 == h).map(|e| e.1)
 }
 
+/// The title's denoiser of its opaque ray-traced reflections, at their highest tier: the temporal
+/// resolve `CS_TemporalResolve2_Opaque_FrameStatistics` and the neighbour blurs before it,
+/// `CS_SpatialFilter_Std` and `CS_SpatialFilter`. Glass (`CS_TemporalResolve1_Alpha`,
+/// `CS_Transmission`) is not among them: it is not in the G-buffer that Ray Reconstruction's
+/// guides come from. (rickestrickster/larp v1.3.0-rr-release, GPL-3.0, by way of
+/// larp-frontier `crates/larp-shader/src/emit/by_hash.rs`.)
+const RT_OPAQUE_TEMPORAL_RESOLVE: u64 = 0x7188_3e40_620a_567a;
+const RT_OPAQUE_SPATIAL_FILTER_STD: u64 = 0x6338_1c32_50b2_87fa;
+const RT_OPAQUE_SPATIAL_FILTER: u64 = 0xff6f_df23_ce0b_9048;
+
+/// `TEMPO_RR_RT_BLEND` (an experiment's switch; unset, the title's denoiser as it is): the most
+/// the temporal resolve of the opaque reflections weighs its history, for DLSS Ray
+/// Reconstruction to be given a signal the title has not denoised. `0` is the frame's own rays
+/// (and the neighbour blurs before the resolve left out), `0.5` about two frames, `0.75` about
+/// four; `1` and above keep the title's.
+fn rr_rt_blend() -> Option<f32> {
+    tempo_switch::number!("TEMPO_RR_RT_BLEND", f32)
+        .filter(|c| c.is_finite() && *c < 0.999)
+        .map(|c| c.clamp(0.0, 0.99))
+}
+
+/// What [`rr_reflections_of`] gives: what is left out of a program of the reflections'
+/// denoiser. The default leaves nothing out.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct RrReflections {
+    /// The cap of the temporal resolve's history weight
+    /// (`bitcode::opt`'s `cap_rt_temporal_resolve`).
+    pub history_cap: Option<f32>,
+    /// The neighbour blur takes no samples (`bitcode::opt`'s `bypass_rt_spatial_filter`).
+    pub no_blur: bool,
+}
+
+/// What `TEMPO_RR_RT_BLEND` leaves out of the program with hash `h`.
+pub(super) fn rr_reflections_of(h: u64) -> RrReflections {
+    match h {
+        RT_OPAQUE_TEMPORAL_RESOLVE => RrReflections {
+            history_cap: rr_rt_blend(),
+            no_blur: false,
+        },
+        RT_OPAQUE_SPATIAL_FILTER_STD | RT_OPAQUE_SPATIAL_FILTER => RrReflections {
+            history_cap: None,
+            no_blur: rr_rt_blend().is_some_and(|c| c <= 0.0),
+        },
+        _ => RrReflections::default(),
+    }
+}
+
 /// Optimization profile selected for a single program by hash (`PROFILES` or
 /// `TEMPO_SHADER_PROFILES`), trading cross-block CSE, hoisting, and
 /// rematerialization against Wave32 register pressure and occupancy
@@ -926,6 +973,21 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
             f.usize(at);
             f.u32(word);
         });
+        any = true;
+    }
+    // what `TEMPO_RR_RT_BLEND` leaves out of the reflections' denoiser (tag 13): a translation
+    // of its own, kept beside the title's
+    let rr = rr_reflections_of(h);
+    if rr != RrReflections::default() {
+        f.u64(13);
+        match rr.history_cap {
+            None => f.u64(0),
+            Some(cap) => {
+                f.u64(1);
+                f.u32(cap.to_bits());
+            }
+        }
+        f.bool(rr.no_blur);
         any = true;
     }
     if any {

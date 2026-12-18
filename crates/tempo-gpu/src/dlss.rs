@@ -2060,17 +2060,19 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         };
         // The guides, decoded on this list right before the evaluation.
         let guides = match &rr_inputs {
-            Some((guides, _)) => match rr_guides(list, guides, render) {
-                Ok(outputs) => Some(outputs),
-                Err(why) => {
-                    // An RR feature without guides is not evaluated: this
-                    // frame keeps the last picture, the next ones go to
-                    // Super Resolution.
-                    rr_broke(why);
-                    state.after_foreign(list);
-                    return;
+            Some((guides, _)) => {
+                match rr_guides(list, guides, render, title_depth, planes, depth_inverted) {
+                    Ok(outputs) => Some(outputs),
+                    Err(why) => {
+                        // An RR feature without guides is not evaluated: this
+                        // frame keeps the last picture, the next ones go to
+                        // Super Resolution.
+                        rr_broke(why);
+                        state.after_foreign(list);
+                        return;
+                    }
                 }
-            },
+            }
             None => None,
         };
         let map = Map {
@@ -2084,6 +2086,22 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
                 map.set_resource(c"DLSS.Input.SpecularAlbedo", outputs.specular.as_raw());
                 // Normals with roughness in their alpha (made packed).
                 map.set_resource(c"GBuffer.Normals", outputs.normal_roughness.as_raw());
+                // The reflections' hit distance (`crate::rrhit`), only while
+                // one is taken: a guide of a flat 64 m everywhere (no
+                // snapshot: the title's reflections run another resolve)
+                // moved the reflections by a wrong depth and smeared the
+                // picture (larp-frontier `crates/larp-gpu/src/dlss.rs`, its
+                // note of 10 Dec).
+                let hit = crate::rrhit::wanted() && crate::rrhit::newest().is_some();
+                map.set_resource(
+                    c"DLSSD.SpecularHitDistance",
+                    if hit {
+                        outputs.hit_distance.as_raw()
+                    } else {
+                        std::ptr::null_mut()
+                    },
+                );
+                HIT_DISTANCES.fetch_add(u64::from(hit), Relaxed);
                 let mut kept = feature.camera.lock().unwrap_or_else(|e| e.into_inner());
                 *kept = *camera;
                 // The feature's own copy: it lives as long as the map.
@@ -2185,6 +2203,14 @@ static RR_FELL_BACK: Mutex<Option<&'static str>> = Mutex::new(None);
 static RR_BROKEN: AtomicBool = AtomicBool::new(false);
 /// Since the last report: evaluations by ray reconstruction.
 static RECONSTRUCTED: AtomicU64 = AtomicU64::new(0);
+/// Since the last report: of them, those given the reflections' hit distance.
+static HIT_DISTANCES: AtomicU64 = AtomicU64::new(0);
+
+/// Ray reconstruction denoises this run's picture: its context watches the
+/// G-buffer and has not given up.
+pub(crate) fn rr_active() -> bool {
+    crate::gbuffer::watching() && !RR_BROKEN.load(Relaxed)
+}
 
 /// Notes why this dispatch is not ray reconstruction's; a line when that
 /// changes.
@@ -2237,6 +2263,9 @@ fn rr_guides(
     list: &crate::host::HostList,
     guides: &crate::gbuffer::Guides,
     render: [u32; 2],
+    depth: This,
+    planes: [f32; 2],
+    depth_inverted: bool,
 ) -> Result<Arc<crate::rrdecode::Outputs>, &'static str> {
     let [albedo, normals, specular] = guides.targets.map(|t| input_resource(list, t));
     let (Some(albedo), Some(normals), Some(specular)) = (albedo, normals, specular) else {
@@ -2247,6 +2276,9 @@ fn rr_guides(
         [albedo, normals, specular],
         guides.albedo_srgb,
         render,
+        input_resource(list, depth),
+        planes,
+        depth_inverted,
     )
 }
 
@@ -2284,13 +2316,14 @@ pub(crate) fn report(frames: f64) {
         crate::xess::report(frames)
     );
     tracing::debug!(
-        "  upscaler (TEMPO_UPSCALER) per frame: DLSS {:.2} evaluated ({:.2} by Ray Reconstruction), {:.2} failed, {:.2} resets, {:.2} dispatches \
+        "  upscaler (TEMPO_UPSCALER) per frame: DLSS {:.2} evaluated ({:.2} by Ray Reconstruction, {:.2} with the reflections' hit distance), {:.2} failed, {:.2} resets, {:.2} dispatches \
          with nothing recorded (no host list or resource), {:.2} without an exposure texture; {fsr}; queries {:.2} \
          phase counts, {:.2} jitters, {:.2} memory, {:.2} other; jitter passed {jitter}; pre-exposure passed {pre}; \
          last render {}x{}, output {}x{}; since the start {} DLSS features made, {} released, {} mode picks answered \
          with FidelityFX",
         per(&EVALUATED),
         per(&RECONSTRUCTED),
+        per(&HIT_DISTANCES),
         per(&FAILED),
         per(&RESETS),
         per(&SKIPPED),

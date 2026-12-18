@@ -9,6 +9,12 @@
 //! from DropItLikeItsHot (`dilih-gpu` `streamline/rr_decode.rs`), the albedo
 //! copy added.
 //!
+//! A fourth output is the reflections' hit distance (`crate::rrhit`), filled
+//! from the newest snapshot of the title's half-size one. That fill is ported
+//! from larp-frontier (`crates/larp-gpu/src/rrdecode.rs`, GPL-3.0-or-later),
+//! after rickestrickster/larp v1.3.0-rr-release's `DLSSD.SpecularHitDistance`
+//! fill (GPL-3.0-or-later, `crates/larp-gpu/src/dlssrr.rs`).
+//!
 //! The math is here twice: in the shader, and in Rust (test only) to check
 //! it against the title's encoding as its pixel shaders do it. Keep the two
 //! alike.
@@ -25,21 +31,27 @@ const GROUP: u32 = 8;
 /// Descriptor heaps in turn: one per evaluation, none rewritten while a
 /// frame in flight may still read it.
 const HEAPS: usize = 16;
-/// Views in a heap: the three targets, then the three outputs.
-const VIEWS: u32 = 6;
+/// Views in a heap: the three targets, the hit distance snapshot and the
+/// depth, then the four outputs.
+const VIEWS: u32 = 9;
 
 /// The state the outputs are in between passes and when handed over.
 const READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0,
 );
 
-const ROOT: &str = "RootConstants(num32BitConstants=2, b0), DescriptorTable(SRV(t0, numDescriptors=3), UAV(u0, numDescriptors=3))";
+const ROOT: &str = "RootConstants(num32BitConstants=5, b0), DescriptorTable(SRV(t0, numDescriptors=5), UAV(u0, numDescriptors=4))";
 
 const SOURCE: &str = r#"
 cbuffer Constants : register(b0)
 {
     uint width;
     uint height;
+    // bit 0: a hit distance snapshot is bound; bit 1: depth is inverted (1
+    // near); bit 2: depth is bound
+    uint flags;
+    float near_plane;
+    float far_plane;
 };
 Texture2D<float4> albedo_in : register(t0);
 Texture2D<float4> normals_in : register(t1);
@@ -47,6 +59,19 @@ Texture2D<float4> specular_in : register(t2);
 RWTexture2D<float4> albedo_out : register(u0);
 RWTexture2D<float4> normal_roughness_out : register(u1);
 RWTexture2D<float4> specular_out : register(u2);
+// The reflections' hit distance (`crate::rrhit`): half size, signed metres
+// in red.
+Texture2D<float4> hit_in : register(t3);
+Texture2D<float> depth_in : register(t4);
+RWTexture2D<float> hit_distance_out : register(u3);
+
+float linear_depth(float d)
+{
+    float rz = (flags & 2u) != 0u ? d : 1.0 - d;
+    if (!(rz > 1e-6) || !isfinite(rz))
+        return 0.0;
+    return (near_plane * far_plane) / (near_plane + rz * (far_plane - near_plane));
+}
 
 // The title's 24-bit octahedral normal: green, blue, alpha bytes; 12 bits
 // of u, then 12 of v, low byte first.
@@ -76,6 +101,48 @@ void tempo_rr_decode(uint3 id : SV_DispatchThreadID)
     float3 s = saturate(specular_in[id.xy].rgb);
     float3 a = 1.0 - s * s;
     specular_out[id.xy] = float4(1.0 - a * a, 1.0);
+
+    // The hit distance: rough surfaces (roughness 0.48 and up) hold a steady
+    // 64 m, so wide stochastic rays shimmer no history away; glossy ones take
+    // a 5x5 harmonic mean of the half-size snapshot around them, neighbours
+    // on another depth left out (a linear-depth step over 4 %), faded in
+    // from 0.48 to 0.36.
+    float rough = saturate(1.0 - t.x);
+    float hit = 64.0;
+    if ((flags & 1u) != 0u && rough < 0.48)
+    {
+        int2 half_max = int2(max(int(width >> 1) - 1, 0), max(int(height >> 1) - 1, 0));
+        int2 full_max = int2(int(width) - 1, int(height) - 1);
+        int2 hc = clamp(int2(id.xy >> 1), int2(0, 0), half_max);
+        bool has_depth = (flags & 4u) != 0u;
+        float zc = has_depth ? linear_depth(depth_in[id.xy]) : 0.0;
+        float eps = zc > 0.0 ? max(zc * 0.04, 0.08) : 1e9;
+        float inv_sum = 0.0;
+        float w_sum = 0.0;
+        [unroll] for (int dy = -2; dy <= 2; ++dy)
+        {
+            [unroll] for (int dx = -2; dx <= 2; ++dx)
+            {
+                int2 q = clamp(hc + int2(dx, dy), int2(0, 0), half_max);
+                float raw = hit_in.Load(int3(q, 0)).x;
+                float d = abs(raw);
+                if (!isfinite(raw) || d <= 0.001)
+                    continue;
+                float w = (dx == 0 && dy == 0) ? 3.0 : 1.0 / (1.0 + 0.5 * float(dx * dx + dy * dy));
+                if (has_depth && zc > 0.0 && (dx != 0 || dy != 0))
+                {
+                    float zq = linear_depth(depth_in.Load(int3(clamp(q * 2, int2(0, 0), full_max), 0)));
+                    if (zq <= 0.0 || abs(zq - zc) > eps)
+                        continue;
+                }
+                inv_sum += w / clamp(d, 0.12, 64.0);
+                w_sum += w;
+            }
+        }
+        if (inv_sum > 0.0)
+            hit = lerp(64.0, clamp(w_sum / inv_sum, 0.12, 64.0), saturate((0.48 - rough) / 0.12));
+    }
+    hit_distance_out[id.xy] = hit;
 }
 "#;
 
@@ -172,6 +239,9 @@ pub(crate) struct Outputs {
     pub albedo: ID3D12Resource,
     pub normal_roughness: ID3D12Resource,
     pub specular: ID3D12Resource,
+    /// The reflections' hit distance in metres (R16F;
+    /// `DLSSD.SpecularHitDistance`, `crate::rrhit`).
+    pub hit_distance: ID3D12Resource,
 }
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for Outputs {}
@@ -186,13 +256,21 @@ static HEAP_LIST: Mutex<Heaps> = Mutex::new(Heaps(Vec::new()));
 static NEXT_HEAP: AtomicUsize = AtomicUsize::new(0);
 
 fn output(device: &ID3D12Device, size: [u32; 2]) -> Result<ID3D12Resource, &'static str> {
+    output_as(device, size, DXGI_FORMAT_R16G16B16A16_FLOAT)
+}
+
+fn output_as(
+    device: &ID3D12Device,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+) -> Result<ID3D12Resource, &'static str> {
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: u64::from(size[0]),
         Height: size[1],
         DepthOrArraySize: 1,
         MipLevels: 1,
-        Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+        Format: format,
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
             Quality: 0,
@@ -232,7 +310,9 @@ fn view_format(format: DXGI_FORMAT, srgb: bool) -> DXGI_FORMAT {
 
 /// Records the decode of `inputs` (host textures of the albedo, normals and
 /// specular targets, in a state a compute shader reads) into `list` for a
-/// `size` scene. Leaves the list's heaps, root signature and pipeline
+/// `size` scene. `depth` (the scene's, in such a state too, with the
+/// camera's `planes` and whether it is inverted) keeps the hit distance's
+/// fill on one surface. Leaves the list's heaps, root signature and pipeline
 /// changed: the caller restores the title's state. The outputs are in
 /// [`READ`] and held by `list`.
 pub(crate) fn record(
@@ -240,6 +320,9 @@ pub(crate) fn record(
     inputs: [&ID3D12Resource; 3],
     albedo_srgb: bool,
     size: [u32; 2],
+    depth: Option<&ID3D12Resource>,
+    planes: [f32; 2],
+    depth_inverted: bool,
 ) -> Result<Arc<Outputs>, &'static str> {
     let pass = pass().ok_or("the guide decode pass is not made (yet)")?;
     let host = crate::host::host().ok_or("no host device")?;
@@ -254,6 +337,7 @@ pub(crate) fn record(
                     albedo: output(device, size)?,
                     normal_roughness: output(device, size)?,
                     specular: output(device, size)?,
+                    hit_distance: output_as(device, size, DXGI_FORMAT_R16_FLOAT)?,
                 });
                 // The old ones go once the lists that named them have run.
                 *slot = Some(made.clone());
@@ -279,11 +363,27 @@ pub(crate) fn record(
         }
         heaps.0[NEXT_HEAP.fetch_add(1, Ordering::Relaxed) % HEAPS].clone()
     };
-    let words = size;
+    // The reflections' hit distance (`crate::rrhit`), newest snapshot, and
+    // the depth it is filtered by.
+    let hit = crate::rrhit::wanted().then(crate::rrhit::newest).flatten();
+    // SAFETY: a live texture's description.
+    let depth_format = depth.and_then(|d| depth_view_format(unsafe { d.GetDesc() }.Format));
+    let depth = depth.filter(|_| depth_format.is_some());
+    let flags = u32::from(hit.is_some())
+        | (u32::from(depth_inverted) << 1)
+        | (u32::from(depth.is_some()) << 2);
+    let words = [
+        size[0],
+        size[1],
+        flags,
+        planes[0].to_bits(),
+        planes[1].to_bits(),
+    ];
     let outs = [
         &outputs.albedo,
         &outputs.normal_roughness,
         &outputs.specular,
+        &outputs.hit_distance,
     ];
     let l = &list.list;
     // SAFETY: an open list; views of live textures in a heap no frame in
@@ -310,9 +410,36 @@ pub(crate) fn record(
             };
             device.CreateShaderResourceView(Some(*input), Some(&desc), at(i));
         }
+        // t3 the hit distance snapshot, t4 the depth (null views when
+        // absent: they read zero).
+        let srv = |format: DXGI_FORMAT| D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: format,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_SRV {
+                    MipLevels: 1,
+                    ..Default::default()
+                },
+            },
+        };
+        device.CreateShaderResourceView(
+            hit.as_ref(),
+            Some(&srv(DXGI_FORMAT_R16G16B16A16_FLOAT)),
+            at(3),
+        );
+        device.CreateShaderResourceView(
+            depth,
+            Some(&srv(depth_format.unwrap_or(DXGI_FORMAT_R32_FLOAT))),
+            at(4),
+        );
         for (i, out) in outs.iter().enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
-                Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+                Format: if i == 3 {
+                    DXGI_FORMAT_R16_FLOAT
+                } else {
+                    DXGI_FORMAT_R16G16B16A16_FLOAT
+                },
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
                 Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
                     Texture2D: D3D12_TEX2D_UAV {
@@ -325,7 +452,7 @@ pub(crate) fn record(
                 Some(*out),
                 None::<&ID3D12Resource>,
                 Some(&desc),
-                at(3 + i),
+                at(5 + i),
             );
         }
         let uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -333,18 +460,49 @@ pub(crate) fn record(
         l.SetDescriptorHeaps(&[Some(heap.clone())]);
         l.SetComputeRootSignature(&pass.root);
         l.SetPipelineState(&pass.pso);
-        l.SetComputeRoot32BitConstants(0, 2, words.as_ptr().cast(), 0);
+        l.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
         l.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
         l.Dispatch(size[0].div_ceil(GROUP), size[1].div_ceil(GROUP), 1);
         l.ResourceBarrier(&outs.map(|o| crate::host::transition(o, uav, READ)));
     }
     list.hold(Box::new(outputs.clone()));
+    if let Some(hit) = hit {
+        list.keep(&hit);
+    }
     Ok(outputs)
+}
+
+/// A depth texture's format as a compute shader reads its depth.
+fn depth_view_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+    Some(match format {
+        DXGI_FORMAT_R32G8X24_TYPELESS | DXGI_FORMAT_D32_FLOAT_S8X24_UINT => {
+            DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS
+        }
+        DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_D32_FLOAT | DXGI_FORMAT_R32_FLOAT => {
+            DXGI_FORMAT_R32_FLOAT
+        }
+        DXGI_FORMAT_R24G8_TYPELESS | DXGI_FORMAT_D24_UNORM_S8_UINT => {
+            DXGI_FORMAT_R24_UNORM_X8_TYPELESS
+        }
+        DXGI_FORMAT_R16_TYPELESS | DXGI_FORMAT_D16_UNORM | DXGI_FORMAT_R16_UNORM => {
+            DXGI_FORMAT_R16_UNORM
+        }
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The decode shader (the hit distance fill included) compiles as the
+    /// pass makes it.
+    #[test]
+    fn the_decode_shader_compiles() {
+        if let Err(e) = crate::host::compile(&source(), s!("tempo_rr_decode"), s!("cs_5_1")) {
+            panic!("{e}");
+        }
+    }
 
     /// The shader's normal decode, in Rust.
     fn oct24(t: [f32; 4]) -> [f32; 3] {
