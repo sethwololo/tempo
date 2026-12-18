@@ -172,3 +172,41 @@ Source: observed — 2026-12-18, RTX 4090, 4K, DLSS at performance, the night st
 peak 1400 nits, brightness 25: frames captured as 10-bit PQ and measured. The dials' maths:
 hdr-larp (sov87), `src/build_renodx_shader.py`.
 Used by: `tempo_gpu::tonemap` (`Dial`, the bake's `grade` and `vanilla_at`).
+
+## In HDR the final composite writes nits into a float target, and PQ comes only at the blit
+
+With the HDR output on, the target of the title's final composite (`PS_Composite` and its
+variants) is `R11G11B10_FLOAT`, not the 8-bit target of SDR, and holds what the blit of the entry
+above reads: nits, in the primaries of the tone-map table. PQ is the blit's alone. A pass on the
+composite's target that takes its values for a coded picture (0 to 1) therefore does next to
+nothing in HDR: luma sharpening at 1.0 with its clamp of 0.035 and vibrance at 0.5 left the
+frame as it was, and do their work once each colour is coded against the paper white first
+(`(c / 203)^(1/2.2)`) and taken back after.
+
+Same scene and settings as the entries above, luma sharpening 1.0 and vibrance 0.5: the mean
+absolute Laplacian of the frame's PQ luma, in 10-bit codes, and the median saturation of the
+pixels above 1 nit.
+
+| Picture pass | Laplacian | Saturation |
+|---|---|---|
+| off | 13.2 | 0.948 |
+| on, maths on the nits as they are | 15.1 | 0.949 |
+| on, coded against the paper white | 20.6 | 0.997 |
+
+Source: observed — 2026-12-18, RTX 4090, 4K, DLSS at performance, the night street, display
+peak 1400 nits: the format of the composite's target as the layer's pass logs it (26), frames
+captured as 10-bit PQ and measured.
+Used by: `tempo_gpu::postfx` (`white_of`).
+
+## DLSS frame generation runs on the HDR10 swap chain as it does in SDR, through Streamline too
+
+With the HDR output on and frame generation at 2x, two frames were presented to each of the
+title's on each of the layer's three paths of DLSS frame generation: its own (NGX, told the
+colour buffers are HDR; none dropped), Streamline's (status 0) and Skodar's (switched on with
+code 0). The last two are told nothing of HDR and read the swap chain Streamline proxies. The
+frames captured hold the same light as without it (brightest 1,190 nits under RenoDRT on all
+three).
+
+Source: observed — 2026-12-18, RTX 4090, driver's DLSS-G, Streamline 2.14: three runs of the
+night street, the layer's log of the generator's state.
+Used by: `tempo_gpu::dlssfg`, `tempo_gpu::streamline` (no HDR mark is given there).
