@@ -480,6 +480,11 @@ pub const TEXT: &[(&str, &str)] = &[
         "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
         "Em uma saída HDR10, o brilho em nits do branco neste menu e nos outros painéis do tempo, e na interface do jogo quando o jogo a entrega separada da cena. Nada em SDR.",
     ),
+    ("HDR grading", "Gradação do HDR"),
+    (
+        "Grading of the HDR picture, for those who tune one by eye: the scene before it is tone mapped, and RenoDRT's own dials. Nothing in SDR.",
+        "Gradação da imagem HDR, para quem ajusta a imagem no olho: a cena antes do mapeamento de tons, e os ajustes próprios do RenoDRT. Nada em SDR.",
+    ),
     ("HDR tone mapper", "Mapeamento de tons do HDR"),
     (
         "On an HDR10 output, what brings the scene's light into the display's range: the game's own, or RenoDRT (from RenoDX), which leaves shadows and mid tones as the game's and takes highlights up to the HDR peak brightness, whatever the HDR brightness. Nothing in SDR.",

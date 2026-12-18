@@ -146,3 +146,29 @@ its draws; the layer's translation of the blit disassembled (`dxc -dumpbin`); fr
 `crates/larp-gpu/src/renodx.rs` (pull request #4702); a bake that takes them so meets the
 title's picture in the mid tones (the table's third row).
 Used by: `tempo_gpu::tonemap`, `tempo_gpu::draw` (`tonemap_gain`).
+
+## A cell of the table can be rewritten from the table itself, so the scene is graded under either tone mapper
+
+The table's coordinate is the scene colour through the shaper (the entry above), so the title's
+tone-mapped value for any scene colour is one sample of its table. A bake that, for each cell,
+grades the cell's scene colour and writes what the copy of the title's table holds for the graded
+colour grades the picture before the tone mapper, the title's or the layer's, with no change to
+a program of the title's.
+
+Same scene and settings as the entry above, in nits by share of the frame's pixels, and the
+mean saturation of the pixels above 1 nit:
+
+| Bake | 10% | 50% | 90% | 99% | 99.9% | Brightest | Saturation |
+|---|---|---|---|---|---|---|---|
+| none (the title's) | 0.0095 | 0.195 | 7.53 | 26.5 | 217 | 586 | |
+| the title's tone mapper, shadows 1.5 | 0.072 | 0.73 | 9.13 | 27.4 | 222 | 585 | 0.883 |
+| RenoDRT | 0.0093 | 0.194 | 7.99 | 27.2 | 257 | 1,190 | 0.909 |
+| RenoDRT, saturation 0 | 0.0089 | 0.153 | 8.83 | 25.2 | 244 | 1,195 | 0.007 |
+
+Shadows at 1.5 lift what is under mid grey and leave the title's highlights where they were;
+saturation at 0 leaves a grey picture of the same light.
+
+Source: observed — 2026-12-18, RTX 4090, 4K, DLSS at performance, the night street, display
+peak 1400 nits, brightness 25: frames captured as 10-bit PQ and measured. The dials' maths:
+hdr-larp (sov87), `src/build_renodx_shader.py`.
+Used by: `tempo_gpu::tonemap` (`Dial`, the bake's `grade` and `vanilla_at`).

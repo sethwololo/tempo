@@ -40,6 +40,21 @@
 //! from the blit's constants ([`blit_constants`]), and its highlights end
 //! at the peak.
 //!
+//! # Grading
+//!
+//! Nine dials ([`Dial`], the rows of the settings' HDR grading page) act
+//! in the same bake, on the scene colour of each cell before it is tone
+//! mapped: contrast, highlights, shadows, a black floor, saturation and
+//! the highlights' saturation. A graded cell holds what the title's own
+//! table holds for the graded colour, so they act under the title's tone
+//! mapper too. Three more are RenoDRT's alone: how far the brightest
+//! highlights lose their colour, whose hues highlights keep, and the scene
+//! brightness that reaches the peak. Adapted from hdr-larp (sov87,
+//! GPL-3.0-or-later; `src/build_renodx_shader.py`, `rdx_apply_user_grading`,
+//! `rdx_apply_oklab_saturation` and the blowout of `rdx_finish_tonemap`),
+//! whose controls they are; there they are constants of replaced programs
+//! of the title's, which stay out.
+//!
 //! Unlike the origin:
 //!
 //! - The curve's mid grey is the title's own, read from its table each
@@ -90,10 +105,104 @@ static GAIN: AtomicU32 = AtomicU32::new(0);
 /// The layer's bakes so far.
 static BAKES: AtomicU64 = AtomicU64::new(0);
 
+/// A dial of the grading (the settings' HDR grading page): what it does is
+/// in [`BAKE_HLSL`]'s `grade` and `main`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dial {
+    /// The scene's contrast around mid grey: 0 to 2, 1 none.
+    Contrast,
+    /// The exponent of the scene's brightness above mid grey: 0 to 2, 1 none.
+    Highlights,
+    /// Below mid grey: over 1 lifts the shadows, under it deepens them; 0 to 2.
+    Shadows,
+    /// The scene's saturation: 0 (grey) to 2, 1 none.
+    Saturation,
+    /// The saturation of what is brighter than mid grey, more the brighter: 0 to 2, 1 none.
+    HighlightSaturation,
+    /// RenoDRT: how far the brightest highlights lose their colour: 0 (not at all) to 1.
+    Blowout,
+    /// RenoDRT: the hue of a highlight, from the title's own table's (0) to the scene's (1).
+    HueCorrection,
+    /// The scene's darkest tones pulled toward black: 0 (not at all) to 1.
+    Flare,
+    /// RenoDRT: the scene brightness that reaches the peak, in multiples of scene white (mid
+    /// grey 0.18): 4 to 256; 0 the curve's own.
+    WhiteClip,
+}
+
+impl Dial {
+    const ALL: [Dial; 9] = [
+        Dial::Contrast,
+        Dial::Highlights,
+        Dial::Shadows,
+        Dial::Saturation,
+        Dial::HighlightSaturation,
+        Dial::Blowout,
+        Dial::HueCorrection,
+        Dial::Flare,
+        Dial::WhiteClip,
+    ];
+
+    /// The value that changes nothing, and the range a value is held to.
+    const fn range(self) -> (f32, [f32; 2]) {
+        match self {
+            Dial::Contrast
+            | Dial::Highlights
+            | Dial::Shadows
+            | Dial::Saturation
+            | Dial::HighlightSaturation => (1.0, [0.0, 2.0]),
+            Dial::Blowout | Dial::HueCorrection | Dial::Flare => (0.0, [0.0, 1.0]),
+            Dial::WhiteClip => (0.0, [0.0, 256.0]),
+        }
+    }
+
+    /// RenoDRT's alone: nothing under the title's own tone mapper.
+    const fn of_the_curve(self) -> bool {
+        matches!(self, Dial::Blowout | Dial::HueCorrection | Dial::WhiteClip)
+    }
+}
+
+/// The dials' values, as `f32` bits, in [`Dial::ALL`]'s order.
+static DIALS: [AtomicU32; 9] = [
+    AtomicU32::new(1.0f32.to_bits()),
+    AtomicU32::new(1.0f32.to_bits()),
+    AtomicU32::new(1.0f32.to_bits()),
+    AtomicU32::new(1.0f32.to_bits()),
+    AtomicU32::new(1.0f32.to_bits()),
+    AtomicU32::new(0.0f32.to_bits()),
+    AtomicU32::new(0.0f32.to_bits()),
+    AtomicU32::new(0.0f32.to_bits()),
+    AtomicU32::new(0.0f32.to_bits()),
+];
+
 /// The `hdr_tonemap` row: `Some(1)` RenoDRT, anything else the title's own.
 /// From any thread; the table follows at the title's next bake of it.
 pub fn ask_mode(mode: Option<u32>) {
     MODE.store(u32::from(mode == Some(1)), Relaxed);
+}
+
+/// A row of the grading: `None` (or no number) for the value that changes
+/// nothing. From any thread; the table follows at the title's next bake.
+pub fn ask_dial(dial: Dial, value: Option<f32>) {
+    let (neutral, [least, most]) = dial.range();
+    let value = match value {
+        Some(v) if v.is_finite() => v.clamp(least, most),
+        _ => neutral,
+    };
+    DIALS[dial as usize].store(value.to_bits(), Relaxed);
+}
+
+/// The dials' values, in [`Dial::ALL`]'s order.
+fn dials() -> [f32; 9] {
+    std::array::from_fn(|i| f32::from_bits(DIALS[i].load(Relaxed)))
+}
+
+/// Whether a dial that acts under the tone mapper asked for changes
+/// something.
+fn graded(curve: bool, dials: &[f32; 9]) -> bool {
+    Dial::ALL
+        .iter()
+        .any(|d| (curve || !d.of_the_curve()) && dials[*d as usize] != d.range().0)
 }
 
 /// The peak the title's settings hold now, in nits (`hdr_peak`, the title's
@@ -109,6 +218,12 @@ pub fn ask_peak(nits: Option<f32>) {
 /// The layer's tone mapper is asked for.
 pub(crate) fn active() -> bool {
     MODE.load(Relaxed) != 0
+}
+
+/// The layer has something to bake: its tone mapper, or a dial of the
+/// grading.
+pub(crate) fn wanted() -> bool {
+    active() || graded(false, &dials())
 }
 
 /// The least and the most a peak is taken as, in nits.
@@ -158,7 +273,7 @@ fn gain() -> f32 {
 /// For the settings menu: how the tone mapper stands; empty for the title's
 /// own.
 pub fn status() -> String {
-    if !active() {
+    if !wanted() {
         return String::new();
     }
     if !crate::hdr::hdr_active() {
@@ -167,23 +282,47 @@ pub fn status() -> String {
     if BAKES.load(Relaxed) == 0 {
         return "Waits for the title's HDR picture.".to_owned();
     }
-    format!("RenoDRT, highlights up to {:.0} nits.", peak_nits())
+    let graded = if graded(active(), &dials()) {
+        ", graded"
+    } else {
+        ""
+    };
+    if active() {
+        format!("RenoDRT{graded}, highlights up to {:.0} nits.", peak_nits())
+    } else {
+        format!("The game's{graded}.")
+    }
 }
 
 /// The bake: for each cell of the table, the scene colour its coordinates
 /// stand for (the title's quasi-log shaper, linear BT.709) tone mapped and
 /// written as AP1 in nits, as the title's own bake writes it.
 const BAKE_HLSL: &str = r#"
-#define RS "RootConstants(num32BitConstants=4, b0), DescriptorTable(UAV(u0), SRV(t0))"
+#define RS "RootConstants(num32BitConstants=16, b0), DescriptorTable(UAV(u0), SRV(t0)), " \
+    "StaticSampler(s0, filter=FILTER_MIN_MAG_LINEAR_MIP_POINT, addressU=TEXTURE_ADDRESS_CLAMP, " \
+    "addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP)"
 cbuffer Params : register(b0) {
     uint size_x; uint size_y; uint size_z;
     // The most the table is to hold, in nits: the peak over the gain the title's blit
     // gives after the table.
     float peak_nits;
+    // 1: RenoDRT; 0: the title's own table, graded.
+    uint renodrt;
+    // The dials (1 changes nothing).
+    float contrast; float highlights; float shadows;
+    float saturation; float highlight_saturation;
+    // The dials (0 changes nothing).
+    float blowout; float hue_correction; float flare;
+    // The scene brightness that reaches the peak; 0: the curve's own.
+    float white_clip;
+    // A dial changes something.
+    uint graded;
+    uint unused;
 };
 RWTexture3D<float4> lut_out : register(u0);
 // The title's own table (its copy), same size, format and coordinates as lut_out.
 Texture3D<float4> lut_vanilla : register(t0);
+SamplerState clamp_linear : register(s0);
 
 static const float3 LUMA_709 = float3(0.2126, 0.7152, 0.0722);
 static const float3 LUMA_AP1 = float3(0.2722287, 0.6740818, 0.0536895);
@@ -235,15 +374,18 @@ float3 oklab_to_bt709(float3 oklab) {
 }
 
 // clshortfuse/renodx daniele.hlsl (the Daniele curve; its output is in units of the reference
-// white, mid grey `c` at `c_d` hundredths of it)
-float tm_daniele(float x, float n, float g, float c, float c_d, float t_1) {
+// white, mid grey `c` at `c_d` hundredths of it). `hit`: the scene value that reaches the
+// peak; 0 for the curve's own, 128 to 256 by the peak.
+float tm_daniele(float x, float n, float g, float c, float c_d, float t_1, float hit) {
     if (x <= 0.0) return 0.0;
     float n_r = 100.0;
     float r_hit_min = 128.0;
     float r_hit_max = 256.0;
     float m_0 = max(n / n_r, 1.05);
     float m_1 = 0.5 * (m_0 + sqrt(m_0 * (m_0 + 4.0 * t_1)));
-    float r_hit = r_hit_min + ((r_hit_max - r_hit_min) * (log(m_0) / log(10000.0 / 100.0)));
+    float r_hit = hit > 0.0
+        ? hit
+        : r_hit_min + ((r_hit_max - r_hit_min) * (log(m_0) / log(10000.0 / 100.0)));
     float u = pow((r_hit / m_1) / ((r_hit / m_1) + 1.0), g);
     float m = m_1 / max(u, 1e-6);
     float c_t = c_d / n_r;
@@ -258,60 +400,120 @@ float tm_daniele(float x, float n, float g, float c, float c_d, float t_1) {
     return clamp((ts * ts) / max(ts + t_1, 1e-6), 0.0, m_0);
 }
 
-// The luminance in nits of the title's own table at scene mid grey (0.18 in each channel),
-// between the two cells of the table's diagonal that it lies between.
-float vanilla_mid_grey() {
-    float u = 0.4183773 + log2((0.18 + 0.00310498) / 0.18) / 14.0;
-    float3 at = u * float3(size_x - 1u, size_y - 1u, size_z - 1u);
-    int3 low = int3(floor(at));
-    float part = frac(at.x);
-    float3 a = lut_vanilla.Load(int4(low, 0)).rgb;
-    float3 b = lut_vanilla.Load(int4(low + 1, 0)).rgb;
-    return dot(max(0.0, lerp(a, b, part)), LUMA_AP1);
+// The title's shaper: a table coordinate's scene colour, and back.
+float3 shaper_decode(float3 u) {
+    return max(0.0, 0.18 * exp2(14.0 * (u - 0.4183773)) - 0.00310498);
+}
+
+float3 shaper_encode(float3 c) {
+    return 0.4183773 + log2((max(c, 0.0) + 0.00310498) / 0.18) / 14.0;
+}
+
+// What the title's own table holds for scene colour `c`, between its cells.
+float3 vanilla_at(float3 c) {
+    float3 cells = float3(size_x, size_y, size_z);
+    float3 u = saturate(shaper_encode(c));
+    return max(0.0, lut_vanilla.SampleLevel(clamp_linear, (u * (cells - 1.0) + 0.5) / cells, 0.0).rgb);
+}
+
+// The scene colour with its chroma scaled in OkLab; what leaves BT.709 is brought back toward
+// its own grey.
+float3 saturated(float3 c, float amount) {
+    float3 lab = bt709_to_oklab(c);
+    lab.yz *= max(amount, 0.0);
+    c = oklab_to_bt709(lab);
+    float low = min(c.r, min(c.g, c.b));
+    if (low < 0.0) {
+        float y = max(dot(c, LUMA_709), 0.0);
+        c = lerp(y, c, saturate(y / (y - low)));
+    }
+    return max(c, 0.0);
+}
+
+// The dials that act on the scene colour (after hdr-larp's rdx_apply_user_grading, here in
+// linear BT.709 and with no exposure of its own).
+float3 grade(float3 c) {
+    float y = dot(c, LUMA_709);
+    if (y > 1e-6) {
+        float y_new = y;
+        if (abs(contrast - 1.0) > 0.001) {
+            y_new = pow(max(y_new / 0.18, 1e-6), max(contrast, 0.05)) * 0.18;
+        }
+        if (abs(highlights - 1.0) > 0.001 && y_new > 0.18) {
+            y_new = pow(y_new / 0.18, max(highlights, 0.05)) * 0.18;
+        }
+        if (abs(shadows - 1.0) > 0.001 && y_new < 0.18) {
+            y_new = pow(saturate(y_new / 0.18), exp2(1.0 - clamp(shadows, 0.0, 2.0))) * 0.18;
+        }
+        if (flare > 0.001) {
+            y_new = y_new * (y_new / (y_new + flare * 0.005));
+        }
+        c *= y_new / y;
+    }
+    float bright = dot(c, LUMA_709);
+    if (abs(saturation - 1.0) > 0.001) {
+        c = saturated(c, saturation);
+    }
+    if (abs(highlight_saturation - 1.0) > 0.001 && bright > 0.18) {
+        // Six stops over mid grey is all of it.
+        c = saturated(c, lerp(1.0, highlight_saturation, smoothstep(0.18, 0.18 * 64.0, bright)));
+    }
+    return c;
 }
 
 [RootSignature(RS)]
 [numthreads(8, 8, 4)]
 void main(uint3 tid : SV_DispatchThreadID) {
     if (tid.x >= size_x || tid.y >= size_y || tid.z >= size_z) return;
-    float3 vanilla = lut_vanilla.Load(int4(tid, 0)).rgb;
+    float3 denom = float3(size_x - 1u, size_y - 1u, size_z - 1u);
+    float3 c = shaper_decode(float3(tid) / denom);
+    // The title's own table for the cell's colour, or for what the dials make of it.
+    float3 vanilla = max(0.0, lut_vanilla.Load(int4(tid, 0)).rgb);
+    if (graded != 0u) {
+        c = grade(c);
+        vanilla = vanilla_at(c);
+    }
     // The reference white the curve works in: the one that puts the curve's mid grey, near a
     // tenth of it (a little off with the peak), at the title's. A table with no mid grey to
     // speak of (a faded picture) stays the title's.
-    float mid = vanilla_mid_grey();
+    float mid = dot(vanilla_at(0.18), LUMA_AP1);
     float white = 10.0 * mid;
-    if (!(white > 1.0) || !(peak_nits > white)) {
+    if (renodrt == 0u || !(white > 1.0) || !(peak_nits > white)) {
         lut_out[tid] = float4(vanilla, 1.0);
         return;
     }
-    white = mid / tm_daniele(0.18, max(peak_nits / white, 1.05) * 100.0, 1.15, 0.18, 10.0, 0.015);
-    float3 denom = float3(size_x - 1u, size_y - 1u, size_z - 1u);
-    float3 u = float3(tid) / denom;
-    float3 c = max(0.0, 0.18 * exp2(14.0 * (u - 0.4183773)) - 0.00310498);
+    white = mid / tm_daniele(0.18, max(peak_nits / white, 1.05) * 100.0, 1.15, 0.18, 10.0, 0.015, white_clip);
 
     float y_original = dot(c, LUMA_709);
     float peak_ratio = max(peak_nits / white, 1.05);
-    float y_new = tm_daniele(y_original, peak_ratio * 100.0, 1.15, 0.18, 10.0, 0.015);
+    float y_new = tm_daniele(y_original, peak_ratio * 100.0, 1.15, 0.18, 10.0, 0.015, white_clip);
     float3 mapped = (y_original > 1e-6) ? c * (y_new / y_original) : 0.0;
 
-    // clshortfuse/renodx reno_drt.hlsl: the hue of the scene colour kept in OkLab, then the
-    // chroma of the title's own table for the lightness.
-    float3 perceptual_new = bt709_to_oklab(mapped);
-    float3 perceptual_old = bt709_to_oklab(c);
-    float chroma_pre = length(perceptual_new.yz);
-    perceptual_new.yz = lerp(perceptual_new.yz, perceptual_old.yz, 0.85);
-    float chroma_post = length(perceptual_new.yz);
-    if (chroma_post > 1e-6) {
-        perceptual_new.yz *= chroma_pre / chroma_post;
-    }
-
-    float3 vanilla_lab = bt709_to_oklab(mul(AP1_TO_BT709, max(0.0, vanilla) / white));
+    // clshortfuse/renodx reno_drt.hlsl: the curve's lightness in OkLab, with the chroma of the
+    // title's own table for that lightness; the hue the table's, or toward the scene colour's
+    // (which the curve, a scale of the colour, keeps) by the dial.
+    float3 lab = bt709_to_oklab(mapped);
+    float chroma = length(lab.yz);
+    float2 hue = chroma > 1e-6 ? lab.yz / chroma : 0.0;
+    float3 vanilla_lab = bt709_to_oklab(mul(AP1_TO_BT709, vanilla / white));
     if (vanilla_lab.x > 1e-6) {
-        perceptual_new.yz = vanilla_lab.yz * (perceptual_new.x / vanilla_lab.x);
+        float vanilla_chroma = length(vanilla_lab.yz);
+        if (vanilla_chroma > 1e-6) {
+            float2 own = vanilla_lab.yz / vanilla_chroma;
+            float2 between = lerp(own, chroma > 1e-6 ? hue : own, saturate(hue_correction));
+            float span = length(between);
+            hue = span > 1e-5 ? between / span : own;
+        }
+        chroma = vanilla_chroma * (lab.x / vanilla_lab.x);
     }
+    // The brightest lose their colour (after hdr-larp's rdx_finish_tonemap).
+    if (blowout > 0.001 && y_new > 0.1) {
+        float t = saturate((y_new - 0.1) / max(peak_ratio - 0.1, 0.1));
+        chroma *= max(0.0, 1.0 - saturate(blowout * t * t));
+    }
+    lab.yz = hue * chroma;
 
-    float3 graded709 = oklab_to_bt709(perceptual_new);
-    float3 ap1 = max(0.0, mul(BT709_TO_AP1, graded709));
+    float3 ap1 = max(0.0, mul(BT709_TO_AP1, oklab_to_bt709(lab)));
     float max_c = max(ap1.r, max(ap1.g, ap1.b));
     if (max_c > peak_ratio) {
         ap1 *= peak_ratio / max_c;
@@ -319,7 +521,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     // Below scene mid grey the title's own table, the curve's taking over toward it: the two
     // are the same grey there.
     float ours = saturate(y_original / 0.18);
-    lut_out[tid] = float4(lerp(max(0.0, vanilla), ap1 * white, ours), 1.0);
+    lut_out[tid] = float4(lerp(vanilla, ap1 * white, ours), 1.0);
 }
 "#;
 
@@ -457,13 +659,34 @@ fn make_views(
     }
 }
 
-/// The bake's constants for a table of `desc`: its size and the peak.
-fn constants(desc: &D3D12_RESOURCE_DESC, peak: f32) -> [u32; 4] {
+/// The bake's constants for a table of `desc`, as [`BAKE_HLSL`] lays them
+/// out: its size, the most it is to hold, whether RenoDRT writes it, and
+/// the dials.
+fn constants(desc: &D3D12_RESOURCE_DESC, peak: f32, curve: bool, dials: &[f32; 9]) -> [u32; 16] {
+    let dial = |d: Dial| {
+        if d.of_the_curve() && !curve {
+            d.range().0.to_bits()
+        } else {
+            dials[d as usize].to_bits()
+        }
+    };
     [
         desc.Width as u32,
         desc.Height,
         u32::from(desc.DepthOrArraySize),
         peak.to_bits(),
+        u32::from(curve),
+        dial(Dial::Contrast),
+        dial(Dial::Highlights),
+        dial(Dial::Shadows),
+        dial(Dial::Saturation),
+        dial(Dial::HighlightSaturation),
+        dial(Dial::Blowout),
+        dial(Dial::HueCorrection),
+        dial(Dial::Flare),
+        dial(Dial::WhiteClip),
+        u32::from(graded(curve, dials)),
+        0,
     ]
 }
 
@@ -531,12 +754,13 @@ fn keep<'a>(held: &'a mut Option<Lut>, title: usize, table: &ID3D12Resource) -> 
 }
 
 /// Right after the title's dispatch of [`BAKE`] on `list`, which wrote the
-/// table `title` (a title texture): where the layer's tone mapper is asked
-/// for on an HDR output, the title's bake is copied to a texture of ours
-/// and the layer's is written over the table. `true` where the list's
-/// compute state was changed.
+/// table `title` (a title texture): where the layer's tone mapper or a
+/// dial of the grading is asked for on an HDR output, the title's bake is
+/// copied to a texture of ours and the layer's is written over the table.
+/// `true` where the list's compute state was changed.
 pub(crate) fn after_bake(list: &HostList, title: usize) -> bool {
-    if !active() || !crate::hdr::hdr_active() {
+    let (curve, dials) = (active(), dials());
+    if !(curve || graded(false, &dials)) || !crate::hdr::hdr_active() {
         return false;
     }
     let (Some(host_ctx), Some(copy)) = (host(), crate::resource::host_copy(title as This)) else {
@@ -564,7 +788,7 @@ pub(crate) fn after_bake(list: &HostList, title: usize) -> bool {
     };
     // What the blit's gain takes from the table's top is put there first.
     let peak = peak_nits() / gain();
-    let words = constants(&lut.desc, peak);
+    let words = constants(&lut.desc, peak, curve, &dials);
     let groups = [
         (lut.desc.Width as u32).div_ceil(8),
         lut.desc.Height.div_ceil(8),
@@ -592,7 +816,7 @@ pub(crate) fn after_bake(list: &HostList, title: usize) -> bool {
         list.list.SetDescriptorHeaps(&[Some(lut.views.clone())]);
         list.list.SetComputeRootSignature(&pass.root);
         list.list
-            .SetComputeRoot32BitConstants(0, 4, words.as_ptr().cast(), 0);
+            .SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
         list.list
             .SetComputeRootDescriptorTable(1, lut.views.GetGPUDescriptorHandleForHeapStart());
         list.list.SetPipelineState(&pass.pipeline);
@@ -601,6 +825,8 @@ pub(crate) fn after_bake(list: &HostList, title: usize) -> bool {
     }
     if BAKES.fetch_add(1, Relaxed) == 0 {
         tracing::info!(
+            renodrt = curve,
+            graded = graded(curve, &dials),
             peak = peak_nits(),
             gain = gain(),
             "tone mapper: the layer's bake is in the title's table"
@@ -709,7 +935,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bake_is_told_the_table_s_size_and_the_peak() {
+    fn the_bake_is_told_the_table_s_size_the_peak_and_the_dials() {
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D,
             Width: 64,
@@ -720,9 +946,26 @@ mod tests {
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
         };
-        let words = constants(&desc, 1400.0);
+        let mut dials = Dial::ALL.map(|d| d.range().0);
+        let words = constants(&desc, 1400.0, true, &dials);
         assert_eq!(&words[..3], &[64, 64, 64]);
         assert_eq!(f32::from_bits(words[3]), 1400.0);
+        assert_eq!(words[4], 1, "RenoDRT");
+        assert_eq!(words[14], 0, "no dial changes anything");
+        // The dials, in the shader's order; one of the curve's is as if not
+        // set under the title's tone mapper.
+        dials[Dial::Shadows as usize] = 1.3;
+        dials[Dial::WhiteClip as usize] = 16.0;
+        let words = constants(&desc, 1400.0, true, &dials);
+        assert_eq!(f32::from_bits(words[7]), 1.3);
+        assert_eq!(f32::from_bits(words[13]), 16.0);
+        assert_eq!(words[14], 1);
+        let words = constants(&desc, 1400.0, false, &dials);
+        assert_eq!(words[4], 0);
+        assert_eq!(f32::from_bits(words[7]), 1.3);
+        assert_eq!(f32::from_bits(words[13]), 0.0);
+        dials[Dial::Shadows as usize] = 1.0;
+        assert_eq!(constants(&desc, 1400.0, false, &dials)[14], 0);
         assert!(bakeable(&desc));
         // A table of normalised values holds no nits as they are.
         assert!(!bakeable(&D3D12_RESOURCE_DESC {
@@ -733,6 +976,33 @@ mod tests {
             Flags: D3D12_RESOURCE_FLAG_NONE,
             ..desc
         }));
+    }
+
+    #[test]
+    fn a_dial_is_held_to_its_range_and_none_is_the_value_that_changes_nothing() {
+        for dial in Dial::ALL {
+            let (neutral, [least, most]) = dial.range();
+            assert!((least..=most).contains(&neutral), "{dial:?}");
+            assert_eq!(Dial::ALL[dial as usize], dial, "the order of the values");
+            let now = || f32::from_bits(DIALS[dial as usize].load(Relaxed));
+            assert_eq!(now(), neutral, "{dial:?} as the run starts");
+            ask_dial(dial, Some(1.0e9));
+            assert_eq!(now(), most, "{dial:?}");
+            ask_dial(dial, Some(-3.0));
+            assert_eq!(now(), least, "{dial:?}");
+            ask_dial(dial, Some(f32::NAN));
+            assert_eq!(now(), neutral, "{dial:?}");
+            ask_dial(dial, Some(most));
+            ask_dial(dial, None);
+            assert_eq!(now(), neutral, "{dial:?}");
+        }
+        let mut dials = Dial::ALL.map(|d| d.range().0);
+        assert!(!graded(true, &dials));
+        dials[Dial::Blowout as usize] = 0.5;
+        assert!(graded(true, &dials));
+        assert!(!graded(false, &dials), "the curve's, under the title's");
+        dials[Dial::Flare as usize] = 0.2;
+        assert!(graded(false, &dials));
     }
 
     #[test]

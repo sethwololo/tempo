@@ -37,6 +37,20 @@ pub enum Overlay {
     Opacity,
 }
 
+/// A dial of the HDR grading a row sets ([`Target::HdrGrade`]; `tempo_gpu::tonemap`'s `Dial`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grade {
+    Contrast,
+    Highlights,
+    Shadows,
+    Saturation,
+    HighlightSaturation,
+    Blowout,
+    HueCorrection,
+    Flare,
+    WhiteClip,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     /// A field of the title's settings block, at this offset.
@@ -75,6 +89,10 @@ pub enum Target {
     /// On an HDR10 output, what tone maps the scene (`tempo_gpu::tonemap`): 0 the title's own,
     /// 1 RenoDRT.
     HdrTonemap,
+    /// On an HDR10 output, a dial of the grading of the scene before it is tone mapped, or of
+    /// RenoDRT (`tempo_gpu::tonemap`): each in its own range, the value that changes nothing
+    /// by default.
+    HdrGrade(Grade),
     /// The radar on a native ultrawide output (`tempo_gpu::hud_layout`): 0 centered with the rest of
     /// the HUD, 1 at the screen's left edge.
     HudPlacement,
@@ -117,6 +135,15 @@ impl Target {
             Target::Exposure => Some("0.0 EV"),
             Target::HdrPaperWhite => Some("203 nits"),
             Target::HdrTonemap => Some("the game's"),
+            Target::HdrGrade(
+                Grade::Contrast
+                | Grade::Highlights
+                | Grade::Shadows
+                | Grade::Saturation
+                | Grade::HighlightSaturation,
+            ) => Some("1.0"),
+            Target::HdrGrade(Grade::Blowout | Grade::HueCorrection | Grade::Flare) => Some("0.0"),
+            Target::HdrGrade(Grade::WhiteClip) => Some("the curve's"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::PerfOverlay(Overlay::Level) => Some("compact"),
@@ -144,6 +171,7 @@ impl Target {
             | Target::Exposure
             | Target::HdrPaperWhite
             | Target::HdrTonemap
+            | Target::HdrGrade(_)
             | Target::HudPlacement
             | Target::HudScale
             | Target::PerfOverlay(_)
@@ -216,11 +244,14 @@ pub enum Page {
     Detail,
     Water,
     Other,
+    /// The layer's grading of the HDR picture (`tempo_gpu::tonemap`): for those who tune a
+    /// picture by eye, so among the advanced pages.
+    HdrGrading,
 }
 
 impl Page {
     /// Every page, in the order of the menu's tabs and the file's sections.
-    pub const ALL: [Page; 13] = [
+    pub const ALL: [Page; 14] = [
         Page::Display,
         Page::Upscaling,
         Page::Effects,
@@ -234,6 +265,7 @@ impl Page {
         Page::Detail,
         Page::Water,
         Page::Other,
+        Page::HdrGrading,
     ];
 
     /// The page's name, as its tab shows it.
@@ -252,11 +284,13 @@ impl Page {
             Page::Detail => "Detail",
             Page::Water => "Water",
             Page::Other => "Other",
+            Page::HdrGrading => "HDR grading",
         }
     }
 
-    /// One of the title's graphics fields whose effect on this host is not
-    /// known (no reader of it was followed in the title's code).
+    /// A page of the advanced ones: the title's graphics fields whose effect on this host is
+    /// not known (no reader of them was followed in the title's code), and the layer's HDR
+    /// grading.
     pub const fn advanced(self) -> bool {
         !matches!(
             self,
@@ -280,6 +314,7 @@ impl Page {
             Page::Detail => "detail",
             Page::Water => "water",
             Page::Other => "other",
+            Page::HdrGrading => "hdr_grading",
         }
     }
 }
@@ -624,6 +659,66 @@ pub fn laid_out(page: Page) -> Vec<(&'static str, &'static Setting)> {
         .filter(|s| s.page == page)
         .map(|s| ("", s))
         .collect()
+}
+
+/// 0.0 to 2.0 in tenths: a dial of the HDR grading that changes nothing at 1.0.
+const TWO_BY_TENTHS: &[Choice] = &[
+    c("0.0", 0.0),
+    c("0.1", 0.1),
+    c("0.2", 0.2),
+    c("0.3", 0.3),
+    c("0.4", 0.4),
+    c("0.5", 0.5),
+    c("0.6", 0.6),
+    c("0.7", 0.7),
+    c("0.8", 0.8),
+    c("0.9", 0.9),
+    c("1.0", 1.0),
+    c("1.1", 1.1),
+    c("1.2", 1.2),
+    c("1.3", 1.3),
+    c("1.4", 1.4),
+    c("1.5", 1.5),
+    c("1.6", 1.6),
+    c("1.7", 1.7),
+    c("1.8", 1.8),
+    c("1.9", 1.9),
+    c("2.0", 2.0),
+];
+
+/// 0.0 to 1.0 in tenths: a dial of the HDR grading that changes nothing at 0.0.
+const ONE_BY_TENTHS: &[Choice] = &[
+    c("0.0", 0.0),
+    c("0.1", 0.1),
+    c("0.2", 0.2),
+    c("0.3", 0.3),
+    c("0.4", 0.4),
+    c("0.5", 0.5),
+    c("0.6", 0.6),
+    c("0.7", 0.7),
+    c("0.8", 0.8),
+    c("0.9", 0.9),
+    c("1.0", 1.0),
+];
+
+/// A dial of the HDR grading (`tempo_gpu::tonemap`), changed while the title runs.
+const fn grade(
+    key: &'static str,
+    label: &'static str,
+    about: &'static str,
+    dial: Grade,
+    choices: &'static [Choice],
+) -> Setting {
+    Setting {
+        key,
+        page: Page::HdrGrading,
+        label,
+        about,
+        target: Target::HdrGrade(dial),
+        choices,
+        when: When::Now,
+        env: None,
+    }
 }
 
 /// 0 to 100 in fives, for a field of the title's that is a percentage.
@@ -1167,6 +1262,78 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: None,
     },
+    // The dials of the HDR grading (`tempo_gpu::tonemap`; hdr-larp's controls): on the scene
+    // before it is tone mapped, under either tone mapper, and three of RenoDRT's own.
+    grade(
+        "hdr_contrast",
+        "Contrast",
+        "On an HDR10 output, the scene's contrast around mid grey, before it is tone mapped: over 1.0 more, under it less; 1.0 leaves it as the game's.",
+        Grade::Contrast,
+        TWO_BY_TENTHS,
+    ),
+    grade(
+        "hdr_highlights",
+        "Highlights",
+        "On an HDR10 output, how fast the scene brightens above mid grey, before it is tone mapped: over 1.0 brighter highlights, under it dimmer; 1.0 leaves them as the game's.",
+        Grade::Highlights,
+        TWO_BY_TENTHS,
+    ),
+    grade(
+        "hdr_shadows",
+        "Shadows",
+        "On an HDR10 output, the scene below mid grey, before it is tone mapped: over 1.0 lifts the shadows, under it deepens them; 1.0 leaves them as the game's.",
+        Grade::Shadows,
+        TWO_BY_TENTHS,
+    ),
+    grade(
+        "hdr_flare",
+        "Black floor",
+        "On an HDR10 output, pulls the scene's darkest tones toward black without crushing the shadows above them; 0.0 leaves them as the game's.",
+        Grade::Flare,
+        ONE_BY_TENTHS,
+    ),
+    grade(
+        "hdr_saturation",
+        "Saturation",
+        "On an HDR10 output, the scene's saturation, with its hues kept (in OkLab): 0.0 is grey, 1.0 the game's, 2.0 twice the colour.",
+        Grade::Saturation,
+        TWO_BY_TENTHS,
+    ),
+    grade(
+        "hdr_highlight_saturation",
+        "Highlight saturation",
+        "On an HDR10 output, the saturation of what is brighter than mid grey, more the brighter it is: 1.0 leaves it as the game's.",
+        Grade::HighlightSaturation,
+        TWO_BY_TENTHS,
+    ),
+    grade(
+        "hdr_blowout",
+        "Highlight blowout",
+        "With RenoDRT, how far the brightest highlights lose their colour toward white: 0.0 not at all, 1.0 white at the peak.",
+        Grade::Blowout,
+        ONE_BY_TENTHS,
+    ),
+    grade(
+        "hdr_hue_correction",
+        "Hue correction",
+        "With RenoDRT, whose hues highlights keep: 0.0 the game's own tone mapper's, which shift as a colour brightens, 1.0 the scene's.",
+        Grade::HueCorrection,
+        ONE_BY_TENTHS,
+    ),
+    grade(
+        "hdr_white_clip",
+        "White clip",
+        "With RenoDRT, the scene brightness that reaches the HDR peak brightness, in multiples of the scene's white: lower, highlights get there sooner and more of them end at the peak. The curve's own (128 to 256, by the peak) by default.",
+        Grade::WhiteClip,
+        &[
+            c("the curve's", 0.0),
+            c("4", 4.0),
+            c("8", 8.0),
+            c("16", 16.0),
+            c("32", 32.0),
+            c("64", 64.0),
+        ],
+    ),
     launch(
         Page::Display,
         "display_mode",
