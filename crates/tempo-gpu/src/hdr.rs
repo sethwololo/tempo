@@ -23,10 +23,7 @@ static HDR_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Whether HDR10 output was opted in via `TEMPO_HDR=1`.
 pub fn hdr_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("TEMPO_HDR").is_ok_and(|v| asked_on(&v))
-            || std::env::var("DARNER_HDR").is_ok_and(|v| asked_on(&v))
-    })
+    *ON.get_or_init(|| std::env::var("TEMPO_HDR").is_ok_and(|v| asked_on(&v)))
 }
 
 /// Whether a `TEMPO_HDR` value asks for HDR10: `1`, the spaces around it
@@ -41,19 +38,24 @@ pub fn hdr_active() -> bool {
     HDR_ACTIVE.load(Ordering::Relaxed)
 }
 
-/// SDR UI paper white brightness in nits on an HDR10 output (`TEMPO_HDR_PAPER_WHITE`, 80..=500, default 150).
+/// The brightness in nits of the picture's white (what SDR shows as white:
+/// the interface, the layer's panels) on an HDR10 output:
+/// `TEMPO_HDR_PAPER_WHITE`, 80 to 500, else [`PAPER_WHITE`].
 pub fn paper_white() -> f32 {
     static NITS: OnceLock<f32> = OnceLock::new();
     *NITS.get_or_init(|| {
         std::env::var("TEMPO_HDR_PAPER_WHITE")
-            .or_else(|_| std::env::var("DARNER_HDR_PAPER_WHITE"))
             .ok()
             .and_then(|s| s.trim().parse::<f32>().ok())
             .filter(|v| v.is_finite())
-            .unwrap_or(150.0)
+            .unwrap_or(PAPER_WHITE)
             .clamp(80.0, 500.0)
     })
 }
+
+/// The paper white where none is asked: 203 nits, the reference level of
+/// HDR white in ITU-R BT.2408 (the user's choice of 2026-12-18; 150 before).
+const PAPER_WHITE: f32 = 203.0;
 
 /// SMPTE ST 2084's constants, written as the standard writes them.
 const PQ_M1: f64 = 2610.0 / 16384.0;
@@ -177,7 +179,6 @@ pub fn display_info() -> Option<[f32; 3]> {
             return None;
         }
         let override_max = std::env::var("TEMPO_HDR_MAX_NITS")
-            .or_else(|_| std::env::var("DARNER_HDR_MAX_NITS"))
             .ok()
             .and_then(|v| v.trim().parse::<f32>().ok())
             .map(|n| n.clamp(200.0, 10_000.0));

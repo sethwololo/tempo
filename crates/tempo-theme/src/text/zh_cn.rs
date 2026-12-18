@@ -4,8 +4,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("0.1% low", "0.1% 低帧"),
     ("1 level down", "低 1 级"),
     ("1% low", "1% 低帧"),
-    ("150 nits", "150 尼特"),
     ("2 levels down", "低 2 级"),
+    ("203 nits", "203 尼特"),
     (
         "A compatibility layer: it runs the console's build of the game on this computer.",
         "一个兼容层：在这台电脑上运行游戏的主机版本。",
