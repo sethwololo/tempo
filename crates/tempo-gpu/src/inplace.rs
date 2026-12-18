@@ -30,7 +30,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -93,15 +93,20 @@ pub fn section_made(handle: usize, size: u64, whole: bool) {
     if mode() == Mode::Off {
         return;
     }
-    let old = sections().insert(
-        handle,
-        Section {
-            size,
-            whole,
-            heap: None,
-            windows: HashMap::new(),
-        },
-    );
+    let old = {
+        let mut sections = sections();
+        let old = sections.insert(
+            handle,
+            Section {
+                size,
+                whole,
+                heap: None,
+                windows: HashMap::new(),
+            },
+        );
+        forget();
+        old
+    };
     if let Some(old) = old {
         let_go(old);
     }
@@ -114,7 +119,12 @@ pub fn section_gone(handle: usize) {
     if mode() == Mode::Off {
         return;
     }
-    let gone = sections().remove(&handle);
+    let gone = {
+        let mut sections = sections();
+        let gone = sections.remove(&handle);
+        forget();
+        gone
+    };
     if let Some(gone) = gone {
         STATS[GONE].fetch_add(1, Ordering::Relaxed);
         let_go(gone);
@@ -245,17 +255,105 @@ pub(crate) fn counted_in_place(len: u64) {
     }
 }
 
+/// A thread's last answer of [`sources`] that one buffer gave: the title memory the buffer holds
+/// around what was asked (a run of views of one section, inside one [`WINDOW`]), and where. An ask
+/// inside it is answered with no lock of the views or of this module, while neither changed.
+///
+/// Why: a heavy scene asks some thirteen thousand times a frame from the title's recording threads,
+/// nearly always inside the same run (the fed heap is one), and each ask took the views' lock and
+/// this module's (measured 2026-12-17 by samples of the title's threads in a scene of 12,700 draws:
+/// 0.27 of a thread running in [`sources`], two thirds of it at the two locks).
+struct Last {
+    /// [`stamp`] read before the views and the sections were.
+    stamp: (u64, u64),
+    at: usize,
+    len: usize,
+    buffer: ID3D12Resource,
+    /// Where `buffer` holds the byte at `at`.
+    offset: u64,
+}
+
+/// The changes of the sections ([`section_made`], [`section_gone`]), counted under their lock. On
+/// lines of memory of its own: every ask reads it, and the statics beside it are written.
+static CHANGES: Apart = Apart(AtomicU64::new(0));
+
+#[repr(align(128))]
+struct Apart(AtomicU64);
+
+/// Every thread's [`Last`]. A thread's own is kept under [`SECTIONS`]' lock and emptied under it when
+/// a section goes ([`forget`]), so none holds a buffer past its section; a thread's own lock is
+/// otherwise taken by that thread alone.
+static MEMOS: Mutex<Vec<Arc<Memo>>> = Mutex::new(Vec::new());
+
+/// A thread's place for its [`Last`], on lines of memory of its own (the place is locked at every
+/// ask, and what the allocator puts beside it may be another thread's to write).
+#[repr(align(128))]
+struct Memo(Mutex<Option<Last>>);
+
+thread_local!(static MEMO: Arc<Memo> = {
+    let memo = Arc::new(Memo(Mutex::new(None)));
+    MEMOS.lock().unwrap_or_else(|e| e.into_inner()).push(memo.clone());
+    memo
+});
+
+/// What an answer of [`sources`] stands under: the counts of the views' changes and the sections'.
+fn stamp() -> (u64, u64) {
+    (
+        crate::titleviews::changes(),
+        CHANGES.0.load(Ordering::Acquire),
+    )
+}
+
+/// A section came or went (under [`SECTIONS`]' lock): no thread's last answer stands, and none holds
+/// a buffer. The places of threads that ended go.
+fn forget() {
+    CHANGES.0.fetch_add(1, Ordering::AcqRel);
+    let mut memos = MEMOS.lock().unwrap_or_else(|e| e.into_inner());
+    memos.retain(|memo| {
+        *memo.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Arc::strong_count(memo) > 1
+    });
+}
+
 /// Where title memory `[at, at + len)` can be copied from in place, into `out` (cleared first), in
 /// address order: true if every byte can, false (and `out` empty) if any cannot, the range then to be
 /// copied as before. Takes the views' lock and then this module's, never a lock of the feed's; call
-/// with no lock held (the host's calls that make the heap and the buffers are made here).
+/// with no lock held (the host's calls that make the heap and the buffers are made here). An ask
+/// inside the thread's last answer takes neither ([`Last`]).
 pub(crate) fn sources(at: usize, len: usize, out: &mut Vec<Source>) -> bool {
     out.clear();
+    // Before anything is read: a change after this leaves the stamp behind the counts.
+    let stamp = stamp();
+    let kept = len != 0
+        && MEMO
+            .try_with(|memo| {
+                let last = memo.0.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(last) = last.as_ref().filter(|last| {
+                    last.stamp == stamp
+                        && at >= last.at
+                        && len <= last.len
+                        && at - last.at <= last.len - len
+                }) else {
+                    return false;
+                };
+                out.push(Source {
+                    at,
+                    len: len as u64,
+                    buffer: last.buffer.clone(),
+                    offset: last.offset + (at - last.at) as u64,
+                });
+                true
+            })
+            .unwrap_or(false);
+    if kept {
+        return true;
+    }
     thread_local!(static RUNS: std::cell::RefCell<Vec<(usize, u64, usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) });
     RUNS.with_borrow_mut(|runs| {
         if !crate::titleviews::runs(at, len, runs) {
             return fallback(NOT_SHOWN, len);
         }
+        let around = crate::titleviews::run_holding(at);
         let Some(host) = crate::host::host() else {
             return fallback(NO_HOST, len);
         };
@@ -302,6 +400,30 @@ pub(crate) fn sources(at: usize, len: usize, out: &mut Vec<Source>) -> bool {
                 // (The view reaches past the section's end: not the runtime's way; copied as before.)
                 out.clear();
                 return fallback(NOT_WHOLE, len);
+            }
+        }
+        // One buffer gave it all: kept with what else of the run it holds, under the sections' lock.
+        if let ([only], [(handle, ..)], Some((start, bytes, section, first))) =
+            (out.as_slice(), runs.as_slice(), around)
+            && section == *handle
+            && let Some(size) = sections.get(handle).map(|s| s.size)
+        {
+            let asked = first + (at - start) as u64;
+            let window = asked / WINDOW * WINDOW;
+            let from = window.max(first);
+            let to = (window + WINDOW).min(size).min(first + bytes as u64);
+            if only.at == at && asked - window == only.offset && from <= asked && asked < to {
+                let last = Last {
+                    stamp,
+                    at: start + (from - first) as usize,
+                    len: (to - from) as usize,
+                    buffer: only.buffer.clone(),
+                    offset: from - window,
+                };
+                // (A thread that is ending keeps none.)
+                let _ = MEMO.try_with(|memo| {
+                    *memo.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(last);
+                });
             }
         }
         true

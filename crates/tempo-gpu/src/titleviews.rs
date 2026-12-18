@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Views {
     /// By address: bytes, the section's handle, the offset in it.
@@ -24,6 +25,22 @@ static VIEWS: Mutex<Views> = Mutex::new(Views {
     views: BTreeMap::new(),
     by_bytes: BTreeMap::new(),
 });
+
+/// The changes of what the views show ([`title_memory_view`],
+/// [`views_gone`]), each counted under the views' lock before it is made:
+/// what [`run_holding`] answered stands while the count read before it was
+/// asked is still the count ([`changes`]; `crate::inplace` keeps answers so).
+/// On lines of memory of its own: it is read at every such ask, and the
+/// statics beside it are written all the time (the views' lock).
+static CHANGES: Apart = Apart(AtomicU64::new(0));
+
+#[repr(align(128))]
+struct Apart(AtomicU64);
+
+/// [`CHANGES`], now.
+pub(crate) fn changes() -> u64 {
+    CHANGES.0.load(Ordering::Acquire)
+}
 
 /// The unit of [`Views::by_bytes`]: the write guards' block.
 const ALIAS_BLOCK: usize = 64 << 10;
@@ -78,6 +95,7 @@ fn views() -> std::sync::MutexGuard<'static, Views> {
 pub fn title_memory_view(at: usize, len: usize, section: usize, offset: u64) {
     {
         let mut v = views();
+        CHANGES.0.fetch_add(1, Ordering::AcqRel);
         if let Some(old) = v.views.insert(at, (len, section, offset)) {
             v.index(at, old, false);
         }
@@ -112,6 +130,9 @@ pub(crate) fn views_gone(at: usize, len: usize) {
                 .map(|(base, _)| *base),
         )
         .collect();
+    if !gone.is_empty() {
+        CHANGES.0.fetch_add(1, Ordering::AcqRel);
+    }
     for base in gone {
         if let Some(view) = v.views.remove(&base) {
             v.index(base, view, false);
@@ -170,4 +191,31 @@ pub(crate) fn runs(at: usize, len: usize, out: &mut Vec<(usize, u64, usize, usiz
         a = b;
     }
     true
+}
+
+/// The run of views that holds `at`, as [`runs`] joins them: the view there
+/// with those before and after it that show, of the same section, the bytes
+/// before and after its own. (First address, bytes, section handle, the
+/// offset in the section of the first address.)
+pub(crate) fn run_holding(at: usize) -> Option<(usize, usize, usize, u64)> {
+    let v = views();
+    let (&base, &(bytes, section, offset)) = v
+        .views
+        .range(..=at)
+        .next_back()
+        .filter(|(base, view)| *base + view.0 > at)?;
+    let (mut start, mut end, mut first) = (base, base + bytes, offset);
+    while let Some((&b, &(n, s, o))) = v.views.range(..start).next_back() {
+        if b + n != start || s != section || o + n as u64 != first {
+            break;
+        }
+        (start, first) = (b, o);
+    }
+    while let Some(&(n, s, o)) = v.views.get(&end) {
+        if s != section || o != first + (end - start) as u64 {
+            break;
+        }
+        end += n;
+    }
+    Some((start, end - start, section, first))
 }
