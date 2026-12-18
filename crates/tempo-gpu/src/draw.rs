@@ -4301,6 +4301,42 @@ impl State {
         }
     }
 
+    /// Asks the processor for the records of the view tables `p`'s stages
+    /// read through lists, before the bind's host calls: the title's
+    /// recording thread wrote them on another processor, and the list's
+    /// build ([`State::stand`]) reads each as it comes to it, the pipeline's
+    /// set between the two giving the lines time to arrive. (Measured
+    /// 2026-12-17 by samples of the translating threads in a scene of 12,700
+    /// draws: 3.9% of their time at that one load.) The first records of
+    /// each table, a table of a draw holding seven or so; nothing is read,
+    /// and an address that is no memory is ignored.
+    fn tables_ahead(&self, p: &HostPipeline, compute: bool) {
+        use std::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        /// Records a line of the processor's cache holds.
+        const A_LINE: usize = 2;
+        /// The most lines asked of a table.
+        const LINES: usize = 8;
+        let roots = self.roots_ref(compute);
+        for stage in &p.stages {
+            if !stage.plan.lists {
+                continue;
+            }
+            for table_plan in &stage.plan.tables {
+                let Some(&Root::Table(table)) = roots.get(usize::from(table_plan.slot)) else {
+                    continue;
+                };
+                // (One more: a table begins anywhere in a line.)
+                let lines = (table_plan.named.len() / A_LINE + 1).min(LINES);
+                for line in 0..lines {
+                    // SAFETY: a prefetch reads nothing and faults at no address.
+                    unsafe {
+                        _mm_prefetch::<_MM_HINT_T0>((table as usize + line * 64) as *const i8)
+                    };
+                }
+            }
+        }
+    }
+
     pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) -> bool {
         let _part = crate::tparts::part(crate::tparts::BIND);
         let _side = crate::tparts::part(if compute {
@@ -4329,6 +4365,7 @@ impl State {
             clean.then(|| crate::tparts::part(crate::tparts::BIND_CLEAN))
         });
         let _zone = tempo_tracy::zone_fine!("draw: bind (pipeline, roots, tables)");
+        self.tables_ahead(p, compute);
         // The pass that gave a depth plane what shaders wrote to its twin
         // (`HostList::twin_out`) left the list with state of its own.
         if list.pass_state_left() {
