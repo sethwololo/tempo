@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use tempo_game::hooks::SettingsManager;
 use tempo_game::settings::{
-    BLOCK_SIZE, Kind, Overlay, SETTINGS, Setting, Target, When, file, size, size_of,
+    BLOCK_SIZE, Grade, Kind, Overlay, SETTINGS, Setting, Target, When, file, size, size_of,
 };
 
 pub use menu::{
@@ -313,7 +313,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .ok()
             .filter(|v| (80.0..=500.0).contains(v)),
         // One of the option's own values, by its text.
-        Target::Reflex | Target::RayReconstruction | Target::HdrTonemap => s
+        Target::Reflex | Target::RayReconstruction | Target::HdrTonemap | Target::HdrGrade(_) => s
             .choices
             .iter()
             .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
@@ -383,6 +383,21 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Exposure => tempo_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
         Target::HdrPaperWhite => tempo_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
         Target::HdrTonemap => tempo_gpu::tonemap::ask_mode(value.map(|v| v as u32)),
+        Target::HdrGrade(grade) => {
+            use tempo_gpu::tonemap::Dial;
+            let dial = match grade {
+                Grade::Contrast => Dial::Contrast,
+                Grade::Highlights => Dial::Highlights,
+                Grade::Shadows => Dial::Shadows,
+                Grade::Saturation => Dial::Saturation,
+                Grade::HighlightSaturation => Dial::HighlightSaturation,
+                Grade::Blowout => Dial::Blowout,
+                Grade::HueCorrection => Dial::HueCorrection,
+                Grade::Flare => Dial::Flare,
+                Grade::WhiteClip => Dial::WhiteClip,
+            };
+            tempo_gpu::tonemap::ask_dial(dial, value.map(|v| v as f32));
+        }
         Target::HudPlacement => tempo_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
         Target::HudScale => tempo_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::PerfOverlay(part) => {
@@ -417,7 +432,8 @@ fn ours_status(def: &Setting) -> String {
         Target::HudPlacement
         | Target::HudScale
         | Target::PerfOverlay(_)
-        | Target::HdrPaperWhite => String::new(),
+        | Target::HdrPaperWhite
+        | Target::HdrGrade(_) => String::new(),
         Target::FrameGenerator => tempo_gpu::dlssfg::status(),
         Target::TextureDetail => tempo_gpu::cardmem::texture_drop_status(),
         Target::FirstPerson
@@ -762,6 +778,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Exposure
             | Target::HdrPaperWhite
             | Target::HdrTonemap
+            | Target::HdrGrade(_)
             | Target::HudPlacement
             | Target::HudScale
             | Target::PerfOverlay(_)
@@ -800,6 +817,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Exposure
             | Target::HdrPaperWhite
             | Target::HdrTonemap
+            | Target::HdrGrade(_)
             | Target::HudPlacement
             | Target::HudScale
             | Target::PerfOverlay(_)

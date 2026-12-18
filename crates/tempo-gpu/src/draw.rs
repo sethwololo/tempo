@@ -5859,7 +5859,7 @@ impl State {
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
         // The title's bake of its HDR tone-map table: the layer's over it
         // where the row asks (`crate::tonemap`).
-        if crate::tonemap::active()
+        if crate::tonemap::wanted()
             && p.stages
                 .first()
                 .is_some_and(|s| s.shader.hash == crate::tonemap::BAKE)
