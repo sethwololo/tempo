@@ -83,6 +83,11 @@ buffer by plain copies from title memory at the title's announcements, 13,600 a 
 | Processor time recording and sending the copies | 7.9 ms | none |
 | The card without work, at the 60 frames a second cap (city street) | 0.19 ms | 0.70 ms |
 
-Source: measured (runs `fdp1`/`fdp0` and `fdr1`/`fdr0`); GPU upload heaps are public:
+With the process held to six cores and twelve threads of the same processor (an affinity mask
+the game inherits), where the processor limits that view, it ran at 43.8 frames a second through
+the copy queue and at 46.2, 46.8 and 46.9 written where the card reads it.
+
+Source: measured (runs `fdp1`/`fdp0` and `fdr1`/`fdr0`; on six cores `cf2` against `cf0`, `cf3`,
+`cf9`); GPU upload heaps are public:
 https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_heap_type
 Used by: `tempo_gpu::heapfeed` (the direct path), `tempo_gpu::host::Host::uav_buffer_in_mapped_heap`
