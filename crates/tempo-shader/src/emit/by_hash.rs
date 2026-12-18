@@ -552,15 +552,44 @@ const RT_OPAQUE_TEMPORAL_RESOLVE: u64 = 0x7188_3e40_620a_567a;
 const RT_OPAQUE_SPATIAL_FILTER_STD: u64 = 0x6338_1c32_50b2_87fa;
 const RT_OPAQUE_SPATIAL_FILTER: u64 = 0xff6f_df23_ce0b_9048;
 
-/// `TEMPO_RR_RT_BLEND` (an experiment's switch; unset, the title's denoiser as it is): the most
-/// the temporal resolve of the opaque reflections weighs its history, for DLSS Ray
-/// Reconstruction to be given a signal the title has not denoised. `0` is the frame's own rays
-/// (and the neighbour blurs before the resolve left out), `0.5` about two frames, `0.75` about
-/// four; `1` and above keep the title's.
+thread_local! {
+    /// The program being emitted on this thread is its Ray Reconstruction variant
+    /// ([`as_rr_variant`]).
+    static RR_VARIANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` (a [`super::translate`]) as the translation of a program's Ray Reconstruction
+/// variant: [`rr_reflections_of`] then says what the variant leaves out.
+pub(super) fn as_rr_variant<R>(f: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            RR_VARIANT.set(self.0);
+        }
+    }
+    let _back = Back(RR_VARIANT.replace(true));
+    f()
+}
+
+/// The most the temporal resolve of the opaque reflections weighs its history in its Ray
+/// Reconstruction variant: 0.9, about ten frames in place of the title's thirty-odd. Lower, the
+/// frame's rays reach Ray Reconstruction less blended, and their bright outliers on rough ground
+/// come through it as points that flicker: none at 0.9, as with the title's own weight, and
+/// more the lower the cap (`docs/notes/rt-reflection-denoiser.md`). `TEMPO_RR_RT_BLEND` (an
+/// experiment's switch) gives another: `0` the frame's own rays, `0.5` about two frames, `0.75`
+/// about four; `1` and above keep the title's history (`None`).
 fn rr_rt_blend() -> Option<f32> {
-    tempo_switch::number!("TEMPO_RR_RT_BLEND", f32)
-        .filter(|c| c.is_finite() && *c < 0.999)
-        .map(|c| c.clamp(0.0, 0.99))
+    match tempo_switch::number!("TEMPO_RR_RT_BLEND", f32) {
+        None => Some(0.9),
+        Some(c) => (c.is_finite() && c < 0.999).then(|| c.clamp(0.0, 0.99)),
+    }
+}
+
+/// Whether the neighbour blurs before the temporal resolve take no samples in their Ray
+/// Reconstruction variant: only with `TEMPO_RR_RT_BLUR=0` (an experiment's switch). They are
+/// kept: without them the outliers are more, and the picture no cleaner.
+fn rr_rt_no_blur() -> bool {
+    tempo_switch::number!("TEMPO_RR_RT_BLUR", u32) == Some(0)
 }
 
 /// What [`rr_reflections_of`] gives: what is left out of a program of the reflections'
@@ -574,8 +603,9 @@ pub(super) struct RrReflections {
     pub no_blur: bool,
 }
 
-/// What `TEMPO_RR_RT_BLEND` leaves out of the program with hash `h`.
-pub(super) fn rr_reflections_of(h: u64) -> RrReflections {
+/// What the Ray Reconstruction variant of the program with hash `h` leaves out; the default
+/// for a program that has no variant.
+pub(super) fn rr_variant_of(h: u64) -> RrReflections {
     match h {
         RT_OPAQUE_TEMPORAL_RESOLVE => RrReflections {
             history_cap: rr_rt_blend(),
@@ -583,9 +613,20 @@ pub(super) fn rr_reflections_of(h: u64) -> RrReflections {
         },
         RT_OPAQUE_SPATIAL_FILTER_STD | RT_OPAQUE_SPATIAL_FILTER => RrReflections {
             history_cap: None,
-            no_blur: rr_rt_blend().is_some_and(|c| c <= 0.0),
+            no_blur: rr_rt_no_blur(),
         },
         _ => RrReflections::default(),
+    }
+}
+
+/// What is left out of the program with hash `h` in the translation being made on this thread:
+/// [`rr_variant_of`] in a variant's ([`as_rr_variant`]), nothing in the program's own, which
+/// runs whenever Ray Reconstruction does not.
+pub(super) fn rr_reflections_of(h: u64) -> RrReflections {
+    if RR_VARIANT.get() {
+        rr_variant_of(h)
+    } else {
+        RrReflections::default()
     }
 }
 
@@ -975,10 +1016,14 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         });
         any = true;
     }
-    // what `TEMPO_RR_RT_BLEND` leaves out of the reflections' denoiser (tag 13): a translation
-    // of its own, kept beside the title's
-    let rr = rr_reflections_of(h);
-    if rr != RrReflections::default() {
+    // what the program's Ray Reconstruction variant leaves out, where `TEMPO_RR_RT_BLEND` makes
+    // it other than the frame's own rays (tag 13): the variant's entry in the cache is beside the
+    // program's, under the same rules
+    let rr = rr_variant_of(h);
+    if rr != RrReflections::default()
+        && (tempo_switch::number!("TEMPO_RR_RT_BLEND", f32).is_some()
+            || tempo_switch::number!("TEMPO_RR_RT_BLUR", u32).is_some())
+    {
         f.u64(13);
         match rr.history_cap {
             None => f.u64(0),
@@ -1047,6 +1092,43 @@ impl Feed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The temporal resolve of the reflections' denoiser holds its history to fewer frames in
+    /// its Ray Reconstruction variant alone: its own translation, which runs whenever Ray
+    /// Reconstruction does not, keeps the title's, and no other program has a variant.
+    #[test]
+    fn the_reflections_history_is_capped_in_the_variant_alone() {
+        // (`TEMPO_RR_RT_BLEND` and `TEMPO_RR_RT_BLUR` make the variant another.)
+        if std::env::var_os("TEMPO_RR_RT_BLEND").is_some()
+            || std::env::var_os("TEMPO_RR_RT_BLUR").is_some()
+        {
+            return;
+        }
+        let capped = RrReflections {
+            history_cap: Some(0.9),
+            no_blur: false,
+        };
+        let h = RT_OPAQUE_TEMPORAL_RESOLVE;
+        assert_eq!(rr_reflections_of(h), RrReflections::default());
+        assert_eq!(as_rr_variant(|| rr_reflections_of(h)), capped);
+        assert_eq!(rr_reflections_of(h), RrReflections::default());
+        assert!(super::super::has_rr_variant(h));
+        // (the neighbour blurs are kept)
+        for h in [RT_OPAQUE_SPATIAL_FILTER_STD, RT_OPAQUE_SPATIAL_FILTER] {
+            assert_eq!(
+                as_rr_variant(|| rr_reflections_of(h)),
+                RrReflections::default()
+            );
+            assert!(!super::super::has_rr_variant(h));
+        }
+        // (the glass resolve: not in the G-buffer the guides come from)
+        let glass = 0x3499_2f2b_65a7_89a5;
+        assert_eq!(
+            as_rr_variant(|| rr_reflections_of(glass)),
+            RrReflections::default()
+        );
+        assert!(!super::super::has_rr_variant(glass));
+    }
 
     /// Each program once per table: of a hash [`TABLE`], [`WHOLE`] or [`OWN_BARRIERS`] names
     /// twice only the first entry would be read, and a list that names one twice holds a copy

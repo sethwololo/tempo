@@ -5813,6 +5813,7 @@ impl State {
             once!("dispatch: dropped, with a graphics pipeline");
             return;
         }
+        let p = self.rr_variant(p);
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
@@ -6878,6 +6879,18 @@ impl State {
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
         }
+    }
+
+    /// The host pipeline a dispatch with `p`, the bound compute pipeline's,
+    /// runs with: its Ray Reconstruction variant
+    /// (`crate::pipeline::rr_pipeline`) in the frames Ray Reconstruction
+    /// denoises (`crate::dlss::rr_denoising`), for a program that has one;
+    /// `p` itself otherwise.
+    fn rr_variant<'p>(&self, p: &'p HostPipeline) -> &'p HostPipeline {
+        if !crate::dlss::rr_denoising() {
+            return p;
+        }
+        crate::pipeline::rr_pipeline(self.pipeline as This).unwrap_or(p)
     }
 
     /// Before a dispatch of `p`: while ray reconstruction runs, the
@@ -8892,6 +8905,11 @@ impl State {
                 crate::indirect::guard(&shaders);
             }
             return false;
+        };
+        let p = if kind == DISPATCH && p.compute {
+            self.rr_variant(p)
+        } else {
+            p
         };
         // Indirect rectangles (the title's tiled lighting, 256
         // indirect draws a frame, makes their corners from the vertex

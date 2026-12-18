@@ -431,6 +431,9 @@ enum Form {
     /// its own (`tempo_shader::emit::without_promotion`): the interface a
     /// replacement was made against.
     Unpromoted,
+    /// A program's Ray Reconstruction variant
+    /// (`tempo_shader::emit::translate_rr_variant`).
+    RayReconstruction,
 }
 
 /// The translation of `container` in `form`.
@@ -447,6 +450,7 @@ fn translate(container: &[u8], form: Form) -> Result<Translated, String> {
         Form::Plain => crate::shader_cache::host_shader(container)?,
         Form::QuadMasked => crate::shader_cache::host_shader_quad_masked(container)?,
         Form::Unpromoted => crate::shader_cache::host_shader_unpromoted(container)?,
+        Form::RayReconstruction => crate::shader_cache::host_shader_rr_variant(container)?,
     };
     Ok(native_half(host, programs))
 }
@@ -590,6 +594,9 @@ struct Pipeline {
     /// start if the list had it (`make::listed`), else queued when a draw
     /// first asks for it.
     quad: OnceLock<Arc<make::Pending>>,
+    /// Its Ray Reconstruction variant's ([`rr_pipeline`]), queued when a
+    /// dispatch first asks for it; `None` for a pipeline that has none.
+    rr: OnceLock<Option<Arc<make::Pending>>>,
     /// One of the ray-tracing structure builder's ([`of_builder`]): never made nor run.
     builder: bool,
 }
@@ -643,6 +650,57 @@ pub(crate) fn quad_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
         p.quad
             .get_or_init(|| make::shared(make::Pending::quad_of(&p.host))),
     )
+}
+
+/// The Ray Reconstruction variant of a title compute pipeline's host
+/// pipeline: its program's variant in place of the program
+/// (`tempo_shader::emit::translate_rr_variant`: the temporal resolve of the
+/// title's opaque ray-traced reflections with its history held to fewer
+/// frames, `docs/notes/rt-reflection-denoiser.md`). `None` for a pipeline
+/// that has none (all but that one), while it is being made, or if it cannot be made:
+/// the dispatch then runs the program as the title's.
+pub(crate) fn rr_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
+    if this.is_null() {
+        return None;
+    }
+    let p = pipeline(this);
+    let variant = p.rr.get_or_init(|| {
+        let [program] = &p.shaders[..] else {
+            return None;
+        };
+        if program.stage != "compute"
+            || !u64::from_str_radix(&program.hash, 16).is_ok_and(tempo_shader::emit::has_rr_variant)
+            || program.translated()?.replaced
+        {
+            return None;
+        }
+        let made = match translate(&program.container, Form::RayReconstruction) {
+            Ok(made) => made,
+            Err(e) => {
+                tracing::warn!(
+                    hash = %program.hash,
+                    error = %e,
+                    "Ray Reconstruction variant: does not translate, the program runs as the title's"
+                );
+                return None;
+            }
+        };
+        tracing::debug!(hash = %program.hash, "Ray Reconstruction variant: translated");
+        let translated = OnceLock::new();
+        let _ = translated.set(Some(made));
+        // (The program's own hash: what is done by it holds for the variant.)
+        let shader = Arc::new(Shader {
+            stage: program.stage,
+            hash: program.hash.clone(),
+            container: program.container.clone(),
+            translated,
+            quad: OnceLock::new(),
+            cull: program.cull,
+            composite: program.composite,
+        });
+        Some(make::shared(make::Pending::rr_of(&p.host, shader)))
+    });
+    make::ready(variant.as_ref()?)
 }
 
 /// Host pipelines queued and not made yet.
@@ -841,6 +899,7 @@ fn hand_out(
         packet: [0; 8],
         host,
         quad,
+        rr: OnceLock::new(),
         builder,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),

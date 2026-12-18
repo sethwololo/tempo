@@ -1009,7 +1009,7 @@ impl Shader {
         // outputs too.
         self.m
             .set_fast_fp(super::shader_opt() & super::bitcode::opt::FAST != 0);
-        // What is left out of the reflections' denoiser for Ray
+        // What is taken from the reflections' denoiser for Ray
         // Reconstruction (`by_hash::rr_reflections_of`), before the clean-up,
         // which then takes away what nothing reads any more. (larp-frontier
         // `crates/larp-shader/src/emit/shader.rs`, GPL-3.0-or-later, after
@@ -1028,7 +1028,7 @@ impl Shader {
             super::sites::note(
                 super::by_hash::current_hash(),
                 &format!(
-                    "the reflections' denoiser for Ray Reconstruction (TEMPO_RR_RT_BLEND): {left_out} places changed"
+                    "the Ray Reconstruction variant of the reflections' denoiser: {left_out} places changed"
                 ),
             );
         }

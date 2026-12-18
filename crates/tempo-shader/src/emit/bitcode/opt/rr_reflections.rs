@@ -1,15 +1,17 @@
-//! The title's denoiser of its opaque ray-traced reflections, left out for
-//! DLSS Ray Reconstruction to do the denoising in its place
-//! (`crate::emit::by_hash::rr_reflections`): two passes of our own over the
+//! The title's denoiser of its opaque ray-traced reflections, held back
+//! while DLSS Ray Reconstruction denoises
+//! (`crate::emit::by_hash::rr_variant_of`): two passes of our own over the
 //! translation of three of the title's programs, which find what they
 //! change by its shape and leave a program without it as it is.
 //!
 //! - [`Module::cap_rt_temporal_resolve`], for the temporal resolve
 //!   (`CS_TemporalResolve2_Opaque_FrameStatistics`): its blend of the
-//!   history into the frame's reflections is capped, or left out.
+//!   history into the frame's reflections is capped (the variant's default,
+//!   at 0.9), or left out.
 //! - [`Module::bypass_rt_spatial_filter`], for the two neighbour blurs
 //!   before it (`CS_SpatialFilter_Std`, `CS_SpatialFilter`): their sample
-//!   count is made 0, the path the programs themselves take for a mirror.
+//!   count is made 0, the path the programs themselves take for a mirror
+//!   (an experiment's switch alone: the blurs are kept by default).
 //!
 //! What the programs do and the shapes looked for:
 //! `docs/notes/rt-reflection-denoiser.md`.

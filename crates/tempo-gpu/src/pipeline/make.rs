@@ -113,6 +113,16 @@ impl Pending {
         }
     }
 
+    /// What the Ray Reconstruction variant of `base`'s host compute pipeline
+    /// is made from (`super::rr_pipeline`): `program`, its program's variant,
+    /// and a key of its own.
+    pub(crate) fn rr_of(base: &Pending, program: Arc<Shader>) -> Pending {
+        Pending {
+            key: rr_key(&base.key),
+            ..Pending::new(vec![program], None)
+        }
+    }
+
     /// What identifies it across runs ([`key_of`]).
     pub(crate) fn key(&self) -> &str {
         &self.key
@@ -1125,6 +1135,11 @@ fn until_made(p: &Pending, left: Duration) {
 /// The key of the quad mask variant of the pipeline with `key`.
 fn quad_key(key: &str) -> String {
     blake3::hash(format!("{key} quad mask").as_bytes()).to_hex()[..32].to_owned()
+}
+
+/// The key of the Ray Reconstruction variant of the pipeline with `key`.
+fn rr_key(key: &str) -> String {
+    blake3::hash(format!("{key} ray reconstruction").as_bytes()).to_hex()[..32].to_owned()
 }
 
 /// Title pipelines by key: the title's creation of one the list named
