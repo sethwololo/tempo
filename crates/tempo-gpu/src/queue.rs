@@ -581,8 +581,10 @@ fn submit_behind(this: This, lists: &[This]) {
     } else {
         Vec::new()
     };
-    crate::dlssfg::submitted(lists);
-    crate::behind::submit(this as usize, head, parts);
+    // An upscaler dispatch among them goes with the submission: the present
+    // that takes its inputs is the line's too.
+    let inputs = crate::dlssfg::taken(lists);
+    crate::behind::submit(this as usize, head, parts, inputs);
 }
 
 /// bandaid (`crate::behind`), on the line's thread: what [`submit_cut`] does with a
@@ -1019,7 +1021,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             // bandaid (`crate::behind`): prepared and sent by the line's thread, behind this call.
             if crate::behind::on() {
                 if ahead.is_some() {
-                    crate::behind::submit(this as usize, ahead, Vec::new());
+                    crate::behind::submit(this as usize, ahead, Vec::new(), None);
                 }
                 submit_behind(this, lists);
             } else {
@@ -1421,7 +1423,7 @@ extern "system" fn present(
                 over = others;
             }
         }
-        crate::behind::present(texture, over);
+        crate::behind::present(texture, over, crate::reflex::present_called());
         return S_OK;
     }
     // The present is sent ahead too: what waits for a value a flight will
@@ -1514,6 +1516,7 @@ extern "system" fn present(
 pub(crate) fn line_present(
     texture: Option<std::sync::Arc<crate::resource::HostTexture>>,
     over: Vec<std::sync::Arc<crate::resource::HostTexture>>,
+    reflex: Option<(u64, bool)>,
 ) {
     if crate::host::late() {
         release_held(false, Releaser::Present);
@@ -1524,7 +1527,7 @@ pub(crate) fn line_present(
     if let Some(texture) = texture
         && let Some(host) = crate::host::host()
     {
-        let reflex = crate::reflex::present_begin();
+        let reflex = crate::reflex::present_begin_of(reflex);
         let _ = host.present(&texture, &over, frame);
         crate::reflex::present_end(reflex);
     }

@@ -192,7 +192,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_XLATE_CLASS=fast` | Translating threads on the fast cores at normal priority, always. |
 | `TEMPO_XLATE_LEVEL=title` or `above` | Translating threads at the title's top worker level at all times (`above`: one step over it). |
 | `TEMPO_XLATE_PRIO=below` or `lowest` | Translating threads below normal priority, so the title's threads get a processor first; normal while an execute waits. |
-| `TEMPO_BEHIND=1` | Submissions sent ahead go through a line of their own thread: the title runs at most `TEMPO_BEHIND_FRAMES` (1) presents ahead of what is sent, and a submission returns once at most `TEMPO_BEHIND_DEPTH` (64) are in the line; `TEMPO_BEHIND_PRIORITY=1` raises the line's thread. |
+| `TEMPO_BEHIND=1` | On by default (`off` turns it off). Submissions sent ahead go through a line of their own thread: the title runs at most `TEMPO_BEHIND_FRAMES` (1) presents ahead of what is sent, and a submission returns once at most `TEMPO_BEHIND_DEPTH` (64) are in the line; `TEMPO_BEHIND_PRIORITY=1` raises the line's thread. |
 | `TEMPO_LATE_MOST` | The most host lists in the air before the submitting thread waits for fewer. |
 | `TEMPO_LIST_KEEP_KB` | The largest a host list's containers may stay, in KiB, when the list is kept for reuse. |
 | `TEMPO_PRESEND=<ms>` | A thread makes a submission of no title list once the title's submitting thread has been out of every execute that long (`1`: 2 ms). |

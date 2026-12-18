@@ -1,5 +1,5 @@
 //! bandaid: the title's queue calls done by a thread of ours, in the title's
-//! order (`TEMPO_BEHIND=1`, off by default; needs submissions sent ahead,
+//! order (`TEMPO_BEHIND=1`, a default switch; needs submissions sent ahead,
 //! `crate::host::late`).
 //!
 //! Why: with the lists' translation off the recording threads
@@ -51,9 +51,15 @@
 //! title runs at most that many frames ahead of what is sent; a submission
 //! returns when at most `TEMPO_BEHIND_DEPTH` (64) are in it.
 //!
-//! Not handled: frame generation (`crate::dlssfg::submitted` is told at the
-//! title's call, the present that takes it is the line's, a frame later at
-//! the most); a fence the title releases while its Signal is in the line
+//! Frame generation goes by the inputs of the upscaler dispatch last
+//! submitted before a present. They are taken at the title's call and travel
+//! with the submission (`crate::dlssfg::taken` and `given`), so the line's
+//! present finds its own frame's and not those of a frame the title has
+//! submitted since. Reflex's markers of a present name the frame the title's
+//! submit thread was at when it called (`crate::reflex::present_called`), not
+//! the one it has begun since.
+//!
+//! Not handled: a fence the title releases while its Signal is in the line
 //! (as with a Signal a queue holds).
 //!
 //! Locks: [`LINE`] guards the entries and the counts of what is in the line
@@ -79,6 +85,9 @@ pub(crate) enum Job {
         queue: usize,
         head: Option<(Vec<crate::list::Detached>, Vec<usize>)>,
         parts: crate::list::Parts,
+        /// What frame generation goes by, if an upscaler dispatch is among
+        /// the lists (`crate::dlssfg::taken`).
+        inputs: Option<crate::dlssfg::Inputs>,
         called: Instant,
     },
     /// A queue's Signal of a fence (its address).
@@ -98,6 +107,9 @@ pub(crate) enum Job {
     Present {
         texture: Option<Arc<HostTexture>>,
         over: Vec<Arc<HostTexture>>,
+        /// The Reflex frame the title's submission ended with at its call
+        /// (`crate::reflex::present_called`).
+        reflex: Option<(u64, bool)>,
         called: Instant,
     },
 }
@@ -250,6 +262,15 @@ fn started() -> bool {
         );
         return false;
     }
+    // Diagnostics: a captured frame's dumps and pass records go by the
+    // title's own present and by what was submitted before it.
+    #[cfg(feature = "diagnostics")]
+    if crate::capture::folder().is_some() {
+        tracing::info!(
+            "TEMPO_BEHIND=1: not while frames are captured (TEMPO_CAPTURE): the title's threads submit as before"
+        );
+        return false;
+    }
     let worker = || {
         crate::host::frame_thread();
         // `TEMPO_BEHIND_PRIORITY=1` (off by default): the line's thread above normal priority, as the
@@ -318,9 +339,13 @@ fn serve() {
                 queue,
                 head,
                 parts,
+                inputs,
                 called,
             } => {
                 lag(SUBMIT_LAG, called);
+                if let Some(inputs) = inputs {
+                    crate::dlssfg::given(inputs);
+                }
                 crate::parwaits::line(true);
                 crate::queue::line_submit(queue as This, head, parts);
                 crate::parwaits::line(false);
@@ -343,10 +368,11 @@ fn serve() {
             Job::Present {
                 texture,
                 over,
+                reflex,
                 called,
             } => {
                 lag(PRESENT_LAG, called);
-                crate::queue::line_present(texture, over);
+                crate::queue::line_present(texture, over, reflex);
             }
         }
         add(BUSY + kind as usize - 1, began.elapsed().as_micros() as u64);
@@ -441,12 +467,14 @@ pub(crate) fn submit(
     queue: usize,
     head: Option<(Vec<crate::list::Detached>, Vec<usize>)>,
     parts: crate::list::Parts,
+    inputs: Option<crate::dlssfg::Inputs>,
 ) {
     add(SUBMITS, 1);
     push(Job::Submit {
         queue,
         head,
         parts,
+        inputs,
         called: Instant::now(),
     });
     let most = runs_most();
@@ -481,11 +509,16 @@ pub(crate) fn wait(queue: usize, fence: usize, value: u64) {
 
 /// The title's present: into the line, and the title's thread stands until
 /// at most [`frames_most`] presents are in the line or being done.
-pub(crate) fn present(texture: Option<Arc<HostTexture>>, over: Vec<Arc<HostTexture>>) {
+pub(crate) fn present(
+    texture: Option<Arc<HostTexture>>,
+    over: Vec<Arc<HostTexture>>,
+    reflex: Option<(u64, bool)>,
+) {
     add(PRESENTS, 1);
     push(Job::Present {
         texture,
         over,
+        reflex,
         called: Instant::now(),
     });
     let most = frames_most();
