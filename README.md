@@ -102,6 +102,24 @@ review, and corrections are welcome. The advanced settings, the logs and errors 
 Everything the layer writes is under `%LOCALAPPDATA%\tempo`: `data` (saves, settings, profiles,
 logs) and `cache` (translated shaders and pipelines, which can always be made again).
 
+### HDR
+
+With Windows' HDR on for the display, *Settings > Display > HDR* set to **on** makes the game
+render HDR10 itself: no ReShade or add-on is needed. The row is read when the game starts (the game
+asks about the display once), and with Windows' HDR off the run stays SDR and says so. The rest
+changes while the game runs, from the launcher or the F10 menu:
+
+| Row | What it does |
+| --- | --- |
+| HDR brightness, HDR peak brightness, HDR black level | The game's own three HDR settings, as its console menu has them. Peak is the display's unless chosen; black level 0 leaves black as black (an OLED), higher values lift the darkest tones. |
+| HDR paper white | The brightness of white in tempo's panels and in the game's interface: 203 nits unless chosen. |
+| HDR tone mapper | *The game's*, or *RenoDRT*: shadows and mid tones stay the game's and highlights go up to the HDR peak brightness. With the game's own, a brightness under 50 also dims the highlights (at 25 they end under half the peak). |
+| *Advanced > HDR grading* | Contrast, highlights, shadows, black floor, saturation and highlight saturation under either tone mapper; blowout, hue correction and white clip under RenoDRT. Each does nothing at its default. |
+
+DLSS, DLSS frame generation, LumaSharpen and Vibrance were measured in HDR and work as in SDR;
+the other upscalers and frame generators have not been seen in HDR yet. What the game does in
+HDR, and the numbers measured, are in [docs/notes/hdr.md](docs/notes/hdr.md).
+
 ### Components
 
 Each is downloaded from its maker when asked, checked against the SHA-256 the launcher pins and its
