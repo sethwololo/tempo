@@ -62,9 +62,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     };
     dim(
         ui,
-        tr(
-            "Runtimes from Microsoft, NVIDIA, AMD and Intel, and the SDL library, that tempo loads but does not ship. Each is downloaded from its maker only when you ask, under its licence, and checked against the version pinned here (and its signature, where its maker signs it) before it is put beside tempo.exe.",
-        ),
+        tr("launcher.components.runtimes_from_microsoft_nvidia_amd_and"),
     );
     ui.add_space(10.0);
     let installing = app.components.installing();
@@ -99,11 +97,14 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                         .monospace()
                         .color(colour::DIM),
                 );
-                if ui.small_button(tr("Open its folder")).clicked() {
+                if ui.small_button(tr("common.open_its_folder")).clicked() {
                     crate::open_folder(&tempo_dir);
                 }
                 if ui
-                    .add_enabled(!installing, egui::Button::new(tr("Look again")).small())
+                    .add_enabled(
+                        !installing,
+                        egui::Button::new(tr("launcher.components.look_again")).small(),
+                    )
                     .clicked()
                 {
                     app.components.found = None;
@@ -141,13 +142,15 @@ fn component(
                     ui.spinner();
                 }
                 Some(Found::Installed) => {
-                    ui.colored_label(colour::OK, tr("Installed"));
+                    ui.colored_label(colour::OK, tr("launcher.components.installed"));
                 }
                 Some(Found::Missing) => {
-                    ui.label(RichText::new(tr("Not installed")).color(colour::DIM));
+                    ui.label(
+                        RichText::new(tr("launcher.components.not_installed")).color(colour::DIM),
+                    );
                 }
                 Some(Found::Other { .. }) => {
-                    ui.colored_label(colour::AMBER, tr("Another version"));
+                    ui.colored_label(colour::AMBER, tr("launcher.components.another_version"));
                 }
             },
         );
@@ -157,10 +160,13 @@ fn component(
     if let Some(Found::Other { missing, changed }) = state {
         let mut parts = Vec::new();
         if !changed.is_empty() {
-            parts.push(trf("Not the version pinned: {0}", &[&changed.join(", ")]));
+            parts.push(trf(
+                "launcher.components.not_the_version_pinned",
+                &[&changed.join(", ")],
+            ));
         }
         if !missing.is_empty() {
-            parts.push(trf("Missing: {0}", &[&missing.join(", ")]));
+            parts.push(trf("launcher.components.missing", &[&missing.join(", ")]));
         }
         ui.colored_label(colour::AMBER, parts.join("; "));
     }
@@ -170,7 +176,7 @@ fn component(
         ui.colored_label(
             colour::AMBER,
             trf(
-                "{0} names {1}: the game uses that folder, not this one.",
+                "launcher.components.names_the_game_uses_that_folder",
                 &[&var, &PathBuf::from(named).display()],
             ),
         );
@@ -178,7 +184,7 @@ fn component(
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(trf(
-                "From {0}, {1} MB.",
+                "launcher.components.from_mb",
                 &[
                     &c.host(),
                     &format!("{:.0}", c.download_bytes() as f64 / 1e6),
@@ -186,20 +192,20 @@ fn component(
             ))
             .color(colour::DIM),
         );
-        ui.hyperlink_to(tr("Licence"), c.licence);
+        ui.hyperlink_to(tr("launcher.components.licence"), c.licence);
     });
     ui.add_space(4.0);
     let install = app.components.installs[i].clone();
     let under_way = install.as_ref().is_some_and(|j| j.outcome.get().is_none());
     ui.horizontal_wrapped(|ui| {
         if let Some(job) = install.as_ref().filter(|_| under_way) {
-            if ui.button(tr("Cancel")).clicked() {
+            if ui.button(tr("common.cancel")).clicked() {
                 job.cancel.store(true, Ordering::Relaxed);
             }
             let p = job.progress.lock().unwrap();
             let bar = egui::ProgressBar::new(p.done as f32 / p.total.max(1) as f32)
                 .text(trf(
-                    "{0}: {1} of {2} MB",
+                    "common.of_mb",
                     &[
                         &p.step,
                         &format!("{:.0}", p.done as f64 / 1e6),
@@ -212,15 +218,13 @@ fn component(
         }
         let ready = !busy && state.is_some();
         let label = match state {
-            Some(Found::Other { .. }) => trf("Install {0}", &[&c.version]),
-            _ => tr("Install").to_owned(),
+            Some(Found::Other { .. }) => trf("launcher.components.install_named", &[&c.version]),
+            _ => tr("launcher.components.install").to_owned(),
         };
         if state != Some(&Found::Installed) {
             let button = ui
                 .add_enabled(ready, egui::Button::new(label))
-                .on_disabled_hover_text(tr(
-                    "Not while the game, the precompile or another install runs.",
-                ));
+                .on_disabled_hover_text(tr("common.not_while_the_game_the_precompile"));
             if button.clicked() {
                 let ctx = ctx.clone();
                 app.components.installs[i] =
@@ -232,14 +236,12 @@ fn component(
         }
         if matches!(state, Some(Found::Installed | Found::Other { .. })) {
             let button = ui
-                .add_enabled(ready, egui::Button::new(tr("Remove")))
-                .on_disabled_hover_text(tr(
-                    "Not while the game, the precompile or another install runs.",
-                ));
+                .add_enabled(ready, egui::Button::new(tr("common.remove")))
+                .on_disabled_hover_text(tr("common.not_while_the_game_the_precompile"));
             if button.clicked() {
                 app.components.asked_remove = Some(i);
             }
-            if ui.small_button(tr("Open its folder")).clicked() {
+            if ui.small_button(tr("common.open_its_folder")).clicked() {
                 crate::open_folder(&folder);
             }
         }
@@ -260,23 +262,23 @@ fn confirm_remove(app: &mut App, ctx: &egui::Context, i: usize, folder: &Path) {
     let c = &ALL[i];
     let modal = egui::Modal::new(egui::Id::new("remove component")).show(ctx, |ui| {
         ui.set_width(400.0);
-        ui.heading(trf("Remove {0}?", &[&c.label]));
+        ui.heading(trf("common.remove_ask", &[&c.label]));
         ui.add_space(6.0);
         let names: Vec<_> = c.files.iter().map(|f| f.name).collect();
         ui.label(trf(
-            "Deletes {0} from {1}.",
+            "launcher.components.deletes_from",
             &[&names.join(", "), &folder.display()],
         ));
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button(tr("Remove")).clicked() {
+            if ui.button(tr("common.remove")).clicked() {
                 app.components.failed_remove = components::remove(c, folder).err();
                 app.components.installs[i] = None;
                 app.components.found = None;
                 app.system = None;
                 app.components.asked_remove = None;
             }
-            if ui.button(tr("Cancel")).clicked() {
+            if ui.button(tr("common.cancel")).clicked() {
                 app.components.asked_remove = None;
             }
         });

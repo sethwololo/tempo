@@ -76,9 +76,7 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "DirectX 12 Agility SDK",
         version: "1.620.2",
-        about: key(
-            "Microsoft's Direct3D 12 runtime, newer than Windows' own: the layer needs it for buffer views by byte offset. Without it, Windows' runtime is used and those views are made by element.",
-        ),
+        about: key("launcher.components.microsofts_direct3d_12_runtime_newer_than"),
         licence: "https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2/License",
         folder: vendor::AGILITY,
         source: Source::Archive {
@@ -103,9 +101,7 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "NVIDIA Streamline",
         version: "2.14.16",
-        about: key(
-            "DLSS frame generation, and Reflex through it. Without it, no frame generation, and Reflex is the driver's own.",
-        ),
+        about: key("launcher.components.dlss_frame_generation_and_reflex_through"),
         licence: "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/license.txt",
         folder: vendor::STREAMLINE,
         source: Source::Archive {
@@ -150,9 +146,7 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "NVIDIA DLSS",
         version: "310.9.16",
-        about: key(
-            "The DLSS upscaling model of this version. Without it, DLSS uses the model the driver keeps, where it keeps one.",
-        ),
+        about: key("launcher.components.the_dlss_upscaling_model_of_this"),
         licence: "https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt",
         folder: vendor::DLSS,
         source: Source::Files { bytes: 58_956_912 },
@@ -166,9 +160,7 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "AMD FidelityFX",
         version: "2.4.0",
-        about: key(
-            "FSR upscaling and frame generation, in place of DLSS. Without it, FSR is not offered.",
-        ),
+        about: key("launcher.components.fsr_upscaling_and_frame_generation_in"),
         licence: "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md",
         folder: vendor::FSR,
         source: Source::Files { bytes: 87_382_832 },
@@ -194,9 +186,7 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "Intel XeSS",
         version: "3.0.2",
-        about: key(
-            "XeSS upscaling and frame generation, on any card (frame generation 2x, up to 4x on Intel Arc), in place of DLSS or FSR. Without it, XeSS is not offered.",
-        ),
+        about: key("launcher.components.xess_upscaling_and_frame_generation_on"),
         licence: "https://github.com/intel/xess/blob/v3.0.2/LICENSE.txt",
         folder: vendor::XESS,
         source: Source::Archive {
@@ -226,9 +216,7 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "SDL3",
         version: "3.4.22",
-        about: key(
-            "Reads the controllers Windows' XInput does not, the PlayStation DualShock 4 and DualSense among them, as the game's pad. Without it, Xbox controllers, the keyboard and the mouse still work.",
-        ),
+        about: key("launcher.components.reads_the_controllers_windows_xinput_does"),
         licence: "https://github.com/libsdl-org/SDL/blob/release-3.4.22/LICENSE.txt",
         folder: vendor::SDL,
         source: Source::Archive {
@@ -297,7 +285,7 @@ fn hash_file(path: &Path) -> std::io::Result<String> {
 }
 
 /// The outcome of an install the player cancelled.
-pub const CANCELLED: &str = key("Cancelled.");
+pub const CANCELLED: &str = key("launcher.components.cancelled");
 
 /// An install's progress, shared with the page.
 #[derive(Default)]
@@ -365,7 +353,7 @@ fn run(
         Source::Archive { url, sha256, .. } => {
             let archive = staging.join("archive");
             download(&agent, url, &archive, sha256, job, repaint)?;
-            step(job, tr("Unpacking"), repaint);
+            step(job, tr("common.unpacking"), repaint);
             unpack(&archive, c.files, staging)?;
         }
         Source::Files { .. } => {
@@ -382,7 +370,11 @@ fn run(
         }
     }
     if c.signed {
-        step(job, tr("Checking the signatures"), repaint);
+        step(
+            job,
+            tr("launcher.components.checking_the_signatures"),
+            repaint,
+        );
         for f in c.files {
             tempo_core::signature::verify(&staging.join(f.name))?;
         }
@@ -425,7 +417,11 @@ pub fn download(
     repaint: &dyn Fn(),
 ) -> Result<(), String> {
     let name = url.rsplit('/').next().unwrap_or(url);
-    step(job, &trf("Downloading {0}", &[&name]), repaint);
+    step(
+        job,
+        &trf("launcher.components.downloading", &[&name]),
+        repaint,
+    );
     let response = agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
     let mut body = response.into_body().into_reader();
     let mut file = std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;

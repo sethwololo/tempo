@@ -21,9 +21,11 @@ use std::path::Path;
 
 use eframe::egui;
 use egui::{RichText, Stroke};
-use tempo_game::settings::{Control, Page, SAFE_MODE, SETTINGS, Setting, When, file, laid_out};
+use tempo_game::settings::{
+    Control, Page, SAFE_MODE, SETTINGS, Setting, When, file, heading_in, laid_out,
+};
 use tempo_theme::colour;
-use tempo_theme::text::{tr, trf};
+use tempo_theme::text::{tr, tr_or, trf};
 
 use crate::App;
 use crate::pages::{
@@ -59,41 +61,32 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let about = if app.game.running() {
         ""
     } else {
-        tr(
-            "Each change is saved at once and read at the game's next start. In the game, the settings menu (F10) shows the same options and changes most of them at once.",
-        )
+        tr("launcher.settings.each_change_is_saved_at_once")
     };
-    title(ui, tr("Settings"), about);
+    title(ui, tr("common.settings"), about);
     let Some(folder) = app.title_folder() else {
-        ui.label(
-            RichText::new(tr(
-                "Choose the game on the Play page first: its settings are its own.",
-            ))
-            .color(colour::DIM),
-        );
+        ui.label(RichText::new(tr("common.choose_the_game_on_the_play")).color(colour::DIM));
         return;
     };
     if app.game.running() {
         ui.colored_label(
             colour::AMBER,
-            tr(
-                "The game is running: what changes here reaches it at its next start. The settings menu in the game (F10) changes these options while it runs.",
-            ),
+            tr("launcher.settings.the_game_is_running_what_changes"),
         );
         ui.add_space(8.0);
     }
     let path = folder.join("settings.ini");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|_| file::default_text());
     let mut parsed = file::File::parse(&text);
-    let mut labels: Vec<&str> = MAIN.iter().map(|p| tr(p.name())).collect();
-    labels.push(tr("Advanced"));
+    let mut labels: Vec<&str> = MAIN.iter().map(|p| p.name_in(tr_or)).collect();
+    labels.push(tr("common.advanced"));
     tabs(ui, &mut app.settings_tab, &labels);
     app.settings_tab = app.settings_tab.min(labels.len() - 1);
     let page = match MAIN.get(app.settings_tab) {
         Some(&page) => page,
         None => {
             let pages: Vec<Page> = Page::ALL.into_iter().filter(|p| p.advanced()).collect();
-            let names: Vec<&str> = pages.iter().map(|p| tr(p.name())).collect();
+            let names: Vec<&str> = pages.iter().map(|p| p.name_in(tr_or)).collect();
             ui.add_space(8.0);
             subtabs(ui, &mut app.settings_advanced, &names);
             app.settings_advanced = app.settings_advanced.min(pages.len() - 1);
@@ -101,15 +94,18 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         }
     };
     ui.add_space(6.0);
-    ui.label(RichText::new(tr(page.about())).color(colour::DIM));
+    ui.label(RichText::new(page.about_in(tr_or)).color(colour::DIM));
     ui.add_space(8.0);
     let mut changed = None;
     let mut reset = None;
     // The buttons under the list, on as many rows as the width asks for.
     let buttons = [
-        tr("Open settings folder").to_owned(),
-        trf("Reset {0} to default", &[&tr(page.name())]),
-        tr("Reset all? Click again").to_owned(),
+        tr("launcher.settings.open_settings_folder").to_owned(),
+        trf(
+            "launcher.settings.reset_to_default",
+            &[&page.name_in(tr_or)],
+        ),
+        tr("launcher.settings.reset_all_click_again").to_owned(),
     ]
     .map(|text| button_width(ui, &text));
     let under = rows(&buttons, ui.spacing().item_spacing.x, ui.available_width()) as f32;
@@ -132,7 +128,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             for (heading, s) in laid_out(page) {
                 if heading != under {
                     ui.add_space(if under.is_empty() { 2.0 } else { 16.0 });
-                    caption(ui, tr(heading), colour::SAND);
+                    caption(ui, heading_in(page, heading, tr_or), colour::SAND);
                     ui.add_space(6.0);
                     (under, n) = (heading, 0);
                 }
@@ -147,7 +143,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 let about = ui
                     .painter()
                     .layout(
-                        tr(s.about).to_owned(),
+                        s.about_in(tr_or).to_owned(),
                         egui::FontId::proportional(ABOUT),
                         colour::DIM,
                         w_name,
@@ -182,7 +178,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     // when the window is narrow (none laid over another).
     ui.horizontal_wrapped(|ui| {
         if ui
-            .button(tr("Open settings folder"))
+            .button(tr("launcher.settings.open_settings_folder"))
             .on_hover_text(path.display().to_string())
             .clicked()
         {
@@ -220,22 +216,27 @@ fn reset_buttons(ui: &mut egui::Ui, page: Page) -> Option<bool> {
     let id = egui::Id::new("settings-reset-all");
     let asked = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
     let mut reset = None;
-    let tab = trf("Reset {0} to default", &[&tr(page.name())]);
+    let tab = trf(
+        "launcher.settings.reset_to_default",
+        &[&page.name_in(tr_or)],
+    );
     if ui
         .button(tab)
-        .on_hover_text(tr("This tab's options back to their defaults."))
+        .on_hover_text(tr("launcher.settings.this_tabs_options_back_to_their"))
         .clicked()
     {
         reset = Some(false);
     }
     let all = if asked {
-        egui::Button::new(RichText::new(tr("Reset all? Click again")).color(colour::AMBER))
+        egui::Button::new(
+            RichText::new(tr("launcher.settings.reset_all_click_again")).color(colour::AMBER),
+        )
     } else {
-        egui::Button::new(tr("Reset all to default"))
+        egui::Button::new(tr("launcher.settings.reset_all_to_default"))
     };
     let all = ui
         .add(all)
-        .on_hover_text(tr("Every option on every tab back to its default."));
+        .on_hover_text(tr("launcher.settings.every_option_on_every_tab_back"));
     if all.clicked() {
         if asked {
             reset = Some(true);
@@ -275,7 +276,7 @@ pub fn current(parsed: &file::File, s: &Setting) -> Current {
     }
 }
 
-/// What `s` needs that is not chosen, said for the player: its own need, or that of the option
+/// What `s` needs that is not chosen, said for the player in the language in use: its own need, or that of the option
 /// it needs. `chosen` gives an option's choice as its text, `default` for none.
 fn unmet(s: &Setting, chosen: &dyn Fn(&Setting) -> &'static str) -> Option<&'static str> {
     let needs = s.needs()?;
@@ -283,7 +284,7 @@ fn unmet(s: &Setting, chosen: &dyn Fn(&Setting) -> &'static str) -> Option<&'sta
     if needs.any_of.contains(&chosen(other)) {
         unmet(other, chosen)
     } else {
-        Some(needs.reason)
+        Some(needs.reason_in(tr_or))
     }
 }
 
@@ -292,20 +293,17 @@ fn keys(ui: &mut egui::Ui) {
     let keys: [(&str, &str); 5] = [
         (
             "F10",
-            tr("The settings menu over the game: these options, changed while it runs."),
+            tr("launcher.settings.the_settings_menu_over_the_game"),
         ),
-        ("F9", tr("The performance overlay.")),
-        ("F7", tr("First-person view.")),
-        (
-            "F2",
-            tr("Lets the mouse cursor go; a click in the window takes it back."),
-        ),
+        ("F9", tr("launcher.settings.the_performance_overlay")),
+        ("F7", tr("launcher.settings.first_person_view")),
+        ("F2", tr("launcher.settings.lets_the_mouse_cursor_go_a")),
         (
             "Alt+Enter",
-            tr("Window or borderless over the whole monitor."),
+            tr("launcher.settings.window_or_borderless_over_the_whole"),
         ),
     ];
-    caption(ui, tr("Keys in the game"), colour::DIM);
+    caption(ui, tr("launcher.settings.keys_in_the_game"), colour::DIM);
     ui.add_space(8.0);
     for (key, does) in keys {
         ui.horizontal(|ui| {
@@ -332,11 +330,13 @@ fn name(ui: &mut egui::Ui, width: f32, s: &Setting, needs: Option<&'static str>)
             } else {
                 colour::IVORY
             };
-            ui.add(egui::Label::new(RichText::new(tr(s.label)).color(tone)).truncate());
-            let about = RichText::new(tr(s.about)).size(ABOUT).color(colour::DIM);
+            ui.add(egui::Label::new(RichText::new(s.label_in(tr_or)).color(tone)).truncate());
+            let about = RichText::new(s.about_in(tr_or))
+                .size(ABOUT)
+                .color(colour::DIM);
             ui.add(egui::Label::new(about).wrap());
             let (under, tone) = match needs {
-                Some(needs) => (tr(needs).to_owned(), colour::SAND),
+                Some(needs) => (needs.to_owned(), colour::SAND),
                 None => (default_said(s), colour::DIM),
             };
             ui.add(egui::Label::new(RichText::new(under).size(12.0).color(tone)).truncate());
@@ -413,7 +413,10 @@ fn segments_width(ui: &egui::Ui, s: &Setting) -> f32 {
     const GAP: f32 = 4.0;
     let font = egui::FontId::proportional(13.5);
     let pad = 2.0 * ui.spacing().button_padding.x;
-    let default = s.as_default().is_none().then(|| tr("Default").to_owned());
+    let default = s
+        .as_default()
+        .is_none()
+        .then(|| tr("common.default").to_owned());
     let texts = default
         .into_iter()
         .chain(s.choices.iter().map(|c| choice(c.text)));
@@ -429,7 +432,7 @@ fn segments(ui: &mut egui::Ui, s: &Setting, now: &Current) -> Option<Option<usiz
     let mut new = None;
     ui.spacing_mut().item_spacing.x = 4.0;
     if stands.is_none()
-        && segment(ui, tr("Default"), now.is_none())
+        && segment(ui, tr("common.default"), now.is_none())
             .on_hover_text(default_said(s))
             .clicked()
     {
@@ -485,7 +488,7 @@ fn slider(
             ui.add(egui::Label::new(said).truncate());
         }
         None => {
-            let said = RichText::new(tr("Default")).color(colour::DIM);
+            let said = RichText::new(tr("common.default")).color(colour::DIM);
             ui.add(egui::Label::new(said).truncate())
                 .on_hover_text(default_said(s));
         }
@@ -498,7 +501,7 @@ fn list(ui: &mut egui::Ui, width: f32, s: &Setting, now: &Current) -> Option<Opt
     let default = default_said(s);
     let text_of = |i: usize| {
         if Some(i) == stands {
-            trf("{0} (default)", &[&choice(s.choices[i].text)])
+            trf("launcher.settings.default", &[&choice(s.choices[i].text)])
         } else {
             choice(s.choices[i].text)
         }
@@ -507,8 +510,8 @@ fn list(ui: &mut egui::Ui, width: f32, s: &Setting, now: &Current) -> Option<Opt
         Ok(Some(i)) => text_of(*i),
         Ok(None) => stands.map_or_else(|| default.clone(), text_of),
         // The run takes an option read at its start as it is written; another's is ignored.
-        Err(text) if s.at_launch() => trf("{0} (custom)", &[text]),
-        Err(text) => trf("{0} (not a value it takes)", &[text]),
+        Err(text) if s.at_launch() => trf("launcher.settings.custom", &[text]),
+        Err(text) => trf("launcher.settings.not_a_value_it_takes", &[text]),
     };
     let chosen = now.clone().ok();
     let mut new = None;
@@ -566,7 +569,7 @@ impl Marks {
             reset: *now != Ok(None),
             start: matches!(s.when, When::Start(_)),
             safe,
-            wins: wins.map(|set| trf("{0} wins", &[&set])),
+            wins: wins.map(|set| trf("launcher.settings.wins", &[&set])),
         }
     }
 
@@ -575,17 +578,14 @@ impl Marks {
     fn said(&self) -> Vec<(&str, egui::Color32, &'static str)> {
         let mut said = Vec::new();
         if self.start {
-            let about =
-                tr("Given to the game as it starts: a change here is taken at the next start.");
-            said.push((tr("At the start"), colour::SAND, about));
+            let about = tr("launcher.settings.given_to_the_game_as_it");
+            said.push((tr("launcher.settings.at_the_start"), colour::SAND, about));
         }
         if self.safe {
-            said.push((tr("Off in safe mode"), colour::DIM, ""));
+            said.push((tr("launcher.settings.off_in_safe_mode"), colour::DIM, ""));
         }
         if let Some(wins) = &self.wins {
-            let about = tr(
-                "The launcher's environment sets this; the game inherits it, and it wins over the file.",
-            );
+            let about = tr("launcher.settings.the_launchers_environment_sets_this_the");
             said.push((wins.as_str(), colour::ORANGE, about));
         }
         said
@@ -597,7 +597,9 @@ impl Marks {
         let body = egui::TextStyle::Body.resolve(ui.style());
         let gap = ui.spacing().item_spacing.x;
         let said = self.said();
-        let button = self.reset.then(|| button_width(ui, tr("Reset")));
+        let button = self
+            .reset
+            .then(|| button_width(ui, tr("launcher.settings.reset")));
         let texts = said
             .iter()
             .map(|(text, _, _)| text_width(ui, text, body.clone()));
@@ -621,7 +623,7 @@ impl Marks {
         let marks = |ui: &mut egui::Ui| {
             let back = self.reset
                 && ui
-                    .small_button(tr("Reset"))
+                    .small_button(tr("launcher.settings.reset"))
                     .on_hover_text(default_said(s))
                     .clicked();
             for (text, tone, about) in self.said() {

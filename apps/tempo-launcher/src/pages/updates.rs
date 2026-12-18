@@ -84,10 +84,7 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 None
             }
-            Err(e) => Some(trf(
-                "The other version is in place, but the launcher did not start again ({0}): close it and open it again.",
-                &[&e],
-            )),
+            Err(e) => Some(trf("launcher.updates.the_other_version_is_in_place", &[&e])),
         },
         Err(why) if why == components::CANCELLED => Some(tr(&why).to_owned()),
         Err(why) => Some(why),
@@ -102,13 +99,13 @@ pub fn notice(app: &App) -> Option<(String, egui::Color32)> {
         return None;
     }
     if let Some(release) = page.newer() {
-        let said = trf("Update available: {0}", &[&release.version]);
+        let said = trf("launcher.updates.update_available", &[&release.version]);
         return Some((said, colour::OK));
     }
     let current = Version::current();
     page.from
         .filter(|from| !page.seen && *from < current)
-        .map(|_| (trf("Updated to {0}", &[&current]), colour::OK))
+        .map(|_| (trf("launcher.updates.updated_to", &[&current]), colour::OK))
 }
 
 /// On the Play page: how this version stands against the latest release in a headline and a
@@ -116,10 +113,10 @@ pub fn notice(app: &App) -> Option<(String, egui::Color32)> {
 pub fn brief(app: &mut App, ui: &mut egui::Ui) {
     use egui_flex::{Flex, item};
     let ctx = ui.ctx().clone();
-    caption(ui, tr("Updates"), colour::DIM);
+    caption(ui, tr("common.updates"), colour::DIM);
     ui.add_space(6.0);
     let current = Version::current();
-    let this = trf("This is tempo {0}.", &[&current]);
+    let this = trf("launcher.updates.this_is_tempo", &[&current]);
     let headline = |ui: &mut egui::Ui, text: String, tone| {
         let text = RichText::new(text)
             .font(tempo_theme::bold(17.0))
@@ -131,31 +128,43 @@ pub fn brief(app: &mut App, ui: &mut egui::Ui) {
     let checking = matches!(asked, Some(None));
     let newer = page.newer().map(|release| release.version);
     if page.running() {
-        headline(ui, tr("Updating").to_owned(), colour::AMBER);
+        headline(
+            ui,
+            tr("launcher.updates.updating").to_owned(),
+            colour::AMBER,
+        );
     } else if let Some(version) = newer {
-        headline(ui, trf("tempo {0} is out", &[&version]), colour::AMBER);
+        headline(
+            ui,
+            trf("launcher.updates.tempo_is_out", &[&version]),
+            colour::AMBER,
+        );
         dim(ui, &this);
     } else {
         match asked {
             Some(Some(Ok(_))) => {
-                headline(ui, tr("tempo is up to date").to_owned(), colour::OK);
+                headline(
+                    ui,
+                    tr("launcher.updates.tempo_is_up_to_date").to_owned(),
+                    colour::OK,
+                );
                 dim(ui, &this);
             }
             Some(Some(Err(why))) => {
                 headline(ui, this, colour::IVORY);
-                let said = trf("Not checked: {0}", &[why]);
+                let said = trf("common.not_checked", &[why]);
                 ui.add(egui::Label::new(RichText::new(said).color(colour::AMBER)).wrap());
             }
             Some(None) => {
                 headline(ui, this, colour::IVORY);
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.weak(tr("Checking…"));
+                    ui.weak(tr("common.checking"));
                 });
             }
             None => {
                 headline(ui, this, colour::IVORY);
-                dim(ui, tr("Not checked for updates yet."));
+                dim(ui, tr("launcher.updates.not_checked_for_updates_yet"));
             }
         }
     }
@@ -168,17 +177,17 @@ pub fn brief(app: &mut App, ui: &mut egui::Ui) {
         .align_items(egui_flex::FlexAlign::Center)
         .show(ui, |flex| {
             if let Some(version) = newer {
-                let label = RichText::new(trf("Update to {0}", &[&version]))
+                let label = RichText::new(trf("launcher.updates.update_to", &[&version]))
                     .font(tempo_theme::semibold(14.5))
                     .color(colour::BLACK);
                 let button = egui::Button::new(label).fill(colour::AMBER);
                 open |= flex.add(item(), button).clicked();
             } else {
-                let button = egui::Button::new(tr("Check for updates"));
+                let button = egui::Button::new(tr("launcher.updates.check_for_updates"));
                 let item = item().enabled(!checking && !app.updates.running());
                 check = flex.add(item, button).clicked();
             }
-            let link = egui::Link::new(tr("Updates, on the System page"));
+            let link = egui::Link::new(tr("launcher.updates.updates_on_the_system_page"));
             open |= flex.add(item(), link).clicked();
         });
     if check {
@@ -193,7 +202,7 @@ pub fn brief(app: &mut App, ui: &mut egui::Ui) {
 /// What keeps an update from starting now, if anything.
 fn busy(app: &App) -> Option<&'static str> {
     (app.game.running() || app.precompile.running() || app.components.installing())
-        .then(|| tr("Not while the game, the precompile or another install runs."))
+        .then(|| tr("common.not_while_the_game_the_precompile"))
 }
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
@@ -205,7 +214,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         app.updates.previous = Some(kept.map(|(version, _)| version));
     }
     card(ui, |ui| {
-        caption(ui, tr("Updates"), colour::DIM);
+        caption(ui, tr("common.updates"), colour::DIM);
         ui.add_space(6.0);
         state(app, ui, current);
         ui.add_space(10.0);
@@ -221,38 +230,38 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(10.0);
         dim(
             ui,
-            tr(
-                "An update is downloaded from github.com only when you ask, checked against the SHA-256 GitHub publishes for it, and put in the place of the programs here; the launcher then starts again. The programs are not signed: the hash shows the download arrived whole, not who made it. Your settings, saves and components stay, and the version replaced is kept for a roll back.",
-            ),
+            tr("launcher.updates.an_update_is_downloaded_from_github"),
         );
     });
     ui.add_space(16.0);
     card(ui, |ui| {
-        caption(ui, tr("When the launcher starts"), colour::DIM);
+        caption(
+            ui,
+            tr("launcher.updates.when_the_launcher_starts"),
+            colour::DIM,
+        );
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             switch(ui, &mut app.choices.check_updates);
             ui.add_space(8.0);
-            ui.label(RichText::new(tr("Check for updates")).color(colour::TEXT));
+            ui.label(RichText::new(tr("launcher.updates.check_for_updates")).color(colour::TEXT));
         });
         ui.add_space(4.0);
         dim(
             ui,
-            tr(
-                "The launcher asks github.com which is tempo's latest release. Off, it asks only when you click Check for updates.",
-            ),
+            tr("launcher.updates.the_launcher_asks_github_com_which"),
         );
     });
     let known = app.updates.latest.as_ref().and_then(|asked| asked.get());
     if let Some(Ok(release)) = known.cloned() {
         ui.add_space(16.0);
         card(ui, |ui| {
-            let what = trf("What is new in {0}", &[&release.version]);
+            let what = trf("launcher.updates.what_is_new_in", &[&release.version]);
             caption(ui, &what, colour::DIM);
             ui.add_space(8.0);
             notes(ui, &release.notes);
             ui.add_space(8.0);
-            ui.hyperlink_to(tr("The release's page"), &release.page);
+            ui.hyperlink_to(tr("launcher.updates.the_releases_page"), &release.page);
         });
     }
     if app.updates.asked_roll_back {
@@ -265,9 +274,9 @@ fn state(app: &App, ui: &mut egui::Ui, current: Version) {
     let page = &app.updates;
     if let Some(from) = page.from.filter(|from| *from != current) {
         let said = if from < current {
-            trf("Updated from {0} to {1}.", &[&from, &current])
+            trf("launcher.updates.updated_from_to", &[&from, &current])
         } else {
-            trf("Rolled back from {0} to {1}.", &[&from, &current])
+            trf("launcher.updates.rolled_back_from_to", &[&from, &current])
         };
         ui.colored_label(colour::OK, said);
         ui.add_space(4.0);
@@ -282,37 +291,41 @@ fn state(app: &App, ui: &mut egui::Ui, current: Version) {
             .wrap(),
         );
     };
-    let this = trf("This is tempo {0}.", &[&current]);
+    let this = trf("launcher.updates.this_is_tempo", &[&current]);
     match page.latest.as_ref().map(|asked| asked.get()) {
         None => {
             headline(ui, this, colour::IVORY);
-            dim(ui, tr("Not checked for updates yet."));
+            dim(ui, tr("launcher.updates.not_checked_for_updates_yet"));
         }
         Some(None) => {
             headline(ui, this, colour::IVORY);
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.weak(tr("Checking…"));
+                ui.weak(tr("common.checking"));
             });
         }
         Some(Some(Err(why))) => {
             headline(ui, this, colour::IVORY);
-            let said = trf("Not checked: {0}", &[why]);
+            let said = trf("common.not_checked", &[why]);
             ui.add(egui::Label::new(RichText::new(said).color(colour::AMBER)).wrap());
         }
         Some(Some(Ok(release))) if release.version > current => {
-            let out = trf("tempo {0} is out", &[&release.version]);
+            let out = trf("launcher.updates.tempo_is_out", &[&release.version]);
             headline(ui, out, colour::IVORY);
             let size = format!("{:.0}", release.bytes as f64 / 1e6);
             let said = trf(
-                "Published on {0}, a download of {1} MB. {2}",
+                "launcher.updates.published_on_a_download_of_mb",
                 &[&release.published, &size, &this],
             );
             ui.add(egui::Label::new(RichText::new(said).color(colour::TEXT)).wrap());
         }
         Some(Some(Ok(_))) => {
-            headline(ui, tr("tempo is up to date").to_owned(), colour::OK);
-            let said = trf("{0} It is the latest release.", &[&this]);
+            headline(
+                ui,
+                tr("launcher.updates.tempo_is_up_to_date").to_owned(),
+                colour::OK,
+            );
+            let said = trf("launcher.updates.it_is_the_latest_release", &[&this]);
             ui.add(egui::Label::new(RichText::new(said).color(colour::TEXT)).wrap());
         }
     }
@@ -324,14 +337,14 @@ fn progress(ui: &mut egui::Ui, job: &Install) {
     ui.horizontal_wrapped(|ui| {
         let p = job.progress.lock().unwrap();
         // Only the download can be cancelled: past it, the swap is made or undone whole.
-        if p.done < p.total && ui.button(tr("Cancel")).clicked() {
+        if p.done < p.total && ui.button(tr("common.cancel")).clicked() {
             job.cancel.store(true, Ordering::Relaxed);
         }
         let mb = |bytes: u64| format!("{:.0}", bytes as f64 / 1e6);
         let said = if p.total == 0 {
             p.step.clone()
         } else {
-            trf("{0}: {1} of {2} MB", &[&p.step, &mb(p.done), &mb(p.total)])
+            trf("common.of_mb", &[&p.step, &mb(p.done), &mb(p.total)])
         };
         let part = if p.total == 0 {
             1.0
@@ -357,7 +370,7 @@ fn buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         if let Some(release) = newer {
-            let label = trf("Update to {0}", &[&release.version]);
+            let label = trf("launcher.updates.update_to", &[&release.version]);
             let label = RichText::new(label)
                 .font(tempo_theme::semibold(14.5))
                 .color(colour::BLACK);
@@ -365,7 +378,7 @@ fn buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             let can = busy.is_none() && app.cache.is_some();
             let button = ui
                 .add_enabled(can, button)
-                .on_disabled_hover_text(busy.unwrap_or(tr("No cache directory.")));
+                .on_disabled_hover_text(busy.unwrap_or(tr("common.no_cache_directory")));
             if let (true, Some(cache)) = (button.clicked(), app.cache.clone()) {
                 app.updates.failed = None;
                 app.updates.job = Some(update::update(release, install(app), cache, repaint));
@@ -373,7 +386,10 @@ fn buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
         }
         if ui
-            .add_enabled(!checking, egui::Button::new(tr("Check for updates")))
+            .add_enabled(
+                !checking,
+                egui::Button::new(tr("launcher.updates.check_for_updates")),
+            )
             .clicked()
         {
             app.updates.failed = None;
@@ -381,7 +397,7 @@ fn buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.updates.latest = Some(update::check(move || ctx.request_repaint()));
         }
         if let Some(version) = previous {
-            let label = trf("Roll back to {0}", &[&version]);
+            let label = trf("launcher.updates.roll_back_to", &[&version]);
             let button = ui
                 .add_enabled(busy.is_none(), egui::Button::new(label))
                 .on_disabled_hover_text(busy.unwrap_or_default());
@@ -400,15 +416,18 @@ fn confirm_roll_back(app: &mut App, ctx: &egui::Context) {
     };
     let modal = egui::Modal::new(egui::Id::new("roll back")).show(ctx, |ui| {
         ui.set_width(400.0);
-        ui.heading(trf("Roll back to {0}?", &[&version]));
+        ui.heading(trf("launcher.updates.roll_back_to_ask", &[&version]));
         ui.add_space(6.0);
         ui.label(trf(
-            "Puts the programs of {0} back in the place of this version's, and starts the launcher again. To have this version again, update again.",
+            "launcher.updates.puts_the_programs_of_back_in",
             &[&version],
         ));
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button(trf("Roll back to {0}", &[&version])).clicked() {
+            if ui
+                .button(trf("launcher.updates.roll_back_to", &[&version]))
+                .clicked()
+            {
                 let repaint = {
                     let ctx = ctx.clone();
                     move || ctx.request_repaint()
@@ -417,7 +436,7 @@ fn confirm_roll_back(app: &mut App, ctx: &egui::Context) {
                 app.updates.job = Some(update::roll_back(install(app), cache.clone(), repaint));
                 app.updates.asked_roll_back = false;
             }
-            if ui.button(tr("Cancel")).clicked() {
+            if ui.button(tr("common.cancel")).clicked() {
                 app.updates.asked_roll_back = false;
             }
         });

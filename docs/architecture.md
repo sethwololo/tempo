@@ -21,7 +21,7 @@ title's side down:
 | `tempo-switch` | The `TEMPO_*` switches: on/off, word, number and text values, each declared where it is read and read once; a test checks `switches.md` lists every one. | 0.6k |
 | `tempo-opus`, `tempo-deflate` | libopus and libdeflate, built from their source folders, for the audio decoder and the storage emulation. | 0.3k |
 | `tempo-tracy` | Tracy instrumentation, empty without the `tracy` feature. | 2.6k |
-| `tempo-theme` | The look and the words the launcher and the overlay share: colours, fonts (Work Sans, Nordwand Mono, and Windows' own for the scripts they lack), egui's style, the mark, and the texts a player reads in each language (`text`: the English text is the key, a table per language). | 0.8k, and 7k of tables |
+| `tempo-theme` | The look and the words the launcher and the overlay share: colours, fonts (Work Sans, Nordwand Mono, and Windows' own for the scripts they lack), egui's style, the mark, and the texts a player reads in each language (`text`: a text is named by an id, and each language, English too, is a JSON file of `locales/` built into the programs). | 0.9k, and nine files of texts |
 
 A run (`tempo run <exe> --execute`): `tempo` picks the Direct3D 12 runtime, reads the title's
 manifest and settings, and has `tempo-loader` map the image; each import binds to `tempo-hle`, to

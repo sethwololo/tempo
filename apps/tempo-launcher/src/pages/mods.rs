@@ -14,7 +14,7 @@ use egui_flex::{Flex, FlexAlign, item};
 use tempo_core::mods::{self, Mod, Package};
 use tempo_game::settings::{SETTINGS, Setting, file};
 use tempo_theme::colour;
-use tempo_theme::text::{tr, trf};
+use tempo_theme::text::{key, tr, trf};
 
 use super::settings::{current, on_off, switched, write};
 use super::{caption, card, dim, row, switch, title};
@@ -76,10 +76,8 @@ fn rows() -> Option<(&'static Setting, &'static Setting)> {
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     title(
         ui,
-        tr("Mods"),
-        tr(
-            "Programs by other people that run inside the game: script hooks, menus, plugins. tempo loads the ones that are on before the game starts.",
-        ),
+        tr("common.mods"),
+        tr("launcher.mods.programs_by_other_people_that_run"),
     );
     let Ok(data) = app.data.clone() else { return };
     let folder = mods::folder(&data);
@@ -99,7 +97,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
 /// Whether mods are loaded at all: the settings' row as a switch, what safe mode does to it,
 /// and what a mod is to this computer.
 fn loading(app: &mut App, ui: &mut egui::Ui) {
-    caption(ui, tr("At the game's start"), colour::DIM);
+    caption(ui, tr("launcher.mods.at_the_games_start"), colour::DIM);
     ui.add_space(8.0);
     let row = rows().zip(app.title_folder());
     match row {
@@ -114,7 +112,7 @@ fn loading(app: &mut App, ui: &mut egui::Ui) {
                     asked = switched(ui, s, now, off, on);
                 }
                 ui.add_space(8.0);
-                ui.label(RichText::new(tr("Load mods")).color(colour::TEXT));
+                ui.label(RichText::new(tr("launcher.mods.load_mods")).color(colour::TEXT));
                 ui.add_space(8.0);
                 ui.label(RichText::new(super::default_said(s)).color(colour::DIM));
             });
@@ -129,55 +127,39 @@ fn loading(app: &mut App, ui: &mut egui::Ui) {
                 matches!(current(&parsed, safe), Ok(Some(i)) if safe.choices[i].text == "on");
             if safe_on {
                 ui.add_space(4.0);
-                ui.colored_label(
-                    colour::AMBER,
-                    tr("Safe mode is on: no mod is loaded while it is."),
-                );
+                ui.colored_label(colour::AMBER, tr("launcher.mods.safe_mode_is_on_no_mod"));
             }
         }
-        None => dim(
-            ui,
-            tr("Choose the game on the Play page first: its settings are its own."),
-        ),
+        None => dim(ui, tr("common.choose_the_game_on_the_play")),
     }
     ui.add_space(8.0);
-    dim(
-        ui,
-        tr(
-            "A mod runs with the game and can do on this computer whatever you can: use only mods from people you trust. When the game crashes or looks wrong with mods on, try without them before reporting it.",
-        ),
-    );
+    dim(ui, tr("launcher.mods.a_mod_runs_with_the_game"));
 }
 
 /// The folder: where it is, and the buttons that open it and copy its path.
 fn place(app: &mut App, ui: &mut egui::Ui, folder: &Path) {
-    caption(ui, tr("Mods folder"), colour::DIM);
+    caption(ui, tr("launcher.mods.mods_folder"), colour::DIM);
     ui.add_space(8.0);
     let shown = folder.display().to_string();
     ui.add(egui::Label::new(RichText::new(&shown).monospace().color(colour::TEXT)).wrap());
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
-        if ui.button(tr("Open folder")).clicked() {
+        if ui.button(tr("launcher.mods.open_folder")).clicked() {
             match std::fs::create_dir_all(folder) {
                 Ok(()) => crate::open_folder(folder),
                 Err(e) => app.mods.failed = Some(format!("{shown}: {e}")),
             }
         }
-        if ui.button(tr("Copy path")).clicked() {
+        if ui.button(tr("launcher.mods.copy_path")).clicked() {
             ui.ctx().copy_text(shown.clone());
         }
-        if ui.button(tr("Refresh the list")).clicked() {
+        if ui.button(tr("launcher.mods.refresh_the_list")).clicked() {
             app.mods.failed = None;
             app.mods.look_again();
         }
     });
     ui.add_space(8.0);
-    dim(
-        ui,
-        tr(
-            "Unpack each mod's download here as a folder of its own: its files stay together, and it has its own switch below. Loose files put here as a mod's instructions say for a layer's mods folder load too, and an installer that asks for the folder takes this path.",
-        ),
-    );
+    dim(ui, tr("launcher.mods.unpack_each_mods_download_here_as"));
 }
 
 /// `1.4 MB`, or `312 KB` under one.
@@ -192,8 +174,8 @@ fn size(bytes: u64) -> String {
 /// What is said of a mod beside its name: that it is a plugin host, or that the host loads it.
 fn part(m: &Mod, host: Option<&Mod>) -> String {
     match host {
-        _ if m.is_host() => tr("Plugin host").to_owned(),
-        Some(host) if m.on && m.is_asi() => trf("Loaded by {0}", &[&host.name]),
+        _ if m.is_host() => tr("launcher.mods.plugin_host").to_owned(),
+        Some(host) if m.on && m.is_asi() => trf("launcher.mods.loaded_by", &[&host.name]),
         _ => String::new(),
     }
 }
@@ -294,7 +276,7 @@ fn line(ui: &mut egui::Ui, n: usize, r: &Row, running: bool) -> Option<Did> {
     // The name takes the room the rest leaves, and the rest keeps its width from one row to
     // the next (the switch's is its rail and the longer of its two words).
     let word = |text| super::text_width(ui, tr(text), tempo_theme::semibold(13.5));
-    let w_switch = 38.0 + 8.0 + word("On").max(word("Off")).ceil() + 2.0;
+    let w_switch = 38.0 + 8.0 + word(key("common.on")).max(word(key("common.off"))).ceil() + 2.0;
     let w_part = (ui.available_width() * 0.32).floor();
     let mut asked = None;
     row(ui, n, if r.child { 34.0 } else { 40.0 }, |ui| {
@@ -351,11 +333,17 @@ fn line(ui: &mut egui::Ui, n: usize, r: &Row, running: bool) -> Option<Did> {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.horizontal(|ui| {
                         let earlier = arrow(ui, true, up && !running);
-                        if earlier.on_hover_text(tr("Load earlier")).clicked() {
+                        if earlier
+                            .on_hover_text(tr("launcher.mods.load_earlier"))
+                            .clicked()
+                        {
                             asked = Some(Did::Move(true));
                         }
                         let later = arrow(ui, false, down && !running);
-                        if later.on_hover_text(tr("Load later")).clicked() {
+                        if later
+                            .on_hover_text(tr("launcher.mods.load_later"))
+                            .clicked()
+                        {
                             asked = Some(Did::Move(false));
                         }
                     });
@@ -410,7 +398,7 @@ fn files(
     folder: &Path,
     found: &Result<(Vec<Package>, Vec<Mod>), String>,
 ) {
-    caption(ui, tr("In the folder"), colour::DIM);
+    caption(ui, tr("launcher.mods.in_the_folder"), colour::DIM);
     ui.add_space(8.0);
     let (packages, loose) = match found {
         Ok(found) => found,
@@ -420,20 +408,17 @@ fn files(
         }
     };
     if packages.is_empty() && loose.is_empty() {
-        dim(ui, tr("No .dll or .asi file in the folder."));
+        dim(ui, tr("launcher.mods.no_dll_or_asi_file_in"));
     }
     let running = app.game.running();
     if running && !(packages.is_empty() && loose.is_empty()) {
-        ui.colored_label(
-            colour::AMBER,
-            tr("The game is running: a mod is turned on or off after it closes."),
-        );
+        ui.colored_label(colour::AMBER, tr("launcher.mods.the_game_is_running_a_mod"));
         ui.add_space(6.0);
     }
     let with_hosts = hosts(packages, loose);
     if with_hosts.len() > 1 {
         let said = trf(
-            "More than one of the mods that are on brings a plugin host ({0}). They hook the same game: tempo loads the first one's, and the others may not work beside it.",
+            "launcher.mods.more_than_one_of_the_mods",
             &[&with_hosts.join(", ")],
         );
         ui.add(egui::Label::new(RichText::new(said).color(colour::AMBER)).wrap());
@@ -448,7 +433,7 @@ fn files(
         let open = several.then(|| app.mods.open.contains(""));
         let (about, said) = (folder.display().to_string(), named(loose.iter()));
         let r = Row {
-            name: tr("Loose files"),
+            name: tr("launcher.mods.loose_files"),
             about: &about,
             said: &said,
             bytes: loose.iter().map(|m| m.size).sum(),
@@ -517,20 +502,10 @@ fn files(
     }
     if packages.len() > 1 {
         ui.add_space(8.0);
-        dim(
-            ui,
-            tr(
-                "The mods load from the top down, and the arrows move one in that order: of a file two of them bring, the upper one's is loaded.",
-            ),
-        );
+        dim(ui, tr("launcher.mods.the_mods_load_from_the_top"));
     }
     ui.add_space(8.0);
-    dim(
-        ui,
-        tr(
-            "Listed: a mod for each folder with .dll or .asi files in it or in the mods folder inside it, and the loose .dll and .asi files; tempo loads those files. One turned off keeps its place under another ending (.off). What a plugin host loads from its own folders (scripts, data) is turned on and off in its own menu or tool.",
-        ),
-    );
+    dim(ui, tr("launcher.mods.listed_a_mod_for_each_folder"));
 }
 
 #[cfg(test)]
@@ -602,10 +577,10 @@ mod tests {
             size: 0,
         };
         let host = named("ViceHook.dll", true);
-        assert_eq!(part(&host, Some(&host)), tr("Plugin host"));
+        assert_eq!(part(&host, Some(&host)), tr("launcher.mods.plugin_host"));
         assert_eq!(
             part(&named("menu.asi", true), Some(&host)),
-            trf("Loaded by {0}", &[&"ViceHook.dll"])
+            trf("launcher.mods.loaded_by", &[&"ViceHook.dll"])
         );
         assert_eq!(part(&named("menu.asi", false), Some(&host)), "");
         assert_eq!(part(&named("menu.asi", true), None), "");

@@ -195,12 +195,16 @@ pub fn update(
                 &out,
                 &repaint,
             )?;
-            components::step(&out, tr("Unpacking"), &repaint);
+            components::step(&out, tr("common.unpacking"), &repaint);
             let files = unpack(&package, &opened)?;
             if out.cancel.load(Ordering::Relaxed) {
                 return Err(components::CANCELLED.to_owned());
             }
-            components::step(&out, tr("Putting the new version in"), &repaint);
+            components::step(
+                &out,
+                tr("launcher.updates.putting_the_new_version_in"),
+                &repaint,
+            );
             let keep = kept.join(Version::current().to_string());
             swap(&opened, &files, &install, Some(&keep))?;
             // The version replaced is the one a roll back returns to: an earlier one goes.
@@ -230,7 +234,11 @@ pub fn roll_back(
     std::thread::spawn(move || {
         let result = (|| {
             let (_, kept) = previous(&cache).ok_or("no earlier version is kept")?;
-            components::step(&out, tr("Putting the earlier version back"), &repaint);
+            components::step(
+                &out,
+                tr("launcher.updates.putting_the_earlier_version_back"),
+                &repaint,
+            );
             let files = files_under(&kept).map_err(|e| at(e, &kept))?;
             if let Some(lacks) = lacking(&files) {
                 return Err(format!("the version kept has no {lacks}"));

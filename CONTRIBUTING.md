@@ -60,11 +60,16 @@ These are not negotiable: a change that breaks one is refused, whatever it fixes
   AMD and Intel cards, or other processors, are welcome when they change nothing elsewhere.
 - **Measure performance changes**: before and after, in the same scene, and put the numbers in
   the commit message.
-- **Texts the player reads go through `tempo_theme::text`**: the English text written in the code
-  is the key (`tr("Play")`), and each language's table (`crates/tempo-theme/src/text/`) gives its
-  text for it; the tests name a text shown that a table lacks. Logs and errors stay in English.
-  Most tables were written without a native speaker's review: a correction is a welcome pull
-  request, and so is a new language (the module's first lines say how).
+- **Texts the player reads go through `tempo_theme::text`**: the code names a text by an id that
+  stays when its words change (`tr("launcher.play.play")`), and each language, English too, is a
+  JSON file of ids and texts in `crates/tempo-theme/locales/` (`en.json`, `pt-BR.json`, ...),
+  built into the programs. To add a text, give it an id in the code and add the id to `en.json`
+  and to every other file; to change its English words, change `en.json` alone. An option of the
+  settings needs no id written: its texts are `settings.<its key>.label` and `.about`, and the
+  tests hold `en.json` to the English of the settings' own tables. The tests name an id a file
+  lacks and one no code shows. Logs and errors stay in English. Most languages were written
+  without a native speaker's review: a correction is a welcome pull request (one file, no code),
+  and so is a new language (the module's first lines say how).
 
 [docs/architecture.md](docs/architecture.md) maps the crates and explains a run.
 

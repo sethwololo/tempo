@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 egui.workspace = true
 image.workspace = true
+serde_json.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Globalization"] }
 
 [lints]
