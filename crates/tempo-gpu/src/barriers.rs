@@ -421,7 +421,8 @@ pub(crate) fn bracket(
 
 /// The two barriers that take the subresources `sub` of `texture` from
 /// `layout` to the layout of `access` ([`ACCESS_COPY_SOURCE`],
-/// [`ACCESS_COPY_DEST`] or [`ACCESS_SHADER_RESOURCE`]) and back.
+/// [`ACCESS_COPY_DEST`], [`ACCESS_SHADER_RESOURCE`] or, for a shader of the
+/// layer's that writes it, [`ACCESS_UNORDERED_ACCESS`]) and back.
 pub(crate) fn around(
     texture: &ID3D12Resource,
     sub: [u32; 6],
@@ -432,6 +433,7 @@ pub(crate) fn around(
     let (to, used) = match access {
         ACCESS_COPY_DEST => (LAYOUT_COPY_DEST, SYNC_COPY),
         ACCESS_SHADER_RESOURCE => (LAYOUT_SHADER_RESOURCE, SYNC_ALL_SHADING),
+        ACCESS_UNORDERED_ACCESS => (LAYOUT_UNORDERED_ACCESS, SYNC_ALL_SHADING),
         _ => (LAYOUT_COPY_SOURCE, SYNC_COPY),
     };
     let resource = texture.as_raw();

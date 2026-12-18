@@ -495,6 +495,11 @@ pub const TEXT: &[(&str, &str)] = &[
         "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
         "HDR10 出力での、このメニューや tempo のほかのパネル、およびゲームがシーンとは別に渡すインターフェースの白の明るさ（nit）。SDR では効果がありません。",
     ),
+    ("HDR tone mapper", "HDR トーンマッピング"),
+    (
+        "On an HDR10 output, what brings the scene's light into the display's range: the game's own, or RenoDRT (from RenoDX), which leaves shadows and mid tones as the game's and takes highlights up to the HDR peak brightness, whatever the HDR brightness. Nothing in SDR.",
+        "HDR10 出力での、シーンの光をディスプレイの範囲に収める方法：ゲーム自身のもの、または RenoDRT（RenoDX 由来）。RenoDRT はシャドウと中間調をゲームのままにし、HDR の明るさにかかわらずハイライトを HDR のピーク輝度まで伸ばします。SDR では効果がありません。",
+    ),
     ("Needs HDR on", "HDR をオンにする必要があります"),
     ("On the desktop.", "デスクトップにあります。"),
     ("Open folder", "フォルダーを開く"),
@@ -746,6 +751,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The display the game's window opens on, by the number Windows gives it (Settings > System > Display). The output size left at default is that display's.",
         "ゲームのウィンドウを開くディスプレイ。Windows が付ける番号で指定します（設定 > システム > ディスプレイ）。出力サイズを既定のままにすると、そのディスプレイのサイズになります。",
     ),
+    ("The game's", "ゲーム自身"),
     ("The display's size", "ディスプレイのサイズ"),
     (
         "The DLSS upscaling model of this version. Without it, DLSS uses the model the driver keeps, where it keeps one.",

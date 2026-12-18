@@ -72,6 +72,9 @@ pub enum Target {
     /// On an HDR10 output, the brightness in nits of white in what is drawn as SDR
     /// (`tempo_gpu::hdr` `ask_paper_white`): 80 to 500.
     HdrPaperWhite,
+    /// On an HDR10 output, what tone maps the scene (`tempo_gpu::tonemap`): 0 the title's own,
+    /// 1 RenoDRT.
+    HdrTonemap,
     /// The radar on a native ultrawide output (`tempo_gpu::hud_layout`): 0 centered with the rest of
     /// the HUD, 1 at the screen's left edge.
     HudPlacement,
@@ -113,6 +116,7 @@ impl Target {
             Target::FirstPerson => Some("off"),
             Target::Exposure => Some("0.0 EV"),
             Target::HdrPaperWhite => Some("203 nits"),
+            Target::HdrTonemap => Some("the game's"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::PerfOverlay(Overlay::Level) => Some("compact"),
@@ -139,6 +143,7 @@ impl Target {
             | Target::FirstPerson
             | Target::Exposure
             | Target::HdrPaperWhite
+            | Target::HdrTonemap
             | Target::HudPlacement
             | Target::HudScale
             | Target::PerfOverlay(_)
@@ -508,6 +513,7 @@ pub const SECTIONS: &[Section] = &[
             "hdr_peak",
             "hdr_black_level",
             "hdr_paper_white",
+            "hdr_tonemap",
         ],
     ),
     section(Page::Display, "Ultrawide", &["hud_placement", "hud_scale"]),
@@ -1148,6 +1154,18 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("TEMPO_HDR_PAPER_WHITE"),
+    },
+    // The layer's tone mapper in the title's HDR table (`tempo_gpu::tonemap`): the title's
+    // own picture unless chosen.
+    Setting {
+        key: "hdr_tonemap",
+        page: Page::Display,
+        label: "HDR tone mapper",
+        about: "On an HDR10 output, what brings the scene's light into the display's range: the game's own, or RenoDRT (from RenoDX), which leaves shadows and mid tones as the game's and takes highlights up to the HDR peak brightness, whatever the HDR brightness. Nothing in SDR.",
+        target: Target::HdrTonemap,
+        choices: &[c("the game's", 0.0), c("RenoDRT", 1.0)],
+        when: When::Now,
+        env: None,
     },
     launch(
         Page::Display,

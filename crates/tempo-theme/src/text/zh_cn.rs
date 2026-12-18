@@ -447,6 +447,11 @@ pub const TEXT: &[(&str, &str)] = &[
         "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
         "在 HDR10 输出下，本菜单和 tempo 其他面板中的白色亮度，以及游戏把界面与场景分开交出时界面中的白色亮度，单位为尼特。SDR 下无效。",
     ),
+    ("HDR tone mapper", "HDR 色调映射"),
+    (
+        "On an HDR10 output, what brings the scene's light into the display's range: the game's own, or RenoDRT (from RenoDX), which leaves shadows and mid tones as the game's and takes highlights up to the HDR peak brightness, whatever the HDR brightness. Nothing in SDR.",
+        "在 HDR10 输出下，用什么把场景的光压到显示器的范围内：游戏自身的，或 RenoDRT（来自 RenoDX）。RenoDRT 保留游戏的暗部和中间调，并让高光达到 HDR 峰值亮度，不受 HDR 亮度影响。SDR 下无效。",
+    ),
     ("Needs HDR on", "需要开启 HDR"),
     ("On the desktop.", "已在桌面上。"),
     ("Open folder", "打开文件夹"),
@@ -671,6 +676,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The display the game's window opens on, by the number Windows gives it (Settings > System > Display). The output size left at default is that display's.",
         "游戏窗口打开在哪台显示器上，按 Windows 给它的编号（设置 > 系统 > 屏幕）。输出尺寸保持默认时即为该显示器的尺寸。",
     ),
+    ("The game's", "游戏自身"),
     ("The display's size", "显示器的尺寸"),
     (
         "The DLSS upscaling model of this version. Without it, DLSS uses the model the driver keeps, where it keeps one.",

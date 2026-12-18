@@ -489,6 +489,11 @@ pub const TEXT: &[(&str, &str)] = &[
         "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
         "Bei HDR10-Ausgabe die Helligkeit in Nits für Weiß in diesem Menü und den anderen Anzeigen von tempo sowie in der Oberfläche des Spiels, wo das Spiel sie getrennt von der Szene übergibt. Ohne Wirkung in SDR.",
     ),
+    ("HDR tone mapper", "HDR-Tone-Mapper"),
+    (
+        "On an HDR10 output, what brings the scene's light into the display's range: the game's own, or RenoDRT (from RenoDX), which leaves shadows and mid tones as the game's and takes highlights up to the HDR peak brightness, whatever the HDR brightness. Nothing in SDR.",
+        "Bei HDR10-Ausgabe, was das Licht der Szene in den Bereich des Displays bringt: der Tone-Mapper des Spiels selbst oder RenoDRT (aus RenoDX), das Schatten und Mitteltöne wie im Spiel belässt und Spitzlichter bis zur HDR-Spitzenhelligkeit führt, unabhängig von der HDR-Helligkeit. Ohne Wirkung in SDR.",
+    ),
     ("Needs HDR on", "Benötigt eingeschaltetes HDR"),
     ("On the desktop.", "Auf dem Desktop."),
     ("Open folder", "Ordner öffnen"),
@@ -734,6 +739,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The display the game's window opens on, by the number Windows gives it (Settings > System > Display). The output size left at default is that display's.",
         "Der Monitor, auf dem das Fenster des Spiels öffnet, nach der Nummer, die Windows ihm gibt (Einstellungen > System > Bildschirm). Die Ausgabegröße auf Standard ist die dieses Monitors.",
     ),
+    ("The game's", "Der des Spiels"),
     ("The display's size", "Die Größe des Monitors"),
     (
         "The DLSS upscaling model of this version. Without it, DLSS uses the model the driver keeps, where it keeps one.",

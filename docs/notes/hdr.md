@@ -92,3 +92,57 @@ Source: observed — the runs of the entry above (their first captured frames of
 2026-12-18, three more runs of the same scene with the hand-over, each logging the three values
 it gave (25, 1400, 15), and one with the three rows set.
 Used by: `tempo_hle::settings` (`hdr_again`).
+
+## The HDR picture is tone mapped through a table baked every frame, and brightness is a gain given after it
+
+Under HDR a compute program of the title's
+(`CS_BakeACESWithGamutCompressTonemapOnlyLUT_QuasiLogShaper`, hash `9cf35ba02ea589f6`) writes a
+3D table of 64 x 64 x 64 cells of 16-bit floats, once every frame (more than 4,096 dispatches in
+a run that presented 4,914 frames, its loading screens among them). A cell's coordinates are the scene colour through the shaper
+`u = 0.4183773 + log2((c + 0.00310498) / 0.18) / 14` (the origin's, `tempo_gpu::tonemap`), and
+it holds the tone-mapped colour in AP1 primaries, in nits.
+
+The pixel program that puts the result on the output (`PS_BlitHDRACES`, hash
+`76cf21306691cd0c`) does not read the table: it reads the tone-mapped scene from a 2D texture
+and, before the PQ encoding (a multiply by 1/10000), does this to each channel `c`, with five
+floats of a constant buffer of 160 bytes in its table (rows of four floats, row and column
+from 0):
+
+| Float | At | With brightness 25, peak 1400, black level 15 |
+|---|---|---|
+| peak, nits | row 5, column 1 | 1400 |
+| where the shoulder starts, as a share of the peak | row 5, column 3 | 0.9 |
+| the shoulder's rate | row 6, column 0 | 0.5 |
+| pivot `p` | row 7, column 2 | 0.002 |
+| first factor `a` | row 8, column 3 | 1.0 |
+| second factor `g` | row 9, column 1 | 0.451166 |
+
+`c' = g * (a * c - p) + p`, then, on the luminance `l` of `c'` (AP1 weights), a shoulder: with
+`k` the peak times the share, `l` stays below `k` and becomes
+`k + (l - k) / (1 + rate * (l - k) / (peak - k))` above it, each channel scaled alike. The same
+buffer holds 221 next to the peak (row 0 and row 5, column 0).
+
+So the title's HDR brightness is a gain after the table: 0.451 at 25, and about none at 50,
+where the title's own frame peaked at 1,311 nits against 585 at 25 (the entry above:
+585 / 1,311 = 0.446).
+The table is baked up to the peak whatever the brightness, so with the brightness under 50 the
+title's highlights end below the peak, at the peak times the gain; and the black level is the
+pivot (a floor of `p * (1 - g)`: 0.0011 nit here, 0.0012 measured).
+
+A bake of the layer's written over the table right after the title's (RenoDRT, the
+`hdr_tonemap` row), same scene, brightness 25, peak 1400, in nits by share of the frame's pixels:
+
+| Table | 10% | 50% | 90% | 99% | 99.9% | Brightest |
+|---|---|---|---|---|---|---|
+| the title's | 0.0095 | 0.195 | 7.53 | 26.5 | 217 | 586 |
+| the origin's bake: mid grey at a tenth of a 203-nit paper white | 0.0020 | 0.089 | 5.46 | 18.4 | 156 | 565 |
+| mid grey at the title's own (read from its table) | 0.0023 | 0.105 | 7.98 | 22.8 | 193 | 580 |
+| the same, the title's table below mid grey, and up to the peak over the gain | 0.0093 | 0.194 | 7.99 | 27.2 | 257 | 1,190 |
+
+Source: observed — 2026-12-18, RTX 4090, 4K, DLSS at performance, the night street, display
+peak 1400 nits: a build that counted the dispatches and printed the blit's constant buffers at
+its draws; the layer's translation of the blit disassembled (`dxc -dumpbin`); frames captured as
+10-bit PQ and measured. The shaper and the units of the table: LarpCity's
+`crates/larp-gpu/src/renodx.rs` (pull request #4702); a bake that takes them so meets the
+title's picture in the mid tones (the table's third row).
+Used by: `tempo_gpu::tonemap`, `tempo_gpu::draw` (`tonemap_gain`).
