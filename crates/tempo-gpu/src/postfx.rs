@@ -45,9 +45,19 @@
 //! Results are kept at or above 0 and not clamped at 1 (the target's format
 //! clamps where it is a normalised one). Alpha is the target's. The maths
 //! is the target's encoding as its view reads it: gamma-encoded for an
-//! 8- or 10-bit SDR target, PQ under an HDR output (`crate::hdr`), linear
-//! for an sRGB view. shortcut: no decode to a common space; upgrade if the
-//! picture under HDR or an sRGB view needs other settings than SDR.
+//! 8- or 10-bit SDR target, linear for an sRGB view (shortcut: no decode
+//! to a common space; upgrade if an sRGB view needs other settings).
+//!
+//! Under an HDR output (`crate::hdr`) the composite's target is a float
+//! one that holds nits, in the AP1 primaries of the title's tone-map table
+//! (`docs/notes/hdr.md`), which the title's blit then takes to PQ: there a
+//! sharpening clamp of a few hundredths and a saturation measured against
+//! 1 are next to nothing, and both rows did nothing. So on a float target
+//! of an HDR output ([`white_of`]) each colour read is first coded as an
+//! SDR picture's is, relative to the paper white (`(c / white)^(1/2.2)`,
+//! above 1 where it is brighter), the maths runs on that with AP1's luma
+//! weights, and the result is taken back to nits: the rows then mean what
+//! they mean in SDR.
 //!
 //! A failure (the compiler, the host's objects, a target the pass cannot
 //! read or draw) is said once and gives the pass up for the run: the
@@ -196,14 +206,27 @@ cbuffer Constants : register(b0) {
     float sharp_strength;
     float sharp_clamp;
     float vibrance;
-    float pad;
+    // Nits of the paper white where the target holds nits (HDR), else 0.
+    float white;
     float3 balance;
     float pad2;
     int2 last;
 };
 Texture2D<float4> picture : register(t0);
 
-static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
+static const float3 LUMA_709 = float3(0.2126, 0.7152, 0.0722);
+static const float3 LUMA_AP1 = float3(0.2722287, 0.6740818, 0.0536895);
+
+// The colour as the maths takes it, and back (module comment).
+float3 coded(float3 c) {
+    return white > 0.0 ? pow(max(c, 0.0) / white, 1.0 / 2.2) : c;
+}
+float3 stored(float3 v) {
+    return white > 0.0 ? pow(max(v, 0.0), 2.2) * white : max(v, 0.0);
+}
+float luma_of(float3 v) {
+    return dot(v, white > 0.0 ? LUMA_AP1 : LUMA_709);
+}
 
 void vs(uint id : SV_VertexID, out float4 position : SV_Position) {
     // One triangle over the whole target.
@@ -212,40 +235,41 @@ void vs(uint id : SV_VertexID, out float4 position : SV_Position) {
 }
 
 float luma_at(int2 p) {
-    return dot(picture.Load(int3(clamp(p, int2(0, 0), last), 0)).rgb, LUMA);
+    return luma_of(coded(picture.Load(int3(clamp(p, int2(0, 0), last), 0)).rgb));
 }
 
 float4 ps(float4 position : SV_Position) : SV_Target {
     int2 p = int2(position.xy);
     float4 colour = picture.Load(int3(p, 0));
-    float3 rgb = colour.rgb;
+    float3 rgb = coded(colour.rgb);
     if (sharp_strength > 0.0) {
         float corners = luma_at(p + int2(-1, -1)) + luma_at(p + int2(1, -1)) + luma_at(p + int2(-1, 1)) + luma_at(p + int2(1, 1));
         float edges = luma_at(p + int2(0, -1)) + luma_at(p + int2(-1, 0)) + luma_at(p + int2(1, 0)) + luma_at(p + int2(0, 1));
-        float luma = dot(rgb, LUMA);
+        float luma = luma_of(rgb);
         float blur = (corners + 2.0 * edges + 4.0 * luma) / 16.0;
         rgb += clamp((luma - blur) * sharp_strength, -sharp_clamp, sharp_clamp);
     }
     if (vibrance != 0.0) {
-        float luma = dot(rgb, LUMA);
+        float luma = luma_of(rgb);
         float saturation = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
         rgb = luma + (rgb - luma) * (1.0 + vibrance * balance * (1.0 - saturate(saturation)));
     }
-    return float4(max(rgb, 0.0), colour.a);
+    return float4(stored(rgb), colour.a);
 }
 "#;
 
-/// The shader's constants: strength, clamp, vibrance, (pad), balance,
-/// (pad), the last pixel.
+/// The shader's constants: strength, clamp, vibrance, the paper white
+/// (`white`: 0 where the target holds no nits), balance, (pad), the last
+/// pixel.
 const CONSTANTS: u32 = 10;
 
-fn constants(s: &Settings, width: u32, height: u32) -> [u32; CONSTANTS as usize] {
+fn constants(s: &Settings, white: f32, width: u32, height: u32) -> [u32; CONSTANTS as usize] {
     let f = f32::to_bits;
     [
         f(s.sharpen),
         f(s.clamp),
         f(s.vibrance),
-        0,
+        f(white),
         f(s.balance[0]),
         f(s.balance[1]),
         f(s.balance[2]),
@@ -483,6 +507,14 @@ impl Pass {
     }
 }
 
+/// The paper white the pass codes a target of `format` against: under an
+/// HDR output (`hdr`) a float target holds nits (module comment), any
+/// other holds a coded picture already (0).
+fn white_of(format: DXGI_FORMAT, hdr: bool, paper_white: f32) -> f32 {
+    let float = format == DXGI_FORMAT_R11G11B10_FLOAT || format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+    if hdr && float { paper_white } else { 0.0 }
+}
+
 /// Whether pixel shaders on the host can load `format` and draw into it.
 fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
     let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
@@ -563,7 +595,8 @@ pub(crate) fn record(
         return false;
     };
     let (width, height) = (desc.Width as u32, desc.Height);
-    let constants = constants(settings(), width, height);
+    let white = white_of(format, crate::hdr::hdr_active(), crate::hdr::paper_white());
+    let constants = constants(settings(), white, width, height);
     let slot = pass.next.fetch_add(1, Relaxed) % VIEWS;
     let cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
         ptr: pass.cpu + (slot * pass.step) as usize,
@@ -785,11 +818,21 @@ mod tests {
             vibrance: 0.15,
             balance: [1.0, 2.0, 3.0],
         };
-        let c = constants(&s, 2560, 1440);
+        let c = constants(&s, 203.0, 2560, 1440);
         let f = f32::from_bits;
         assert_eq!((f(c[0]), f(c[1]), f(c[2])), (0.65, 0.035, 0.15));
+        assert_eq!(f(c[3]), 203.0);
         assert_eq!((f(c[4]), f(c[5]), f(c[6])), (1.0, 2.0, 3.0));
         assert_eq!((c[8], c[9]), (2559, 1439));
+    }
+
+    #[test]
+    fn only_a_float_target_of_an_hdr_output_is_coded_against_the_paper_white() {
+        assert_eq!(white_of(DXGI_FORMAT_R11G11B10_FLOAT, true, 203.0), 203.0);
+        assert_eq!(white_of(DXGI_FORMAT_R16G16B16A16_FLOAT, true, 150.0), 150.0);
+        assert_eq!(white_of(DXGI_FORMAT_R11G11B10_FLOAT, false, 203.0), 0.0);
+        assert_eq!(white_of(DXGI_FORMAT_R10G10B10A2_UNORM, true, 203.0), 0.0);
+        assert_eq!(white_of(DXGI_FORMAT_R8G8B8A8_UNORM, false, 203.0), 0.0);
     }
 
     #[test]
