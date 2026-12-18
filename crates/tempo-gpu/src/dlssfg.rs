@@ -688,7 +688,7 @@ struct InputCopies {
 }
 
 /// A frame's inputs, from its dispatch to its present.
-struct Inputs {
+pub(crate) struct Inputs {
     copies: Arc<InputCopies>,
     render: [u32; 2],
     /// The part of the motion vector texture the frame uses.
@@ -945,20 +945,41 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
 /// on the card's queue now, or held by their queue and run by the next
 /// present at the latest (`crate::queue::release_held`).
 pub(crate) fn submitted(lists: &[This]) {
+    if let Some(inputs) = taken(lists) {
+        given(inputs);
+    }
+}
+
+/// The inputs of the last upscaler dispatch among `lists`, which the title
+/// submits in this order, taken from those that wait for their list. For a
+/// submission another thread does later (`crate::behind`): that thread hands
+/// them to [`given`] when it does the submission, so the present behind it
+/// in the line finds its own frame's inputs and not those of a frame the
+/// title has submitted since.
+pub(crate) fn taken(lists: &[This]) -> Option<Inputs> {
     if !PENDING_ANY.load(Relaxed) {
-        return;
+        return None;
     }
     let mut pending = held(&PENDING);
+    let mut last: Option<Inputs> = None;
     for &list in lists {
         if let Some(i) = pending.iter().position(|(k, _)| *k == list as usize) {
             let (_, mut inputs) = pending.remove(i);
-            let mut submitted = held(&SUBMITTED);
-            // A dispatch no present took: its reset still counts.
-            inputs.reset |= submitted.as_ref().is_some_and(|earlier| earlier.reset);
-            *submitted = Some(inputs);
+            inputs.reset |= last.as_ref().is_some_and(|earlier| earlier.reset);
+            last = Some(inputs);
         }
     }
     PENDING_ANY.store(!pending.is_empty(), Relaxed);
+    last
+}
+
+/// The submission [`taken`] took `inputs` from is done: they are the next
+/// present's.
+pub(crate) fn given(mut inputs: Inputs) {
+    let mut submitted = held(&SUBMITTED);
+    // A dispatch no present took: its reset still counts.
+    inputs.reset |= submitted.as_ref().is_some_and(|earlier| earlier.reset);
+    *submitted = Some(inputs);
 }
 
 /// The title's camera as DLSS Ray Reconstruction takes it (`crate::dlss`),

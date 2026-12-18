@@ -270,6 +270,7 @@ const DEFAULT_SWITCHES: &[(&str, &str)] = &[
     ("TEMPO_ARENA_KEEP", "256"),
     ("TEMPO_HOST_DEDUPE", "1"),
     ("TEMPO_EXEC_HELP", "1"),
+    ("TEMPO_BEHIND", "1"),
     ("TEMPO_COPY_FAST", "1"),
     ("TEMPO_VIEW_LEAKS", "1"),
     ("TEMPO_VIEW_FINISH_GUARD", "1"),

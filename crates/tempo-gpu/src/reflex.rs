@@ -541,11 +541,22 @@ pub(crate) fn submit_begin() {
 /// The title presents: the frame its submission ends and its present
 /// begins with, for [`present_end`]; 0 without the mode.
 pub(crate) fn present_begin() -> u64 {
+    present_begin_of(present_called())
+}
+
+/// The title calls its present on a thread that hands it to another
+/// (`crate::behind`): the frame its submission ends with, for
+/// [`present_begin_of`] there. The title's submit thread may have begun the
+/// next frame by the time the present is made.
+pub(crate) fn present_called() -> Option<(u64, bool)> {
+    api()?;
+    submitting().current.take()
+}
+
+/// [`present_begin`] for the frame [`present_called`] found.
+pub(crate) fn present_begin_of(called: Option<(u64, bool)>) -> u64 {
     let Some(api) = api() else { return 0 };
-    let (frame, ticked) = submitting()
-        .current
-        .take()
-        .unwrap_or_else(|| (number(), false));
+    let (frame, ticked) = called.unwrap_or_else(|| (number(), false));
     if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
     mark(api, frame, Kind::SubmitEnd);
     mark(api, frame, Kind::PresentStart);
