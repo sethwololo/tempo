@@ -1,7 +1,10 @@
 //! Presented frames written to PNG files, to see what reaches the screen:
 //! with `TEMPO_CAPTURE=<folder>`, every frame whose number is a power of
 //! two (the frames the log reports) is saved as `frame-<n>.png`, at half
-//! size. The target dumps, the operations, cells and bytes are in builds
+//! size. A frame of 10 bits a channel is saved with 16 (its code values
+//! spread over them): under an HDR10 output those are PQ values over
+//! BT.2020, which a viewer that takes them for sRGB shows washed out. The
+//! target dumps, the operations, cells and bytes are in builds
 //! with diagnostics only: for the frames `TEMPO_CAPTURE_FRAMES` lists with
 //! `TEMPO_DUMP_TARGETS` set, and for a frame asked for on demand
 //! ([`key`], F5; or a file named `now` in the folder).
@@ -291,17 +294,33 @@ pub(crate) fn wanted(n: u64) -> bool {
     folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world)
 }
 
-/// Saves 8-bit RGBA or BGRA rows (`pitch` bytes apart) as frame `n`.
-pub(crate) fn save(n: u64, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8]) {
-    save_as(&format!("frame-{n}"), width, height, pitch, bgra, rows);
+/// How a row's pixels are laid out, four bytes each ([`save_as`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pixels {
+    /// 8 bits a channel, red first.
+    Rgba8,
+    /// 8 bits a channel, blue first.
+    Bgra8,
+    /// 10 bits a channel and 2 of alpha in a little-endian word, red lowest.
+    Rgb10a2,
 }
 
-/// Saves 8-bit RGBA or BGRA rows as `<name>.png`, at half size (whole with
-/// `TEMPO_CAPTURE_FULL=1`). The rows
-/// are taken here; the picture is compressed and written by a thread of
-/// its own (on the submitting thread that was 18% of its time with every
-/// 8th frame saved: a run's profile).
-fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8]) {
+/// Saves rows of four-byte pixels (`pitch` bytes apart) as frame `n`.
+pub(crate) fn save(n: u64, width: u32, height: u32, pitch: usize, pixels: Pixels, rows: &[u8]) {
+    save_as(&format!("frame-{n}"), width, height, pitch, pixels, rows);
+}
+
+/// A 10-bit code value over 16 bits (0x3FF is 0xFFFF).
+fn ten_to_sixteen(v: u32) -> u16 {
+    ((v << 6) | (v >> 4)) as u16
+}
+
+/// Saves rows of four-byte pixels as `<name>.png`, at half size (whole with
+/// `TEMPO_CAPTURE_FULL=1`): 8 bits a channel, or 16 for [`Pixels::Rgb10a2`].
+/// The rows are taken here; the picture is compressed and written by a
+/// thread of its own (on the submitting thread that was 18% of its time
+/// with every 8th frame saved: a run's profile).
+fn save_as(name: &str, width: u32, height: u32, pitch: usize, pixels: Pixels, rows: &[u8]) {
     let Some(folder) = folder() else { return };
     // `TEMPO_CAPTURE_FULL=1`: every pixel (a pattern a pixel wide is not
     // read from every other one).
@@ -311,18 +330,25 @@ fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: 
         2
     };
     let (w, h) = ((width / step).max(1), (height / step).max(1));
+    let depth: u8 = if pixels == Pixels::Rgb10a2 { 16 } else { 8 };
     // Filter byte 0 per row, then RGB of every other pixel of every other row.
     let step = step as usize;
-    let mut raw = Vec::with_capacity((w as usize * 3 + 1) * h as usize);
+    let mut raw = Vec::with_capacity((w as usize * 3 * usize::from(depth / 8) + 1) * h as usize);
     for y in 0..h as usize {
         raw.push(0);
         let row = &rows[(step * y).min(height as usize - 1) * pitch..];
         for x in 0..w as usize {
-            let p = &row[(step * x).min(width as usize - 1) * 4..][..3];
-            if bgra {
-                raw.extend([p[2], p[1], p[0]]);
-            } else {
-                raw.extend_from_slice(p);
+            let p = &row[(step * x).min(width as usize - 1) * 4..][..4];
+            match pixels {
+                Pixels::Rgba8 => raw.extend_from_slice(&p[..3]),
+                Pixels::Bgra8 => raw.extend([p[2], p[1], p[0]]),
+                Pixels::Rgb10a2 => {
+                    let word = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+                    for shift in [0, 10, 20] {
+                        // (PNG's samples are big-endian.)
+                        raw.extend(ten_to_sixteen((word >> shift) & 0x3FF).to_be_bytes());
+                    }
+                }
             }
         }
     }
@@ -332,7 +358,7 @@ fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: 
         let mut header = Vec::new();
         header.extend(w.to_be_bytes());
         header.extend(h.to_be_bytes());
-        header.extend([8, 2, 0, 0, 0]); // 8-bit RGB
+        header.extend([depth, 2, 0, 0, 0]); // RGB
         chunk(&mut png, b"IHDR", &header);
         let mut compressed = vec![0u8; zlib_rs::compress_bound(raw.len())];
         let (idat, rc) =
@@ -461,20 +487,22 @@ fn read_back_of(
     }
 }
 
-/// Saves a frame read back by [`read_back`] (8-bit color only).
+/// Saves a frame read back by [`read_back`]: 8 bits a channel, or the back
+/// buffer's 10 (an HDR10 output's).
 pub(crate) fn save_read_back(
     frame: u64,
     buffer: &ID3D12Resource,
     footprint: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
 ) {
     let f = footprint.Footprint;
-    let bgra = match f.Format {
-        DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => false,
-        DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => true,
+    let pixels = match f.Format {
+        DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => Pixels::Rgba8,
+        DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => Pixels::Bgra8,
+        DXGI_FORMAT_R10G10B10A2_UNORM => Pixels::Rgb10a2,
         other => {
             tracing::warn!(
                 format = other.0,
-                "capture: picture not saved; not 8-bit colour"
+                "capture: picture not saved; neither 8 nor 10 bits a channel"
             );
             return;
         }
@@ -488,7 +516,7 @@ pub(crate) fn save_read_back(
         }
         let len = f.RowPitch as usize * f.Height as usize;
         let rows = std::slice::from_raw_parts(data.cast::<u8>(), len);
-        save(frame, f.Width, f.Height, f.RowPitch as usize, bgra, rows);
+        save(frame, f.Width, f.Height, f.RowPitch as usize, pixels, rows);
         buffer.Unmap(0, None);
     }
 }
@@ -1343,7 +1371,14 @@ fn dump_one(
                 "frame-{frame}-{i:02}-{resource:?}-{}x{}-f{}",
                 d.Width, d.Height, d.Format.0
             );
-            save_as(&name, f.Width, f.Height, f.Width as usize * 4, false, &rgba);
+            save_as(
+                &name,
+                f.Width,
+                f.Height,
+                f.Width as usize * 4,
+                Pixels::Rgba8,
+                &rgba,
+            );
         } else {
             tracing::debug!(
                 format = f.Format.0,
@@ -1817,3 +1852,18 @@ pub(crate) fn recent_levels() -> Vec<u8> {
 // bandaid: host objects counted where they are made (`crate::parwaits::Made`).
 #[allow(unused_imports)]
 use crate::parwaits::Made as _;
+
+#[cfg(test)]
+mod ten_bit_tests {
+    use super::ten_to_sixteen;
+
+    /// The ends stay the ends and the order is kept: a saved 10-bit frame
+    /// reads back as the same share of full scale.
+    #[test]
+    fn ten_bits_spread_over_sixteen() {
+        assert_eq!(ten_to_sixteen(0), 0);
+        assert_eq!(ten_to_sixteen(0x3FF), 0xFFFF);
+        assert_eq!(ten_to_sixteen(0x200), 0x8020);
+        assert!((0..0x3FF).all(|v| ten_to_sixteen(v) < ten_to_sixteen(v + 1)));
+    }
+}

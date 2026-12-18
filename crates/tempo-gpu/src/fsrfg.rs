@@ -193,9 +193,19 @@ fn hdr(picture: DXGI_FORMAT) -> bool {
     hdr_with(picture, crate::hdr::hdr_active())
 }
 
-fn transfer_and_luminance(picture: DXGI_FORMAT, hdr_active: bool) -> (u32, [f32; 2]) {
+/// The transfer function of a picture's format and the luminance range, in
+/// nits, its values span: under HDR10 the display's own (`display`: its
+/// least, its peak and its full-frame peak, `crate::hdr::display_info`), as
+/// the runtime's sample gives its swap chain's; PQ's whole range where the
+/// display did not say.
+fn transfer_and_luminance(
+    picture: DXGI_FORMAT,
+    hdr_active: bool,
+    display: Option<[f32; 3]>,
+) -> (u32, [f32; 2]) {
     if picture == DXGI_FORMAT_R10G10B10A2_UNORM && hdr_active {
-        (TRANSFER_PQ, [0.0, 10000.0])
+        let range = display.map_or([0.0, 10000.0], |[min, max, _]| [min, max]);
+        (TRANSFER_PQ, range)
     } else if picture == DXGI_FORMAT_R16G16B16A16_FLOAT {
         (TRANSFER_SCRGB, [0.0, 80.0])
     } else {
@@ -412,7 +422,11 @@ impl Context {
         }
         let mut outputs = [Resource::NONE; 4];
         outputs[0] = ffx::resource(f.output, ffx::STATE_UNORDERED_ACCESS);
-        let (transfer, luminance) = transfer_and_luminance(f.format, crate::hdr::hdr_active());
+        let (transfer, luminance) = transfer_and_luminance(
+            f.format,
+            crate::hdr::hdr_active(),
+            crate::hdr::display_info(),
+        );
         let generate = Generate {
             header: Header::new(ffx::DISPATCH_FRAMEGENERATION),
             list: list.as_raw(),
@@ -449,19 +463,28 @@ mod tests {
         assert!(!hdr_with(DXGI_FORMAT_R8G8B8A8_UNORM, true));
 
         assert_eq!(
-            transfer_and_luminance(DXGI_FORMAT_R16G16B16A16_FLOAT, true),
+            transfer_and_luminance(DXGI_FORMAT_R16G16B16A16_FLOAT, true, None),
             (TRANSFER_SCRGB, [0.0, 80.0])
         );
         assert_eq!(
-            transfer_and_luminance(DXGI_FORMAT_R10G10B10A2_UNORM, true),
+            transfer_and_luminance(DXGI_FORMAT_R10G10B10A2_UNORM, true, None),
             (TRANSFER_PQ, [0.0, 10000.0])
         );
+        // (the display's range where it said one)
         assert_eq!(
-            transfer_and_luminance(DXGI_FORMAT_R10G10B10A2_UNORM, false),
+            transfer_and_luminance(
+                DXGI_FORMAT_R10G10B10A2_UNORM,
+                true,
+                Some([0.001, 1400.0, 1000.0])
+            ),
+            (TRANSFER_PQ, [0.001, 1400.0])
+        );
+        assert_eq!(
+            transfer_and_luminance(DXGI_FORMAT_R10G10B10A2_UNORM, false, None),
             (TRANSFER_SRGB, [0.0, 0.0])
         );
         assert_eq!(
-            transfer_and_luminance(DXGI_FORMAT_R8G8B8A8_UNORM, true),
+            transfer_and_luminance(DXGI_FORMAT_R8G8B8A8_UNORM, true, None),
             (TRANSFER_SRGB, [0.0, 0.0])
         );
     }
