@@ -130,6 +130,7 @@ pub mod resource;
 pub mod root;
 pub mod rootsize;
 mod rrdecode;
+mod rrhit;
 mod rt;
 mod safecopy;
 mod sampler;

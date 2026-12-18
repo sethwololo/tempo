@@ -307,6 +307,8 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_FSR_AUTO_EXPOSURE=0` | FSR made without the title's auto exposure. |
 | `TEMPO_FSR_PRE_EXPOSURE` | The pre-exposure each FSR dispatch gives, in place of the title's. |
 | `TEMPO_FSR_VERSION` | The FSR upscaler whose version starts so (`3`, `3.1`, `4.0.2`), in place of the newest. |
+| `TEMPO_RR_RT_BLEND` | For Ray Reconstruction: the most the temporal resolve of the title's opaque ray-traced reflections weighs its history, `0` to `0.99` (unset: the title's denoiser as it is). `0` is the frame's own rays, with the neighbour blurs before the resolve left out; `0.5` about two frames, `0.75` about four. The three programs get translations of their own, kept beside the title's. |
+| `TEMPO_RR_HIT_DISTANCE=0` | Ray Reconstruction is not given the reflections' hit distance (`crate::rrhit`). For an A/B. |
 | `TEMPO_FG_HUDLESS=0` | Frame generation without the picture captured before the interface. |
 | `TEMPO_FG_PACE_MADE=0` | Generated frames paced from the title's present, as before (on: from the first generated one). |
 | `TEMPO_SLFG_CAMERA`, `TEMPO_SLFG_DILATED`, `TEMPO_SLFG_JITTERED` | DLSS frame generation's flags for camera motion and dilated or jittered vectors, `0` or `1`. |

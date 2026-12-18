@@ -5817,6 +5817,7 @@ impl State {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
+        self.rr_hit_distance(list, p);
         let asked = [x, y, z];
         let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
         #[cfg(feature = "diagnostics")]
@@ -6876,6 +6877,26 @@ impl State {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
+        }
+    }
+
+    /// Before a dispatch of `p`: while ray reconstruction runs, the
+    /// reflections' hit distance is copied at their temporal resolve
+    /// (`crate::rrhit`; larp-frontier `crates/larp-gpu/src/draw.rs`,
+    /// GPL-3.0-or-later).
+    fn rr_hit_distance(&self, list: &HostList, p: &HostPipeline) {
+        if !crate::dlss::rr_active()
+            || p.stages
+                .first()
+                .is_none_or(|s| s.shader.hash != crate::rrhit::RESOLVE)
+        {
+            return;
+        }
+        let (slot, dwords) = crate::rrhit::VIEW;
+        if let Some(Root::Table(base)) = self.roots_ref(true).get(slot)
+            && let Some(View::Shader(source, _)) = crate::descriptor::view(base + dwords * 4)
+        {
+            crate::rrhit::snapshot(list, source);
         }
     }
 
@@ -9005,6 +9026,9 @@ impl State {
         if !ran {
             why("prepare failed");
             return false;
+        }
+        if kind == DISPATCH {
+            self.rr_hit_distance(list, p);
         }
         #[cfg(feature = "diagnostics")]
         list.note_op(|| {

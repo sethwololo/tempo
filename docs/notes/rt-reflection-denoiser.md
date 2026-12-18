@@ -1,0 +1,88 @@
+# The title's denoiser of its ray-traced reflections
+
+What the title does to its opaque ray-traced reflections between tracing them and lighting with
+them, at the highest tier of its ray-tracing settings, and what DLSS Ray Reconstruction is given
+in its place. Programs are named by their hash (the first 16 hex digits of the BLAKE3 of the
+container); the names beside them are the ones the programs carry.
+
+## Three programs denoise the opaque reflections: two neighbour blurs, then a temporal resolve
+
+Each frame the reflections are traced at half the render size each way, one ray to a 2x2 quad of
+render pixels. `63381c3250b287fa` (`CS_SpatialFilter_Std`) and `ff6fdf23ce0b9048`
+(`CS_SpatialFilter`) then spread each ray over its neighbours, and `71883e40620a567a`
+(`CS_TemporalResolve2_Opaque_FrameStatistics`) blends the result into a history. Glass has
+programs of its own (`34992f2b65a789a5`, `cad2edef5ecea3ba`), which nothing here touches.
+
+Source: observed — 2026-12-18, a capture of the frame's dispatches with their views (diagnostics
+build, `TEMPO_DUMP_DRAW_BYTES`): the blurs write R11G11B10F at the render size (2560x1440 in
+that capture) from rays at half of it (1280x720), over lists of 8x8 tiles, and their constants
+hold a seed that goes through four phases, (1,1) (0,0) (1,0) (0,1), one a frame. The pass names and the split into opaque and glass: larp-frontier
+`docs/rt-denoisers.md` (GPL-3.0-or-later), after rickestrickster/larp v1.3.0-rr-release.
+Used by: `tempo_shader::emit::by_hash::rr_reflections_of`.
+
+## The temporal resolve blends its history by a weight with a floor of 0.25
+
+In the translation of `71883e40620a567a` one maximum has the constant 0.25 as an operand (the
+console code holds it as the literal `0x3e800000`), and its result is a factor of exactly three
+multiply-adds of the form `(history - current) * weight + current`, one a colour channel: a
+linear blend from the frame's own value to the history's. A register that held the weight holds
+other values later in the program (a luma sum is one), so a product by "what was in that
+register" is not by itself the blend; the difference's second term being the addend is what tells
+it.
+
+With the three blends replaced by `current` the program still validates, and with the weight
+held to at most a cap the history counts for fewer frames.
+
+Source: observed — 2026-12-18, the DXIL the translator emits for the program, disassembled
+(`dxc -dumpbin`), as on a host of 32-lane waves and of 64-lane waves, with and without the
+clean-up passes: one `FMax(0.25, x)`, three `FMad(d, w, c)` with `d = h - c`. That this weight is
+the history's, and the idea of capping it: rickestrickster/larp v1.3.0-rr-release
+(`crates/larp-shader/src/emit/bitcode/opt.rs`), by way of larp-frontier.
+Used by: `tempo_shader::emit::bitcode::opt` (`Module::cap_rt_temporal_resolve`,
+`Module::blend_weight`).
+
+## The neighbour blurs test a sample count against 0 in front of their loop
+
+Each of the two blurs compares a 32-bit integer with 0 and branches, when it is not 0, into the
+block that begins the blur's loop; that block multiplies by `0x915F77F5`, the multiplier of the
+loop's random numbers. With the count made 0 the program takes the other side: every pixel of a
+quad takes its quad's own ray, and the program goes on to write everything it writes (the colour,
+and the hit distance and normal the resolve reads).
+
+Source: observed — 2026-12-18, the same disassembly: one such compare in each program; run
+`r1raw` (below), in which the reflections are whole with the count at 0. That the path is the one
+the program has for a mirror: rickestrickster/larp v1.3.0-rr-release, by way of larp-frontier.
+Used by: `tempo_shader::emit::bitcode::opt` (`Module::bypass_rt_spatial_filter`).
+
+## At the resolve's dispatch, the view 16 dwords into its second table holds the hit distance
+
+The view at 16 dwords of the second root table of `71883e40620a567a` is an RGBA16F texture of
+the render size with one subresource, in a layout a copy can read at that point of the list. Its
+top-left quarter (half the size each way) holds, in red, the signed distance in metres each
+reflected ray went, written by the neighbour blurs; later in the frame the texture is used for
+something else.
+
+Source: observed — 2026-12-18, runs `r1hit` and `r1raw`: the layer's line at the first copy
+(`half=960x544` for a 1920x1088 render, the format checked before the copy). What the quarter
+holds: larp-frontier `crates/larp-gpu/src/rrhit.rs`, after rickestrickster/larp
+v1.3.0-rr-release (`crates/larp-gpu/src/dlssrr.rs`); not yet read back here.
+Used by: `tempo_gpu::rrhit`, `tempo_gpu::rrdecode` (the hit distance's fill),
+`tempo_gpu::draw::State::rr_hit_distance`.
+
+## Ray Reconstruction given the denoised reflections leaves them as they are
+
+With the title's denoiser running, Ray Reconstruction in place of Super Resolution changes
+neither the grain nor the frame-to-frame change of a reflection: it is given a picture that is
+already filtered, and filters it once more. With the blurs' sample count at 0 and the resolve's
+blends left out, the same reflection's edges, ragged and blotched before, come out clean.
+
+Source: measured — 2026-12-18, GeForce RTX 4090, Ryzen 7 9800X3D, 3840x2160 output, DLSS Performance
+(1920x1088 render), a night scene standing still beside a dark car whose door reflects the
+character, three bursts of four presented frames a run. On the door (a quarter of the screen's
+width), the standard deviation of the picture minus its blur as a share of the mean level, and
+the mean change between consecutive frames as that share: Super Resolution 11.3 % and 7.5 %;
+Ray Reconstruction 11.3 % and 7.4 %. Frame time: 18.57 ms with Super Resolution, 19.36 ms with
+Ray Reconstruction (the scene is held by the processor: the card's own time is about 1.0 ms more).
+The edges: the pictures of runs `r1hit` (denoiser as it is) and `r1raw` (left out) side by side;
+the two shares above do not tell them apart (the paint's own fine grain dominates both).
+Used by: the `ray_reconstruction` row's design (`tempo_game::settings`).
