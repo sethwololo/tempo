@@ -16,6 +16,12 @@
 //! alone, and the ranges the card alone writes (the title's frame heaps 4
 //! and 5, [`cards_own`]) are never a copy's destination.
 //!
+//! Where the host has card memory the CPU maps, the card buffer lies there
+//! and all of the above but the first fill is shorter (the direct path,
+//! [`DIRECT`]): an announcement writes its bytes where the card reads them,
+//! with no lock, no upload memory and no copy, and a submission only waits
+//! for the announcements still writing.
+//!
 //! The feed knows nothing of the title's structures: the hooks turn the
 //! title's calls into byte ranges.
 //!
@@ -1011,7 +1017,12 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
         if check_on() {
             feed.model = Some(vec![0; end - start]);
         }
-        if let Err(want) = feed.queue(start, start, end, &mut made) {
+        let mapped = shadow.fed_mapped();
+        if mapped != 0 {
+            // The direct path: the whole range goes up where it lies.
+            take(start, mapped as *mut u8, end - start);
+            written_out();
+        } else if let Err(want) = feed.queue(start, start, end, &mut made) {
             #[cfg(feature = "diagnostics")]
             {
                 feed.model = None;
@@ -1043,10 +1054,20 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
         });
         // (Before the range: a caller that finds the range finds the copy.)
         let _ = FED.set(shadow.clone());
+        // (Before the range too: an announcement that finds the range finds how it goes up.)
+        DIRECT.store(mapped, Ordering::Release);
         RANGE[0].store(start as u64, Ordering::Release);
         RANGE[1].store(end as u64, Ordering::Release);
         drop(feed);
         drop(made);
+        if mapped != 0 {
+            tracing::info!(
+                "the title's graphics heap {start:#x}+{len:#x}: one buffer in card memory the CPU maps, written from title \
+                 memory where the card reads it at the title's announcements, with no upload memory and no copy queue \
+                 between (TEMPO_FEED_DIRECT=0: through the copy queue); nothing compared, nothing fetched back, no guards"
+            );
+            return true;
+        }
         // bandaid (`TEMPO_INPLACE=probe` or `1`): the sections behind the heap, opened once, with the host's answers.
         if crate::inplace::mode() != crate::inplace::Mode::Off
             && let Some(host) = crate::host::host()
@@ -1152,6 +1173,12 @@ fn written_now(address: usize, len: usize, event: Event) {
         RANGE[1].load(Ordering::Acquire) as usize,
     );
     if stop != 0 && (address >= stop || end <= start) {
+        return;
+    }
+    // The direct path: once the card buffer is made in card memory the CPU maps, the bytes are written there.
+    let mapped = DIRECT.load(Ordering::Acquire);
+    if stop != 0 && mapped != 0 {
+        written_direct(address.max(start), end.min(stop), start, mapped, event);
         return;
     }
     // bandaid (`TEMPO_FEED_PATH=tickets`): once the card buffer is made, no feed lock on the way.
@@ -1367,6 +1394,8 @@ pub fn cards_own(ranges: &[(usize, usize)]) {
         }
     }
     *CARDS.write().unwrap_or_else(|e| e.into_inner()) = joined.clone();
+    // (After the list: a thread that sees the new count takes the new list, [`cards_here`].)
+    CARDS_NOW.fetch_add(1, Ordering::Release);
     feed().cards_own = joined;
 }
 
@@ -2375,6 +2404,7 @@ pub(crate) fn line(frames: f64) {
     if !made() {
         return;
     }
+    direct_line(frames);
     let n = |v: u64| v as f64 / frames;
     let mb = |v: u64| v as f64 / 1e6 / frames;
     let e = |event: Event| (n(c[2 * event as usize]), mb(c[2 * event as usize + 1]));
@@ -2529,6 +2559,10 @@ fn send_lean() -> bool {
 
 /// Whether copies wait for a submission ([`send`]).
 pub(crate) fn queued() -> bool {
+    // The direct path: nothing is ever queued; a submission waits for the announcements writing now.
+    if DIRECT.load(Ordering::Acquire) != 0 {
+        return writing_now();
+    }
     // (`TEMPO_FEED_PATH=tickets`: copies may wait in the threads' lanes; every submission looks.)
     tickets_on() || shards() != 0 || QUEUED.load(Ordering::Acquire)
 }
@@ -2559,6 +2593,11 @@ static DRAIN: Mutex<()> = Mutex::new(());
 /// processors (the thread would take time from the threads it is to relieve). The thread is not placed:
 /// the system runs it where there is room.
 pub(crate) fn ahead() -> bool {
+    // (The direct path queues nothing: no thread, and none asked for before the card buffer is made
+    // would have anything to send.)
+    if DIRECT.load(Ordering::Acquire) != 0 {
+        return false;
+    }
     AHEAD
         .get_or_init(|| {
             let value = std::env::var("TEMPO_FEED_SEND").ok()?;
@@ -3085,6 +3124,11 @@ fn prepared_line(frames: f64) {
 /// pieces taken by `number`. The submission's queue goes behind them where
 /// its lists are sent (`Host::behind_copies`).
 pub(crate) fn send(host: &crate::host::Host, number: u64) {
+    // The direct path: the bytes are in the card buffer already; the announcements still writing finish.
+    if DIRECT.load(Ordering::Acquire) != 0 {
+        settle_direct();
+        return;
+    }
     // bandaid (`TEMPO_FEED_SEND=ahead`): the tail, behind what the feed's own thread sent.
     if ahead() {
         if PREPARE.load(Ordering::Relaxed) {
@@ -3860,4 +3904,398 @@ fn shards_line(frames: f64) {
         s[7],
         s[8] / 1000.0
     );
+}
+
+// ---------------------------------------------------------------- the direct path
+//
+// larp-more-better (`crates/larp-gpu/src/heapfeed.rs`: `written_rebar_fast`, `direct_write_rebar`, `InFlightGuard`,
+// `enter_epoch`, `wait_in_flight`, `with_cards_own_here`, `for_each_outside`, `LocalCounts`), a fork of
+// larp-frontier. Not taken from it: the ring that joins writes under 256 bytes, and the copies shared among threads.
+//
+// Where the host has card memory the CPU maps (a large BAR; `Host::uav_buffer_in_mapped_heap`), the card buffer is
+// made there and stays mapped (`Shadow::fed_mapped`), and an announcement writes the title's bytes where the card
+// reads them, on its own thread, with no feed lock, no upload memory, no copy queued and nothing for the feed's
+// thread or a submission to send. The card sees the bytes as the console's does: when they are written, whatever
+// lists are running. Through the copy queue it was the same in effect, since nothing orders that queue against
+// lists sent earlier ([`ahead`]).
+//
+// What must hold is that a submission's lists run behind every announcement that began before it. An announcement
+// counts itself writing ([`Writing`]) from before its first byte until its last is out of the processor's
+// write-combining buffers; a submission ([`settle_direct`]) waits until none that was writing when it came still
+// is. Announcements that begin while it waits are not waited for (they came after it): the counts are kept for two
+// turns, a settle moves the announcements to the other turn and waits for its own to empty.
+//
+// The card's own ranges are read from a list kept by each thread, taken again when the hooks tell a new set
+// ([`cards_here`]). Two threads announcing the same bytes at once write them in no order, where the lock gave the
+// later announcement the later bytes; the title announces a range from the thread that wrote it.
+//
+// Off with `TEMPO_FEED_DIRECT=0`, and with what needs the copies queued: the check (`TEMPO_HEAP_CHECK`, diagnostics
+// builds) and `TEMPO_FEED_HEAP=system`. `TEMPO_FEED_PATH`, `TEMPO_HEAPFEED_SHARDS`, `TEMPO_FEED_COPY`,
+// `TEMPO_FEED_SEND`, `TEMPO_FEED_HOLD` and `TEMPO_INPLACE` then act on nothing.
+
+/// Where the CPU maps the card buffer's first byte (title address [`RANGE`]`[0]`), once the card buffer is made in
+/// card memory the CPU maps; 0 before, and for a card buffer no CPU maps. Set once, under the feed's lock.
+static DIRECT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether the card buffer is to be made in card memory the CPU maps, where the host has it
+/// (`Shadow::fed_copy`): unless `TEMPO_FEED_DIRECT=0`, the check or `TEMPO_FEED_HEAP=system` asks for the copies.
+pub(crate) fn direct_asked() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        #[cfg(feature = "diagnostics")]
+        if check_on() {
+            return false;
+        }
+        tempo_switch::flag!("TEMPO_FEED_DIRECT", on)
+            && !std::env::var("TEMPO_FEED_HEAP").is_ok_and(|v| v.trim() == "system")
+    })
+}
+
+/// How many times the hooks told the card's own ranges ([`cards_own`]): a thread's list is of the count it was
+/// taken at ([`cards_here`]).
+static CARDS_NOW: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// This thread's copy of the card's own ranges ([`CARDS`]), and the [`CARDS_NOW`] it is of.
+    static CARDS_HERE: std::cell::RefCell<(u64, Vec<(usize, usize)>)> =
+        const { std::cell::RefCell::new((0, Vec::new())) };
+}
+
+/// Calls `f` with the card's own ranges as the hooks last told them, from this thread's copy: no lock but
+/// at the first announcement after they were told anew (once a flip).
+fn cards_here<R>(f: impl FnOnce(&[(usize, usize)]) -> R) -> R {
+    let now = CARDS_NOW.load(Ordering::Acquire);
+    CARDS_HERE.with(|here| {
+        let mut here = here.borrow_mut();
+        if here.0 != now {
+            let cards = CARDS.read().unwrap_or_else(|e| e.into_inner());
+            here.1.clone_from(&cards);
+            here.0 = now;
+        }
+        f(&here.1)
+    })
+}
+
+/// Calls `f(a, b)` for each part of `[from, to)` outside `skip` (sorted and apart), in order, with no list made.
+fn each_outside(from: usize, to: usize, skip: &[(usize, usize)], mut f: impl FnMut(usize, usize)) {
+    let mut at = from;
+    for &(a, b) in skip {
+        if b <= from {
+            continue;
+        }
+        if a >= to {
+            break;
+        }
+        if a > at {
+            f(at, a);
+        }
+        at = at.max(b);
+        if at >= to {
+            return;
+        }
+    }
+    if at < to {
+        f(at, to);
+    }
+}
+
+/// The counts of the announcements writing now ([`Writing`]) are kept apart for this many groups of threads, a
+/// line of memory each, so that the title's threads announcing at once do not write one line.
+const WRITERS: usize = 16;
+
+/// The announcements of one group of threads writing now, by the turn they began in.
+#[repr(align(128))]
+struct Writers([std::sync::atomic::AtomicUsize; 2]);
+
+static WRITERS_NOW: [Writers; WRITERS] =
+    [const { Writers([const { std::sync::atomic::AtomicUsize::new(0) }; 2]) }; WRITERS];
+
+/// The turn announcements begin in (its low bit): moved to the other one by each settle.
+static TURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One settle at a time: the turn it left is empty before the next one moves the announcements back to it.
+static SETTLING: Mutex<()> = Mutex::new(());
+
+/// Settles asleep until the announcements of their turn have written, and what wakes them.
+static SETTLES_ASLEEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static WRITTEN: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
+
+/// This thread's group among [`WRITERS_NOW`].
+fn writers_here() -> usize {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    thread_local! {
+        static GROUP: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+    }
+    GROUP
+        .try_with(|group| {
+            if group.get() == usize::MAX {
+                group.set(NEXT.fetch_add(1, Ordering::Relaxed) % WRITERS);
+            }
+            group.get()
+        })
+        .unwrap_or(0)
+}
+
+/// An announcement writing the card buffer: counted in its turn from before its first byte until its bytes are
+/// out of the processor's write-combining buffers.
+struct Writing {
+    group: usize,
+    turn: usize,
+}
+
+impl Writing {
+    /// Counted in the turn that is still the turn once it is counted: a settle that moved the turn before sees
+    /// the count, one that moves it after has this announcement in the turn it waits for.
+    fn begin() -> Writing {
+        let group = writers_here();
+        loop {
+            let turn = TURN.load(Ordering::Acquire) & 1;
+            WRITERS_NOW[group].0[turn].fetch_add(1, Ordering::SeqCst);
+            if TURN.load(Ordering::SeqCst) & 1 == turn {
+                return Writing { group, turn };
+            }
+            // A settle moved the turn meanwhile: counted out of the one it left (once: no `Writing` was made
+            // of it), and in again.
+            Writing::left(group, turn);
+        }
+    }
+
+    /// One announcement of `group` counted out of `turn`; the settles asleep are woken by the last one.
+    fn left(group: usize, turn: usize) {
+        let before = WRITERS_NOW[group].0[turn].fetch_sub(1, Ordering::SeqCst);
+        if before == 1 && SETTLES_ASLEEP.load(Ordering::SeqCst) != 0 {
+            let _held = WRITTEN.0.lock().unwrap_or_else(|e| e.into_inner());
+            WRITTEN.1.notify_all();
+        }
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        // The bytes are out of this processor's write-combining buffers before the announcement counts out: a
+        // settle that finds no announcement writing finds their bytes in the card's memory.
+        written_out();
+        Writing::left(self.group, self.turn);
+    }
+}
+
+/// What this thread wrote to card memory the CPU maps has left the processor's write-combining buffers.
+fn written_out() {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: an instruction every x86-64 processor has.
+    unsafe {
+        std::arch::x86_64::_mm_sfence()
+    };
+}
+
+/// Whether an announcement of turn `turn` is writing.
+fn writing_in(turn: usize) -> bool {
+    WRITERS_NOW
+        .iter()
+        .any(|w| w.0[turn].load(Ordering::SeqCst) != 0)
+}
+
+/// Whether any announcement is writing the card buffer ([`queued`]).
+fn writing_now() -> bool {
+    WRITERS_NOW
+        .iter()
+        .any(|w| w.0[0].load(Ordering::Acquire) != 0 || w.0[1].load(Ordering::Acquire) != 0)
+}
+
+/// Ahead of a host submission's lists, on the direct path ([`send`]): every announcement that was writing when
+/// this was called has written. Those that begin meanwhile go to the other turn and are not waited for. A short
+/// spin, then asleep until the last one counts out (never a yield: the title's threads announce at any priority,
+/// and a yield gives the processor to none below the caller's).
+fn settle_direct() {
+    let _one = SETTLING.lock().unwrap_or_else(|e| e.into_inner());
+    let turn = TURN.fetch_xor(1, Ordering::SeqCst) & 1;
+    if !writing_in(turn) {
+        return;
+    }
+    let since = std::time::Instant::now();
+    for _ in 0..64 {
+        std::hint::spin_loop();
+        if !writing_in(turn) {
+            DIRECT_COUNTS[D_WAITED].fetch_add(1, Ordering::Relaxed);
+            DIRECT_COUNTS[D_WAITED_NS]
+                .fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            return;
+        }
+    }
+    SETTLES_ASLEEP.fetch_add(1, Ordering::SeqCst);
+    let mut held = WRITTEN.0.lock().unwrap_or_else(|e| e.into_inner());
+    while writing_in(turn) {
+        held = WRITTEN.1.wait(held).unwrap_or_else(|e| e.into_inner());
+    }
+    drop(held);
+    SETTLES_ASLEEP.fetch_sub(1, Ordering::SeqCst);
+    DIRECT_COUNTS[D_WAITED].fetch_add(1, Ordering::Relaxed);
+    DIRECT_COUNTS[D_SLEPT].fetch_add(1, Ordering::Relaxed);
+    DIRECT_COUNTS[D_WAITED_NS].fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
+}
+
+/// The direct path's counts since the last line ([`direct_line`]): settles that found announcements writing,
+/// those of them that slept, and the nanoseconds they waited.
+static DIRECT_COUNTS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+const D_WAITED: usize = 0;
+const D_SLEPT: usize = 1;
+const D_WAITED_NS: usize = 2;
+
+thread_local! {
+    /// This thread's counts of the direct path's announcements not yet added to [`COUNTS`], and how many
+    /// announcements they are of: added every 256, so that the title's threads do not all write the counts'
+    /// line at every announcement. (A thread that ends leaves at most 255 announcements uncounted.)
+    static COUNTS_HERE: std::cell::RefCell<([u64; 2 * EVENTS + 6], u32)> =
+        const { std::cell::RefCell::new(([0; 2 * EVENTS + 6], 0)) };
+}
+
+/// [`count`] for the direct path: kept by the thread and added in bulk ([`COUNTS_HERE`]).
+fn count_here(adds: &[(usize, u64)]) {
+    let _ = COUNTS_HERE.try_with(|here| {
+        let mut here = here.borrow_mut();
+        for &(at, n) in adds {
+            here.0[at] += n;
+        }
+        here.1 += 1;
+        if here.1 >= 256 {
+            here.1 = 0;
+            for (total, mine) in COUNTS.iter().zip(here.0.iter_mut()) {
+                if *mine != 0 {
+                    total.fetch_add(std::mem::take(mine), Ordering::Relaxed);
+                }
+            }
+        }
+    });
+}
+
+/// [`written`] on the direct path: title bytes `[from, to)`, inside the heap (which begins at `start`, mapped at
+/// `mapped`), are written to the card buffer where it lies, but for the card's own ranges (counted refused).
+fn written_direct(from: usize, to: usize, start: usize, mapped: usize, event: Event) {
+    let mut kept = 0usize;
+    let mut pieces = 0u64;
+    cards_here(|own| {
+        let writing = Writing::begin();
+        each_outside(from, to, own, |a, b| {
+            // The card buffer's bytes of `[a, b)`: inside the mapping, which is of the whole heap.
+            take(a, (mapped + (a - start)) as *mut u8, b - a);
+            kept += b - a;
+            pieces += 1;
+        });
+        drop(writing);
+    });
+    let passed = to - from;
+    let event = 2 * event as usize;
+    if kept < passed {
+        count_here(&[
+            (event, pieces),
+            (event + 1, kept as u64),
+            (REFUSED, 1),
+            (REFUSED + 1, (passed - kept) as u64),
+        ]);
+    } else {
+        count_here(&[(event, pieces), (event + 1, kept as u64)]);
+    }
+}
+
+/// The direct path's line (with the feed's, [`line`]): how often a submission waited for announcements writing.
+fn direct_line(frames: f64) {
+    if DIRECT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let c: [u64; 3] = std::array::from_fn(|i| DIRECT_COUNTS[i].swap(0, Ordering::Relaxed));
+    tracing::debug!(
+        "the fed graphics heap, written where the card reads it, a frame: {:.2} submissions waited for announcements \
+         still writing ({:.2} of them asleep), {:.4} ms",
+        c[D_WAITED] as f64 / frames,
+        c[D_SLEPT] as f64 / frames,
+        c[D_WAITED_NS] as f64 / 1e6 / frames,
+    );
+}
+
+#[cfg(test)]
+mod direct_tests {
+    use super::*;
+
+    /// The turns and the counts are the process's: the tests that write them run one at a time.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn the_parts_outside_the_card_s_own_ranges_are_walked_in_order() {
+        let walk = |from, to, skip: &[(usize, usize)]| {
+            let mut parts = Vec::new();
+            each_outside(from, to, skip, |a, b| parts.push((a, b)));
+            parts
+        };
+        let own = [(10, 20), (30, 40)];
+        assert_eq!(walk(0, 50, &own), [(0, 10), (20, 30), (40, 50)]);
+        assert_eq!(walk(12, 18, &own), []);
+        assert_eq!(walk(15, 35, &own), [(20, 30)]);
+        assert_eq!(walk(20, 30, &own), [(20, 30)]);
+        assert_eq!(walk(0, 5, &own), [(0, 5)]);
+        assert_eq!(walk(45, 60, &own), [(45, 60)]);
+        assert_eq!(walk(0, 50, &[]), [(0, 50)]);
+        // As the list made under the lock gives them.
+        for (from, to) in [(0, 50), (12, 18), (15, 35), (5, 45), (39, 41)] {
+            assert_eq!(walk(from, to, &own), outside(from, to, &own));
+        }
+    }
+
+    #[test]
+    fn announcements_racing_settles_leave_no_count_behind() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        // Announcements begin and end while settles move the turn under them: every one counts out of the turn
+        // it counted into, whichever turn it met first, so when all have ended none is writing and a settle
+        // does not wait.
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let writers: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        drop(Writing::begin());
+                    }
+                })
+            })
+            .collect();
+        for _ in 0..20_000 {
+            settle_direct();
+        }
+        stop.store(true, Ordering::Relaxed);
+        for w in writers {
+            w.join().unwrap();
+        }
+        assert!(!writing_now(), "a count was left behind");
+        settle_direct();
+    }
+
+    #[test]
+    fn a_settle_waits_for_the_announcements_writing_and_not_for_later_ones() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let first = Writing::begin();
+        let settled = std::sync::Arc::new(AtomicBool::new(false));
+        let settler = {
+            let settled = settled.clone();
+            std::thread::spawn(move || {
+                settle_direct();
+                settled.store(true, Ordering::Release);
+            })
+        };
+        // The settle has moved the turn once an announcement begins in the other one.
+        while TURN.load(Ordering::Acquire) & 1 == first.turn {
+            std::thread::yield_now();
+        }
+        let later = Writing::begin();
+        assert_ne!(later.turn, first.turn);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            !settled.load(Ordering::Acquire),
+            "the settle did not wait for the announcement writing"
+        );
+        drop(first);
+        settler.join().unwrap();
+        assert!(settled.load(Ordering::Acquire));
+        assert!(writing_now(), "the later announcement is still writing");
+        drop(later);
+        assert!(!writing_now());
+    }
 }

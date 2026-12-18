@@ -64,3 +64,25 @@ opened heaps is not possible this way.
 Source: measured (the probe above); the method's description is public:
 https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device3-openexistingheapfromaddress
 Used by: `tempo_gpu::memprobe` (the plan to reach title memory in place, not yet code)
+
+## The title's graphics heap in a GPU upload heap
+
+Measured 2026-12-18 on the same card, release build, 3840x2160 with DLSS at
+half the size, the day balcony's heavy view (12,700 draws a frame; `TEMPO_PAR_WAITS=1`, means over
+the 5 s windows of that view).
+
+A heap of type `GPU_UPLOAD` with `ALLOW_ONLY_BUFFERS` takes a placed buffer with unordered access
+that stays mapped, and further buffers placed over the same bytes; shaders read and write it as
+they do a buffer of a default heap. The title's graphics heap (174 MiB here) is fed into such a
+buffer by plain copies from title memory at the title's announcements, 13,600 a frame in that view:
+
+| A frame | Through the copy queue | Written where the card reads it |
+|---|---|---|
+| Bytes that go up | 30 MiB in 13,300 copies | 30.7 MiB in 13,600 writes |
+| Processor time of the announcements | 15.3 ms | 6.5 ms (2.7 ms of it the copies: 11.8 GB/s) |
+| Processor time recording and sending the copies | 7.9 ms | none |
+| The card without work, at the 60 frames a second cap (city street) | 0.19 ms | 0.70 ms |
+
+Source: measured (runs `fdp1`/`fdp0` and `fdr1`/`fdr0`); GPU upload heaps are public:
+https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_heap_type
+Used by: `tempo_gpu::heapfeed` (the direct path), `tempo_gpu::host::Host::uav_buffer_in_mapped_heap`
