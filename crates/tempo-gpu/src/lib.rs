@@ -154,6 +154,7 @@ pub mod texevents;
 mod texlevels;
 mod texture;
 mod titleviews;
+pub mod tonemap;
 pub(crate) mod xefg;
 pub mod xess;
 // Frame generation from larp-dilih 1.2.3 (GPL-3.0-or-later): MVFG, the layer's own from the title's motion

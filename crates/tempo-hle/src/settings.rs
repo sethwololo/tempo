@@ -313,7 +313,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .ok()
             .filter(|v| (80.0..=500.0).contains(v)),
         // One of the option's own values, by its text.
-        Target::Reflex | Target::RayReconstruction => s
+        Target::Reflex | Target::RayReconstruction | Target::HdrTonemap => s
             .choices
             .iter()
             .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
@@ -382,6 +382,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Sharpening => tempo_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::Exposure => tempo_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
         Target::HdrPaperWhite => tempo_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
+        Target::HdrTonemap => tempo_gpu::tonemap::ask_mode(value.map(|v| v as u32)),
         Target::HudPlacement => tempo_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
         Target::HudScale => tempo_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::PerfOverlay(part) => {
@@ -412,6 +413,7 @@ fn ours_status(def: &Setting) -> String {
         Target::RayReconstruction => tempo_gpu::dlss::rr_status(),
         Target::Sharpening => tempo_gpu::sharpen::status(),
         Target::Exposure => tempo_gpu::planes::exposure_status(),
+        Target::HdrTonemap => tempo_gpu::tonemap::status(),
         Target::HudPlacement
         | Target::HudScale
         | Target::PerfOverlay(_)
@@ -759,6 +761,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FirstPerson
             | Target::Exposure
             | Target::HdrPaperWhite
+            | Target::HdrTonemap
             | Target::HudPlacement
             | Target::HudScale
             | Target::PerfOverlay(_)
@@ -796,6 +799,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FirstPerson
             | Target::Exposure
             | Target::HdrPaperWhite
+            | Target::HdrTonemap
             | Target::HudPlacement
             | Target::HudScale
             | Target::PerfOverlay(_)
@@ -932,6 +936,13 @@ pub unsafe fn applying(block: *mut u8) {
         && let Some(fps) = unsafe { get(block, o.def.target) }
     {
         tempo_gpu::frame::cap(fps);
+    }
+    // The layer's tone mapper aims at the peak the block now holds (`tempo_gpu::tonemap`).
+    if let Some(o) = s.opts.iter().find(|o| o.def.key == "hdr_peak")
+        // SAFETY: the caller's block.
+        && let Some(nits) = unsafe { get(block, o.def.target) }
+    {
+        tempo_gpu::tonemap::ask_peak(Some(nits as f32));
     }
     // SAFETY: the caller's block, writable.
     unsafe { ui_layout(block, first) };

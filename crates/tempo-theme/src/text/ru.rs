@@ -483,6 +483,11 @@ pub const TEXT: &[(&str, &str)] = &[
         "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
         "При выводе HDR10 — яркость в нитах для белого цвета в этом меню и других панелях tempo, а также в интерфейсе игры, когда игра передаёт его отдельно от сцены. В SDR не действует.",
     ),
+    ("HDR tone mapper", "Тональная компрессия HDR"),
+    (
+        "On an HDR10 output, what brings the scene's light into the display's range: the game's own, or RenoDRT (from RenoDX), which leaves shadows and mid tones as the game's and takes highlights up to the HDR peak brightness, whatever the HDR brightness. Nothing in SDR.",
+        "При выводе HDR10 — что приводит свет сцены к диапазону дисплея: собственный алгоритм игры или RenoDRT (из RenoDX), который оставляет тени и средние тона как в игре и доводит света до пиковой яркости HDR при любой яркости HDR. В SDR не действует.",
+    ),
     ("Needs HDR on", "Нужен включённый HDR"),
     ("On the desktop.", "На рабочем столе."),
     ("Open folder", "Открыть папку"),
@@ -728,6 +733,7 @@ pub const TEXT: &[(&str, &str)] = &[
         "The display the game's window opens on, by the number Windows gives it (Settings > System > Display). The output size left at default is that display's.",
         "Дисплей, на котором открывается окно игры, по номеру, который даёт ему Windows (Параметры > Система > Дисплей). Размер вывода по умолчанию — размер этого дисплея.",
     ),
+    ("The game's", "Игровой"),
     ("The display's size", "Размер дисплея"),
     (
         "The DLSS upscaling model of this version. Without it, DLSS uses the model the driver keeps, where it keeps one.",

@@ -5857,6 +5857,17 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
+        // The title's bake of its HDR tone-map table: the layer's over it
+        // where the row asks (`crate::tonemap`).
+        if crate::tonemap::active()
+            && p.stages
+                .first()
+                .is_some_and(|s| s.shader.hash == crate::tonemap::BAKE)
+            && let Some(table) = self.written_3d(p)
+            && crate::tonemap::after_bake(list, table)
+        {
+            self.after_foreign(list);
+        }
     }
 
     /// With the pass recorder on (`crate::passrec`), before an execution of
@@ -6910,6 +6921,75 @@ impl State {
             && let Some(View::Shader(source, _)) = crate::descriptor::view(base + dwords * 4)
         {
             crate::rrhit::snapshot(list, source);
+        }
+    }
+
+    /// The title's 3D texture among those the bound compute pipeline's
+    /// program writes through its tables' views: the HDR tone-map table of
+    /// the program that bakes it (`crate::tonemap`).
+    fn written_3d(&self, p: &HostPipeline) -> Option<usize> {
+        let roots = self.roots_ref(true);
+        p.stages
+            .iter()
+            .flat_map(|s| s.translated().used.iter())
+            .filter(|u| u.root == RootType::Table && u.kind == ResourceType::Uav)
+            .filter_map(|u| {
+                let Some(&Root::Table(table)) = roots.get(usize::from(u.slot)) else {
+                    return None;
+                };
+                match crate::descriptor::view(table + u64::from(u.table_offset_dwords) * 4)? {
+                    View::Unordered(r, ..) => Some(r),
+                    _ => None,
+                }
+            })
+            .find(|&r| crate::tonemap::is_table(r))
+    }
+
+    /// At a draw with the layer's tone mapper asked for: where the bound
+    /// pipeline is the title's HDR blit, the gain it gives the picture after
+    /// the tone-map table is read from its constants for the layer's next
+    /// bake (`crate::tonemap`; where they are: `docs/notes/hdr.md`).
+    fn tonemap_gain(&self) {
+        /// The constants' rows read, of four floats each.
+        const ROWS: usize = 10;
+        let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
+            return;
+        };
+        let Some(stage) = p
+            .stages
+            .iter()
+            .find(|s| s.shader.hash == crate::tonemap::BLIT)
+        else {
+            return;
+        };
+        let roots = self.roots_ref(false);
+        for u in stage
+            .translated()
+            .used
+            .iter()
+            .filter(|u| u.root == RootType::Table && u.kind == ResourceType::Cbv)
+        {
+            let Some(&Root::Table(table)) = roots.get(usize::from(u.slot)) else {
+                continue;
+            };
+            let Some(View::Constant(address, size)) =
+                crate::descriptor::view(table + u64::from(u.table_offset_dwords) * 4)
+            else {
+                continue;
+            };
+            let mut bytes = [0u8; ROWS * 16];
+            if (size as usize) < bytes.len()
+                || !crate::host::read_into(address as *const u8, &mut bytes)
+            {
+                continue;
+            }
+            let at = |row: usize, column: usize| {
+                let i = row * 16 + column * 4;
+                f32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]])
+            };
+            if crate::tonemap::blit_constants(at(5, 1), at(8, 3), at(9, 1)) {
+                return;
+            }
         }
     }
 
@@ -8583,6 +8663,9 @@ impl State {
         self.trace("draw", vertices, first);
         if crate::hudless::wanted() {
             self.before_shown_target(list, vertices == 3 && instances == 1);
+        }
+        if crate::tonemap::active() {
+            self.tonemap_gain();
         }
         let ready = self.prepare(list, false);
         // A pipeline with the rectangle geometry stage draws the title's
