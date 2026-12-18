@@ -1,8 +1,8 @@
 //! XStore as an offline console answers it: the game's own licence is
 //! local and active (a full, owned game); the user owns no add-ons, but for
-//! the Ultimate Edition's and the item pack the title asks about, where the player says they
-//! own them
-//! (`TEMPO_ULTIMATE`, the launcher's Game > Ultimate Edition content); what
+//! the Ultimate Edition's and the item pack the title asks about, unless the player turns
+//! them off
+//! (`TEMPO_ULTIMATE`, the launcher's Game > Ultimate Edition content, on by default); what
 //! needs the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
@@ -164,9 +164,9 @@ const ULTIMATE: [&str; 4] = [
     "9PN8DW2WTFF8",
 ];
 
-/// Whether the player owns the Ultimate Edition (`TEMPO_ULTIMATE=1`).
+/// Whether the player owns the Ultimate Edition: yes, unless `TEMPO_ULTIMATE=0` says no.
 fn ultimate() -> bool {
-    tempo_switch::flag!("TEMPO_ULTIMATE")
+    tempo_switch::flag!("TEMPO_ULTIMATE", on)
 }
 
 /// Whether the durable `store_id` is owned: one of [`ULTIMATE`], where the player owns them
@@ -462,7 +462,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_ultimate_edition_alone_is_owned_and_only_when_the_player_says_so() {
+    fn the_ultimate_edition_alone_is_owned_and_not_when_it_is_turned_off() {
         for id in ULTIMATE {
             assert!(owned(id, true));
             assert!(!owned(id, false));

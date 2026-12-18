@@ -53,7 +53,7 @@ start.
 | `TEMPO_SAFE_MODE` | `1`: the upscaler, frame generation and Reflex off for the run, and no mod loaded (`TEMPO_UPSCALER=off`, `TEMPO_FRAME_GENERATION=0`, `TEMPO_REFLEX=off`, `TEMPO_NO_MODS=1` are set over what they held). |
 | `TEMPO_NO_MODS=1` | No mod is loaded: the `.dll` and `.asi` files of the mods folder (`mods` in the data directory) stay out of the run (the settings' `mods` row; `apps/tempo/src/mods.rs`). |
 | `TEMPO_STREAM_BUDGET`, `TEMPO_CARD_BUDGET` | The title's budget for streamed memory and the budget of the card's memory the layer goes by, in MB, where `tempo run --stream-budget` and `--card-budget` do not say. |
-| `TEMPO_ULTIMATE` | `1`: the player owns the Ultimate Edition, whose add-on's licence the store then finds valid (`tempo_hle` `xstore`). |
+| `TEMPO_ULTIMATE` | On by default: the player owns the Ultimate Edition, whose add-on's licence the store then finds valid (`tempo_hle` `xstore`). `0`: the base game. |
 | `TEMPO_NATIVE_OUTPUT`, `TEMPO_NATIVE_SIZE` | Older names of `TEMPO_RESOLUTION`, read where it is unset. |
 | `TEMPO_DISPLAY_MODE` | `borderless`: the window starts borderless over its monitor; else a window with a frame (Alt+Enter switches). |
 | `TEMPO_MONITOR` | The display the window opens on, by its Windows number (`main`, `2`, `3`, `4`). |
