@@ -2084,10 +2084,16 @@ mod host {
         assert!(!held(0x02), "mouse buttons are not keys");
     }
 
-    /// Keys held down while our process has focus, none without it.
+    /// Keys held down while our process has focus, none without it; with
+    /// `TEMPO_KEYS_POSTED=1` the keys the window's own messages tell are
+    /// held without it too (a script posts them while another window is in
+    /// front; Windows is never asked about the keys then).
     pub(super) fn keys() -> Vec<KeyState> {
         let mut down = Vec::new();
-        if focused() {
+        let posted = !focused()
+            && KEY_MESSAGES.load(std::sync::atomic::Ordering::Relaxed)
+            && tempo_switch::flag!("TEMPO_KEYS_POSTED");
+        if focused() || posted {
             // Left/right modifier keys only, as devices report them; no
             // mouse buttons (below 0x08).
             let held: Vec<u8> = if KEY_MESSAGES.load(std::sync::atomic::Ordering::Relaxed) {
