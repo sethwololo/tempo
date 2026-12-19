@@ -1535,7 +1535,16 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         // at the failed request (seconds after the
         // world's first frame). It is read beside and copied in: our copy
         // faults into the guard like the title's own writes.
-        let bounce = options & MEMORY_SOURCE == 0;
+        //
+        // A mip handle's transient buffer is the layer's own memory, with no
+        // guard, held until the request has run: the file is read straight
+        // into it, with no buffer beside and no copy. A read that fails
+        // leaves it as a failed request does (`tempo_gpu::mips::landed`
+        // with `ok` false: nothing of it is uploaded). From funk-larp v1.8.0
+        // (its 269de6f, `crates/larp-hle/src/modules/dstorage.rs`), which
+        // has it from VODKA v0.8.0 (its 7971c01) and larp-more-better's
+        // pull request #219 (its 1b361fb, by EmanuelErnesto).
+        let bounce = options & MEMORY_SOURCE == 0 && !matches!(into, Some(Destination::Buffer(_)));
         // bandaid (`TEMPO_DSTORAGE_READ_FIRST=1`; yyc160, larp-homie af51f8f, as larp-dilih 1.1 carries it): the file
         // is read before the title pages are opened, so they are not open through the disk wait.
         if bounce && read_first() {
