@@ -2822,7 +2822,10 @@ impl Shadow {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .done(ranges);
-        let free: std::collections::HashSet<(usize, usize)> = free.into_iter().collect();
+        // (Looked up only, never walked: the per-list maps' hash, as
+        // `Pending` and `Flights`. funk-larp v1.8.0, its d1a1541, from
+        // VODKA's b867175, pull request #4270 by Finesse9x.)
+        let free: crate::host::FastSet<(usize, usize)> = free.into_iter().collect();
         pending.retain(|r| !free.contains(r));
         if !pending.is_empty() || self.card.is_some() {
             return;
