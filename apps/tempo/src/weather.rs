@@ -74,6 +74,14 @@ struct WatchdogState {
     lock_accum_sec: f32,
     tracked_lock_type: i32,
     tracked_frozen: u8,
+    /// The forced weather the watchdog released last, and when: a script of the title that
+    /// forces the same one again within a minute is holding it on purpose, and the watchdog
+    /// leaves that one alone ([`Self::suppressed_force_type`]) until the lock is gone.
+    // After funk-larp d5f3151 (`apps/larp/src/weather.rs`, GPL-3.0-or-later): the sky no
+    // longer changes every 30 seconds where a script holds its weather.
+    last_released_force_type: i32,
+    last_released_at: Option<Instant>,
+    suppressed_force_type: i32,
 }
 
 impl Default for WatchdogState {
@@ -90,6 +98,9 @@ impl Default for WatchdogState {
             lock_accum_sec: 0.0,
             tracked_lock_type: -2,
             tracked_frozen: 0,
+            last_released_force_type: -2,
+            last_released_at: None,
+            suppressed_force_type: -2,
         }
     }
 }
@@ -1085,38 +1096,60 @@ extern "system" fn hook_update_dynamic() {
                 && !release_in_flight
                 && !script_trans_active;
             if has_lock && in_freeroam {
-                if force_type != wd.tracked_lock_type || frozen != wd.tracked_frozen {
-                    wd.tracked_lock_type = force_type;
-                    wd.tracked_frozen = frozen;
-                    wd.lock_accum_sec = 0.0;
+                // A script of the title that forces again the weather the watchdog has just
+                // released holds it on purpose: left alone, not released every 30 seconds.
+                if force_type >= 0
+                    && force_type == wd.last_released_force_type
+                    && wd.last_released_at.is_some_and(|t0| {
+                        now.saturating_duration_since(t0) < Duration::from_secs(60)
+                    })
+                {
+                    wd.suppressed_force_type = force_type;
+                    wd.last_released_at = None;
                 }
-                let recent_mission = wd
-                    .mission_ended_at
-                    .is_some_and(|t0| now.saturating_duration_since(t0) < RECENT_WINDOW);
-                let recent_save = wd
-                    .last_save_at
-                    .is_some_and(|t0| now.saturating_duration_since(t0) < RECENT_WINDOW);
-                let (target_sec, why) = if recent_mission {
-                    (POST_MISSION_GRACE_SEC, "post-mission grace elapsed")
-                } else if recent_save {
-                    (POST_SAVE_GRACE_SEC, "post-save grace elapsed")
+                if force_type >= 0 && force_type == wd.suppressed_force_type && frozen == 0 {
+                    wd.lock_accum_sec = 0.0;
                 } else {
-                    (FREEROAM_TIMEOUT_SEC, "free-roam timeout elapsed")
-                };
-                if clock_running {
-                    wd.lock_accum_sec += elapsed_sec;
-                    if wd.lock_accum_sec >= target_sec {
+                    if force_type != wd.tracked_lock_type || frozen != wd.tracked_frozen {
+                        wd.tracked_lock_type = force_type;
+                        wd.tracked_frozen = frozen;
                         wd.lock_accum_sec = 0.0;
-                        wd.tracked_lock_type = -2;
-                        wd.tracked_frozen = 0;
-                        wd.mission_ended_at = None;
-                        release_reason = Some(why);
+                    }
+                    let recent_mission = wd
+                        .mission_ended_at
+                        .is_some_and(|t0| now.saturating_duration_since(t0) < RECENT_WINDOW);
+                    let recent_save = wd
+                        .last_save_at
+                        .is_some_and(|t0| now.saturating_duration_since(t0) < RECENT_WINDOW);
+                    let (target_sec, why) = if recent_mission {
+                        (POST_MISSION_GRACE_SEC, "post-mission grace elapsed")
+                    } else if recent_save {
+                        (POST_SAVE_GRACE_SEC, "post-save grace elapsed")
+                    } else {
+                        (FREEROAM_TIMEOUT_SEC, "free-roam timeout elapsed")
+                    };
+                    if clock_running {
+                        wd.lock_accum_sec += elapsed_sec;
+                        if wd.lock_accum_sec >= target_sec {
+                            wd.lock_accum_sec = 0.0;
+                            wd.tracked_lock_type = -2;
+                            wd.tracked_frozen = 0;
+                            wd.mission_ended_at = None;
+                            // (the save's grace is spent with the release it shortened)
+                            wd.last_save_at = None;
+                            wd.last_released_force_type = force_type;
+                            wd.last_released_at = Some(now);
+                            release_reason = Some(why);
+                        }
                     }
                 }
             } else {
                 wd.lock_accum_sec = 0.0;
                 wd.tracked_lock_type = -2;
                 wd.tracked_frozen = 0;
+                if force_type < 0 {
+                    wd.suppressed_force_type = -2;
+                }
             }
         }
 
