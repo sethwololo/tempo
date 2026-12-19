@@ -129,7 +129,10 @@ use crate::{ShaderError, io, ir, resource, structure};
 pub use interphigh::{
     InterpHigh, interp_high_half, interp_high_half_setting, summary as interp_high_half_summary,
 };
-pub use lower::{host_nvidia, host_uses_wave32, set_host_max_wave, set_host_nvidia};
+pub use lower::{
+    STRUCTURE_CHECK_DWORDS, host_nvidia, host_uses_wave32, set_host_max_wave, set_host_nvidia,
+    structure_check,
+};
 pub use rect::rect_list_gs;
 pub use sampler::StaticSampler;
 pub use shader::{

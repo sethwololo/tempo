@@ -804,9 +804,13 @@ fn reads_positions(file: &File) -> bool {
 }
 
 /// Whether a replacement reads the positions' pool: the pool is then kept
-/// (`crate::rt::tell_structures_read`).
+/// (`crate::rt::tell_structures_read`). A device made where the folder was never read (a
+/// test's, a tool's) has no replacement.
 pub(crate) fn any_reads_positions() -> bool {
-    files().values().any(reads_positions)
+    FOLDER
+        .get()
+        .and_then(|f| f.as_ref().ok())
+        .is_some_and(|files| files.values().any(reads_positions))
 }
 
 /// vkd3d-proton's hash of a shader (`vkd3d_shader_hash`, FNV-1 over the

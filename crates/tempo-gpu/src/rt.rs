@@ -120,6 +120,7 @@ use crate::sparse::{Class, Span, Sparse};
 /// `TEMPO_RT_STRUCT_CACHE` (rehydrated structures kept by their inputs; GIMZZY's tempo fork v3.0.0,
 /// by way of larp-dilih 1.2.3).
 mod cache;
+mod read_check;
 
 /// The per-frame line of [`cache`] (every build; only with its switch).
 pub(crate) fn log_switches(frames: f64) {
@@ -3315,26 +3316,40 @@ pub(crate) fn structures_read() -> bool {
 }
 
 /// Decides [`structures_read`] for the host device, once it is made and before anything is
-/// translated: asked for (`TEMPO_RT_STRUCTURE_POSITIONS=1`, an experiment, off by default), on
-/// NVIDIA's card (`nvidia`), with a driver that has the entry points and says the card
-/// supports the shader extension (`crate::nvapi::structures_read`), and with no replacement
-/// shader that reads the pool.
+/// translated: on NVIDIA's card (`nvidia`), with a driver that has the entry points and says
+/// the card supports the shader extension (`crate::nvapi::structures_read`), with no
+/// replacement shader that reads the pool, and where the structure gives the layer's check
+/// program a known triangle ([`read_check`]). `TEMPO_RT_STRUCTURE_POSITIONS=0` keeps the pool.
 pub(crate) fn tell_structures_read(device: &ID3D12Device, nvidia: bool) {
-    if !tempo_switch::flag!("TEMPO_RT_STRUCTURE_POSITIONS") {
+    static ASKED: tempo_switch::Flag = tempo_switch::Flag::on("TEMPO_RT_STRUCTURE_POSITIONS");
+    // (the answer is the process's: a test's device does not give it to the tests beside it)
+    if !nvidia || !ASKED.get() || cfg!(test) {
         return;
     }
     let replaced = crate::shader_replace::any_reads_positions();
-    let driver = nvidia && crate::nvapi::structures_read(device);
-    let on = driver && !replaced;
-    tempo_shader::emit::sites::set_structure_positions(on);
+    let driver = crate::nvapi::structures_read(device);
+    let began = std::time::Instant::now();
+    let checked = driver
+        && !replaced
+        && {
+            let answer = read_check::passes(device);
+            if let Err(why) = &answer {
+                tracing::warn!(
+                    "host ray tracing: the check of a hit triangle's positions read from the structure failed, and the \
+                 pool of positions is kept: {why}"
+                );
+            }
+            answer.is_ok()
+        };
+    tempo_shader::emit::sites::set_structure_positions(checked);
     tracing::info!(
-        on,
-        nvidia,
+        on = checked,
         driver,
         replaced,
-        "host ray tracing: TEMPO_RT_STRUCTURE_POSITIONS, programs read a hit triangle's positions from the \
-         structure itself and bottom levels get no copy of them in the pool (on NVIDIA's card, where the driver has \
-         the shader extension, and no replacement shader reads the pool)"
+        check_ms = began.elapsed().as_millis(),
+        "host ray tracing: programs read a hit triangle's positions from the structure itself and bottom levels get \
+         no copy of them in the pool (on NVIDIA's card, where the driver has the shader extension, no replacement \
+         shader reads the pool, and the structure gave the layer's check its triangle)"
     );
 }
 
