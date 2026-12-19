@@ -1,19 +1,18 @@
-# Builds the player's package (scripts/dist.ps1) and publishes it.
+# Builds the player's package (scripts/dist.ps1) as it comes from a clean machine, to check that
+# it builds: run by hand (Actions > release > Run workflow), it keeps the zip as the run's
+# artifact and publishes nothing.
 #
-# A pushed tag `v<version>` (the workspace version in Cargo.toml) publishes a GitHub release with
-# `tempo-<version>.zip`; the README's download link points at the latest one. Run by hand
-# (Actions > release > Run workflow), it builds the same zip and keeps it as the run's artifact,
-# publishing nothing.
+# A release itself is built and published from a developer's machine (CONTRIBUTING.md, "Versions
+# and releases"): its `tempo.exe` is built with the counts of a played session
+# (docs/notes/release-pgo.md), which a runner cannot play.
 
 name: release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   package:
@@ -29,9 +28,6 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
-            throw "the tag $env:GITHUB_REF_NAME is not v$version, the version in Cargo.toml"
-          }
           "VERSION=$version" >> $env:GITHUB_ENV
 
       - name: Package
@@ -42,12 +38,3 @@ jobs:
         with:
           name: tempo-${{ env.VERSION }}
           path: target/dist/tempo-${{ env.VERSION }}.zip
-
-      - name: Publish
-        if: github.ref_type == 'tag'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $notes = "Download **tempo-$env:VERSION.zip** below, extract it to a folder of its own and run ``tempo-launcher.exe``. The [README](https://github.com/$env:GITHUB_REPOSITORY#getting-started) walks through the first start."
-          gh release create $env:GITHUB_REF_NAME "target/dist/tempo-$env:VERSION.zip" --title "tempo $env:VERSION" --notes $notes --generate-notes
