@@ -1733,7 +1733,7 @@ fn emit_program(
             .map(|(n, &w)| {
                 let mut s = StaticSampler::from_words(w);
                 if l.cmp_samplers >> n & 1 != 0 {
-                    s.filter |= 0x80;
+                    s.filter = comparison_filter(s.filter, !host_nvidia());
                 }
                 s
             })
@@ -1761,6 +1761,33 @@ fn emit_program(
         },
     };
     Ok((shader, wave_size))
+}
+
+/// A static sampler's filter with the comparison reduction (D3D12's filter bits 7 and 8:
+/// 0x80 comparison, 0x100 minimum, 0x180 maximum). `fixed` clears the sampler's own
+/// reduction first; without it 0x80 is ORed in, which makes a maximum sampler of a minimum
+/// one. An NVIDIA host keeps the ORed form, the one its pictures were checked with (the
+/// host's maker is in the shader cache's key).
+///
+/// Ported from funk-larp `crates/larp-shader/src/emit/mod.rs` (its 81e07f1, which names
+/// Victory Bogdy V2.5.0; GPL-3.0-or-later).
+fn comparison_filter(filter: u32, fixed: bool) -> u32 {
+    if fixed {
+        (filter & !0x180) | 0x80
+    } else {
+        filter | 0x80
+    }
+}
+
+#[test]
+fn comparison_filter_replaces_the_reduction_only_when_fixed() {
+    // Minimum reduction (0x100) of a linear filter (0x15).
+    assert_eq!(comparison_filter(0x115, true), 0x95);
+    assert_eq!(comparison_filter(0x115, false), 0x195);
+    // A maximum sampler compares too.
+    assert_eq!(comparison_filter(0x195, true), 0x95);
+    assert_eq!(comparison_filter(0x15, true), 0x95);
+    assert_eq!(comparison_filter(0x15, false), 0x95);
 }
 
 /// Per-element interpolation modes from a console container's `PSV0` part,
