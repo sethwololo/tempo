@@ -10236,6 +10236,7 @@ impl Meter {
                 crate::draw::hostcalls::report(frames);
                 mirror_ahead::report(frames);
                 crate::parwaits::report(frames);
+                crate::shadow::taken_written_report(frames);
                 // bandaid: the card's memory as the system counts it, with the counters' lines (a played Series X
                 // session fell from 50 to 350-550 ms a frame at a frame reset, the time on the card, and its log had no
                 // memory figure to say whether the card was over its budget).
