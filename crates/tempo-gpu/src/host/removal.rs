@@ -2,6 +2,31 @@
 
 use super::*;
 
+/// What `collect` gives, for the first to ask since `asked` was made; no
+/// text for one that asks while the first collects (another thread, or the
+/// first again from inside) or after. From funk-larp v1.8.0 (its f6b054d,
+/// `dred_once` in `crates/larp-gpu/src/host.rs`), after VODKA v0.8.0.
+fn once(asked: &std::sync::atomic::AtomicBool, collect: impl FnOnce() -> String) -> String {
+    if asked.swap(true, Ordering::Relaxed) {
+        return String::new();
+    }
+    collect()
+}
+
+#[cfg(test)]
+#[test]
+fn the_removal_report_is_collected_once() {
+    let asked = std::sync::atomic::AtomicBool::new(false);
+    let again = || once(&asked, || panic!("collected twice"));
+    let report = once(&asked, || {
+        assert!(again().is_empty());
+        std::thread::scope(|scope| assert!(scope.spawn(again).join().unwrap().is_empty()));
+        "; breadcrumbs".into()
+    });
+    assert_eq!(report, "; breadcrumbs");
+    assert!(again().is_empty());
+}
+
 impl Host {
     /// With `TEMPO_D3D12_DRED`: the faulting address and the allocations
     /// it lies in (by the names we give them) or the title memory copy just
@@ -9,7 +34,17 @@ impl Host {
     /// at and what the draws and dispatches in flight there run (the whole
     /// command in a diagnostics build, the program in one without; or, in
     /// lists that never started, the pipelines they bind).
+    ///
+    /// Once in a run: the report of a removal is the first one asked for,
+    /// by the submission that found it or by another thread's failure
+    /// ([`fail`]), and whoever asks after or beside it gets no text and
+    /// does not wait for the walk ([`once`]).
     pub(super) fn removal_data(&self, runs: &[&HostList]) -> String {
+        static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        once(&ASKED, || self.removal_data_now(runs))
+    }
+
+    fn removal_data_now(&self, runs: &[&HostList]) -> String {
         if !dred_on() {
             return dred_next_start().to_owned();
         }

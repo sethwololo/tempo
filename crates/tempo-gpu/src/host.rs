@@ -2171,6 +2171,11 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
             removed = true;
             text.push_str(&format!("; device removed: {e}"));
+            // A thread that copies, uploads or signals can find the removal
+            // before a submission does: the fault's address and the lists'
+            // progress are collected here too, unless a submission's failure
+            // already has them (`Host::removal_data`: once in a run).
+            text.push_str(&host.removal_data(&[]));
             log_removal_context();
         }
         match host.log_messages() {
