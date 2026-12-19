@@ -120,9 +120,18 @@ A release is cut from `develop`:
 
 1. On `develop`, set `version` under `[workspace.package]` in `Cargo.toml`, and commit.
 2. Fast-forward `main` to `develop` (`git switch main`, `git merge --ff-only develop`).
-3. Tag it and push both: `git tag vX.Y.Z`, `git push origin main vX.Y.Z`. The tag starts
-   `.github/workflows/release.yml`, which builds the package and publishes the release; it refuses
-   a tag that differs from the version in `Cargo.toml`.
+3. Build the package here, with the counts of a played session
+   ([docs/notes/release-pgo.md](docs/notes/release-pgo.md) says what to play and why):
+   `scripts\dist.ps1 -Train -Install <folder>` puts the counting `tempo.exe` in an install's
+   folder; play there for a few minutes and close the game; `scripts\dist.ps1 -Pgo -Install
+   <folder>` puts the install's own program back and makes `target\dist\tempo-X.Y.Z.zip`. It
+   warns when functions changed since the session: play it again then.
+4. Tag it and push both: `git tag vX.Y.Z`, `git push origin main vX.Y.Z`.
+5. Publish the package: `gh release create vX.Y.Z target\dist\tempo-X.Y.Z.zip --title "tempo
+   X.Y.Z" --generate-notes`, with the notes' own text ahead of the generated ones.
+
+No workflow publishes: a runner cannot play the session. `.github/workflows/release.yml`, run by
+hand, only checks that the package builds on a clean machine.
 
 The launcher updates itself from the release (`apps/tempo-launcher/src/update.rs`), so its shape
 is kept: a tag `vX.Y.Z`, a file `tempo-X.Y.Z.zip` whose one folder holds `tempo.exe` and

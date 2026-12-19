@@ -252,8 +252,8 @@ cargo test --workspace
 ```
 
 `scripts\dist.ps1` builds the release package (`target\dist\tempo-<version>.zip`) with the `dist`
-profile; pushing a tag `v<version>` builds the same package on GitHub and publishes it as a release
-(`.github/workflows/release.yml`). The build also compiles replacement shaders, from a local copy
+profile; a release's is built with the counts of a played session and published by hand
+(CONTRIBUTING.md, "Versions and releases"). The build also compiles replacement shaders, from a local copy
 that `TEMPO_SHADERS_DIR` names (they are made from the game's own programs, so none is in the
 repository), into `target\shader-replace\`; without them the layer translates every program
 itself, as the releases do.
