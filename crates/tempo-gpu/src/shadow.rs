@@ -4245,7 +4245,7 @@ pub(crate) struct OwnedSend {
     pub(crate) upload: ID3D12Resource,
     pub(crate) offset: u64,
     pub(crate) len: u64,
-    /// A buffer object's close that sends only what was written
+    /// A close that sends only what was written
     /// ([`written_since`]): where in `copy` each run of the upload's bytes
     /// goes and its length, in the upload's order, `len` bytes together.
     /// Empty: the `len` bytes go to the start of `copy`.
@@ -4346,7 +4346,12 @@ fn owned_upload(shadow: &Arc<Shadow>, why: Upload) {
     });
     if need == 0 {
         // Nothing written since: the copy holds the title's bytes.
-        crate::bufobj::sent_written(0, shadow.len);
+        if shadow.uploaded.is_some() {
+            crate::bufobj::sent_written(0, shadow.len);
+        } else {
+            TAKEN_CLOSES[3].fetch_add(1, Ordering::Relaxed);
+            TAKEN_CLOSES[2].fetch_add(shadow.len, Ordering::Relaxed);
+        }
         return;
     }
     let mut made: Option<crate::staging::Made> = None;
@@ -4383,7 +4388,8 @@ fn owned_upload(shadow: &Arc<Shadow>, why: Upload) {
 /// [`Shadow::written_since`]: every close sends the whole copy.
 const WRITTEN_NEVER: u64 = u64::MAX;
 
-/// What a write lock's close sends of the buffer object's copy `shadow`:
+/// What a write lock's close sends of the buffer object's copy `shadow` (a
+/// taken buffer's with the experiment [`TAKEN_WRITTEN`]):
 /// `None`, all of it; else the spans of it (offsets from its start) the
 /// title wrote since its last upload, at the kernel's 4 KiB pages
 /// (`crate::watch::written_spans`). The rest of the copy already holds the
@@ -4409,12 +4415,27 @@ const WRITTEN_NEVER: u64 = u64::MAX;
 #[cfg(not(feature = "diagnostics"))]
 fn written_since(shadow: &Shadow, why: Upload) -> Option<Vec<(usize, usize)>> {
     static ASKED: tempo_switch::Flag = tempo_switch::Flag::on("TEMPO_BUFOBJ_WRITTEN_PAGES");
-    let object = shadow.uploaded.as_ref()?;
-    if !matches!(why, Upload::Written) || !ASKED.get() {
+    if !matches!(why, Upload::Written) {
         return None;
     }
+    let object = shadow.uploaded.as_ref();
+    let asked = match object {
+        Some(_) => ASKED.get(),
+        // The experiment ([`TAKEN_WRITTEN`]): a taken buffer's copy that is
+        // not a readback object's.
+        None => shadow.taken && shadow.readback.is_none() && !shadow.pieces && TAKEN_WRITTEN.get(),
+    };
+    if !asked {
+        return None;
+    }
+    let whole = || {
+        if object.is_none() {
+            TAKEN_CLOSES[4].fetch_add(1, Ordering::Relaxed);
+        }
+    };
     let since = shadow.written_since.load(Ordering::Acquire);
     if since == WRITTEN_NEVER {
+        whole();
         return None;
     }
     // (unless shaders ended it meanwhile: `since` no longer there)
@@ -4424,24 +4445,74 @@ fn written_since(shadow: &Shadow, why: Upload) -> Option<Vec<(usize, usize)>> {
                 .written_since
                 .compare_exchange(since, now, Ordering::AcqRel, Ordering::Acquire);
     };
-    if !object.in_class() {
+    if object.is_some_and(|object| !object.in_class()) {
         set(WRITTEN_NEVER);
         return None;
     }
     let (start, len) = (shadow.start as usize, shadow.len as usize);
     let Some((now, spans)) = crate::watch::written_spans(start, len, since) else {
         set(WRITTEN_NEVER);
+        whole();
         return None;
     };
     set(now);
     let written: usize = spans.iter().map(|&(a, b)| b - a).sum();
     if since == 0 || written * 4 >= len * 3 {
+        whole();
         return None;
     }
     Some(spans)
 }
 
-/// [`owned_upload_held_keep`] of a buffer object's close that sends only
+/// Experiment `TEMPO_TAKEN_WRITTEN_PAGES=1`: a write lock's close on a taken
+/// buffer (not a readback object's) sends only the pages the title wrote
+/// since the copy's last upload, as a buffer object's ([`written_since`]).
+/// It changes what the copy holds: shaders write most of these copies in
+/// place, and what they wrote in pages the title did not write since stays
+/// there, as in the console's one memory, where a whole close puts title
+/// memory's bytes (which never saw the shaders' writes) back over it.
+///
+/// On the balcony of one run nine closes a frame sent 8.0 MB; with the
+/// experiment 0.76 MB (six closes sent 0.54 MB of written pages, the others
+/// were a copy's first or mostly written), and the closes' time on the
+/// title's threads went from 1.3-1.5 to 0.93-0.99 ms a frame; the pictures
+/// were alike. Sending whole only the copies the card had written, to keep
+/// them as they are without the experiment, left 5.8 MB: the card writes
+/// eight of the nine.
+static TAKEN_WRITTEN: tempo_switch::Flag = tempo_switch::Flag::off("TEMPO_TAKEN_WRITTEN_PAGES");
+
+/// The experiment's counts since the start: closes that sent only what was
+/// written, their bytes sent, bytes not sent (by them and by closes with
+/// nothing written), closes with nothing written, closes that sent all of
+/// it.
+static TAKEN_CLOSES: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+/// The experiment's line (with `TEMPO_PAR_WAITS`' lines).
+pub(crate) fn taken_written_report(frames: f64) {
+    static LAST: Mutex<[u64; 5]> = Mutex::new([0; 5]);
+    if !TAKEN_WRITTEN.get() || frames <= 0.0 {
+        return;
+    }
+    let now: [u64; 5] = std::array::from_fn(|i| TAKEN_CLOSES[i].load(Ordering::Relaxed));
+    let d = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let d: [f64; 5] = std::array::from_fn(|i| (now[i] - last[i]) as f64 / frames);
+        *last = now;
+        d
+    };
+    tracing::info!(
+        "taken buffers per frame (TEMPO_TAKEN_WRITTEN_PAGES): closes that sent only the pages written since the \
+         last upload {:.1} ({:.2} MB sent), with nothing written {:.1}, {:.2} MB not sent by both; closes that \
+         sent all of it {:.1}",
+        d[0],
+        d[1] / 1e6,
+        d[3],
+        d[2] / 1e6,
+        d[4],
+    );
+}
+
+/// [`owned_upload_held_keep`] of a close that sends only
 /// `spans` of the copy `shadow` ([`written_since`]; `bytes` together, the
 /// piece's length): their bytes are read side by side into the piece, and
 /// the send says where each run goes.
@@ -4471,7 +4542,16 @@ fn owned_upload_spans(
         parts.push((a as u64, (b - a) as u64));
         at += b - a;
     }
-    crate::bufobj::sent_written(bytes, shadow.len - bytes);
+    if shadow.uploaded.is_some() {
+        crate::bufobj::sent_written(bytes, shadow.len - bytes);
+    } else {
+        let i = Upload::Written as usize * 2;
+        OWNED_UPLOADS[i].fetch_add(1, Ordering::Relaxed);
+        OWNED_UPLOADS[i + 1].fetch_add(bytes, Ordering::Relaxed);
+        TAKEN_CLOSES[0].fetch_add(1, Ordering::Relaxed);
+        TAKEN_CLOSES[1].fetch_add(bytes, Ordering::Relaxed);
+        TAKEN_CLOSES[2].fetch_add(shadow.len - bytes, Ordering::Relaxed);
+    }
     sends.sends.push(OwnedSend {
         copy: shadow.clone(),
         upload,
