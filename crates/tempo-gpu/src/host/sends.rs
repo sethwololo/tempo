@@ -618,6 +618,60 @@ impl Host {
         }
     }
 
+    /// Ahead of submission `number`'s lists, under the submission lock: the
+    /// layer's compaction of prebuilt ray-tracing structures the card has
+    /// built (`crate::rt::compactions`), a list of copies on the graphics
+    /// queue. The names are mapped in their compacted ranges once the list is
+    /// there: every list recorded from then on that names one is submitted
+    /// behind it, on the graphics queue by its order and on the compute queue
+    /// by the sends' signal ([`Host::sends_signal`]). The copies read ranges
+    /// nothing in the air writes and write ranges nothing names yet, so the
+    /// queue waits for no flight.
+    ///
+    /// After larp-more-better 0.7.0-experimental,
+    /// `crates/larp-gpu/src/host.rs` (`record_submission_compaction`, which
+    /// puts the list among a graphics submission's own; GPL-3.0-or-later).
+    pub(super) fn structures_send(&self, number: u64) {
+        let Some(pass) = crate::rt::compactions(number) else {
+            return;
+        };
+        let _zone = tempo_tracy::zone!("structures_send");
+        let Some((lease, list)) = self.small_list() else {
+            return;
+        };
+        crate::cardzones::layer(
+            &list,
+            true,
+            "layer: prebuilt ray-tracing structures compacted",
+        );
+        let recorded = pass.record(&list);
+        if recorded.is_ok() {
+            crate::cardzones::layer_close(&list);
+        }
+        // SAFETY: an open list of ours, closed also where nothing was
+        // recorded, as a list kept is; sent only whole.
+        let sent = unsafe {
+            recorded.and(list.Close()).and_then(|()| {
+                let list = list.cast()?;
+                crate::submitzones::host(|| {
+                    self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list)])
+                });
+                Ok(())
+            })
+        };
+        keep_small(number, (lease, list), Vec::new());
+        match sent {
+            Ok(()) => {
+                self.sends_made.store(true, Ordering::Relaxed);
+                self.card_sent(crate::queues::GRAPHICS);
+                pass.sent(number);
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "host ray tracing: a pass of compaction copies was not recorded; its structures stay whole")
+            }
+        }
+    }
+
     /// Ahead of submission `number`'s lists: what waits in
     /// `crate::texevents`. The slots showing textures whose memory was
     /// released keep them for the lists that may still read them

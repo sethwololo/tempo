@@ -87,6 +87,7 @@ start.
 | `TEMPO_ALIAS_SHARE=1` or `0` | The title's alias pool shares host memory between its resources, or not, whatever the card's budget. |
 | `TEMPO_RT_POSITIONS_MB` | The ray-tracing positions pool, in MiB (1 to 4095). |
 | `TEMPO_RT_WHOLE` | Ray-tracing buffers made whole, not reserved, for a frame capture to replay. |
+| `TEMPO_RT_OWN_COMPACTION=0` or `1` | The layer's compaction of prebuilt ray-tracing structures off, or on (on by default but on AMD's cards): 91 MB less on the card at the balcony view, the same speed ([note](notes/host-prebuilt-compaction.md)). |
 | `TEMPO_MESH_EDGE_FLAGS=1` | A mesh primitive's corner index is read as 9 bits with an edge flag above, not as 10 bits. |
 | `TEMPO_SKIP_PIPELINES` | Pipelines with a shader of these hashes (16 hex digits, comma-separated) are not made; their draws are skipped. |
 | `TEMPO_DLSS_PRESET` | The DLSS preset: a letter or its number (default M, K for DLAA). The Upscaling page's "DLSS model" row sets it. |
