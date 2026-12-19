@@ -302,10 +302,17 @@ fn make_ready() -> Option<Ready> {
         );
         return None;
     };
-    tracing::info!(
-        mb = size >> 20,
-        "host ray tracing: on, the triangles' positions are copied into a pool"
-    );
+    if structures_read() {
+        tracing::info!(
+            mb = size >> 20,
+            "host ray tracing: on, the positions' pool is reserved and takes no bottom level's copy"
+        );
+    } else {
+        tracing::info!(
+            mb = size >> 20,
+            "host ray tracing: on, the triangles' positions are copied into a pool"
+        );
+    }
     let dwords = COUNTS_DWORDS;
     let (counts, data) =
         host.shared_buffer(crate::hostmem::Pool::RayTracing, u64::from(dwords) * 4)?;
@@ -2351,7 +2358,7 @@ fn read<T: Copy + Default>(at: u64) -> Option<T> {
     // SAFETY: `v` is plain data of that many bytes.
     let bytes =
         unsafe { std::slice::from_raw_parts_mut((&raw mut v).cast::<u8>(), size_of::<T>()) };
-    crate::host::read_into(at as *const u8, bytes).then_some(v)
+    crate::bvh::read_title(at, bytes).then_some(v)
 }
 
 /// One structure of a call, as the host builds it.

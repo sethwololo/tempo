@@ -40,7 +40,34 @@ fn read<T: Copy + Default>(at: u64) -> Option<T> {
     // SAFETY: `v` is plain data of that many bytes.
     let bytes =
         unsafe { std::slice::from_raw_parts_mut((&raw mut v).cast::<u8>(), size_of::<T>()) };
-    crate::host::read_into(at as *const u8, bytes).then_some(v)
+    read_title(at, bytes).then_some(v)
+}
+
+/// Reads title memory at `at` into `dst` for a builder call's records: in place first
+/// ([`crate::safecopy::copy_known`], whose faults the vectored handler answers), else, or when
+/// a page of it faulted, as every other reader does ([`crate::host::read_into`], which asks
+/// the kernel about memory not known readable). False if neither could read all of it.
+///
+/// The records of a call (its descriptions, the geometries, a packed index buffer's block
+/// records, a structure's header, the arena's entries) lie in memory the guards do not keep,
+/// so each read was a call into the system: 52 % of the builder call's processor time in one
+/// sampled run, about 1.3 ms of a thread a frame.
+///
+/// Ported from funk-larp `crates/larp-gpu/src/bvh.rs` (its 81e07f1, `LARP_RT_FAST_READ`,
+/// which it names as larp-more-better v0.6.3's; GPL-3.0-or-later).
+#[track_caller]
+pub(crate) fn read_title(at: u64, dst: &mut [u8]) -> bool {
+    // (the first 64 KiB of the address space are never memory: an offset taken from null;
+    // a read inside a buffer the GPU owns keeps its count, in `read_into`)
+    if at >= 0x1_0000
+        && !crate::regions::touches_taken(at as usize, dst.len())
+        && crate::safecopy::copy_known(at as *const u8, dst.as_mut_ptr(), dst.len())
+    {
+        #[cfg(feature = "diagnostics")]
+        crate::regions::read_any(at as usize, dst.len());
+        return true;
+    }
+    crate::host::read_into(at as *const u8, dst)
 }
 
 /// The bytes of an index buffer in the console's packed format (DXGI
@@ -65,7 +92,7 @@ pub(crate) fn packed_indices(ib: u64) -> u64 {
     let indices = triangles + 4 * u64::from(d1);
     let mut furthest = 0u64;
     let mut records = vec![0u8; (blocks.min(4096) * 16) as usize];
-    if !records.is_empty() && crate::host::read_into((ib + 12) as *const u8, &mut records) {
+    if !records.is_empty() && read_title(ib + 12, &mut records) {
         for r in records.chunks_exact(16) {
             let x = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
             let y = u32::from_le_bytes([r[4], r[5], r[6], r[7]]);
@@ -408,5 +435,55 @@ mod tests {
         // Null info (the title gave no out-parameter) writes nothing.
         write_info(std::ptr::null_mut(), [0; 3]);
         write_info(std::ptr::null_mut(), [7, 8, 9]);
+    }
+}
+
+/// After funk-larp's `fast_read_tests` (`crates/larp-gpu/src/bvh.rs`, its 81e07f1).
+#[cfg(test)]
+mod read_title_tests {
+    use super::{read, read_title};
+
+    #[test]
+    fn memory_of_ours_is_read_as_it_is() {
+        let src: Vec<u8> = (0..80u8).collect();
+        let mut dst = [0u8; 80];
+        assert!(read_title(src.as_ptr() as u64, &mut dst));
+        assert_eq!(dst.as_slice(), src.as_slice());
+        assert_eq!(read::<u32>(src.as_ptr() as u64), Some(0x0302_0100));
+    }
+
+    #[test]
+    fn memory_that_is_not_there_is_refused() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
+            VirtualFree, VirtualProtect,
+        };
+        // SAFETY: two pages of our own, the second made inaccessible, freed below.
+        unsafe {
+            let at = VirtualAlloc(
+                std::ptr::null(),
+                0x2000,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            );
+            assert!(!at.is_null());
+            let mut was = 0;
+            assert_ne!(
+                VirtualProtect(
+                    at.cast::<u8>().add(0x1000).cast(),
+                    0x1000,
+                    PAGE_NOACCESS,
+                    &mut was
+                ),
+                0
+            );
+            // (a record that runs into the page not there)
+            let record = at as u64 + 0x1000 - 8;
+            assert!(!read_title(record, &mut [0u8; 16]));
+            assert!(read_title(record, &mut [0u8; 8]));
+            VirtualFree(at, 0, MEM_RELEASE);
+        }
+        assert_eq!(read::<u64>(0), None);
+        assert!(!read_title(0x40, &mut [0u8; 4]));
     }
 }
