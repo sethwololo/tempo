@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
-use super::{A, B, DOWN, LEFT_SHOULDER, PadState, RIGHT_SHOULDER, UP, X};
+use super::{A, B, DOWN, KeyState, LEFT_SHOULDER, PadState, RIGHT_SHOULDER, UP, X};
 
 /// What the mouse is for now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +33,9 @@ pub enum UiMode {
 
 /// Drag past this (squared pixels) before the map pans.
 const DRAG_THRESHOLD_SQ: i32 = 16;
+/// The mouse moves this far (squared pixels) from where it last counted
+/// before it takes the map's cursor: one at rest does not ([`Ui::moved_far`]).
+const MAP_TAKE_SQ: i32 = 4;
 /// How long a click's button is pressed.
 const PULSE: Duration = Duration::from_millis(80);
 /// A wheel notch on a menu: pressed this long, then let go this long.
@@ -99,6 +102,51 @@ fn clear_map_inputs() {
     *lock(&DRAG) = None;
 }
 
+/// A pad or the keyboard pressed something new: the map's cursor is the
+/// title's own again, moved by the pad, until the mouse moves, clicks or
+/// scrolls on the map once more. Before, the cursor followed the mouse from
+/// its first move until the map closed, so the arrows and the stick did
+/// nothing there with a mouse lying on the desk.
+///
+/// From funk-larp v1.8.0 (its f6b054d, `crates/larp-hle/src/modules/
+/// gameinput.rs`), which has it from VODKA v0.8.0
+/// (`crates/larp-hle/src/modules/gameinput/menumouse.rs`, `on_pad_activity`
+/// and `on_keys`, after vodka-rdna's pull request #323).
+pub(super) fn on_pad_activity() {
+    let followed = MAP_CURSOR_ACTIVE.swap(false, Ordering::Relaxed);
+    let zoomed = ZOOM_WHEEL.swap(0, Ordering::Relaxed) != 0;
+    if !followed && !zoomed {
+        return;
+    }
+    // What the mouse had begun (a drag, a held button's click) is let go.
+    let mut ui = lock(&UI);
+    let mode = ui.mode;
+    *ui = Ui {
+        mode,
+        ..Default::default()
+    };
+    *lock(&DRAG) = None;
+}
+
+/// The keyboard's reading against the one before it: a key newly down that
+/// is not a mouse button (virtual keys 1 to 6) takes the map and the menus
+/// back from the mouse ([`on_pad_activity`]). A key held does not, and
+/// `mode` is asked only when one is newly down.
+pub(super) fn on_keys(keys: &[KeyState], previous: &[KeyState], mode: impl FnOnce() -> UiMode) {
+    if newly_down(keys, previous) && mode() != UiMode::None {
+        on_pad_activity();
+    }
+}
+
+fn newly_down(keys: &[KeyState], previous: &[KeyState]) -> bool {
+    keys.iter().any(|key| {
+        !matches!(key.virtual_key, 1..=6)
+            && !previous
+                .iter()
+                .any(|old| old.virtual_key == key.virtual_key)
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Held {
     down: bool,
@@ -156,6 +204,8 @@ struct Ui {
     /// The wheel's press: up or down, and since when; then a gap until.
     wheel_now: Option<(bool, Instant)>,
     wheel_free_at: Option<Instant>,
+    /// On the map: where the mouse was when its move last counted.
+    last_at: Option<(i32, i32)>,
 }
 
 static UI: Mutex<Ui> = Mutex::new(Ui {
@@ -184,9 +234,27 @@ static UI: Mutex<Ui> = Mutex::new(Ui {
     wheel_rest: 0,
     wheel_now: None,
     wheel_free_at: None,
+    last_at: None,
 });
 
 impl Ui {
+    /// Whether the mouse, now at `at`, is [`MAP_TAKE_SQ`] or more from
+    /// where its move last counted (the first position only sets that).
+    /// Windows sends moves for a mouse at rest too: when a window under it
+    /// changes, or by a pixel of sensor noise.
+    fn moved_far(&mut self, at: (i32, i32)) -> bool {
+        let Some(last) = self.last_at else {
+            self.last_at = Some(at);
+            return false;
+        };
+        let (dx, dy) = (at.0 - last.0, at.1 - last.1);
+        let far = dx * dx + dy * dy >= MAP_TAKE_SQ;
+        if far {
+            self.last_at = Some(at);
+        }
+        far
+    }
+
     fn pulse(&mut self, button: u32) {
         self.pulses.retain(|(b, _)| *b != button);
         self.pulses.push((button, Instant::now()));
@@ -259,6 +327,11 @@ pub(super) fn window_message(
     let map = mode == UiMode::Map;
     match message {
         wm::WM_MOUSEMOVE => {
+            // A mouse at rest does not take the map's cursor from the pad or
+            // the keys ([`on_pad_activity`]); one that has it, or drags, goes on.
+            if map && !ui.moved_far(at) && !map_cursor_active() && !ui.lmb.down && !ui.mmb.down {
+                return false;
+            }
             if size.is_some() {
                 place(norm);
             }
@@ -419,4 +492,57 @@ pub(super) fn pad(mode: UiMode, buttons_held: u32) -> PadState {
         }
     }
     pad
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The map's cursor and the wheel are the process's: one test at a time.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    fn key(virtual_key: u8) -> KeyState {
+        KeyState {
+            virtual_key,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_a_key_newly_down_that_is_no_mouse_button_counts() {
+        let down = key(0x28);
+        assert!(newly_down(&[down], &[]));
+        assert!(!newly_down(&[down], &[down]));
+        assert!(!newly_down(&[1, 2, 4, 5, 6].map(key), &[]));
+        assert!(newly_down(&[down, key(b'W')], &[down]));
+        assert!(!newly_down(&[], &[down]));
+    }
+
+    #[test]
+    fn a_new_key_gives_the_maps_cursor_back_and_drops_what_the_mouse_began() {
+        let _one = lock(&ONE);
+        set_map_cursor_active(true);
+        ZOOM_WHEEL.store(120, Ordering::Relaxed);
+        *lock(&DRAG) = Some(DragStep::default());
+        // A key held, or the world: the mouse keeps the cursor.
+        on_keys(&[key(0x28)], &[key(0x28)], || unreachable!());
+        on_keys(&[key(0x28)], &[], || UiMode::None);
+        assert!(map_cursor_active());
+        on_keys(&[key(0x28)], &[], || UiMode::Map);
+        assert!(!map_cursor_active());
+        assert_eq!(ZOOM_WHEEL.load(Ordering::Relaxed), 0);
+        assert!(lock(&DRAG).is_none());
+    }
+
+    #[test]
+    fn a_mouse_at_rest_does_not_count_as_moved() {
+        let mut ui = Ui::default();
+        assert!(!ui.moved_far((500, 300)));
+        assert!(!ui.moved_far((500, 300)));
+        assert!(!ui.moved_far((501, 300)));
+        assert!(ui.moved_far((503, 300)));
+        // From where it last counted, not from the first position.
+        assert!(!ui.moved_far((504, 301)));
+        assert!(ui.moved_far((503, 302)));
+    }
 }
