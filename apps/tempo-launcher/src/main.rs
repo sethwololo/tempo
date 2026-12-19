@@ -28,7 +28,29 @@ use tempo_theme::text::{self, tr, trf};
 use crate::choices::Choices;
 use crate::jobs::{Job, State};
 
+/// Libraries loaded by name from here on come from the system's folder
+/// alone, never from the launcher's own, where a mod's `winmm.dll` or
+/// `dxgi.dll` may lie for the game (the build does the same for the
+/// libraries the executable imports, `build.rs`). A load by full path, as
+/// the card's driver is loaded, goes on as before. The limit is this
+/// process's: the game started from here searches as it always did, and
+/// loads its mods.
+///
+/// From funk-larp v1.8.0 (its 269de6f, `launcher/src-tauri/src/main.rs`),
+/// which has it from VODKA v0.8.1 (its 1b58668).
+fn only_system_libraries() {
+    // SAFETY: a plain call with a documented flag; if it fails the search
+    // stays as it was.
+    unsafe {
+        windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(
+            windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
+    }
+}
+
 fn main() -> eframe::Result {
+    // First: before anything loads a library.
+    only_system_libraries();
     keep_panics();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
