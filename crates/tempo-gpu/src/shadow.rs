@@ -5829,17 +5829,30 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
 /// For device-removed reports: the copy of title memory whose host range
 /// starts closest below host GPU address `va`, and where `va` is in it.
 pub(crate) fn near(va: u64) -> String {
-    let mut all: Vec<(u64, u64, u64)> = buffers()
+    // Without waiting: the thread that reports a removal may be one that
+    // holds a table (`crate::host::fail` runs wherever a send fails).
+    use std::sync::TryLockError::{Poisoned, WouldBlock};
+    let (buffers, loose) = match (BUFFERS.try_read(), LOOSE.try_lock()) {
+        (Err(WouldBlock), _) | (_, Err(WouldBlock)) => {
+            return "; the title memory copies' tables are in use: not searched".into();
+        }
+        (buffers, loose) => (
+            buffers.unwrap_or_else(|e| match e {
+                Poisoned(e) => e.into_inner(),
+                WouldBlock => unreachable!(),
+            }),
+            loose.unwrap_or_else(|e| match e {
+                Poisoned(e) => e.into_inner(),
+                WouldBlock => unreachable!(),
+            }),
+        ),
+    };
+    let mut all: Vec<(u64, u64, u64)> = buffers
         .values()
         .filter_map(|e| e.shadow.as_deref().map(|s| (s.gpu, s.start, s.len)))
         .collect();
-    all.extend(
-        LOOSE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .map(|s| (s.gpu, s.start, s.len)),
-    );
+    all.extend(loose.values().map(|s| (s.gpu, s.start, s.len)));
+    drop((buffers, loose));
     let below = all.iter().filter(|c| c.0 <= va).max();
     let above = all.iter().filter(|c| c.0 > va).min();
     let mut text = match below {
