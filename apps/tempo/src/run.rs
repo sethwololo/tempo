@@ -33,6 +33,8 @@ pub fn run(
     use tempo_hle::{HleResolver, HostPolicy};
     use tempo_loader::{BindReport, UnimplementedPolicy, WithTitleDlls};
 
+    #[cfg(feature = "pgo-flush")]
+    pgo_flusher();
     // A title that relaunched itself: the old process must be gone first.
     tempo_hle::modules::lifecycle::wait_for_previous();
     let cfg = tempo_core::Config::load()?;
@@ -441,6 +443,41 @@ fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// In the build that counts a played session (`scripts/dist.ps1 -Train`: `-Cprofile-generate`
+/// with the `pgo-flush` feature; docs/notes/release-pgo.md): writes the counters to the profile's
+/// file every 15 seconds, since the title's process does not end through the exit that writes
+/// them.
+///
+/// The file is one that merges (the compiler's default name): a write adds the file's counts to
+/// the ones in memory and writes the sum. The counters are therefore zeroed after each write, so
+/// that the next one adds only what ran since; left as they were, every write would add the whole
+/// file again, the counts would double every 15 seconds (the first seconds of the process
+/// outweighing all that follows) and a session of some 16 minutes would overflow them.
+// After funk-larp 4e61913 (`apps/larp/src/run.rs`, `start_pgo_flusher`; GPL-3.0-or-later), which
+// writes without zeroing.
+#[cfg(feature = "pgo-flush")]
+fn pgo_flusher() {
+    unsafe extern "C" {
+        fn __llvm_profile_write_file() -> i32;
+        fn __llvm_profile_reset_counters();
+    }
+    let _ = std::thread::Builder::new()
+        .name("pgo-flush".into())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(15));
+                // SAFETY: the profile runtime is linked into a build with `-Cprofile-generate`.
+                let failed = unsafe { __llvm_profile_write_file() };
+                if failed != 0 {
+                    tracing::warn!(failed, "pgo: the profile's counters were not written");
+                    continue;
+                }
+                // SAFETY: as above. (What other threads count between the two calls is lost.)
+                unsafe { __llvm_profile_reset_counters() };
+            }
+        });
 }
 
 /// The debugging aids (README): scheduled stack dumps.

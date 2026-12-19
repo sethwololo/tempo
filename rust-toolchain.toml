@@ -1,5 +1,6 @@
 [toolchain]
 channel = "1.98.1"
 targets = ["x86_64-pc-windows-msvc"]
-components = ["rustfmt", "clippy"]
+# llvm-tools: `llvm-profdata` of the compiler's own version (scripts/dist.ps1 -Pgo).
+components = ["rustfmt", "clippy", "llvm-tools"]
 profile = "minimal"
