@@ -69,7 +69,8 @@ static const uint BUDGET = 1u << 27;
 static const uint MOST_DRAW = 1u << 23;
 // Groups of one dispatch; more run empty.
 static const uint GROUPS = 1u << 20;
-static const uint SPLIT = 2;
+// SPLIT, the parts of a dispatch in parts, is the layer's [`SPLIT`],
+// written ahead of this text ([`source`]).
 // Each group charges the budget once: the costs of its records go here,
 // one thread charges their sum, saturating as each record would in lane
 // order, and every thread then reads whether its own record fitted. A
@@ -305,7 +306,13 @@ fn make() -> windows::core::Result<Clamp> {
 }
 
 fn make_for(device: &ID3D12Device) -> windows::core::Result<Clamp> {
-    make_from(device, SOURCE)
+    make_from(device, &source())
+}
+
+/// The clamp's text: [`SOURCE`] behind the layer's [`SPLIT`], so that the
+/// records the clamp writes and those the draw executes are the same count.
+fn source() -> String {
+    format!("static const uint SPLIT = {SPLIT}u;\n{SOURCE}")
 }
 
 /// The clamp compiled from `source`.
@@ -409,10 +416,14 @@ fn validate_layout(
 /// The parts [`bound_split`] makes of a dispatch, the most groups of each,
 /// and the bytes between them. Four parts hold the final gather at every
 /// render size the layer gives: 8 groups for each 16x16 tile are 153,920 at
-/// 2960x1664 and 259,200 at 3840x2160, and a record over what the parts
-/// hold runs its first 65,535 groups alone (the clamp), so the tiles after
-/// them keep what they showed before.
-pub(crate) const SPLIT: u32 = 2;
+/// 2960x1664 and 261,120 at 3840x2160 (136 rows of tiles), and a record over
+/// what the parts hold runs its first 65,535 groups alone (the clamp), so the
+/// tiles after them keep what they showed before. Two parts (131,070 groups)
+/// held it only up to a render size of about 2560x1600: at 2160p three
+/// quarters of the screen kept an old frame's indirect light. A part with no
+/// groups still costs its execution. Adapted from VODKA v0.7.0
+/// (`crates/larp-gpu/src/indirect.rs`, #502 and #601, after LarpCity).
+pub(crate) const SPLIT: u32 = 4;
 pub(crate) const PART: u32 = 65_535;
 pub(crate) const PART_BYTES: u64 = 12;
 
@@ -514,13 +525,25 @@ pub(crate) enum Bound {
 /// ([`bound_split`]): by their writer's arithmetic the record can pass
 /// [`PART`] groups in x at a render size the layer gives.
 /// By hash, in order.
+///
+/// The trail map's and the two scattering passes' are from funk-larp v1.8.0
+/// (its 269de6f, `crates/larp-gpu/src/indirect.rs`), which has them from
+/// VODKA v0.8.0 (its 9eaebdc, pull request #4224 by Vukolak, CoverRat and
+/// mirjomi): by it the trail map asks for 65,536 groups at any size, one
+/// more than D3D12 runs, and the scattering 58,320 at a render size of
+/// 2560x1440 (the largest count seen here in a record executed as made,
+/// `docs/notes/d3d12-command-signatures.md`); by the pixels that is
+/// 131,220 at 3840x2160.
 const OVER: &[&str] = &[
     "0ea6fac38d096770", // DenoiseShadowMaskLDSPacked: by content
+    "0f303afc7d91c03a", // TrailMapBlitBlurCombineFade_indirect: 65,536 at any size
+    "1a90e86251be0059", // IndirectApplyDiffusionInScattering: 58,320 at a 1440p render size
     "1f1fbd86759b3da2", // ProjDecalReduceClassification_Scalarized: 129,600 at 2160p
     "2dc364df5d3278b8", // FinalGather_0_1_1_0: 115,200 at 1440p
     "34992f2b65a789a5", // TemporalResolve1_Alpha: 129,600 at 2160p
     "559d9f0184e15fe3", // TraceShadowRays_Checkerboard: by content
     "71883e40620a567a", // TemporalResolve2_Opaque_FrameStatistics: 129,600 at 2160p
+    "731a39171b568298", // IndirectApplyDiffusionInScattering_HeatHaze: as 1a90e86251be0059
     "940c2635dc1312f4", // FinalGather_1_1_1_0: 115,200 at 1440p
     "b96880482a17f632", // ProjDecalReduceClassification_Vectorized
     "c4183d3cbee28e8e", // ProjDecalResolve_Vectorized
@@ -835,3 +858,73 @@ fn record_passes(c: &Clamp, l: &ID3D12GraphicsCommandList, budget: u64, passes: 
 // bandaid: host objects counted where they are made (`crate::parwaits::Made`).
 #[allow(unused_imports)]
 use crate::parwaits::Made as _;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The final gather's 8 groups for each 16x16 tile fit the parts at
+    /// every render size up to 3840x2160 (padded to 136 rows of tiles).
+    #[test]
+    fn the_final_gather_fits_the_parts_at_2160p() {
+        for (width, height) in [(2560u32, 1440u32), (2960, 1664), (3440, 1440), (3840, 2176)] {
+            let groups = width.div_ceil(16) * height.div_ceil(16) * 8;
+            assert!(groups <= SPLIT * PART, "{width}x{height}: {groups}");
+        }
+    }
+
+    #[test]
+    fn the_programs_run_in_parts_are_in_order_and_not_read_as_bounded() {
+        assert!(OVER.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(BOUNDED.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for hash in OVER {
+            assert_eq!(bounded(hash), None, "{hash}");
+        }
+        assert_eq!(bounded("3b471c122be79b3e"), Some(Bound::Cpu));
+        assert_eq!(bounded("0000000000000000"), Some(Bound::Unread));
+    }
+
+    /// VODKA's pull request #4224: the trail map asks for 65,536 groups at
+    /// any size, and a scattering pass 58,320 at a render size of 2560x1440,
+    /// which by the pixels is 9/4 of that at 3840x2160.
+    #[test]
+    fn the_trail_map_and_the_scattering_passes_fit_the_parts() {
+        for hash in ["0f303afc7d91c03a", "1a90e86251be0059", "731a39171b568298"] {
+            assert_eq!(bounded(hash), None, "{hash}");
+        }
+        // The trail map's, and the scattering's at 2560x1440 and at 3840x2160.
+        for (groups, parts) in [(65_536u32, 2u32), (58_320, 1), (58_320 * 9 / 4, 3)] {
+            assert_eq!(groups.div_ceil(PART), parts, "{groups}");
+            assert!(parts <= SPLIT, "{groups}");
+        }
+    }
+
+    /// The clamp's text, with the layer's part count ahead of it, compiles.
+    #[test]
+    fn the_clamp_compiles_with_the_parts_written_ahead() {
+        let text = source();
+        assert!(text.starts_with(&format!("static const uint SPLIT = {SPLIT}u;")));
+        let mut code: Option<ID3DBlob> = None;
+        let mut errors: Option<ID3DBlob> = None;
+        // SAFETY: the text and names live through the call; out pointers ours.
+        let compiled = unsafe {
+            D3DCompile(
+                text.as_ptr().cast(),
+                text.len(),
+                s!("clamp"),
+                None,
+                None,
+                s!("main"),
+                s!("cs_5_1"),
+                0,
+                0,
+                &mut code,
+                Some(&mut errors),
+            )
+        };
+        assert!(
+            compiled.is_ok() && code.is_some(),
+            "the clamp did not compile"
+        );
+    }
+}
