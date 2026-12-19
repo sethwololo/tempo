@@ -799,6 +799,16 @@ impl Host {
         crate::descriptor::make_waiting();
         // The title's freed view slots whose lists have finished go back to its pool.
         crate::slotfree::send();
+        // The view-heap slots that showed a ray-tracing top level and that the title wrote
+        // over since let go of it (`crate::rt::let_stale_shown_go`), once a second.
+        {
+            static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let now = now_ms();
+            if now >= LAST.load(Ordering::Relaxed) + 1000 {
+                LAST.store(now, Ordering::Relaxed);
+                crate::rt::let_stale_shown_go();
+            }
+        }
         let this_submission = STARTED.fetch_add(1, Ordering::AcqRel) + 1;
         // The graphics queue's work of this submission (its sends, and its
         // lists if they run there) goes behind a compute flight the title's
