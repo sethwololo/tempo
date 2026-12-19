@@ -418,6 +418,8 @@
   "sections.upscaler": "アップスケーラー",
   "sections.view": "視点",
   "sections.what_the_game_sees": "ゲームから見えるもの",
+  "settings.anisotropy.about": "浅い角度で見たテクスチャ（奥へ伸びる道路や壁）の鮮明さ：ゲーム本来のレベル、またはゲームがこの方式でフィルタするすべてのテクスチャに 16x。グラフィックカードへの負荷はわずかです。",
+  "settings.anisotropy.label": "異方性フィルタリング",
   "settings.card_budget.about": "tempo がゲームに使わせるカードのメモリの上限：上限が近づくと、tempo は自身のキャッシュを空にし、移せるものを PC のメモリへ移します。Windows が同じことをより遅く行う前に済ませるためです。ほかのプログラムが同時にカードを使う場合や、小さいカードでの動作を試す場合に使います。",
   "settings.card_budget.label": "tempo が使うビデオメモリを制限",
   "settings.console.about": "ゲームがこのコンピューターをどのコンソールとして扱うか：デバイスの種類とメモリ。ゲームは 2 種類の Series コンソール向けに作られています。PC や開発キットとしては動かない場合があります。",

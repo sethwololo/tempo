@@ -418,6 +418,8 @@
   "sections.upscaler": "Upscaler",
   "sections.view": "View",
   "sections.what_the_game_sees": "What the game sees",
+  "settings.anisotropy.about": "How sharp textures stay at grazing angles (roads and walls seen along their length): the game's own level, or 16x on every texture the game filters this way. A small cost on the card.",
+  "settings.anisotropy.label": "Anisotropic filtering",
   "settings.card_budget.about": "The most of the card's memory tempo lets the game use: near it, tempo empties its caches and moves what it can to the PC's memory, before Windows does it more slowly. For when other programs use the card at the same time, or to try how the game runs on a smaller card.",
   "settings.card_budget.label": "Limit the video memory tempo uses",
   "settings.console.about": "The console the game takes this computer for: its device type and its memory. The game was made for the two Series consoles; as a PC or a devkit it may not run.",

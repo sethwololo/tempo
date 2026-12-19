@@ -418,6 +418,8 @@
   "sections.upscaler": "Escalador",
   "sections.view": "Vista",
   "sections.what_the_game_sees": "Lo que ve el juego",
+  "settings.anisotropy.about": "Qué tan nítidas se ven las texturas en ángulos rasantes (calles y paredes vistas a lo largo): el nivel del propio juego, o 16x en toda textura que el juego filtra así. Un coste pequeño para la tarjeta.",
+  "settings.anisotropy.label": "Filtrado anisotrópico",
   "settings.card_budget.about": "El máximo de la memoria de la tarjeta que tempo deja usar al juego: cerca de él, tempo vacía sus cachés y mueve lo que puede a la memoria del PC, antes de que Windows lo haga más despacio. Para cuando otros programas usan la tarjeta a la vez, o para probar cómo va el juego en una tarjeta más pequeña.",
   "settings.card_budget.label": "Limitar la memoria de vídeo que usa tempo",
   "settings.console.about": "La consola por la que el juego toma a este equipo: su tipo de dispositivo y su memoria. El juego se hizo para las dos consolas Series; como PC o devkit puede no funcionar.",

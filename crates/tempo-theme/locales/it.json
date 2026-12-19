@@ -418,6 +418,8 @@
   "sections.upscaler": "Upscaler",
   "sections.view": "Visuale",
   "sections.what_the_game_sees": "Cosa vede il gioco",
+  "settings.anisotropy.about": "Quanto restano nitide le texture viste di taglio (strade e muri visti nel senso della lunghezza): il livello del gioco, oppure 16x su ogni texture che il gioco filtra così. Un piccolo costo per la scheda.",
+  "settings.anisotropy.label": "Filtro anisotropico",
   "settings.card_budget.about": "La quota massima della memoria della scheda che tempo lascia usare al gioco: vicino a essa, tempo svuota le sue cache e sposta ciò che può nella memoria del PC, prima che lo faccia Windows più lentamente. Per quando altri programmi usano la scheda allo stesso tempo, o per provare come va il gioco su una scheda più piccola.",
   "settings.card_budget.label": "Limita la memoria video usata da tempo",
   "settings.console.about": "La console per cui il gioco scambia questo computer: il tipo di dispositivo e la memoria. Il gioco è stato fatto per le due console Series; come PC o devkit potrebbe non funzionare.",

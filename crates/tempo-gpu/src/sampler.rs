@@ -87,7 +87,7 @@ impl Fields {
                     .clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
             },
             MaxAnisotropy: if aniso {
-                self.anisotropy.clamp(1, 16)
+                raised(reduction << 7 | filter, self.anisotropy, anisotropy_floor()).clamp(1, 16)
             } else {
                 1
             },
@@ -156,6 +156,42 @@ pub(crate) fn aniso_point_mip(device: &ID3D12Device) -> bool {
         );
         has
     })
+}
+
+/// The least anisotropy of a sampler the title made anisotropic with a plain filter: 0, the
+/// title's own, unless the `anisotropy` option (`TEMPO_ANISOTROPY`, 2 to 16) asks for more.
+/// Read once, at the first sampler made.
+// After funk-larp 81e07f1 (`LARP_ANISO_16`), which names Victory Bogdy V2.5.0's anisotropy
+// floor (GPL-3.0) as where it comes from; there it is on by default, here the title's stands.
+fn anisotropy_floor() -> u32 {
+    static AT_LEAST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *AT_LEAST.get_or_init(|| {
+        let at_least = floor_asked(std::env::var("TEMPO_ANISOTROPY").ok().as_deref());
+        if at_least != 0 {
+            tracing::info!(
+                at_least,
+                "samplers: the title's plain anisotropic samplers filter with at least this (the anisotropy option)"
+            );
+        }
+        at_least
+    })
+}
+
+/// [`anisotropy_floor`] as `text` asks: a number from 2 to 16, else 0 (the title's own).
+fn floor_asked(text: Option<&str>) -> u32 {
+    text.and_then(|t| t.trim().parse::<u32>().ok())
+        .filter(|n| (2..=16).contains(n))
+        .unwrap_or(0)
+}
+
+/// `anisotropy` raised to `at_least` (0: left) for the host filters D3D12_FILTER_ANISOTROPIC
+/// and D3D12_FILTER_MIN_MAG_ANISOTROPIC_MIP_POINT with no comparison, minimum or maximum.
+fn raised(filter: u32, anisotropy: u32, at_least: u32) -> u32 {
+    const PLAIN_ANISOTROPIC: [u32; 2] = [0x55, 0x54];
+    if at_least == 0 || !PLAIN_ANISOTROPIC.contains(&filter) {
+        return anisotropy;
+    }
+    anisotropy.max(at_least).min(16)
 }
 
 /// The level bias the host gets: the console adds the description's
@@ -259,6 +295,28 @@ mod tests {
                 (0x5, D3D12_COMPARISON_FUNC_NEVER)
             );
         }
+    }
+
+    #[test]
+    fn the_anisotropy_floor_raises_only_plain_anisotropic_filters() {
+        assert_eq!(floor_asked(None), 0);
+        assert_eq!(floor_asked(Some("")), 0);
+        assert_eq!(floor_asked(Some("1")), 0);
+        assert_eq!(floor_asked(Some("off")), 0);
+        assert_eq!(floor_asked(Some(" 16 ")), 16);
+        assert_eq!(floor_asked(Some("8")), 8);
+        assert_eq!(floor_asked(Some("32")), 0);
+        // Plain anisotropic (0x55, and with point mips 0x54): raised.
+        assert_eq!(raised(0x55, 4, 16), 16);
+        assert_eq!(raised(0x54, 1, 16), 16);
+        assert_eq!(raised(0x55, 16, 8), 16);
+        // Comparison, minimum and maximum reductions: left.
+        for filter in [0x80 | 0x55, 0x100 | 0x55, 0x180 | 0x55, 0x80 | 0x54] {
+            assert_eq!(raised(filter, 4, 16), 4, "{filter:#x}");
+        }
+        // Other filters, and no floor: left.
+        assert_eq!(raised(0x15, 4, 16), 4);
+        assert_eq!(raised(0x55, 4, 0), 4);
     }
 
     #[test]
