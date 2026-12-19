@@ -418,6 +418,8 @@
   "sections.upscaler": "Upscaler",
   "sections.view": "Ansicht",
   "sections.what_the_game_sees": "Was das Spiel sieht",
+  "settings.anisotropy.about": "Wie scharf Texturen in flachem Winkel bleiben (Straßen und Wände der Länge nach gesehen): die Stufe des Spiels selbst oder 16x für jede Textur, die das Spiel so filtert. Geringe Kosten für die Grafikkarte.",
+  "settings.anisotropy.label": "Anisotrope Filterung",
   "settings.card_budget.about": "Der größte Teil des Kartenspeichers, den tempo dem Spiel lässt: In dessen Nähe leert tempo seine Caches und verschiebt, was es kann, in den Arbeitsspeicher des PCs, bevor Windows es langsamer tut. Für den Fall, dass andere Programme die Karte gleichzeitig nutzen, oder um zu testen, wie das Spiel auf einer kleineren Karte läuft.",
   "settings.card_budget.label": "Von tempo genutzten Videospeicher begrenzen",
   "settings.console.about": "Die Konsole, für die das Spiel diesen Computer hält: ihr Gerätetyp und ihr Speicher. Das Spiel wurde für die beiden Series-Konsolen gemacht; als PC oder Devkit läuft es womöglich nicht.",

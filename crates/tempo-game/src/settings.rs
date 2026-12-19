@@ -638,7 +638,12 @@ pub const SECTIONS: &[Section] = &[
             "screen_overlay",
         ],
     ),
-    section(Page::Effects, "textures", "Textures", &["texture_detail"]),
+    section(
+        Page::Effects,
+        "textures",
+        "Textures",
+        &["texture_detail", "anisotropy"],
+    ),
     section(Page::Controls, "view", "View", &["first_person"]),
     section(
         Page::Controls,
@@ -1420,6 +1425,15 @@ pub const SETTINGS: &[Setting] = &[
         "TEMPO_FG_BACKEND",
         "native",
         &[v("native", 0.0, ""), c("streamline", 1.0)],
+    ),
+    launch(
+        Page::Effects,
+        "anisotropy",
+        "Anisotropic filtering",
+        "How sharp textures stay at grazing angles (roads and walls seen along their length): the game's own level, or 16x on every texture the game filters this way. A small cost on the card.",
+        "TEMPO_ANISOTROPY",
+        "the game's",
+        &[v("the game's", 0.0, ""), v("16x", 16.0, "16")],
     ),
     launch(
         Page::Effects,

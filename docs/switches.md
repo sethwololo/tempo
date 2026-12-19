@@ -48,6 +48,7 @@ start.
 | `TEMPO_FRAME_GENERATOR` | `dlss` (through Streamline) or `fsr`. |
 | `TEMPO_REFLEX` | NVIDIA Reflex: `off`, `on` or `boost`. |
 | `TEMPO_TEXTURE_DETAIL` | Streamed textures 0, 1 or 2 levels coarser. |
+| `TEMPO_ANISOTROPY` | The least anisotropy of the samplers the title filters anisotropically, 2 to 16 (the `anisotropy` option's 16x); unset, the title's own. |
 | `TEMPO_LANGUAGE` | The language of tempo's own texts (`tempo_theme::text`): `auto` (the language Windows is shown in), `en`, `pt-br`, `es`, `fr`, `de`, `it`, `ru`, `zh-cn` or `ja`. Set for the launcher, it wins over the settings file there too. |
 | `TEMPO_CONSOLE` | The console the title sees where `tempo run --console` does not say: `series-x`, `series-s`, `pc` or `devkit`. |
 | `TEMPO_SAFE_MODE` | `1`: the upscaler, frame generation and Reflex off for the run, and no mod loaded (`TEMPO_UPSCALER=off`, `TEMPO_FRAME_GENERATION=0`, `TEMPO_REFLEX=off`, `TEMPO_NO_MODS=1` are set over what they held). |

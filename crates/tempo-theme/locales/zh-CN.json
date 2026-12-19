@@ -418,6 +418,8 @@
   "sections.upscaler": "超分辨率器",
   "sections.view": "视角",
   "sections.what_the_game_sees": "游戏所见",
+  "settings.anisotropy.about": "纹理在斜视角下（沿长度方向看的道路和墙面）的清晰程度：游戏自身的级别，或对游戏以此方式过滤的每个纹理使用 16x。显卡开销很小。",
+  "settings.anisotropy.label": "各向异性过滤",
   "settings.card_budget.about": "tempo 允许游戏使用的显存上限：接近时，tempo 会清空自己的缓存并尽量把数据移到电脑内存，赶在 Windows 以更慢的方式这样做之前。适用于其他程序同时使用显卡时，或想测试游戏在较小显卡上的表现时。",
   "settings.card_budget.label": "限制 tempo 使用的显存",
   "settings.console.about": "游戏把这台电脑当作哪种主机：设备类型和内存。游戏是为两款 Series 主机制作的；作为 PC 或 devkit 可能无法运行。",

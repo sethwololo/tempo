@@ -418,6 +418,8 @@
   "sections.upscaler": "Upscaler",
   "sections.view": "Visão",
   "sections.what_the_game_sees": "O que o jogo vê",
+  "settings.anisotropy.about": "Quão nítidas as texturas ficam em ângulos rasantes (ruas e paredes vistas ao longo do comprimento): o nível do próprio jogo, ou 16x em toda textura que o jogo filtra assim. Um custo pequeno na placa.",
+  "settings.anisotropy.label": "Filtro anisotrópico",
   "settings.card_budget.about": "O máximo da memória da placa que o tempo deixa o jogo usar: perto disso, o tempo esvazia os caches e move o que pode para a memória do PC, antes que o Windows o faça mais devagar. Para quando outros programas usam a placa ao mesmo tempo, ou para testar como o jogo roda em uma placa menor.",
   "settings.card_budget.label": "Limitar a memória de vídeo que o tempo usa",
   "settings.console.about": "O console que o jogo acha que este computador é: o tipo de dispositivo e a memória. O jogo foi feito para os dois consoles Series; como PC ou devkit ele pode não rodar.",
