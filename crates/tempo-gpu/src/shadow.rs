@@ -143,6 +143,12 @@ pub(crate) struct Shadow {
     /// write-combined heap's buffers), and at which generation
     /// (`crate::finals`).
     held: crate::finals::Held,
+    /// Of a buffer object's copy: the write-watch asking its closes send
+    /// from ([`written_since`]): a close sends only the pages written since.
+    /// 0: none yet (the next close sends all of it, from a new asking);
+    /// [`WRITTEN_NEVER`]: every close sends all of it (memory that is not
+    /// write-watched, or a copy something but the title's writes changed).
+    written_since: AtomicU64,
     /// `TEMPO_COPY_SLABS`: the standing piece `buffer` is (given back to the
     /// stock when the copy goes, `crate::copyslab`); `None` as today.
     slab: Option<crate::copyslab::Slab>,
@@ -2083,6 +2089,7 @@ impl Shadow {
             uploaded: None,
             readback: None,
             held: Default::default(),
+            written_since: AtomicU64::new(0),
             slab: None,
             card_small: false,
         }
@@ -2448,6 +2455,10 @@ impl Shadow {
         // class's rule. The object leaves the class (mirrored from its next
         // lookup); what these shaders write stays in this copy.
         if let Some(object) = &self.uploaded {
+            // What shaders write is in the copy alone: a close that sent
+            // only the written pages would keep it where a whole one puts
+            // the title's bytes back.
+            self.written_since.store(WRITTEN_NEVER, Ordering::Release);
             object.leave(crate::bufobj::Leave::ShaderWrites);
             list.hold_copy(self);
             return;
@@ -4234,6 +4245,11 @@ pub(crate) struct OwnedSend {
     pub(crate) upload: ID3D12Resource,
     pub(crate) offset: u64,
     pub(crate) len: u64,
+    /// A buffer object's close that sends only what was written
+    /// ([`written_since`]): where in `copy` each run of the upload's bytes
+    /// goes and its length, in the upload's order, `len` bytes together.
+    /// Empty: the `len` bytes go to the start of `copy`.
+    pub(crate) parts: Vec<(u64, u64)>,
     /// The upload arena it was cut from (`crate::staging::Piece`); none for
     /// a buffer of its own, which the caller retires once it is on the queue.
     arena: Option<usize>,
@@ -4314,14 +4330,37 @@ fn first_sends(
 /// queued in one section of [`OWNED_SENDS`]: a later upload holds later
 /// bytes, whichever threads make them. Upload memory is made with the lock
 /// let go (`crate::staging`): the submitting thread waits for this lock.
+///
+/// A buffer object's close sends only what the title wrote since the copy's
+/// last upload ([`written_since`]), asked before the section: the bytes are
+/// read in it, after the asking reset the kernel's bits, so a write that
+/// races the read is seen by the next close.
 fn owned_upload(shadow: &Arc<Shadow>, why: Upload) {
     let _part = crate::tparts::part(crate::tparts::HOOK_OWNED);
+    #[cfg(not(feature = "diagnostics"))]
+    let spans = written_since(shadow, why);
+    #[cfg(feature = "diagnostics")]
+    let spans: Option<Vec<(usize, usize)>> = None;
+    let need = spans.as_ref().map_or(shadow.len, |spans| {
+        spans.iter().map(|&(a, b)| (b - a) as u64).sum()
+    });
+    if need == 0 {
+        // Nothing written since: the copy holds the title's bytes.
+        crate::bufobj::sent_written(0, shadow.len);
+        return;
+    }
     let mut made: Option<crate::staging::Made> = None;
     loop {
         let mut sends = OWNED_SENDS.lock().unwrap_or_else(|e| e.into_inner());
-        match sends.staging.cut_from(shadow.len, &mut made) {
+        match sends.staging.cut_from(need, &mut made) {
             Ok(piece) => {
-                owned_upload_held(sends, piece, shadow, why);
+                match &spans {
+                    Some(spans) => {
+                        owned_upload_spans(&mut sends, piece, shadow, spans, need);
+                        drop(sends);
+                    }
+                    None => owned_upload_held(sends, piece, shadow, why),
+                }
                 // (Made for another length: dropped unlocked.)
                 drop(made);
                 return;
@@ -4339,6 +4378,109 @@ fn owned_upload(shadow: &Arc<Shadow>, why: Upload) {
             }
         }
     }
+}
+
+/// [`Shadow::written_since`]: every close sends the whole copy.
+const WRITTEN_NEVER: u64 = u64::MAX;
+
+/// What a write lock's close sends of the buffer object's copy `shadow`:
+/// `None`, all of it; else the spans of it (offsets from its start) the
+/// title wrote since its last upload, at the kernel's 4 KiB pages
+/// (`crate::watch::written_spans`). The rest of the copy already holds the
+/// title's bytes, which nothing but the title's writes (seen by the write
+/// watch) and what takes the object out of its class (shaders, a copy, a
+/// write of the layer's: all of it from then on) change. A whole upload by
+/// another path (a first use, a use under an open lock) leaves the asking
+/// as it is: the next close then sends what was written since the older
+/// asking, which is more than it needs.
+///
+/// All of it too: at the first close (from a new asking), where most of it
+/// was written (one copy), for memory that is not write-watched, and with
+/// `TEMPO_BUFOBJ_WRITTEN_PAGES=0`. Diagnostics builds send every close
+/// whole (their check hashes every byte sent).
+///
+/// On the balcony of one run the closes of 78 objects sent 20 MB a frame,
+/// of which the title had written 19 %; an asking took 6 microseconds.
+///
+/// After funk-larp `crates/larp-gpu/src/shadow.rs` (`dirty_upload_mapped`,
+/// its 81e07f1, `LARP_BUFOBJ_DIRTY_UPLOAD`, which names larp-more-better
+/// v0.6.3; GPL-3.0-or-later): there into a copy the CPU maps, here as
+/// copies of the written runs on the copy queue.
+#[cfg(not(feature = "diagnostics"))]
+fn written_since(shadow: &Shadow, why: Upload) -> Option<Vec<(usize, usize)>> {
+    static ASKED: tempo_switch::Flag = tempo_switch::Flag::on("TEMPO_BUFOBJ_WRITTEN_PAGES");
+    let object = shadow.uploaded.as_ref()?;
+    if !matches!(why, Upload::Written) || !ASKED.get() {
+        return None;
+    }
+    let since = shadow.written_since.load(Ordering::Acquire);
+    if since == WRITTEN_NEVER {
+        return None;
+    }
+    // (unless shaders ended it meanwhile: `since` no longer there)
+    let set = |now: u64| {
+        let _ =
+            shadow
+                .written_since
+                .compare_exchange(since, now, Ordering::AcqRel, Ordering::Acquire);
+    };
+    if !object.in_class() {
+        set(WRITTEN_NEVER);
+        return None;
+    }
+    let (start, len) = (shadow.start as usize, shadow.len as usize);
+    let Some((now, spans)) = crate::watch::written_spans(start, len, since) else {
+        set(WRITTEN_NEVER);
+        return None;
+    };
+    set(now);
+    let written: usize = spans.iter().map(|&(a, b)| b - a).sum();
+    if since == 0 || written * 4 >= len * 3 {
+        return None;
+    }
+    Some(spans)
+}
+
+/// [`owned_upload_held_keep`] of a buffer object's close that sends only
+/// `spans` of the copy `shadow` ([`written_since`]; `bytes` together, the
+/// piece's length): their bytes are read side by side into the piece, and
+/// the send says where each run goes.
+fn owned_upload_spans(
+    sends: &mut std::sync::MutexGuard<'static, Sends>,
+    piece: crate::staging::Piece,
+    shadow: &Arc<Shadow>,
+    spans: &[(usize, usize)],
+    bytes: u64,
+) {
+    let crate::staging::Piece {
+        buffer: upload,
+        offset,
+        data,
+        arena,
+    } = piece;
+    // SAFETY: the upload memory's mapping, `bytes` bytes at least.
+    let into = unsafe { std::slice::from_raw_parts_mut(data, bytes as usize) };
+    let mut at = 0;
+    let mut parts = Vec::with_capacity(spans.len());
+    for &(a, b) in spans {
+        let run = &mut into[at..at + (b - a)];
+        if !crate::host::read_title((shadow.start as usize + a) as *const u8, run) {
+            // A page not readable reads as zeros.
+            run.fill(0);
+        }
+        parts.push((a as u64, (b - a) as u64));
+        at += b - a;
+    }
+    crate::bufobj::sent_written(bytes, shadow.len - bytes);
+    sends.sends.push(OwnedSend {
+        copy: shadow.clone(),
+        upload,
+        offset,
+        len: bytes,
+        parts,
+        arena,
+    });
+    OWNED_WAITING.store(true, Ordering::Release);
 }
 
 /// No upload memory could be made for the copy `shadow`'s upload: its bytes
@@ -4434,6 +4576,7 @@ fn owned_upload_held_keep(
         upload,
         offset,
         len,
+        parts: Vec::new(),
         arena,
     });
     OWNED_WAITING.store(true, Ordering::Release);
@@ -4478,6 +4621,7 @@ fn slab_fill_held(
         upload,
         offset,
         len: bytes,
+        parts: Vec::new(),
         arena,
     });
     OWNED_WAITING.store(true, Ordering::Release);

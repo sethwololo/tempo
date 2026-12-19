@@ -622,6 +622,16 @@ pub(crate) fn sent_at_submission(bytes: u64) {
     add(AT_SUBMIT_BYTES, bytes);
 }
 
+/// A write lock's close sent only what the title wrote since the object's
+/// last upload (`crate::shadow`): `bytes` of it went up, `unsent` did not
+/// (counted).
+pub(crate) fn sent_written(bytes: u64, unsent: u64) {
+    add(CLOSES, 1);
+    add(CLOSE_BYTES, bytes);
+    add(CLOSES_WRITTEN, 1);
+    add(UNSENT_BYTES, unsent);
+}
+
 /// An upload of an object's bytes found no upload memory (counted).
 pub(crate) fn no_upload() {
     add(NO_UPLOAD, 1);
@@ -673,9 +683,13 @@ const OVERLAID: usize = UNREADABLE + 1;
 const DIRECTORY: usize = OVERLAID + 1;
 const AT_SUBMIT: usize = DIRECTORY + 1;
 const AT_SUBMIT_BYTES: usize = AT_SUBMIT + 1;
+/// Closes that sent only what the title wrote since the object's last
+/// upload, and the bytes they did not send.
+const CLOSES_WRITTEN: usize = AT_SUBMIT_BYTES + 1;
+const UNSENT_BYTES: usize = CLOSES_WRITTEN + 1;
 /// Creations on borrowed memory in the two heaps: in the class by heap
 /// (count, bytes), left out by [`Out`], objects of them released.
-const BORROWED_IN: usize = AT_SUBMIT_BYTES + 1;
+const BORROWED_IN: usize = UNSENT_BYTES + 1;
 const BORROWED_IN_BYTES: usize = BORROWED_IN + 2;
 const BORROWED_OUT: usize = BORROWED_IN_BYTES + 2;
 const BORROWED_RELEASED: usize = BORROWED_OUT + OUTS;
@@ -1047,7 +1061,8 @@ pub(crate) fn report(frames: f64) {
          {:.1} ({:.2} MB); closes before the first use (nothing sent) {:.1}; write locks opened {:.1}, closes with no \
          lock seen open {:.1}; uploads with no upload memory {:.1}; upload arenas made {:.2} ({:.2} MB), uploads with \
          a buffer of their own {:.2} ({:.2} MB); since the start {} first uses, {} closes sent up; sent at the \
-         submission of a list that used the object under an open lock {:.1} ({:.2} MB)",
+         submission of a list that used the object under an open lock {:.1} ({:.2} MB); closes that sent only \
+         the pages written since the last upload {:.1} ({:.2} MB not sent)",
         per(FIRST_USES),
         mb(FIRST_BYTES),
         per(CLOSES),
@@ -1064,6 +1079,8 @@ pub(crate) fn report(frames: f64) {
         ever[CLOSES],
         per(AT_SUBMIT),
         mb(AT_SUBMIT_BYTES),
+        per(CLOSES_WRITTEN),
+        mb(UNSENT_BYTES),
     );
     let leaves: Vec<String> = (0..LEAVES)
         .map(|i| {

@@ -174,8 +174,12 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
     ask_ahead(ranges);
     let mut j = journal();
     let j = &mut *j;
-    if j.ahead.is_empty() {
-        // `ask_ahead` asked nothing (fewer than two ranges).
+    // `ask_ahead` asked nothing (fewer than two ranges), or another asking
+    // came between its lock and this one ([`written_spans`] from a title
+    // thread): the pages asked below are stamped after every asking handed
+    // out, never under an older number (a caller holding the newer one would
+    // miss them).
+    if j.ahead.is_empty() || j.asked != j.ahead_asked {
         j.asked += 1;
         j.ahead_asked = j.asked;
     }
@@ -318,6 +322,106 @@ pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)
                     .collect(),
             )
         })
+}
+
+/// The bytes of `[start, start + len)` written since the asking `since`, at
+/// the kernel's 4 KiB granularity: asks the kernel (resetting) and notes
+/// what it found in the journal, as [`writes`] does, so no other copy of
+/// these pages misses a write; adds the journal's 64 KiB pages noted after
+/// `since` by other askings (which reset the kernel's bits). Returns this
+/// asking's number and the written spans as `(from, to)` offsets from
+/// `start`, sorted, merged where they meet or touch.
+///
+/// `since == 0` is a first asking (a baseline): the bits are reset and no
+/// span is given. `None` if the range is not write-watched memory of one
+/// reservation (the caller sends everything). For the buffer objects'
+/// closes (`crate::shadow`; not in diagnostics builds).
+///
+/// Ported from funk-larp `crates/larp-gpu/src/watch.rs` (`dirty_4k_spans`,
+/// its 81e07f1, which names larp-more-better v0.6.3; GPL-3.0-or-later).
+#[cfg_attr(feature = "diagnostics", allow(dead_code))]
+pub(crate) fn written_spans(
+    start: usize,
+    len: usize,
+    since: u64,
+) -> Option<(u64, Vec<(usize, usize)>)> {
+    let _zone = tempo_tracy::zone_fine!("write watch: written 4 KiB spans");
+    use windows_sys::Win32::System::Memory::GetWriteWatch;
+    const WRITE_WATCH_FLAG_RESET: u32 = 1;
+    if len == 0 {
+        return Some((since, Vec::new()));
+    }
+    let end = start.checked_add(len)?;
+    let (a4, b4) = (
+        start & !(KERNEL_PAGE - 1),
+        end.next_multiple_of(KERNEL_PAGE),
+    );
+    let (first, last) = (start / PAGE, end.div_ceil(PAGE));
+    let mut count = (b4 - a4) / KERNEL_PAGE;
+    let mut j = journal();
+    let j = &mut *j;
+    j.found.resize(count.max(j.found.len()), 0);
+    let mut granularity = 0u32;
+    // SAFETY: the answer buffer holds `count` entries; `[a4, b4)` is whole
+    // kernel pages.
+    let failed = crate::vmcalls::timed(
+        || unsafe {
+            GetWriteWatch(
+                WRITE_WATCH_FLAG_RESET,
+                a4 as *const _,
+                b4 - a4,
+                j.found.as_mut_ptr().cast(),
+                &mut count,
+                &mut granularity,
+            )
+        },
+        |r| {
+            if *r == 0 {
+                crate::vmcalls::Vm::Watch
+            } else {
+                crate::vmcalls::Vm::WatchFailed
+            }
+        },
+    ) != 0;
+    if failed {
+        return None;
+    }
+    j.asked += 1;
+    let now = j.asked;
+    let Journal { found, written, .. } = j;
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let clip = |s: usize, e: usize, spans: &mut Vec<(usize, usize)>| {
+        let (s, e) = (s.max(start), e.min(end));
+        if s < e {
+            spans.push((s - start, e - start));
+        }
+    };
+    if since != 0 {
+        for (&page, &w) in written.range(first..last) {
+            if w > since {
+                clip(page * PAGE, (page + 1) * PAGE, &mut spans);
+            }
+        }
+    }
+    let grain = (granularity as usize).max(KERNEL_PAGE);
+    for &at in &found[..count] {
+        written.insert(at / PAGE, now);
+        if since != 0 {
+            clip(at, at.saturating_add(grain), &mut spans);
+        }
+    }
+    if since == 0 || spans.is_empty() {
+        return Some((now, Vec::new()));
+    }
+    spans.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
+    for (a, b) in spans {
+        match merged.last_mut() {
+            Some(m) if a <= m.1 => m.1 = m.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    Some((now, merged))
 }
 
 /// The pages of `[start, end)` (whole pages) as last written, for pages
@@ -1830,5 +1934,75 @@ pub(crate) mod calls {
             total as f64 / frames,
             words.join("; "),
         );
+    }
+}
+
+#[cfg(test)]
+mod written_spans_tests {
+    use super::*;
+
+    /// After funk-larp's `dirty_4k_spans_tracks_merges_overlaps_and_fallbacks` (its 81e07f1,
+    /// after larp-more-better's).
+    #[test]
+    fn written_spans_track_merge_overlap_and_fall_back() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        const MEM_WRITE_WATCH: u32 = 0x0020_0000;
+        let len = 2 * PAGE;
+        // SAFETY: a private write-watched region of two 64 KiB pages, freed below.
+        let ptr = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                len,
+                MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!ptr.is_null());
+        let base = ptr as usize;
+        let poke = |off: usize, v: u8| {
+            // SAFETY: inside the committed region.
+            unsafe { *((base + off) as *mut u8) = v };
+        };
+
+        // The baseline: no spans, an asking's number.
+        let (g0, spans) = written_spans(base, len, 0).expect("write-watched memory");
+        assert!(g0 > 0);
+        assert!(spans.is_empty());
+        let (g1, spans) = written_spans(base, len, g0).unwrap();
+        assert!(g1 > g0);
+        assert!(spans.is_empty());
+
+        // Pages 0 and 3: two spans of 4 KiB.
+        poke(0, 1);
+        poke(3 * 4096 + 17, 2);
+        let (g2, spans) = written_spans(base, len, g1).unwrap();
+        assert_eq!(spans, vec![(0, 4096), (3 * 4096, 4 * 4096)]);
+
+        // Pages 1 and 2, adjacent: one span.
+        poke(4096, 3);
+        poke(2 * 4096, 4);
+        let (g3, spans) = written_spans(base, len, g2).unwrap();
+        assert_eq!(spans, vec![(4096, 3 * 4096)]);
+
+        // Another asking resets the kernel's bit first: the journal still
+        // tells (its whole 64 KiB page).
+        poke(PAGE + 500, 5);
+        assert!(writes(base + PAGE, base + 2 * PAGE).is_some());
+        let (g4, spans) = written_spans(base, len, g3).unwrap();
+        assert_eq!(spans, vec![(PAGE, 2 * PAGE)]);
+
+        // A range inside the region: spans clipped to it, offsets from its start.
+        poke(PAGE + 8192, 6);
+        let (_, spans) = written_spans(base + PAGE + 4096, 3 * 4096, g4).unwrap();
+        assert_eq!(spans, vec![(4096, 2 * 4096)]);
+
+        // Memory that is not write-watched: none (the caller sends all).
+        let plain = vec![0u8; 8192];
+        assert!(written_spans(plain.as_ptr() as usize, plain.len(), 0).is_none());
+
+        // SAFETY: the region allocated above, released once.
+        unsafe { VirtualFree(ptr, 0, MEM_RELEASE) };
     }
 }

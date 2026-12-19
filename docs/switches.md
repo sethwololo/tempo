@@ -229,6 +229,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_FILES_BUFFERED=0` | The title's opens for reading keep `FILE_FLAG_NO_BUFFERING` as the title asks, instead of reading through the system's file cache (DirectStorage's own opens are not touched either way). |
 | `TEMPO_ASYNC_SAVES=0` | A game save update the title submits is written in the submit, on the title's thread, instead of on a thread of the layer's (in order; reads and the process's end wait for it). |
 | `TEMPO_BUFFER_AHEAD_LEAD_MS`, `TEMPO_BUFFER_AHEAD_FRAME_MB`, `TEMPO_BUFFER_AHEAD_FRAME_N`, `TEMPO_BUFFER_AHEAD_IDLE_MB` | Bounds of `TEMPO_BUFFER_AHEAD`'s copies made ahead: the lead (5 ms), per frame (32 MiB, 32 copies) and undrawn (128 MiB). |
+| `TEMPO_BUFOBJ_WRITTEN_PAGES=0` | A write lock's close on a buffer object sends the whole object to its copy on the card. By default it sends only the 4 KiB pages the title wrote since the object's last upload (the host's write watch): on the balcony of one run 20 MB a frame were sent for 78 objects, of which the title had written 19 %. |
 | `TEMPO_COPY_SLABS_MB`, `TEMPO_COPY_SLABS_CARD_MB` | Bounds of `TEMPO_COPY_SLABS`' heaps: in all (256 MiB) and on the card (1024 MiB). |
 | `TEMPO_COPY_SLABS_MEM=card` | The slabs in the card's memory (a GPU upload heap), not the PC's (`pc`, the default). |
 | `TEMPO_FEED_DIRECT=0` | The title's graphics heap is fed through the copy queue, as on a card with no memory the CPU maps, instead of written where the card reads it. |

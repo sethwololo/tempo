@@ -134,21 +134,33 @@ impl Host {
             .into_iter()
             .partition(|send| send.copy.readback().is_some());
         if !up.is_empty() {
-            let copies: Vec<CopyUp> = up
-                .iter()
-                .map(|send| CopyUp {
-                    class: if send.copy.uploaded() {
-                        CopyClass::Object
-                    } else {
-                        CopyClass::Taken
-                    },
-                    to: send.copy.buffer.clone(),
-                    from: send.upload.clone(),
-                    offset: send.offset,
-                    at: 0,
-                    len: send.len,
-                })
-                .collect();
+            // (a buffer object's close that sends only what was written: a
+            // copy for each run, side by side in the upload)
+            let mut copies: Vec<CopyUp> = Vec::with_capacity(up.len());
+            for send in &up {
+                let whole = [(0, send.len)];
+                let parts = if send.parts.is_empty() {
+                    &whole[..]
+                } else {
+                    &send.parts[..]
+                };
+                let mut offset = send.offset;
+                for &(at, len) in parts {
+                    copies.push(CopyUp {
+                        class: if send.copy.uploaded() {
+                            CopyClass::Object
+                        } else {
+                            CopyClass::Taken
+                        },
+                        to: send.copy.buffer.clone(),
+                        from: send.upload.clone(),
+                        offset,
+                        at,
+                        len,
+                    });
+                    offset += len;
+                }
+            }
             self.copy_send(number, &copies);
             // Until this submission has finished (it is counted started),
             // whose queue runs behind the copies: the copies they go into,
