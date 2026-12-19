@@ -6,7 +6,7 @@ gives them from a copy of each bottom level's positions in a pool buffer (`crate
 structure itself can give them, through a shader extension of the driver: the copy, its pass and
 its memory are then not needed.
 
-Off by default; `TEMPO_RT_STRUCTURE_POSITIONS=1` turns it on (an experiment: see "What is left").
+On by default where the check below passes; `TEMPO_RT_STRUCTURE_POSITIONS=0` keeps the pool.
 
 ## What the driver offers
 
@@ -51,12 +51,33 @@ stored through as the counter gave it, where every other buffer index of a trans
 Source: runs `da1` (sizes), `sp0`/`sp3` against `sp1`/`sp2` (memory, card), `sq0` against `sq1`
 (six cores), `sp4` (call times); logs `overlay-<run>-dia-on.log`.
 
-## What is left
+## The check when the device is made
 
-The driver says whether the card supports the extension, and the layer asks it. Nothing checks
-that the answer of the sequence is the triangle: a driver that stopped finding the sequence would
-give programs the counter's values for positions (wrong shading of what rays hit, no fault). A
-check at start (a structure of one known triangle, a query, the nine values compared) would let
-it be on by default.
+The driver says whether the card supports the extension, and the layer asks it. Nothing in that
+says the sequence the translator emits is still the one the driver finds: a driver that stopped
+finding it would give programs the counter's values for positions (wrong shading of what rays
+hit, and no fault). So before anything is translated the layer runs a program of its own, from
+the same emitter and with the same sequence, over a structure it knows
+(`crates/tempo-gpu/src/rt/read_check.rs`, `structure_check` in
+`crates/tempo-shader/src/emit/rayquery.rs`):
 
-A replacement shader that reads the pool keeps the copies (the mode stays off).
+- a bottom level of one triangle, built through the driver's entry point as the title's are, with
+  16-bit indices that are not in the vertices' order;
+- a top level of one instance of it, moved away from the origin;
+- a ray through the triangle, and ten dwords read back: the committed status and the nine
+  coordinates, compared bit for bit with the vertices in the order of the indices, in the bottom
+  level's space.
+
+Where it passes, programs are translated to read the structure; where it fails (or cannot be
+run), a warning says what came back and the pool is kept. A replacement shader that reads the
+pool keeps it too, and no check is run.
+
+Measured (2026-12-19, GeForce RTX 4090, driver 32.0.16.2147): the check passes. It takes 174 ms of
+the start with the driver's cache of its pipeline (41 ms its buffers and sizes, 8 ms the
+pipeline, 88 ms the card's work, the rest the driver's answer about the extension), and 3.1 s
+the first time, when the driver compiles the pipeline. With the mode on by default at the balcony
+view: 114 to 119 MB of ray-tracing memory on the card, 59.9 fps in the light view and 52.5 in the
+heavy one (59.8 and 51.9 with the switch, before the check), the glass door's reflections alike.
+
+Source: runs `rc7` (first time) and `rc8`; logs `overlay-<run>-dia-on.log`, the lines "the
+structure gave the check's triangle" and "programs read a hit triangle's positions".

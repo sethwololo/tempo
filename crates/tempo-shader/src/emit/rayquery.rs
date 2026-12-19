@@ -1164,6 +1164,72 @@ pub(in crate::emit) fn structure_corners(
         .collect()
 }
 
+/// A compute program of the layer's own, no translation: one thread traces the ray from
+/// `origin` along `direction` to `reach` through the structure at `t<`[`sites::SLOT_RTAS`]`>`
+/// and stores into `u0` (both in the root views' space) the query's committed status, then,
+/// where it committed a triangle, the nine dwords [`structure_corners`] gives for it. The
+/// host runs it once at the start over a structure of one triangle it knows, to see that the
+/// driver answers the sequence with the triangle ([`STRUCTURE_CHECK_DWORDS`] dwords stored).
+pub(in crate::emit) fn structure_check(
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f32,
+) -> Vec<u8> {
+    let mut s = crate::emit::shader::Shader::new(false);
+    s.threads = Some([1, 1, 1]);
+    let b = s.entry;
+    let (i1, i32t, void) = (s.t.i1, s.t.i32, s.t.void);
+    let none = s.m.i32(0);
+    let rq = s.op(b, "allocateRayQuery", Attr::NoUnwind, i32t, 178, &[none]);
+    let structure = s.rtas_handle(sites::SLOT_RTAS);
+    let out = s.root_uav_handle(0);
+    // (RAY_FLAG_FORCE_OPAQUE: the first step commits the closest triangle)
+    let (flags, mask) = (s.m.i32(1), s.m.i32(0xff));
+    let from = origin.map(|x| s.m.f32(x.to_bits()));
+    let along = direction.map(|x| s.m.f32(x.to_bits()));
+    let (near, far) = (s.m.f32(0f32.to_bits()), s.m.f32(reach.to_bits()));
+    emit_trace_ray_inline(
+        &mut s, b, rq, structure, flags, mask, from, near, along, far,
+    );
+    s.op(b, "rayQuery_Proceed.i1", Attr::NoUnwind, i1, 180, &[rq]);
+    // (CommittedStatus: 1 is a triangle)
+    let status = s.op(
+        b,
+        "rayQuery_StateScalar.i32",
+        Attr::ReadOnly,
+        i32t,
+        184,
+        &[rq],
+    );
+    let undef = s.m.undef(i32t);
+    let (one, align) = (s.m.i8(1), s.m.i32(4));
+    let store = |s: &mut crate::emit::shader::Shader, block: usize, dword: u32, v: V| {
+        let at = s.m.i32(4 * dword);
+        s.op(
+            block,
+            "rawBufferStore.i32",
+            Attr::NoUnwind,
+            void,
+            140,
+            &[out, at, undef, v, undef, undef, undef, one, align],
+        );
+    };
+    store(&mut s, b, 0, status);
+    let triangle = s.m.i32(1);
+    let hit = s.m.cmp(b, pred::EQ, status, triangle);
+    let (read, done) = (s.m.new_block(), s.m.new_block());
+    s.m.terminate(b, Term::CondBr(hit, read, done));
+    for (i, v) in structure_corners(&mut s, read, rq).into_iter().enumerate() {
+        store(&mut s, read, 1 + i as u32, v);
+    }
+    s.m.terminate(read, Term::Br(done));
+    s.m.terminate(done, Term::Ret);
+    s.finish()
+}
+
+/// The dwords [`structure_check`] stores: the status and nine coordinates.
+pub(in crate::emit) const STRUCTURE_CHECK_DWORDS: usize = 10;
+
 /// Emits `dx.op.rayQuery_TraceRayInline` (op 179) in `block` with `(rq, handle, flags, mask,
 /// origin, clamped_tmin, direction, tmax)`.
 #[allow(clippy::too_many_arguments)]
@@ -1319,6 +1385,21 @@ mod structure_tests {
                 crate::emit::validator::Validator::load(Some(&path)).expect("load dxil.dll");
             v.validate(&mut blob)
                 .expect("DXIL validation of a program that reads positions from the structure");
+        }
+    }
+
+    /// The layer's check of the structure's answer is a container the DXIL validator takes.
+    #[test]
+    fn the_check_of_the_structures_answer_is_valid() {
+        let mut blob = structure_check([12.0, 20.0, 0.0], [0.0, 0.0, 1.0], 100.0);
+        if let Some(to) = std::env::var_os("TEMPO_TEST_DUMP") {
+            std::fs::write(to, &blob).expect("the dump");
+        }
+        if let Some(path) = crate::emit::validator::Validator::default_path() {
+            let mut v =
+                crate::emit::validator::Validator::load(Some(&path)).expect("load dxil.dll");
+            v.validate(&mut blob)
+                .expect("DXIL validation of the check of the structure's answer");
         }
     }
 }

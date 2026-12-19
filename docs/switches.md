@@ -88,6 +88,7 @@ start.
 | `TEMPO_RT_POSITIONS_MB` | The ray-tracing positions pool, in MiB (1 to 4095). |
 | `TEMPO_RT_WHOLE` | Ray-tracing buffers made whole, not reserved, for a frame capture to replay. |
 | `TEMPO_RT_OWN_COMPACTION=0` or `1` | The layer's compaction of prebuilt ray-tracing structures off, or on (on by default but on AMD's cards): 91 MB less on the card at the balcony view, the same speed ([note](notes/host-prebuilt-compaction.md)). |
+| `TEMPO_RT_STRUCTURE_POSITIONS=0` | On NVIDIA's cards, keeps the pool's copy of each bottom level's positions for the programs that read a hit triangle. By default they read them from the ray-tracing structure itself (the driver's shader extension), where a check at start finds that it gives a known triangle: 145 MB less on the card at the balcony view, the same speed ([note](notes/host-structure-positions.md)). |
 | `TEMPO_MESH_EDGE_FLAGS=1` | A mesh primitive's corner index is read as 9 bits with an edge flag above, not as 10 bits. |
 | `TEMPO_SKIP_PIPELINES` | Pipelines with a shader of these hashes (16 hex digits, comma-separated) are not made; their draws are skipped. |
 | `TEMPO_DLSS_PRESET` | The DLSS preset: a letter or its number (default M, K for DLAA). The Upscaling page's "DLSS model" row sets it. |
@@ -241,7 +242,6 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_CHANGED_AVX2=1` | Changed bytes found 32 at a time with AVX2. |
 | `TEMPO_RT_STRUCT_CACHE=1` | Rehydrated ray-tracing structures kept by their inputs, within `TEMPO_RT_STRUCT_CACHE_MB` (64) and `TEMPO_RT_STRUCT_CACHE_SECS` (30) unused; `report` and `verify` measure. |
 | `TEMPO_RT_FAST_TRACE` | Ray-tracing builds asked to prefer fast tracing: `1` top levels and never-refitted bottom levels, `2` every build. |
-| `TEMPO_RT_STRUCTURE_POSITIONS=1` | On NVIDIA's cards, programs read a hit triangle's positions from the ray-tracing structure itself (the driver's shader extension) and bottom levels get no copy of them in the pool: 145 MB less on the card at the balcony view, the same speed ([note](notes/host-structure-positions.md)). |
 | `TEMPO_DSTORAGE_HIT_DIRECT=1` | A record bound for a transient buffer is read straight into it. |
 | `TEMPO_DSTORAGE_READ_FIRST=1` | A plain file read finishes before the title's guarded pages are opened. |
 | `TEMPO_BUDGET_WARN=0` | No warning when the streaming budget asked for refuses the title's loads by the thousands. |

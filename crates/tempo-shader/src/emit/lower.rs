@@ -2750,6 +2750,21 @@ pub fn host_nvidia() -> bool {
     HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The layer's own compute program that checks what the host's structure gives for a hit
+/// triangle's positions ([`super::sites::structure_positions`]): one thread traces the ray
+/// from `origin` along `direction` to `reach` through the structure at
+/// `t<`[`super::sites::SLOT_RTAS`]`>` and stores [`STRUCTURE_CHECK_DWORDS`] dwords into `u0`
+/// (both in the root views' space): the query's committed status (1: a triangle), then the
+/// nine coordinates of the committed triangle as the structure holds them, as bits, in the
+/// order of its indices. It reads them through `u<`[`super::sites::SLOT_STRUCTURE`]`>`, as
+/// a translation does.
+pub fn structure_check(origin: [f32; 3], direction: [f32; 3], reach: f32) -> Vec<u8> {
+    rayquery::structure_check(origin, direction, reach)
+}
+
+/// The dwords [`structure_check`] stores.
+pub const STRUCTURE_CHECK_DWORDS: usize = rayquery::STRUCTURE_CHECK_DWORDS;
+
 /// Whether a program of `stage` adds the host's zero to its user-data rows: on NVIDIA, in the
 /// stages of a graphics pipeline (`super::shader::USER_ZERO`); compute programs and other
 /// GPUs read their rows as before.
