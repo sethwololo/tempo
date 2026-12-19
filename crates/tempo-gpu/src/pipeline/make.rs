@@ -1887,6 +1887,9 @@ fn warm_mesh(p: &HostPipeline) {
 /// translation on the same threads, 2.06 times): 8 / 1.24 = 6.5 and
 /// 24 / 2.06 = 11.7 compiles' worth at once. Offline, 32 threads made the
 /// 83,579 listed pipelines anew in 253 s.
+///
+/// On an AMD card before RDNA 4 the rule's count is held at
+/// [`AMD_BEFORE_RDNA4_WORKERS`]; a count asked for is taken as it is.
 fn worker_count() -> usize {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
     // bandaid (`TEMPO_THREADS_AUTO=1`; larp-dilih 1.1 `cpus.rs`): the same rule over the process's own processors.
@@ -1902,13 +1905,40 @@ fn worker_count() -> usize {
     let asked = std::env::var("TEMPO_PRELOAD_THREADS")
         .or_else(|_| std::env::var("TEMPO_PRELOAD_CPU"))
         .ok();
-    let workers = preload_threads(asked.as_deref(), logical).unwrap_or_else(auto);
+    let held = crate::vendor::amd_before_rdna4();
+    let workers = preload_threads(asked.as_deref(), logical)
+        .unwrap_or_else(|| held_at(auto(), held.then_some(AMD_BEFORE_RDNA4_WORKERS)));
     tracing::info!(
         workers,
         asked = asked.as_deref().unwrap_or(""),
+        amd_before_rdna4 = held,
         "host pipeline workers: started"
     );
     workers
+}
+
+/// The most workers the rule gives on an AMD card before RDNA 4 (the RX 6000
+/// and 7000 series; `crate::vendor::amd_before_rdna4`): each is a compile in
+/// the driver at once, and funk-larp reports that driver's compiler
+/// (`amdxc64.dll`) crashing with several side by side on an RX 6800 XT and
+/// an RX 7800 XT, for which it lowered its own limit from eight to four. Not
+/// seen here: this PC's card is NVIDIA's.
+/// From funk-larp v1.8.0 (its 91adcd8, `WIN_AMD_NON_RDNA4_CAP` in
+/// `crates/larp-gpu/src/pipeline/make.rs`; the limit of eight before it
+/// after san-amd, as it says).
+const AMD_BEFORE_RDNA4_WORKERS: usize = 4;
+
+/// `workers`, or `most` where there is a limit and it is less.
+fn held_at(workers: usize, most: Option<usize>) -> usize {
+    most.map_or(workers, |most| workers.min(most))
+}
+
+#[cfg(test)]
+#[test]
+fn the_rules_workers_are_held_only_where_there_is_a_limit() {
+    assert_eq!(held_at(24, None), 24);
+    assert_eq!(held_at(24, Some(AMD_BEFORE_RDNA4_WORKERS)), 4);
+    assert_eq!(held_at(2, Some(AMD_BEFORE_RDNA4_WORKERS)), 2);
 }
 
 /// The workers `TEMPO_PRELOAD_THREADS` asks for on a host of `logical` processors, or `None` (unset or unread).
