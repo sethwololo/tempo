@@ -49,7 +49,9 @@
 //! in is taken back ([`released`]), as on the console, where it is bytes of that memory; its
 //! range is free again once no top level built while it was alive can name it ([`Lease`]).
 //! No buffer of the layer's that holds structures has a card range that meets streamed
-//! memory's address range ([`structure_buffer`]), so a name is one kind or the other.
+//! memory's address range ([`structure_buffer`]), so a name is one kind or the other. The
+//! layer compacts them, which the title never does: once the card has built one, a copy of it
+//! compacted goes into a range of that size and the name is mapped there ([`compactions`]).
 //!
 //! The layer's record of a structure ([`Structure`], [`MAP`], by its name) says what it built
 //! there: its level and flags (an update and a compaction need them), where the card writes
@@ -101,7 +103,7 @@
 //! reads them (a build, a structure copy, the passes that write a copy of positions or an
 //! instance array).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -1404,6 +1406,9 @@ struct Slab {
     free: Runs,
     /// Bytes leased.
     used: u64,
+    /// One of the layer's compacted copies ([`compactions`]), which no full build goes into:
+    /// the slabs of the full builds empty as their structures are compacted, and go.
+    compact: bool,
 }
 
 /// The slabs by the order they were made in, which is the order a range is looked for in: the
@@ -1472,13 +1477,23 @@ impl Lease {
     /// [`Lease::take_once`]; without a buffer, what `TEMPO_RT_STRUCT_CACHE=1` keeps goes first
     /// and the ask is made again.
     fn take(size: u64) -> Option<Lease> {
-        Lease::take_once(size)
-            .or_else(|| cache::relieve().then(|| Lease::take_once(size)).flatten())
+        Lease::take_once(size, false).or_else(|| {
+            cache::relieve()
+                .then(|| Lease::take_once(size, false))
+                .flatten()
+        })
     }
 
-    /// A range for a structure of `size` bytes: in the first slab with room, else in a new one;
-    /// over [`SLAB_OWN`] bytes, a slab of its own. `None` when no buffer could be made (counted).
-    fn take_once(size: u64) -> Option<Lease> {
+    /// [`Lease::take`] for a compacted copy of the layer's ([`compactions`]): in a slab of
+    /// those.
+    fn take_compact(size: u64) -> Option<Lease> {
+        Lease::take_once(size, true)
+    }
+
+    /// A range for a structure of `size` bytes: in the first slab of its kind (`compact`) with
+    /// room, else in a new one; over [`SLAB_OWN`] bytes, a slab of its own. `None` when no
+    /// buffer could be made (counted).
+    fn take_once(size: u64, compact: bool) -> Option<Lease> {
         let len = size.max(1).next_multiple_of(256);
         let mut s = slabs();
         let found = if len > SLAB_OWN {
@@ -1486,6 +1501,7 @@ impl Lease {
         } else {
             s.by_id
                 .iter_mut()
+                .filter(|(_, b)| b.compact == compact)
                 .find_map(|(&id, b)| b.free.take(len).map(|at| (id, at)))
         };
         let (id, at) = match found {
@@ -1509,6 +1525,7 @@ impl Lease {
                         len: whole,
                         free,
                         used: 0,
+                        compact,
                     },
                 );
                 C[C_SLABS_MADE].fetch_add(1, Ordering::Relaxed);
@@ -2513,6 +2530,9 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
     // its name with no build (`1`); the others are kept once recorded.
     let caching = cache::mode() != cache::OFF;
     let mut keyed: Vec<(u64, cache::Keyed, u64)> = Vec::new();
+    // The bottom levels the layer may compact once the card has built them ([`compactions`]).
+    let own = own_compaction();
+    let mut compact: Vec<u64> = Vec::new();
     for (i, d, dest) in dests {
         #[cfg(not(feature = "diagnostics"))]
         let _ = i;
@@ -2525,6 +2545,11 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
         }
         if let Some(mut job) = job(dest, d + 8) {
             job.flags &= !0x20;
+            // (one that takes updates stays whole: the title refits it where it lies)
+            if own && !job.top && job.flags & 0x1 == 0 {
+                job.flags |= ALLOW_COMPACTION;
+                compact.push(dest);
+            }
             size_job(ready, &mut job);
             #[cfg(feature = "diagnostics")]
             leaf_flags(&job, d, cpu as u64, i);
@@ -2538,7 +2563,264 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
         for (dest, k, bytes) in keyed {
             cache::built(t, dest, k, bytes);
         }
+        if !compact.is_empty() {
+            OWN_PENDING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(compact);
+        }
     });
+}
+
+// ---- the layer's compaction of prebuilt bottom levels ----
+//
+// The title compacts the structures it builds (its copies, [`copied`]) and never a prebuilt
+// one: on the console a rehydrate's output is the size its resource stores. The host's full
+// build of the same inputs is larger than it need be (155 MB compacted to 66 MB over 1,715 of
+// them at the balcony view, `docs/notes/host-prebuilt-compaction.md`), so the layer asks the
+// card for each one's compacted size and, once the card has written it, copies the structure
+// compacted into a range of that size and maps the name there.
+//
+// The copies are planned, sent and mapped by the thread that submits, under the submission
+// lock ([`compactions`], `Host::structures_send`), not recorded on a title list: the title's
+// lists are recorded in one order and submitted in another, and the map names a compacted
+// structure only once the list that writes it is on the graphics queue, ahead of every list
+// recorded after that. A list recorded before names the structure in its old range, which the
+// top levels built over it hold ([`Holds`]) and nothing writes: a rehydrate there again builds
+// in place only where the range is large enough for a full build, and its record has another
+// compacted-size qword, which ends the plan ([`own_source`]).
+//
+// From larp-more-better 0.7.0-experimental, `crates/larp-gpu/src/rt.rs` (`own_compaction`,
+// `plan_static_compactions`, `StaticCompactions`, `commit_static_compactions`) and
+// `crates/larp-gpu/src/host.rs` (`record_submission_compaction`); GPL-3.0-or-later. Its
+// passes' period, their limits and what is worth a copy are kept; its record ids, queue
+// fences and reservation counts are this module's map and the submission lock here.
+
+/// Whether the layer compacts prebuilt bottom levels: on, but on AMD's cards, where the origin
+/// leaves it off (its `docs/environment-variables.md`: "Auto enables it on NVIDIA and leaves
+/// it off on AMD"); `TEMPO_RT_OWN_COMPACTION=0` or `=1` says otherwise.
+fn own_compaction() -> bool {
+    static ON: tempo_switch::Flag = tempo_switch::Flag::on("TEMPO_RT_OWN_COMPACTION");
+    static ON_AMD: tempo_switch::Flag = tempo_switch::Flag::off("TEMPO_RT_OWN_COMPACTION");
+    if crate::vendor::vendor() == crate::vendor::AMD {
+        ON_AMD.get()
+    } else {
+        ON.get()
+    }
+}
+
+/// The names of the prebuilt bottom levels built for the layer to compact ([`rehydrated`]),
+/// oldest first, until a pass takes them ([`compactions`]): one whose compacted size the card
+/// has not written waits here.
+static OWN_PENDING: Mutex<VecDeque<u64>> = Mutex::new(VecDeque::new());
+
+/// A pass is planned at every submission whose number this divides.
+const OWN_EVERY: u64 = 4;
+/// The most structures a pass copies, and the most bytes of sources (one larger goes alone).
+const OWN_MOST: usize = 64;
+const OWN_MOST_BYTES: u64 = 16 << 20;
+
+/// Structures the layer compacted and their bytes before and after: totals
+/// ([`Compactions::sent`]).
+static OWN: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// The bytes (on 256) a structure in a range of `len` bytes takes compacted to `n`, where that
+/// is worth a copy: at least 1 KiB and a tenth of the range less.
+fn worth_compacting(len: u64, n: u64) -> Option<u64> {
+    let to = n.checked_next_multiple_of(256)?;
+    let saved = len.checked_sub(to)?;
+    (n != 0 && saved >= 1024 && saved >= len.div_ceil(10)).then_some(to)
+}
+
+/// `s` is the build a pass planned to compact: still a bottom level that takes no update, in
+/// the range `from`, with the compacted-size qword `slot` (a build there since has its own),
+/// and its range not kept for other names (`TEMPO_RT_STRUCT_CACHE=1`).
+fn own_source(s: &Structure, from: &Arc<Lease>, slot: &(Arc<PostBuild>, u32)) -> bool {
+    !s.top
+        && !s.updatable
+        && s.compactable
+        && s.lease
+            .as_ref()
+            .is_some_and(|l| Arc::ptr_eq(l, from) && !l.cached.load(Ordering::Relaxed))
+        && s.compacted
+            .as_ref()
+            .is_some_and(|c| Arc::ptr_eq(&c.0, &slot.0) && c.1 == slot.1)
+}
+
+/// One structure of a pass: its name, the range it lies in, its build's compacted-size qword
+/// and the range its compacted copy is written to.
+struct Compaction {
+    at: u64,
+    from: Arc<Lease>,
+    slot: (Arc<PostBuild>, u32),
+    to: Arc<Lease>,
+}
+
+/// A pass of the layer's compaction: the copies of prebuilt bottom levels whose compacted size
+/// the card has written, each with a range of that size taken for it. Recorded on a list of
+/// the layer's ([`Compactions::record`]) and, once that list is on the graphics queue, mapped
+/// ([`Compactions::sent`]); dropped unsent, the ranges go back and nothing changed.
+pub(crate) struct Compactions(Vec<Compaction>);
+
+/// The pass to send ahead of submission `number`, if one is due and a structure is ready.
+/// Called by the submitting thread under the submission lock.
+pub(crate) fn compactions(number: u64) -> Option<Compactions> {
+    if !number.is_multiple_of(OWN_EVERY) {
+        return None;
+    }
+    let taken = {
+        let mut pending = OWN_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.is_empty() {
+            return None;
+        }
+        std::mem::take(&mut *pending)
+    };
+    // (name, its range, its qword, the compacted bytes)
+    #[allow(clippy::type_complexity)]
+    let mut ready: Vec<(u64, Arc<Lease>, (Arc<PostBuild>, u32), u64)> = Vec::new();
+    let mut waiting = VecDeque::new();
+    {
+        let m = map();
+        let mut seen = BTreeSet::new();
+        let mut bytes = 0u64;
+        for at in taken {
+            // (a name rehydrated twice is in the queue twice: its record is the newest build's)
+            if !seen.insert(at) {
+                continue;
+            }
+            let Some(s) = m.as_ref().and_then(|m| m.get(&at)) else {
+                continue;
+            };
+            let (Some(lease), Some(slot)) = (&s.lease, &s.compacted) else {
+                continue;
+            };
+            if !own_source(s, lease, slot) {
+                continue;
+            }
+            let n = Structure::qword(slot);
+            if n == 0 {
+                // Not built yet, or its list not submitted.
+                waiting.push_back(at);
+                continue;
+            }
+            let Some(len) = worth_compacting(lease.len, n) else {
+                continue;
+            };
+            let room = ready.is_empty() || bytes + lease.len <= OWN_MOST_BYTES;
+            if ready.len() < OWN_MOST && room {
+                bytes += lease.len;
+                ready.push((at, lease.clone(), slot.clone(), len));
+            } else {
+                waiting.push_back(at);
+            }
+        }
+    }
+    if !waiting.is_empty() {
+        let mut pending = OWN_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.append(&mut pending);
+        *pending = waiting;
+    }
+    // (with the map let go: a range may make a slab; one with no buffer stays as it is, counted
+    // where the buffer is refused)
+    let copies: Vec<Compaction> = ready
+        .into_iter()
+        .filter_map(|(at, from, slot, len)| {
+            Lease::take_compact(len).map(|to| Compaction {
+                at,
+                from,
+                slot,
+                to: Arc::new(to),
+            })
+        })
+        .collect();
+    (!copies.is_empty()).then_some(Compactions(copies))
+}
+
+impl Compactions {
+    /// Records the pass on `list`, an open list of the layer's for the graphics queue: each
+    /// structure copied compacted into its new range, between barriers on what shaders and
+    /// builds wrote.
+    pub(crate) fn record(&self, list: &ID3D12GraphicsCommandList) -> windows::core::Result<()> {
+        let l4 = list.cast::<ID3D12GraphicsCommandList4>()?;
+        // SAFETY: an open list; the sources and destinations are ranges this pass holds, which
+        // never overlap (a destination is a range of its own).
+        unsafe {
+            l4.ResourceBarrier(&[uav_barrier()]);
+            for c in &self.0 {
+                l4.CopyRaytracingAccelerationStructure(
+                    c.to.gpu,
+                    c.from.gpu,
+                    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT,
+                );
+            }
+            l4.ResourceBarrier(&[uav_barrier()]);
+        }
+        Ok(())
+    }
+
+    /// The pass's list is on the graphics queue ahead of submission `number`, and every list
+    /// of the compute queue from here on goes behind it: each name whose record is still the
+    /// build the pass copied ([`own_source`]) is mapped in its compacted range; the others
+    /// stay as they are. The ranges read and written are held until that submission has
+    /// finished: one may leave the map, or have left it, while its copy runs.
+    pub(crate) fn sent(self, number: u64) {
+        let mut held: Vec<Arc<Lease>> = Vec::with_capacity(self.0.len() * 2);
+        {
+            let mut m = map();
+            let mut mapped = false;
+            for c in self.0 {
+                if let Some(s) = m
+                    .as_mut()
+                    .and_then(|m| m.get_mut(&c.at))
+                    .filter(|s| own_source(s, &c.from, &c.slot))
+                {
+                    OWN[0].fetch_add(1, Ordering::Relaxed);
+                    OWN[1].fetch_add(c.from.len, Ordering::Relaxed);
+                    OWN[2].fetch_add(c.to.len, Ordering::Relaxed);
+                    s.resource = c.to.resource.clone();
+                    s.gpu = c.to.gpu;
+                    s.size = c.to.len;
+                    s.lease = Some(c.to.clone());
+                    // (compacted once: its qword is let go)
+                    s.compactable = false;
+                    s.compacted = None;
+                    s.updated = None;
+                    mapped = true;
+                }
+                held.push(c.from);
+                held.push(c.to);
+            }
+            if mapped {
+                // (what a top level's instance pass reads of them changed, [`bottom`])
+                BOTTOMS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        crate::host::retire_at(number, held);
+        said_compacted();
+    }
+}
+
+/// Once the queue is empty after compactions, and at most every 5 s: the totals.
+fn said_compacted() {
+    static SAID: Mutex<(u64, Option<std::time::Instant>)> = Mutex::new((0, None));
+    let structures = OWN[0].load(Ordering::Relaxed);
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if structures == said.0
+        || said.1.is_some_and(|t| t.elapsed().as_secs() < 5)
+        || !OWN_PENDING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    {
+        return;
+    }
+    *said = (structures, Some(std::time::Instant::now()));
+    let mb = |i: usize| OWN[i].load(Ordering::Relaxed) as f64 / (1 << 20) as f64;
+    tracing::info!(
+        "host ray tracing: {structures} prebuilt bottom levels compacted by the layer so far, {:.1} MB to {:.1} MB",
+        mb(1),
+        mb(2)
+    );
 }
 
 /// `TEMPO_RT_STRUCT_CACHE=1`: the structure a rehydrate at `dest` would build, kept from an
@@ -5881,6 +6163,17 @@ pub(crate) fn report(frames: f64) {
             per(C_READ_REFUSED),
         );
     }
+    if own_compaction() {
+        let total = |i: usize| OWN[i].load(Ordering::Relaxed);
+        tracing::debug!(
+            "  host ray tracing: prebuilt bottom levels compacted by the layer since the start {} ({:.1} MB to \
+             {:.1} MB); waiting for the card to build them {}",
+            total(0),
+            total(1) as f64 / (1 << 20) as f64,
+            total(2) as f64 / (1 << 20) as f64,
+            OWN_PENDING.lock().unwrap_or_else(|e| e.into_inner()).len(),
+        );
+    }
     tracing::debug!(
         "  host ray tracing (tier {}.{}), per frame: made PREFER_FAST_TRACE by TEMPO_RT_FAST_TRACE {:.2}, builds {:.2}, updates {:.2}, top-level builds \
          {:.2} (the table of the bottom levels made again {:.2} times), rehydrates {:.2}, copies {:.2}, rehydrates in the range of the structure they replace {:.2}, packed index buffers decoded {:.2}, quantised \
@@ -6238,6 +6531,27 @@ mod fast_trace_tests {
             0x4 | 0x1 | 0x20
         );
         assert_eq!(fast_trace_flags(1, false, 0x4), 0x4);
+    }
+}
+
+#[cfg(test)]
+mod own_compaction_tests {
+    use super::worth_compacting;
+
+    #[test]
+    fn a_compaction_is_worth_a_copy_from_a_tenth_and_a_kibibyte_less() {
+        // (on 256, as a range of a slab is)
+        assert_eq!(worth_compacting(65536, 28000), Some(28160));
+        // A tenth less, to the byte; one range of 256 short of it.
+        assert_eq!(worth_compacting(25600, 23040), Some(23040));
+        assert_eq!(worth_compacting(25600, 23041), None);
+        // Under 1 KiB saved, whatever the share.
+        assert_eq!(worth_compacting(1024, 256), None);
+        assert_eq!(worth_compacting(2048, 1024), Some(1024));
+        // Not written, or larger than the range it lies in.
+        assert_eq!(worth_compacting(65536, 0), None);
+        assert_eq!(worth_compacting(4096, 8192), None);
+        assert_eq!(worth_compacting(4096, u64::MAX), None);
     }
 }
 

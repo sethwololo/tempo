@@ -1055,6 +1055,9 @@ impl Host {
         // ahead of this submission's lists, then the slots the events wrote.
         crate::submitzones::to(crate::submitzones::Place::TextureSend);
         self.texture_send(this_submission);
+        // Prebuilt ray-tracing structures the card has built: compacted
+        // ahead of this submission's lists (`crate::rt::compactions`).
+        self.structures_send(this_submission);
         // Buffer objects (`crate::bufobj`, diagnostics): the lists that used
         // one while a write lock on it was open, against the lock now; and
         // the check's sweep, once a frame.
