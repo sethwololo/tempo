@@ -2129,6 +2129,63 @@ impl Drop for Remake {
     }
 }
 
+/// Heap slots [`let_stale_shown_go`] let go of (a total).
+static STALE_SHOWN: AtomicU64 = AtomicU64::new(0);
+
+/// The slots whose title record no longer holds a structure view of the top level they were
+/// made for (the title wrote the slot with another view, or its heap went) let go of what they
+/// show: the top level, its span and the bottom levels it holds ([`Shown`]), once the
+/// submissions running now have finished. Until here only a first build at the same address
+/// ([`Remake`]) or a bind of a program that picks structures from the heap
+/// ([`heap_structures`]: a replacement's) did it, so with neither a slot the title wrote over
+/// kept the ranges of every bottom level alive at its top level's last build.
+///
+/// Called once a second by the thread that submits, and by [`heap_structures`]. The records
+/// are read with the slots' lock let go (a slot's making takes it under its heap's): a slot
+/// made again meanwhile for the same address is made once more here.
+///
+/// After larp-more-better 0.7.0-experimental, `crates/larp-gpu/src/rt.rs`
+/// (`sweep_stale_shown`, called from its `host.rs` once a second; GPL-3.0-or-later).
+pub(crate) fn let_stale_shown_go() {
+    let entries: Vec<(u64, u64)> = heap_slots()
+        .as_ref()
+        .map(|s| s.by_handle.iter().map(|(&h, &(t, _))| (h, t)).collect())
+        .unwrap_or_default();
+    let stale: Vec<(u64, u64)> = entries
+        .into_iter()
+        .filter(|&(h, t)| crate::descriptor::structure_view_at(h) != Some(t))
+        .collect();
+    if stale.is_empty() {
+        return;
+    }
+    let mut gone: Vec<u64> = Vec::new();
+    if let Some(s) = heap_slots().as_mut() {
+        for &(h, t) in &stale {
+            if s.by_handle.get(&h).is_some_and(|e| e.0 == t)
+                && let Some((_, old)) = s.by_handle.remove(&h)
+            {
+                gone.push(h);
+                if let Some(old) = old {
+                    crate::host::retire(old);
+                }
+            }
+        }
+    }
+    for &h in &gone {
+        if crate::descriptor::structure_view_at(h).is_some() {
+            crate::descriptor::remake(h, crate::descriptor::host::By::Write);
+        }
+    }
+    // (said at 1, 2, 4, ... slots: a title that writes its slots over all the time says little)
+    let before = STALE_SHOWN.fetch_add(gone.len() as u64, Ordering::Relaxed);
+    let now = before + gone.len() as u64;
+    if now.next_power_of_two() != before.next_power_of_two() || before == 0 && now > 0 {
+        tracing::info!(
+            "host ray tracing: {now} view-heap slots the title wrote over let go of the top level they showed, so far"
+        );
+    }
+}
+
 /// At a bind of a program that picks structures from the view heap (`shader_replace`, a
 /// `.views` file's `heap` line) on `list`: the slots made before the host side was ready are
 /// made, and the list keeps what every slot shows and the structure at its title address now
@@ -2142,23 +2199,10 @@ pub(crate) fn heap_structures(list: &HostList, hash: &str) -> bool {
     list.note_rt_read();
     H[H_DISPATCHES].fetch_add(1, Ordering::Relaxed);
     // A slot the title wrote with another view since is let go of here.
-    let entries: Vec<(u64, u64)> = heap_slots()
-        .as_ref()
-        .map(|s| s.by_handle.iter().map(|(&h, &(t, _))| (h, t)).collect())
-        .unwrap_or_default();
-    let stale: Vec<u64> = entries
-        .iter()
-        .filter(|&&(h, t)| crate::descriptor::structure_view_at(h) != Some(t))
-        .map(|&(h, _)| h)
-        .collect();
+    let_stale_shown_go();
     let unmade: Vec<u64> = {
         let mut s = heap_slots();
         let s = s.get_or_insert_with(Slots::default);
-        for h in &stale {
-            if let Some((_, Some(old))) = s.by_handle.remove(h) {
-                crate::host::retire(old);
-            }
-        }
         s.by_handle
             .iter()
             .filter(|(_, (_, now))| now.is_none())
