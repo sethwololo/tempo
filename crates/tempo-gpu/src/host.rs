@@ -2410,6 +2410,9 @@ fn create() -> windows::core::Result<Host> {
                 .and_then(|a| a.GetDesc1().ok())
                 .is_some_and(|d| d.VendorId == 0x10de),
         );
+        // And whether programs read a hit triangle's positions from the structures
+        // themselves (NVIDIA's shader extension), before anything is translated.
+        crate::rt::tell_structures_read(&device, tempo_shader::emit::host_nvidia());
         // The card's maker, for the translator's AMD-compiler switches (off elsewhere unless asked).
         if let Some(d) = adapter.as_ref().and_then(|a| a.GetDesc1().ok()) {
             tempo_shader::emit::set_host_vendor(d.VendorId);

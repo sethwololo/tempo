@@ -408,6 +408,10 @@ pub(crate) struct Shader {
     pub root_srvs: Vec<(u8, V)>,
     /// Root UAVs (raw buffers) read or written, likewise.
     pub root_uavs: Vec<(u8, V)>,
+    /// The handles of [`super::sites::SLOT_STRUCTURE`], once asked
+    /// ([`Self::structure_handles`]): the one whose counter is incremented, the one stored
+    /// through.
+    pub structure: Option<(V, V)>,
     /// Promoted images ([`PROMOTED_IMAGE_BASE`]), by register, with their
     /// handles and the properties they are read with.
     pub promoted_images: Vec<(u8, V, (u32, u32))>,
@@ -510,6 +514,7 @@ impl Shader {
             root_cbvs: Vec::new(),
             root_srvs: Vec::new(),
             root_uavs: Vec::new(),
+            structure: None,
             promoted_images: Vec::new(),
             promoted_uavs: Vec::new(),
             flags: 0,
@@ -624,6 +629,21 @@ impl Shader {
             }
             _ => args,
         };
+        self.op_as_given(block, name, attr, ret, opcode, args)
+    }
+
+    /// [`Self::op`] with its arguments as they are given, a buffer offset or index not
+    /// bounded: for a call whose arguments the host's driver matches by their shape
+    /// ([`Self::structure_handles`]).
+    pub fn op_as_given(
+        &mut self,
+        block: usize,
+        name: &str,
+        attr: Attr,
+        ret: Ty,
+        opcode: u32,
+        args: &[V],
+    ) -> V {
         let mut params = vec![self.t.i32];
         params.extend(args.iter().map(|&a| self.m.type_of(a)));
         let fty = self.m.func_ty(ret, params);
@@ -806,6 +826,37 @@ impl Shader {
         self.flags |= flags::RAW_BUFFERS;
         self.root_uavs.push((slot, h));
         h
+    }
+
+    /// The handles of [`super::sites::SLOT_STRUCTURE`], made in the entry block: one
+    /// annotated as a structured buffer with a counter, for the increments, one without, for
+    /// the stores (as DXC annotates the two uses of NVIDIA's `g_NvidiaExt`).
+    // Adapted from larp-more-better (GPL-3.0-or-later),
+    // crates/larp-shader/src/emit/shader.rs (`nvapi_handles`).
+    pub fn structure_handles(&mut self) -> (V, V) {
+        if let Some(handles) = self.structure {
+            return handles;
+        }
+        let r = self.m.i32(u32::from(super::sites::SLOT_STRUCTURE));
+        let bind = [r, r, self.m.i32(ROOT_CBV_SPACE), self.m.i8(1)];
+        let bind = self.m.aggregate(self.t.bind, &bind);
+        let f = self.m.bool(false);
+        let block = self.entry;
+        let h = self.op(
+            block,
+            "createHandleFromBinding",
+            Attr::ReadNone,
+            self.t.handle,
+            217,
+            &[bind, r, f],
+        );
+        // (a structured buffer, 12, read and written, 0x1000, its elements aligned to
+        // 4 bytes, 0x200, of 256 bytes; 0x8000: with a counter)
+        let counter = self.annotate(block, h, 0x920c, 256);
+        let stores = self.annotate(block, h, 0x120c, 256);
+        self.flags |= flags::RAW_BUFFERS;
+        self.structure = Some((counter, stores));
+        (counter, stores)
     }
 
     /// The handle of immediate sampler `n` (a comparison sampler when its
@@ -1091,6 +1142,7 @@ impl Shader {
             || !self.root_cbvs.is_empty()
             || !self.root_srvs.is_empty()
             || !self.root_uavs.is_empty()
+            || self.structure.is_some()
             || !self.promoted_images.is_empty()
             || !self.promoted_uavs.is_empty()
         {
@@ -1226,7 +1278,10 @@ impl Shader {
                 srvs = Some(self.m.md_node(list));
             }
             let mut uavs = None;
-            if !self.root_uavs.is_empty() || !self.promoted_uavs.is_empty() {
+            if !self.root_uavs.is_empty()
+                || !self.promoted_uavs.is_empty()
+                || self.structure.is_some()
+            {
                 let ty = self
                     .m
                     .named_struct("struct.RWByteAddressBuffer", vec![self.t.i32]);
@@ -1299,6 +1354,43 @@ impl Shader {
                         dxil_kind: shape,
                     });
                 }
+                // NVIDIA's extension slot: a structured buffer (12) of 256-byte elements
+                // (extra property 1, the stride) with a counter.
+                if self.structure.is_some() {
+                    let slot = u32::from(super::sites::SLOT_STRUCTURE);
+                    let data = self.m.array(64, self.t.i32);
+                    let element = self.m.named_struct("struct.Extension", vec![data]);
+                    let ty = self
+                        .m
+                        .named_struct("class.RWStructuredBuffer<Extension>", vec![element]);
+                    let p = self.m.ptr(ty);
+                    let u = self.m.undef(p);
+                    let yes = self.m.bool(true);
+                    let yes = self.m.md_value(yes);
+                    let extra = vec![Some(i32c(&mut self, 1)), Some(i32c(&mut self, 256))];
+                    let extra = Some(self.m.md_node(extra));
+                    let ops = vec![
+                        Some(i32c(&mut self, list.len() as u32)),
+                        Some(self.m.md_value(u)),
+                        Some(empty),
+                        Some(i32c(&mut self, ROOT_CBV_SPACE)),
+                        Some(i32c(&mut self, slot)),
+                        Some(i32c(&mut self, 1)),
+                        Some(i32c(&mut self, 12)),
+                        Some(no),
+                        Some(yes),
+                        Some(no),
+                        extra,
+                    ];
+                    list.push(Some(self.m.md_node(ops)));
+                    // (PSV0: a structured UAV with a counter, 9)
+                    bindings.push(Binding {
+                        kind: 9,
+                        space: ROOT_CBV_SPACE,
+                        register: slot,
+                        dxil_kind: 12,
+                    });
+                }
                 uavs = Some(self.m.md_node(list));
             }
             let mut samplers = None;
@@ -1335,7 +1427,7 @@ impl Shader {
             bindings.sort_by_key(|b| match b.kind {
                 2 => 0,
                 1 => 1,
-                6 | 7 => 3,
+                6 | 7 | 9 => 3,
                 _ => 2,
             });
         }
@@ -1411,7 +1503,8 @@ impl Shader {
             self.flags |= flags::STENCIL_REF;
         }
         // More than 8 UAV registers (as DXC collects it: with the ones it promotes).
-        if self.root_uavs.len() + self.promoted_uavs.len() > 8 {
+        let structure = usize::from(self.structure.is_some());
+        if self.root_uavs.len() + self.promoted_uavs.len() + structure > 8 {
             self.flags |= flags::UAVS_64;
         }
         // Entry properties: shader flags (tag 0), geometry state (1),

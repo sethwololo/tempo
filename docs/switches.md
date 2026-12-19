@@ -240,6 +240,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_CHANGED_AVX2=1` | Changed bytes found 32 at a time with AVX2. |
 | `TEMPO_RT_STRUCT_CACHE=1` | Rehydrated ray-tracing structures kept by their inputs, within `TEMPO_RT_STRUCT_CACHE_MB` (64) and `TEMPO_RT_STRUCT_CACHE_SECS` (30) unused; `report` and `verify` measure. |
 | `TEMPO_RT_FAST_TRACE` | Ray-tracing builds asked to prefer fast tracing: `1` top levels and never-refitted bottom levels, `2` every build. |
+| `TEMPO_RT_STRUCTURE_POSITIONS=1` | On NVIDIA's cards, programs read a hit triangle's positions from the ray-tracing structure itself (the driver's shader extension) and bottom levels get no copy of them in the pool: 145 MB less on the card at the balcony view, the same speed ([note](notes/host-structure-positions.md)). |
 | `TEMPO_DSTORAGE_HIT_DIRECT=1` | A record bound for a transient buffer is read straight into it. |
 | `TEMPO_DSTORAGE_READ_FIRST=1` | A plain file read finishes before the title's guarded pages are opened. |
 | `TEMPO_BUDGET_WARN=0` | No warning when the streaming budget asked for refuses the title's loads by the thousands. |
