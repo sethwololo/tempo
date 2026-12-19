@@ -20,6 +20,8 @@ pub const INTEL: u32 = 0x8086;
 /// The host card's PCI vendor id; 0 until the device is made or where it
 /// cannot be asked.
 static VENDOR: AtomicU32 = AtomicU32::new(0);
+/// The host card's PCI device id, as [`VENDOR`].
+static DEVICE: AtomicU32 = AtomicU32::new(0);
 
 /// The maker's name for vendor id `id`.
 pub fn name(id: u32) -> &'static str {
@@ -36,6 +38,24 @@ pub fn name(id: u32) -> &'static str {
 /// The host card's PCI vendor id (0: not known).
 pub fn vendor() -> u32 {
     VENDOR.load(Relaxed)
+}
+
+/// Whether the host card is one of AMD's before RDNA 4 (the RX 7000 and 6000
+/// series and older), on Windows itself: where the driver's shader compiler
+/// is given fewer pipelines at once (`crate::pipeline`'s workers). The RX
+/// 9000 series' device ids are `0x75xx` (0x7550 and 0x7551 Navi 48, 0x7590
+/// Navi 44, in the PCI ID repository's list,
+/// <https://github.com/pciutils/pciids/blob/master/pci.ids>, as of
+/// 2026-12-19); a card not known is not counted, nor one under Wine, where
+/// another compiler runs.
+/// After funk-larp's `is_windows_amd_non_rdna4` (`crates/larp-gpu/src/
+/// pipeline/make.rs`, GPL-3.0-or-later).
+pub(crate) fn amd_before_rdna4() -> bool {
+    amd_before_rdna4_for(vendor(), DEVICE.load(Relaxed), crate::host::on_wine())
+}
+
+fn amd_before_rdna4_for(vendor: u32, device: u32, wine: bool) -> bool {
+    !wine && vendor == AMD && device & 0xFF00 != 0x7500
 }
 
 /// Ok where NVIDIA's features may be tried: an NVIDIA card, a card not
@@ -63,6 +83,7 @@ pub(crate) fn at_device(device: &ID3D12Device) {
     match desc {
         Ok(desc) => {
             VENDOR.store(desc.VendorId, Relaxed);
+            DEVICE.store(desc.DeviceId, Relaxed);
             tracing::info!(
                 "host GPU: {} (vendor {:#06x}, device {:#06x})",
                 name(desc.VendorId),
@@ -87,5 +108,18 @@ mod tests {
         assert!(nvidia_only_for(AMD, true).is_ok());
         assert!(nvidia_only_for(AMD, false).is_err());
         assert!(nvidia_only_for(INTEL, false).is_err());
+    }
+
+    #[test]
+    fn amd_cards_before_rdna_4_are_told_from_the_rest() {
+        // (Navi 32 0x747e: RX 7700 XT, 7800 XT; Navi 31 0x744c: RX 7900; Navi 48 0x7550:
+        // RX 9070; Navi 44 0x7590: RX 9060 XT)
+        assert!(amd_before_rdna4_for(AMD, 0x747e, false));
+        assert!(amd_before_rdna4_for(AMD, 0x744c, false));
+        assert!(!amd_before_rdna4_for(AMD, 0x7550, false));
+        assert!(!amd_before_rdna4_for(AMD, 0x7590, false));
+        assert!(!amd_before_rdna4_for(AMD, 0x747e, true));
+        assert!(!amd_before_rdna4_for(NVIDIA, 0x2c02, false));
+        assert!(!amd_before_rdna4_for(0, 0, false));
     }
 }
