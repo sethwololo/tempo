@@ -41,6 +41,10 @@ diagnostics = [
 # thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
 # release and diag builds.
 tracy = ["tempo-tracy/tracy"]
+# For the build that counts a played session (`scripts/dist.ps1 -Train`, `-Cprofile-generate`;
+# docs/notes/release-pgo.md): the counters are written every 15 seconds, since the title's process
+# ends without the write at exit.
+pgo-flush = []
 # NVIDIA's Aftermath on Windows (`tempo-gpu` `aftermath.rs`, `TEMPO_AFTERMATH`): built only
 # when asked for (`--features aftermath`).
 aftermath = ["tempo-hle/aftermath"]
