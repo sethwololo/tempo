@@ -370,6 +370,8 @@ impl Packets {
         if taken_by_pad(before, down) {
             // The prompts a movie loads from now on are a pad's.
             tempo_game::prompts::follow_pad(true);
+            // And the map's cursor, if the mouse had it.
+            menumouse::on_pad_activity();
         }
         if !HOST_PAD_USED.load(Ordering::Relaxed) && taken_by_pad(before, down) {
             HOST_PAD_USED.store(true, Ordering::Relaxed);
@@ -1167,6 +1169,12 @@ impl State {
             now,
             &mut events,
         );
+        // A key newly down takes the map's cursor back from the mouse.
+        let previous = match self.slots[KEYBOARD].history.back().map(|r| &r.value) {
+            Some(Value::Keys(keys)) => keys.as_slice(),
+            _ => &[],
+        };
+        menumouse::on_keys(&keys, previous, crate::mouselook::ui_mode);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
     }
