@@ -38,6 +38,7 @@ use super::super::sites::{
     Tmin, USER_RTAS,
 };
 use super::{Attr, Bin, Cast, Inst, Lower, Reg, Term, V, Why, pred};
+use crate::emit::shader::Shader;
 use crate::native::RootType;
 
 /// What [`Lower::ray_query`] gives.
@@ -498,34 +499,6 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    /// The field registers' values from the query's getters (`committed`: the committed
-    /// hit's, else the candidate's), in [`sites::Field::slot`] order, in block `c`.
-    fn query_fields(&mut self, c: usize, rq: V, committed: bool) -> Vec<V> {
-        let i32t = self.s.t.i32;
-        // (Candidate / Committed InstanceID, InstanceContributionToHitGroupIndex,
-        // InstanceIndex, GeometryIndex, PrimitiveIndex)
-        let ops: [(u32, u32); 5] = [(202, 208), (214, 215), (201, 207), (203, 209), (204, 210)];
-        let mut out = Vec::with_capacity(ops.len());
-        for (slot, &(candidate, commit)) in ops.iter().enumerate() {
-            let op = if committed { commit } else { candidate };
-            let mut v = self.s.op(
-                c,
-                "rayQuery_StateScalar.i32",
-                Attr::ReadOnly,
-                i32t,
-                op,
-                &[rq],
-            );
-            if slot == 3 {
-                // (the geometry's word holds its index from bit 8)
-                let eight = self.s.m.i32(8);
-                v = self.s.m.bin(c, Bin::Shl, v, eight);
-            }
-            out.push(v);
-        }
-        out
-    }
-
     /// The position registers' values for the committed hit, from the current block (where
     /// the lane traced) on: the pool offset of the hit triangle in the copy of its
     /// instance's bottom level ([`NO_COPY`] on a miss, without a copy, or where the copy
@@ -700,30 +673,6 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    /// The triangle's barycentrics (`committed`: the committed hit's), in block `c`.
-    fn query_barycentrics(&mut self, c: usize, rq: V, committed: bool) -> [V; 2] {
-        let f32t = self.s.t.f32;
-        let op = if committed { 194 } else { 193 };
-        let (i, j) = (self.s.m.i8(0), self.s.m.i8(1));
-        let bi = self.s.op(
-            c,
-            "rayQuery_StateVector.f32",
-            Attr::ReadOnly,
-            f32t,
-            op,
-            &[rq, i],
-        );
-        let bj = self.s.op(
-            c,
-            "rayQuery_StateVector.f32",
-            Attr::ReadOnly,
-            f32t,
-            op,
-            &[rq, j],
-        );
-        [bi, bj]
-    }
-
     /// The hit kind of a triangle hit: 0xFE front face, 0xFF back face.
     fn hit_kind(&mut self, c: usize, front: V) -> V {
         let (f, k) = (self.s.m.i32(0xFE), self.s.m.i32(0xFF));
@@ -764,7 +713,7 @@ impl<'a> Lower<'a> {
             .candidates
             .iter()
             .any(|o| matches!(o.1, Meaning::BaryI | Meaning::BaryJ))
-            .then(|| self.query_barycentrics(c, rq, false));
+            .then(|| query_barycentrics(&mut self.s, c, rq, false));
         let mut regs = Vec::new();
         let mut values = Vec::new();
         for &(reg, meaning) in body.candidates {
@@ -802,10 +751,10 @@ impl<'a> Lower<'a> {
             regs.push(Reg::S(reg));
             values.push((v, zero));
         }
-        for (reg, v) in s
-            .candidate_fields()
-            .into_iter()
-            .zip(self.query_fields(c, rq, false))
+        for (reg, v) in
+            s.candidate_fields()
+                .into_iter()
+                .zip(query_fields(&mut self.s, c, rq, false))
         {
             regs.push(reg);
             values.push((v, zero));
@@ -918,24 +867,19 @@ impl<'a> Lower<'a> {
             200,
             &[rq],
         );
-        let front = self
-            .s
-            .op(d, "rayQuery_StateScalar.i1", Attr::ReadOnly, i1, 192, &[rq]);
         let needs_bary = site
             .outputs
             .iter()
             .any(|o| matches!(o.1, Meaning::BaryI | Meaning::BaryJ));
-        let bary = needs_bary.then(|| self.query_barycentrics(d, rq, true));
-        let fields = self.query_fields(d, rq, true);
-        // (for the samples: the geometry index itself)
-        let geometry = self.s.op(
-            d,
-            "rayQuery_StateScalar.i32",
-            Attr::ReadOnly,
-            i32t,
-            209,
-            &[rq],
-        );
+        let (after, read) =
+            committed_hit_reads(&mut self.s, d, rq, hit, needs_bary, hit_reads_guarded());
+        self.cur = after;
+        let HitReads {
+            front,
+            bary,
+            fields,
+            geometry,
+        } = read;
         let (fls, zero, no_t) = (self.s.m.bool(false), self.s.m.i32(0), self.s.m.f32(0));
         let mut values = vec![(hit, fls), (t, no_t), (front, fls), (geometry, zero)];
         values.extend(bary.iter().flatten().map(|&v| (v, no_t)));
@@ -1335,10 +1279,225 @@ fn emit_ray_valid(
     (valid, clamped_tmin)
 }
 
+/// The field registers' values from the query's getters (`committed`: the committed
+/// hit's, else the candidate's), in [`sites::Field::slot`] order, in block `c`.
+fn query_fields(s: &mut Shader, c: usize, rq: V, committed: bool) -> Vec<V> {
+    let i32t = s.t.i32;
+    // (Candidate / Committed InstanceID, InstanceContributionToHitGroupIndex,
+    // InstanceIndex, GeometryIndex, PrimitiveIndex)
+    let ops: [(u32, u32); 5] = [(202, 208), (214, 215), (201, 207), (203, 209), (204, 210)];
+    let mut out = Vec::with_capacity(ops.len());
+    for (slot, &(candidate, commit)) in ops.iter().enumerate() {
+        let op = if committed { commit } else { candidate };
+        let mut v = s.op(
+            c,
+            "rayQuery_StateScalar.i32",
+            Attr::ReadOnly,
+            i32t,
+            op,
+            &[rq],
+        );
+        if slot == 3 {
+            // (the geometry's word holds its index from bit 8)
+            let eight = s.m.i32(8);
+            v = s.m.bin(c, Bin::Shl, v, eight);
+        }
+        out.push(v);
+    }
+    out
+}
+
+/// The triangle's barycentrics (`committed`: the committed hit's), in block `c`.
+fn query_barycentrics(s: &mut Shader, c: usize, rq: V, committed: bool) -> [V; 2] {
+    let f32t = s.t.f32;
+    let op = if committed { 194 } else { 193 };
+    let (i, j) = (s.m.i8(0), s.m.i8(1));
+    let bi = s.op(
+        c,
+        "rayQuery_StateVector.f32",
+        Attr::ReadOnly,
+        f32t,
+        op,
+        &[rq, i],
+    );
+    let bj = s.op(
+        c,
+        "rayQuery_StateVector.f32",
+        Attr::ReadOnly,
+        f32t,
+        op,
+        &[rq, j],
+    );
+    [bi, bj]
+}
+
+/// Whether the getters of a committed hit's own values (its face, barycentrics, instance,
+/// geometry and primitive) are called only in the lanes whose query committed a triangle
+/// ([`committed_hit_reads`]). D3D12 allows them for a committed hit alone and leaves what
+/// they give after a miss undefined; the committed status and `CommittedRayT` are allowed
+/// in every state (the DXR specification's "RayQuery intrinsics",
+/// <https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html#rayquery-intrinsics>).
+///
+/// On every host but NVIDIA's, whose translations were checked in the form that reads them
+/// in every traced lane and selects by the hit afterwards (the host's maker is in the
+/// shader cache's key).
+///
+/// From funk-larp v1.8.0 (its 91adcd8, `committed_record` in
+/// `crates/larp-shader/src/emit/rayquery.rs`), which has it for every host from VODKA
+/// v0.8.0 (its 6a18028, by slashkeyvalue, from vodka-rdna 18c57226 and FrancescoGrazioso's
+/// pull request #2060 to VODKA); VODKA reports that it prevents hangs and device losses in
+/// ray queries on AMD's RDNA 4 cards. Not seen here: this PC's card is NVIDIA's.
+fn hit_reads_guarded() -> bool {
+    !super::host_nvidia()
+}
+
+/// What a committed triangle hit alone has ([`committed_hit_reads`]).
+struct HitReads {
+    /// Whether the triangle faces the ray.
+    front: V,
+    /// The barycentrics, where an output takes them.
+    bary: Option<[V; 2]>,
+    /// The field registers' values ([`query_fields`]).
+    fields: Vec<V>,
+    /// The geometry index itself (for the samples).
+    geometry: V,
+}
+
+/// The committed hit's own values of query `rq`, from block `d`, where `hit` says whether
+/// the query committed a triangle: read in `d` itself, or, `only_on_hit`, in a block the
+/// lanes that hit enter, the others getting no face, zeros and 0.0. The block the code goes
+/// on in, and the values there.
+fn committed_hit_reads(
+    s: &mut Shader,
+    d: usize,
+    rq: V,
+    hit: V,
+    needs_bary: bool,
+    only_on_hit: bool,
+) -> (usize, HitReads) {
+    let (i1, i32t) = (s.t.i1, s.t.i32);
+    let (read, join) = match only_on_hit {
+        true => {
+            let (read, join) = (s.m.new_block(), s.m.new_block());
+            s.m.terminate(d, Term::CondBr(hit, read, join));
+            (read, Some(join))
+        }
+        false => (d, None),
+    };
+    let front = s.op(
+        read,
+        "rayQuery_StateScalar.i1",
+        Attr::ReadOnly,
+        i1,
+        192,
+        &[rq],
+    );
+    let bary = needs_bary.then(|| query_barycentrics(s, read, rq, true));
+    let fields = query_fields(s, read, rq, true);
+    let geometry = s.op(
+        read,
+        "rayQuery_StateScalar.i32",
+        Attr::ReadOnly,
+        i32t,
+        209,
+        &[rq],
+    );
+    let Some(join) = join else {
+        return (
+            d,
+            HitReads {
+                front,
+                bary,
+                fields,
+                geometry,
+            },
+        );
+    };
+    s.m.terminate(read, Term::Br(join));
+    let (fls, zero, no_t) = (s.m.bool(false), s.m.i32(0), s.m.f32(0));
+    let either = |s: &mut Shader, v: V, miss: V| {
+        let phi = s.m.phi(join, s.m.type_of(v));
+        s.m.set_phi(phi, vec![(v, read), (miss, d)]);
+        phi
+    };
+    let reads = HitReads {
+        front: either(s, front, fls),
+        bary: bary.map(|b| b.map(|v| either(s, v, no_t))),
+        fields: fields.into_iter().map(|v| either(s, v, zero)).collect(),
+        geometry: either(s, geometry, zero),
+    };
+    (join, reads)
+}
+
 #[cfg(test)]
 mod structure_tests {
     use super::*;
-    use crate::emit::shader::Shader;
+
+    /// A compute program that reads a query's committed hit as [`committed_hit_reads`]
+    /// writes it and stores what it read; the blocks it added.
+    fn reads_program(only_on_hit: bool) -> (Vec<u8>, usize) {
+        let mut s = Shader::new(false);
+        s.threads = Some([1, 1, 1]);
+        let b = s.entry;
+        let flags = s.m.i32(0);
+        let (i32t, void) = (s.t.i32, s.t.void);
+        let rq = s.op(b, "allocateRayQuery", Attr::NoUnwind, i32t, 178, &[flags]);
+        s.flags |= crate::emit::shader::flags::RAYTRACING_TIER_1_1;
+        // (CommittedStatus: 1 is a triangle)
+        let status = s.op(
+            b,
+            "rayQuery_StateScalar.i32",
+            Attr::ReadOnly,
+            i32t,
+            184,
+            &[rq],
+        );
+        let one = s.m.i32(1);
+        let hit = s.m.cmp(b, pred::EQ, status, one);
+        let before = s.m.new_block();
+        let (after, read) = committed_hit_reads(&mut s, b, rq, hit, true, only_on_hit);
+        let added = s.m.new_block() - before - 1;
+        let front = s.m.cast(after, Cast::ZExt, read.front, i32t);
+        let mut stored = vec![front, read.geometry];
+        for v in read.bary.expect("asked for") {
+            stored.push(s.m.cast(after, Cast::Bitcast, v, i32t));
+        }
+        stored.extend(read.fields);
+        assert_eq!(stored.len(), 9);
+        let out = s.root_uav_handle(0);
+        let undef = s.m.undef(i32t);
+        let (mask, align) = (s.m.i8(1), s.m.i32(4));
+        for (i, v) in stored.into_iter().enumerate() {
+            let at = s.m.i32(4 * i as u32);
+            s.op(
+                after,
+                "rawBufferStore.i32",
+                Attr::NoUnwind,
+                void,
+                140,
+                &[out, at, undef, v, undef, undef, undef, mask, align],
+            );
+        }
+        s.m.terminate(after, Term::Ret);
+        (s.finish(), added)
+    }
+
+    /// The committed hit's own getters in a block only the lanes that hit enter: two blocks
+    /// more than the form that reads in every lane, and a container the DXIL validator
+    /// takes either way (where the SDK has it).
+    #[test]
+    fn a_committed_hits_values_are_read_only_where_it_hit() {
+        for (only_on_hit, blocks) in [(false, 0), (true, 2)] {
+            let (mut blob, added) = reads_program(only_on_hit);
+            assert_eq!(added, blocks, "only on a hit: {only_on_hit}");
+            if let Some(path) = crate::emit::validator::Validator::default_path() {
+                let mut v =
+                    crate::emit::validator::Validator::load(Some(&path)).expect("load dxil.dll");
+                v.validate(&mut blob)
+                    .expect("DXIL validation of a program that reads a committed hit");
+            }
+        }
+    }
 
     /// A compute program that asks the structure for a committed triangle's positions and
     /// stores them: the container is one the DXIL validator takes (where the SDK has it).
