@@ -1031,6 +1031,16 @@ impl HostPipeline {
             };
         // Only names the cached blobs from here on.
         root_blob.extend(places);
+        // A stage that reads positions from the host's structures: the driver is told
+        // which of its views is NVIDIA's shader extensions' while this thread makes the
+        // pipeline (`tempo_shader::emit::sites::SLOT_STRUCTURE`).
+        let structure = tempo_shader::emit::sites::SLOT_STRUCTURE;
+        let _extension = bound
+            .iter()
+            .any(|s: &Stage| s.root_uavs.iter().any(|r| r.0 == structure))
+            .then(|| {
+                crate::nvapi::extension_slot(&host.device, u32::from(structure), ROOT_CBV_SPACE)
+            });
         let code = |i: usize| {
             stages
                 .get(i)

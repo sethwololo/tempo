@@ -4572,6 +4572,7 @@ impl<'a> Lower<'a> {
             .iter()
             .map(|r| r.0)
             .chain(self.s.promoted_uavs.iter().map(|r| r.0))
+            .chain(self.s.structure.map(|_| super::sites::SLOT_STRUCTURE))
             .collect();
         let cmp_samplers = self.s.cmp_samplers;
         let wave_size = self.s.wave_size;

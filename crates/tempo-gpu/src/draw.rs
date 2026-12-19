@@ -4796,6 +4796,25 @@ impl State {
                     unsafe { self.sent.set(list, compute, param, Arg::Uav, gpu) };
                     continue;
                 }
+                if slot == tempo_shader::emit::sites::SLOT_STRUCTURE {
+                    // Ours: NVIDIA's shader extensions, through which the program reads
+                    // positions from the host's structures; bound the view heap's null view.
+                    let view = match self.heaps[0] {
+                        0 => None,
+                        h => crate::descriptor::heap(h as This).host(),
+                    }
+                    .and_then(|heap| heap.structure_view());
+                    let Some(view) = view else {
+                        once!(
+                            slot,
+                            "dispatch: dropped, its shader reads positions from the structures and no view heap is bound"
+                        );
+                        return false;
+                    };
+                    // SAFETY: an open list; the slot is in the bound view heap.
+                    unsafe { self.sent.set(list, compute, param, Arg::Table, view.ptr) };
+                    continue;
+                }
                 if slot == tempo_shader::emit::sites::SLOT_RT_COUNTS {
                     // Ours: comparison mode's counters (`crate::rt`).
                     let Some(gpu) = crate::rt::counters() else {

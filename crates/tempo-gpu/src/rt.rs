@@ -79,6 +79,11 @@
 //! replacement shader that declares them (`shader_replace`, `positions` in its `.views`),
 //! reads both through root UAVs ([`SLOT_POOL`], [`SLOT_INSTANCES`]).
 //!
+//! Where the structures themselves give the positions ([`structures_read`]: NVIDIA's shader
+//! extension, `docs/notes/host-structure-positions.md`), bottom levels are sized and built
+//! through the driver's entry points that allow it, get no copy, and programs read neither the
+//! pool nor the arrays.
+//!
 //! **Memory where it is used.** The blocks of the title's structure memory and the positions'
 //! pool are named by addresses that must not change, and are used in a small part of their
 //! size: each is a reserved buffer whose memory is mapped chunk by chunk where it is used
@@ -814,9 +819,12 @@ const C_SCRATCH_UNALIGNED: usize = 51;
 const C_UPDATE_RESIZED: usize = 52;
 /// Builds (and updates, and top levels) whose flags [`fast_trace_flags`] changed.
 const C_FAST_TRACE: usize = 53;
+/// Bottom levels the driver refused to build so that shaders read them
+/// ([`structures_read`]).
+const C_READ_REFUSED: usize = 54;
 /// Refusals of a build by [`Refusal`], from here; then prebuilds answered 0, by [`Refusal`],
 /// from [`C_PREBUILD_ZERO`].
-const C_REFUSED: usize = 54;
+const C_REFUSED: usize = 55;
 /// Structure buffers made before streamed memory's range was reserved that meet it
 /// ([`window_opened`]; a total, not a count since the last report).
 static MET_AT_OPEN: AtomicU64 = AtomicU64::new(0);
@@ -2954,12 +2962,54 @@ fn size_job(ready: &Ready, job: &mut Job) {
         &geometries,
         instances,
     );
+    // (a bottom level programs read: the sizes of the build it gets, [`structures_read`])
+    if !job.top
+        && structures_read()
+        && let Some(info) =
+            crate::nvapi::bottom_sizes_read(&ready.device, inputs.Flags.0 as u32, &geometries)
+    {
+        job.info = info;
+        return;
+    }
     // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
     unsafe {
         ready
             .device
             .GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut job.info)
     };
+}
+
+/// Whether translated programs read a hit triangle's positions from the host's structure
+/// itself (`tempo_shader::emit::sites::structure_positions`, which the host device says once
+/// it is made: NVIDIA's shader extension): bottom levels are then sized and built through the
+/// driver's own entry points, which let them be read, and get no copy of their positions in
+/// the pool.
+pub(crate) fn structures_read() -> bool {
+    tempo_shader::emit::sites::structure_positions()
+}
+
+/// Decides [`structures_read`] for the host device, once it is made and before anything is
+/// translated: asked for (`TEMPO_RT_STRUCTURE_POSITIONS=1`, an experiment, off by default), on
+/// NVIDIA's card (`nvidia`), with a driver that has the entry points and says the card
+/// supports the shader extension (`crate::nvapi::structures_read`), and with no replacement
+/// shader that reads the pool.
+pub(crate) fn tell_structures_read(device: &ID3D12Device, nvidia: bool) {
+    if !tempo_switch::flag!("TEMPO_RT_STRUCTURE_POSITIONS") {
+        return;
+    }
+    let replaced = crate::shader_replace::any_reads_positions();
+    let driver = nvidia && crate::nvapi::structures_read(device);
+    let on = driver && !replaced;
+    tempo_shader::emit::sites::set_structure_positions(on);
+    tracing::info!(
+        on,
+        nvidia,
+        driver,
+        replaced,
+        "host ray tracing: TEMPO_RT_STRUCTURE_POSITIONS, programs read a hit triangle's positions from the \
+         structure itself and bottom levels get no copy of them in the pool (on NVIDIA's card, where the driver has \
+         the shader extension, and no replacement shader reads the pool)"
+    );
 }
 
 thread_local! {
@@ -3235,13 +3285,22 @@ pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
         }
         let instances = if h.top && h.count > 0 { stand_in } else { 0 };
         let inputs = host_inputs(h.top, h.flags, h.count, &geometries, instances);
-        let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
-        // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
-        unsafe {
-            ready
-                .device
-                .GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info)
-        };
+        // (a bottom level programs read: the sizes of the build it gets, [`structures_read`])
+        let read = (!h.top && structures_read())
+            .then(|| {
+                crate::nvapi::bottom_sizes_read(&ready.device, inputs.Flags.0 as u32, &geometries)
+            })
+            .flatten();
+        let info = read.unwrap_or_else(|| {
+            let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
+            // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
+            unsafe {
+                ready
+                    .device
+                    .GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info)
+            };
+            info
+        });
         Ok((h.top, h.top.then_some(h.count), info))
     });
     match sized {
@@ -3897,7 +3956,8 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     .filter(|s| s.gpu == gpu)
                     .and_then(|s| s.range.clone())
                     .filter(|r| r.len >= len);
-                let range = if triangles == 0 {
+                // (none where the programs read the structure itself, [`structures_read`])
+                let range = if triangles == 0 || structures_read() {
                     None
                 } else if let Some(own) = own {
                     POS[X_IN_PLACE].fetch_add(1, Ordering::Relaxed);
@@ -4094,6 +4154,24 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
                 },
             );
+            // A bottom level shaders read ([`structures_read`]) is built through the driver's
+            // entry point that allows it; one it refuses is built as D3D12 builds it, and
+            // counted: a hit in it reads positions the driver does not define.
+            let bottom =
+                desc.Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+            if bottom && structures_read() {
+                if crate::nvapi::build_bottom_read(&l4, desc, info.as_ref()) {
+                    continue;
+                }
+                C[C_READ_REFUSED].fetch_add(1, Ordering::Relaxed);
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| {
+                    tracing::warn!(
+                        "host ray tracing: the driver refused a build of a bottom level that shaders read; built \
+                         without that, and hits in it read positions the driver does not define"
+                    );
+                });
+            }
             l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
         }
         l4.ResourceBarrier(&[uav_barrier()]);
@@ -5796,6 +5874,13 @@ pub(crate) fn report(frames: f64) {
         .map(|v| v.load(Ordering::Relaxed))
         .collect();
     let lp = |k: usize| format!("{:.1} ({})", leaves[k] as f64 / frames, all[k]);
+    if structures_read() {
+        tracing::debug!(
+            "  host ray tracing: bottom levels are built for programs to read their triangles (no copy of the \
+             positions); builds the driver refused, per frame {:.2}",
+            per(C_READ_REFUSED),
+        );
+    }
     tracing::debug!(
         "  host ray tracing (tier {}.{}), per frame: made PREFER_FAST_TRACE by TEMPO_RT_FAST_TRACE {:.2}, builds {:.2}, updates {:.2}, top-level builds \
          {:.2} (the table of the bottom levels made again {:.2} times), rehydrates {:.2}, copies {:.2}, rehydrates in the range of the structure they replace {:.2}, packed index buffers decoded {:.2}, quantised \

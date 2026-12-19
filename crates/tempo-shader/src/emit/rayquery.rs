@@ -530,7 +530,10 @@ impl<'a> Lower<'a> {
     /// the lane traced) on: the pool offset of the hit triangle in the copy of its
     /// instance's bottom level ([`NO_COPY`] on a miss, without a copy, or where the copy
     /// does not hold the hit's geometry and primitive), then the rows of the hit's
-    /// ObjectToWorld3x4 as bits (0 where there is no triangle).
+    /// ObjectToWorld3x4 as bits (0 where there is no triangle). Where the structure gives
+    /// the positions ([`sites::structure_positions`]): 0 on a hit ([`NO_COPY`] on a miss),
+    /// the rows, and the hit triangle's nine coordinates as the structure holds them
+    /// ([`structure_corners`]).
     fn query_positions(
         &mut self,
         s: Synthetic,
@@ -543,6 +546,29 @@ impl<'a> Lower<'a> {
         let k = sites::view_slot(s.site).ok_or("a ray-query site not in the table")?;
         let f32t = self.s.t.f32;
         let (none, zero) = (self.s.m.i32(NO_COPY), self.s.m.i32(0));
+        if sites::structure_positions() {
+            let on_hit = self.begin_guarded(Some(hit));
+            let c = self.cur;
+            let mut values = vec![(zero, none)];
+            for row in 0..3 {
+                for column in 0..4 {
+                    let (r, col) = (self.s.m.i32(row), self.s.m.i8(column));
+                    // (CommittedObjectToWorld3x4)
+                    let v = self.s.op(
+                        c,
+                        "rayQuery_StateMatrix.f32",
+                        Attr::ReadOnly,
+                        f32t,
+                        188,
+                        &[rq, r, col],
+                    );
+                    values.push((self.as_int(v), zero));
+                }
+            }
+            let corners = structure_corners(&mut self.s, c, rq);
+            values.extend(corners.into_iter().map(|v| (v, zero)));
+            return Ok(self.end_guarded(on_hit, &values));
+        }
         let (two, four) = (self.s.m.i32(2), self.s.m.i32(4));
         let array = self.s.root_uav_handle(SLOT_INSTANCES + k as u8);
         let pool = self.s.root_uav_handle(SLOT_POOL);
@@ -631,7 +657,22 @@ impl<'a> Lower<'a> {
             let v = inst.read(r).ok_or("an unread position register")?;
             from.push(self.i32_of(v)?);
         }
-        let values = if s.what < 3 {
+        let fixed: [f32; 3] =
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]][usize::from(s.what.min(2))];
+        let values = if s.what < 3 && sites::structure_positions() {
+            // (the registers the committed hit wrote, or the fixed triangle's)
+            let c = self.cur;
+            let none = self.s.m.i32(NO_COPY);
+            let has = self.s.m.cmp(c, pred::NE, from[0], none);
+            from[1..]
+                .iter()
+                .zip(fixed)
+                .map(|(&w, f)| {
+                    let f = self.s.m.i32(f.to_bits());
+                    self.s.m.select(c, has, w, f)
+                })
+                .collect()
+        } else if s.what < 3 {
             let c = self.cur;
             let none = self.s.m.i32(NO_COPY);
             let has = self.s.m.cmp(c, pred::NE, from[0], none);
@@ -644,8 +685,6 @@ impl<'a> Lower<'a> {
             let at = self.s.m.bin(self.cur, Bin::Add, from[0], k);
             let pool = self.s.root_uav_handle(SLOT_POOL);
             let words = self.pool_words(pool, at, 3);
-            let fixed: [f32; 3] =
-                [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]][usize::from(s.what)];
             let pairs: Vec<(V, V)> = words
                 .into_iter()
                 .zip(fixed)
@@ -1058,6 +1097,73 @@ impl<'a> Lower<'a> {
     }
 }
 
+/// The committed triangle's positions in its bottom level's space, as nine dwords of float
+/// bits (a vertex after the other, in the order of the triangle's indices), read from the
+/// structure in `block`, where the query `rq` committed a triangle: NVIDIA's
+/// `NvRtCommittedTriangleObjectPositions` as DXC compiles it from the public
+/// `nvHLSLExtnsInternal.h` (`__NvRtCommittedTriangleObjectPositions`). The counter's
+/// increment gives the element of [`sites::SLOT_STRUCTURE`] the request is stored in (the
+/// opcode 98 at byte 0, `NV_EXTN_OP_RT_COMMITTED_TRIANGLE_OBJECT_POSITIONS` of
+/// `nvShaderExtnEnums.h`, and the query's ray flags at byte 76, `src0u.x`), and nine more
+/// increments give the answer. The driver finds the sequence by its shape and puts the read
+/// in its place: the index is stored through as the counter gave it, not bounded.
+// Adapted from larp-more-better (GPL-3.0-or-later),
+// crates/larp-shader/src/emit/rayquery.rs (`nvapi_op98_triangle_positions`).
+pub(in crate::emit) fn structure_corners(
+    s: &mut crate::emit::shader::Shader,
+    block: usize,
+    rq: V,
+) -> Vec<V> {
+    let (counter, stores) = s.structure_handles();
+    let (i32t, void) = (s.t.i32, s.t.void);
+    let inc = s.m.i8(1);
+    // (RayFlags)
+    let flags = s.op(
+        block,
+        "rayQuery_StateScalar.i32",
+        Attr::ReadOnly,
+        i32t,
+        195,
+        &[rq],
+    );
+    let index = s.op(
+        block,
+        "bufferUpdateCounter",
+        Attr::NoUnwind,
+        i32t,
+        70,
+        &[counter, inc],
+    );
+    let undef = s.m.undef(i32t);
+    let (mask, align) = (s.m.i8(1), s.m.i32(4));
+    let opcode = s.m.i32(98);
+    for (offset, value) in [(0, opcode), (76, flags)] {
+        let offset = s.m.i32(offset);
+        s.op_as_given(
+            block,
+            "rawBufferStore.i32",
+            Attr::NoUnwind,
+            void,
+            140,
+            &[
+                stores, index, offset, value, undef, undef, undef, mask, align,
+            ],
+        );
+    }
+    (0..9)
+        .map(|_| {
+            s.op(
+                block,
+                "bufferUpdateCounter",
+                Attr::NoUnwind,
+                i32t,
+                70,
+                &[counter, inc],
+            )
+        })
+        .collect()
+}
+
 /// Emits `dx.op.rayQuery_TraceRayInline` (op 179) in `block` with `(rq, handle, flags, mask,
 /// origin, clamped_tmin, direction, tmax)`.
 #[allow(clippy::too_many_arguments)]
@@ -1161,4 +1267,58 @@ fn emit_ray_valid(
     }
     valid = s.m.bin(c, Bin::And, valid, goes);
     (valid, clamped_tmin)
+}
+
+#[cfg(test)]
+mod structure_tests {
+    use super::*;
+    use crate::emit::shader::Shader;
+
+    /// A compute program that asks the structure for a committed triangle's positions and
+    /// stores them: the container is one the DXIL validator takes (where the SDK has it).
+    /// `TEMPO_TEST_DUMP=<file>` writes it, to read its code with a disassembler.
+    #[test]
+    fn positions_asked_of_the_structure_keep_their_sequence() {
+        let mut s = Shader::new(false);
+        s.threads = Some([1, 1, 1]);
+        let b = s.entry;
+        let flags = s.m.i32(0);
+        let rq = s.op(
+            b,
+            "allocateRayQuery",
+            Attr::NoUnwind,
+            s.t.i32,
+            178,
+            &[flags],
+        );
+        // (as a program with a structure bound declares: `Shader::rtas_handle`)
+        s.flags |= crate::emit::shader::flags::RAYTRACING_TIER_1_1;
+        let corners = structure_corners(&mut s, b, rq);
+        assert_eq!(corners.len(), 9);
+        let out = s.root_uav_handle(0);
+        let undef = s.m.undef(s.t.i32);
+        let (mask, align) = (s.m.i8(1), s.m.i32(4));
+        for (i, v) in corners.into_iter().enumerate() {
+            let at = s.m.i32(4 * i as u32);
+            s.op(
+                b,
+                "rawBufferStore.i32",
+                Attr::NoUnwind,
+                s.t.void,
+                140,
+                &[out, at, undef, v, undef, undef, undef, mask, align],
+            );
+        }
+        s.m.terminate(b, Term::Ret);
+        let mut blob = s.finish();
+        if let Some(to) = std::env::var_os("TEMPO_TEST_DUMP") {
+            std::fs::write(to, &blob).expect("the dump");
+        }
+        if let Some(path) = crate::emit::validator::Validator::default_path() {
+            let mut v =
+                crate::emit::validator::Validator::load(Some(&path)).expect("load dxil.dll");
+            v.validate(&mut blob)
+                .expect("DXIL validation of a program that reads positions from the structure");
+        }
+    }
 }

@@ -74,6 +74,10 @@ pub(crate) struct HostHeap {
     /// The first dynamic slot: the slot after the null slot that ends the
     /// title's ([`HostHeap::title_null`]).
     dynamic_base: u32,
+    /// View heaps, where programs read positions from the host's structures
+    /// (`crate::rt::structures_read`): the dynamic slot that holds the null view NVIDIA's
+    /// shader extensions are bound ([`HostHeap::structure_view`]), never handed out.
+    structure: Option<u32>,
     sampler: bool,
     /// View heaps: the title memory the raw view at the first dynamic slot
     /// shows, its first address and its end (both 0: no view), and under
@@ -553,6 +557,9 @@ impl HostHeap {
         } else {
             1
         };
+        // (and the one after them, where programs read the host's structures)
+        let structure = (!sampler && crate::rt::structures_read()).then_some(dynamic_base + fixed);
+        let fixed = fixed + u32::from(structure.is_some());
         let h = HostHeap {
             heap,
             cpu,
@@ -561,6 +568,7 @@ impl HostHeap {
             count,
             dynamic,
             dynamic_base,
+            structure,
             sampler,
             heap_view: Default::default(),
             made: Made::new(count as usize),
@@ -607,6 +615,32 @@ impl HostHeap {
             ms = started.elapsed().as_millis(),
             "host descriptor heap: its slots made null"
         );
+        if let Some(index) = h.structure {
+            // A null structured view of one 256-byte element: what NVIDIA's shader
+            // extensions are to be bound (its public `nvapi.h`: "Applications are expected
+            // to bind null UAV to this slot").
+            let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+                Format: DXGI_FORMAT_UNKNOWN,
+                ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+                Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                    Buffer: D3D12_BUFFER_UAV {
+                        NumElements: 1,
+                        StructureByteStride: 256,
+                        ..Default::default()
+                    },
+                },
+            };
+            // SAFETY: a slot of our heap; a null resource is allowed with a description.
+            unsafe {
+                host.device.CreateUnorderedAccessView(
+                    None::<&ID3D12Resource>,
+                    None::<&ID3D12Resource>,
+                    Some(&desc),
+                    h.cpu(index),
+                )
+            };
+            h.set_shift(index, 0);
+        }
         if !sampler {
             let shifts = h.shifts.as_ref().map(|s| s.1.clone());
             super::stage::use_region(
@@ -1207,6 +1241,13 @@ impl HostHeap {
         range[0].store(from, Release);
         range[1].store(from + len, Release);
         within(from, from + len)
+    }
+
+    /// Where a program that reads positions from the host's structures binds NVIDIA's shader
+    /// extensions: the heap's null structured view (`tempo_shader::emit::sites::SLOT_STRUCTURE`);
+    /// `None` in a heap made without one.
+    pub(crate) fn structure_view(&self) -> Option<D3D12_GPU_DESCRIPTOR_HANDLE> {
+        self.structure.map(|index| self.gpu_handle(index))
     }
 
     /// The null slot that ends the title's slots in a view heap, what a

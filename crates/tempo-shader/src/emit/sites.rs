@@ -185,7 +185,57 @@ pub const SLOT_INSTANCES: u8 = SLOT_RTAS;
 pub const NO_COPY: u32 = u32::MAX;
 /// Registers of a site whose committed hit gives positions ([`Site::positions`]): the pool
 /// offset of the hit triangle's 36 bytes (or [`NO_COPY`]), then the three rows.
-pub(crate) const POSITION_REGS: u8 = 13;
+const POOL_POSITION_REGS: u8 = 13;
+/// The same where the structure gives the positions ([`structure_positions`]): 0 for a hit
+/// (or [`NO_COPY`]), the three rows, then the triangle's nine coordinates, a vertex after the
+/// other in the order of its indices.
+const STRUCTURE_POSITION_REGS: u8 = POOL_POSITION_REGS + 9;
+
+/// The position registers of a site that gives positions.
+pub(crate) fn position_regs() -> u8 {
+    if structure_positions() {
+        STRUCTURE_POSITION_REGS
+    } else {
+        POOL_POSITION_REGS
+    }
+}
+
+/// The root UAV `u<SLOT_STRUCTURE>` in the root views' space, where the structure gives the
+/// positions ([`structure_positions`]): the slot NVIDIA's shader extensions are told to take
+/// for theirs, a structured buffer of 256-byte elements with a counter, bound null. A
+/// program asks through it by a fixed sequence of counter increments and stores that the
+/// driver finds and replaces (its public `nvHLSLExtnsInternal.h`).
+pub const SLOT_STRUCTURE: u8 = 255;
+
+/// Whether a hit triangle's positions are read from the host's structure itself, by
+/// NVIDIA's shader extension, and not from a copy in the pool ([`SLOT_POOL`]).
+static STRUCTURE_POSITIONS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`structure_positions`], whatever the host said.
+    pub(crate) static TEST_STRUCTURE_POSITIONS: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Says whether the host's structures give the positions of a hit triangle (the host side
+/// knows: NVIDIA's card, a driver with the extension, structures built to be read). Told
+/// once the host is made, before any translation; the key of a program whose sites give
+/// positions takes it ([`feed`]).
+pub fn set_structure_positions(on: bool) {
+    STRUCTURE_POSITIONS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether translations read a hit triangle's positions from the structure
+/// ([`set_structure_positions`]).
+pub fn structure_positions() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_STRUCTURE_POSITIONS.get() {
+        return on;
+    }
+    STRUCTURE_POSITIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Field registers per query ([`Field::slot`]).
 pub(crate) const FIELD_REGS: u8 = 5;
@@ -358,7 +408,7 @@ impl Site {
     }
 
     /// Whether a load after X reads the hit triangle's vertices or the instance's rows: the
-    /// committed hit then gives the position registers ([`POSITION_REGS`]).
+    /// committed hit then gives the position registers ([`position_regs`]).
     fn positions(&self) -> bool {
         self.loads.iter().any(|l| l.1.wide().is_some())
     }
@@ -663,6 +713,11 @@ pub(super) fn feed(hash: u64, f: &mut super::by_hash::Feed) -> bool {
     if counted() {
         f.u32(first_ordinal(hash));
     }
+    // (tag 14) A program whose sites give positions is translated another way where the
+    // structure gives them ([`structure_positions`]).
+    if structure_positions() && sites.iter().any(Site::positions) {
+        f.u64(14);
+    }
     true
 }
 
@@ -881,7 +936,7 @@ pub(crate) struct Synthetic {
     pub site: u32,
     pub spare: u8,
     pub fields: u8,
-    /// The first position register ([`POSITION_REGS`]); 0: the site gives none.
+    /// The first position register ([`position_regs`]); 0: the site gives none.
     pub positions: u8,
     /// [`Kind::Fetch`]: the first destination register, and what is fetched (0 to 2 a
     /// vertex, 3 to 5 a row).
@@ -956,28 +1011,39 @@ impl Synthetic {
         (0..FIELD_REGS).map(|k| Reg::V(self.fields + k)).collect()
     }
 
-    /// The position registers ([`POSITION_REGS`]), if the site gives positions.
+    /// The position registers ([`position_regs`]), if the site gives positions.
     pub(crate) fn position_regs(self) -> Vec<Reg> {
         let n = if self.positions == 0 {
             0
         } else {
-            POSITION_REGS
+            position_regs()
         };
         (0..n).map(|k| Reg::V(self.positions + k)).collect()
     }
 
-    /// [`Kind::Fetch`]: the registers it writes, and the position registers it reads.
+    /// [`Kind::Fetch`]: the registers it writes, and the position registers it reads (a
+    /// vertex: the first register, then, where the structure gives the positions, the
+    /// vertex's three).
     pub(crate) fn fetch(self) -> (Vec<Reg>, Vec<Reg>) {
-        let (count, from) = match self.what {
-            0..=2 => (3, self.positions..self.positions + 1),
+        let (count, from): (u8, Vec<u8>) = match self.what {
+            v @ 0..=2 if structure_positions() => {
+                let first = self.positions + POOL_POSITION_REGS + 3 * v;
+                (
+                    3,
+                    std::iter::once(self.positions)
+                        .chain(first..first + 3)
+                        .collect(),
+                )
+            }
+            0..=2 => (3, vec![self.positions]),
             r => {
                 let first = self.positions + 1 + 4 * (r - 3);
-                (4, first..first + 4)
+                (4, (first..first + 4).collect())
             }
         };
         (
             (0..count).map(|k| Reg::V(self.dst + k)).collect(),
-            from.map(Reg::V).collect(),
+            from.into_iter().map(Reg::V).collect(),
         )
     }
 
@@ -1238,11 +1304,12 @@ fn check_all(entry: &Entry, native: &crate::NativeProgram, p: &Program) -> Resul
         let positions = match head {
             m if m < k => sites[m].positions,
             _ if site.positions() => {
-                if spare + u16::from(POSITION_REGS) > 256 {
+                let regs = u16::from(position_regs());
+                if spare + regs > 256 {
                     return Err("no spare VGPR for the positions".into());
                 }
-                spare += u16::from(POSITION_REGS);
-                (spare - u16::from(POSITION_REGS)) as u8
+                spare += regs;
+                (spare - regs) as u8
             }
             _ => 0,
         };

@@ -803,6 +803,12 @@ fn reads_positions(file: &File) -> bool {
     })
 }
 
+/// Whether a replacement reads the positions' pool: the pool is then kept
+/// (`crate::rt::tell_structures_read`).
+pub(crate) fn any_reads_positions() -> bool {
+    files().values().any(reads_positions)
+}
+
 /// vkd3d-proton's hash of a shader (`vkd3d_shader_hash`, FNV-1 over the
 /// bytes): the name of its dumps (`VKD3D_SHADER_DUMP_PATH`).
 fn fnv1(bytes: &[u8]) -> u64 {

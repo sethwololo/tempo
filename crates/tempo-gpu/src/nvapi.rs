@@ -7,8 +7,13 @@
 //! independent CPU-visible VRAM path for those NVIDIA configurations.
 //!
 //! Opt-in via the F10 menu (`nvapi_cvv = on` in `settings.ini`, takes effect on next start) or
-//! `TEMPO_CVV=1` (off by default; when off, `nvapi64.dll` is not loaded and default behaviour is
-//! unchanged).
+//! `TEMPO_CVV=1` (off by default; when off, `nvapi64.dll` is not loaded for it).
+//!
+//! And NVIDIA's ray-tracing entry points for structures whose triangles shaders read
+//! ([`structures_read`], `crate::rt`'s positions): the builds that allow it, and the slot its
+//! shader extensions are given while a pipeline is made. Their IDs, structures and values
+//! are those of NVIDIA's public NVAPI headers (github.com/NVIDIA/nvapi, MIT:
+//! `nvapi_interface.h`, `nvapi.h`, `nvShaderExtnEnums.h`).
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,9 +21,14 @@ use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG};
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
-    D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, D3D12_HEAP_PROPERTIES,
-    D3D12_HEAP_TYPE_CUSTOM, D3D12_MEMORY_POOL_L0, ID3D12Device, ID3D12Heap,
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC, D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE,
+    D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT, D3D12_ELEMENTS_LAYOUT_ARRAY, D3D12_HEAP_DESC,
+    D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_CUSTOM,
+    D3D12_MEMORY_POOL_L0, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC,
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL, D3D12_RAYTRACING_GEOMETRY_DESC,
+    D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC, D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
+    ID3D12Device, ID3D12Device5, ID3D12GraphicsCommandList4, ID3D12Heap,
 };
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -112,11 +122,12 @@ fn cvv_asked() -> bool {
     ASKED.load(Ordering::Relaxed)
 }
 
-/// Dynamically load `nvapi64.dll` from `System32`, initialise NVAPI once, and resolve the CVV
-/// entry points. The module handle is intentionally kept loaded for the lifetime of the process.
-fn api() -> Option<&'static NvApi> {
-    static API: OnceLock<Option<NvApi>> = OnceLock::new();
-    API.get_or_init(|| {
+/// Dynamically load `nvapi64.dll` from `System32` and initialise NVAPI once: the function that
+/// gives an entry point by its ID. The module handle is intentionally kept loaded for the
+/// lifetime of the process.
+fn interface() -> Option<QueryInterfaceFn> {
+    static QI: OnceLock<Option<QueryInterfaceFn>> = OnceLock::new();
+    *QI.get_or_init(|| {
         // SAFETY: `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32` and a NUL-terminated static
         // wide literal; `GetProcAddress` with a NUL-terminated ASCII literal. Function pointers are
         // checked for null before transmuting to the exact signatures published in `nvapi.h`.
@@ -129,18 +140,33 @@ fn api() -> Option<&'static NvApi> {
             let qi = std::mem::transmute::<unsafe extern "system" fn() -> isize, QueryInterfaceFn>(
                 qi_raw,
             );
-
             let init_raw = qi(ID_INITIALIZE);
-            let query_raw = qi(ID_QUERY_CPU_VISIBLE_VIDMEM);
-            let heap2_raw = qi(ID_CREATE_HEAP2);
-            if init_raw.is_null() || query_raw.is_null() || heap2_raw.is_null() {
-                tracing::warn!("nvapi64.dll is missing required CVV entry points");
+            if init_raw.is_null() {
+                tracing::warn!("nvapi64.dll has no NvAPI_Initialize");
                 return None;
             }
             let init = std::mem::transmute::<*mut c_void, InitializeFn>(init_raw);
             let init_status = init();
             if init_status != 0 {
                 tracing::warn!(status = init_status, "NvAPI_Initialize failed");
+                return None;
+            }
+            Some(qi)
+        }
+    })
+}
+
+/// The CVV entry points.
+fn api() -> Option<&'static NvApi> {
+    static API: OnceLock<Option<NvApi>> = OnceLock::new();
+    API.get_or_init(|| {
+        let qi = interface()?;
+        // SAFETY: the IDs name the signatures published in `nvapi.h`; null is checked.
+        unsafe {
+            let query_raw = qi(ID_QUERY_CPU_VISIBLE_VIDMEM);
+            let heap2_raw = qi(ID_CREATE_HEAP2);
+            if query_raw.is_null() || heap2_raw.is_null() {
+                tracing::warn!("nvapi64.dll is missing required CVV entry points");
                 return None;
             }
             Some(NvApi {
@@ -237,6 +263,296 @@ pub(crate) fn create_cpu_visible_heap(
     }
     // SAFETY: `raw` is a non-null owning `ID3D12Heap` COM pointer returned by `CreateHeap2`.
     Ok(unsafe { ID3D12Heap::from_raw(raw) })
+}
+
+/// IDs of the ray-tracing and shader-extension entry points, from NVIDIA's public
+/// `nvapi_interface.h`.
+const ID_SET_EXTENSION_SLOT_LOCAL_THREAD: u32 = 0x43D8_67C0;
+const ID_IS_EXTENSION_OPCODE_SUPPORTED: u32 = 0x3DFA_CEC8;
+const ID_GET_RTAS_PREBUILD_INFO_EX: u32 = 0x8D02_5B77;
+const ID_BUILD_RTAS_EX: u32 = 0xE24E_AD45;
+
+/// `NV_EXTN_OP_RT_COMMITTED_TRIANGLE_OBJECT_POSITIONS` from the public `nvShaderExtnEnums.h`:
+/// the shader extension that gives the positions of the triangle a ray query committed.
+const OP_COMMITTED_TRIANGLE_POSITIONS: u32 = 98;
+
+/// `NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DATA_ACCESS_EX` from the
+/// public `nvapi.h`: the structure lets shader extensions read its triangles.
+const BUILD_FLAG_ALLOW_DATA_ACCESS_EX: u32 = 1 << 9;
+
+/// `NVAPI_D3D12_RAYTRACING_GEOMETRY_DESC_EX` (`nvapi.h`) as far as triangles need it: the
+/// type, the flags and D3D12's triangles description; the stride the inputs carry tells the
+/// driver the size of the whole.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GeometryEx {
+    kind: u32,
+    flags: u32,
+    data: GeometryExData,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+union GeometryExData {
+    triangles: D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC,
+    raw: [u8; 240],
+}
+
+/// `NVAPI_D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_EX` (`nvapi.h`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct InputsEx {
+    kind: i32,
+    flags: u32,
+    count: u32,
+    layout: i32,
+    stride: u32,
+    descs: u64,
+}
+
+/// `NVAPI_GET_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO_EX_PARAMS_V1` (`nvapi.h`).
+#[repr(C)]
+struct PrebuildExParams {
+    version: u32,
+    desc: *const InputsEx,
+    info: *mut D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
+}
+
+/// `NVAPI_D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC_EX` (`nvapi.h`).
+#[repr(C)]
+struct BuildDescEx {
+    dest: u64,
+    inputs: InputsEx,
+    source: u64,
+    scratch: u64,
+}
+
+/// `NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS_V1` (`nvapi.h`).
+#[repr(C)]
+struct BuildExParams {
+    version: u32,
+    desc: *const BuildDescEx,
+    posts: u32,
+    post: *const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC,
+}
+
+/// `MAKE_NVAPI_VERSION(.._PREBUILD_INFO_EX_PARAMS_V1, 1)`.
+const PREBUILD_EX_VER1: u32 = (size_of::<PrebuildExParams>() as u32) | (1 << 16);
+/// `MAKE_NVAPI_VERSION(NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS_V1, 1)`.
+const BUILD_EX_VER1: u32 = (size_of::<BuildExParams>() as u32) | (1 << 16);
+
+const _: () = assert!(size_of::<GeometryEx>() == 248);
+const _: () = assert!(size_of::<InputsEx>() == 32);
+const _: () = assert!(size_of::<BuildDescEx>() == 56);
+const _: () = assert!(PREBUILD_EX_VER1 == 0x0001_0018);
+const _: () = assert!(BUILD_EX_VER1 == 0x0001_0020);
+
+type SetExtensionSlotFn = unsafe extern "C" fn(*mut c_void, u32, u32) -> i32;
+type IsOpcodeSupportedFn = unsafe extern "C" fn(*mut c_void, u32, *mut u8) -> i32;
+type PrebuildExFn = unsafe extern "C" fn(*mut c_void, *mut PrebuildExParams) -> i32;
+type BuildExFn = unsafe extern "C" fn(*mut c_void, *const BuildExParams) -> i32;
+
+/// The entry points a structure read by shaders needs.
+struct Structures {
+    slot: SetExtensionSlotFn,
+    supported: IsOpcodeSupportedFn,
+    prebuild: PrebuildExFn,
+    build: BuildExFn,
+}
+
+fn structures() -> Option<&'static Structures> {
+    static API: OnceLock<Option<Structures>> = OnceLock::new();
+    API.get_or_init(|| {
+        let qi = interface()?;
+        // SAFETY: the IDs name the signatures published in `nvapi.h`; null is checked.
+        unsafe {
+            let raw = [
+                qi(ID_SET_EXTENSION_SLOT_LOCAL_THREAD),
+                qi(ID_IS_EXTENSION_OPCODE_SUPPORTED),
+                qi(ID_GET_RTAS_PREBUILD_INFO_EX),
+                qi(ID_BUILD_RTAS_EX),
+            ];
+            if raw.iter().any(|p| p.is_null()) {
+                return None;
+            }
+            Some(Structures {
+                slot: std::mem::transmute::<*mut c_void, SetExtensionSlotFn>(raw[0]),
+                supported: std::mem::transmute::<*mut c_void, IsOpcodeSupportedFn>(raw[1]),
+                prebuild: std::mem::transmute::<*mut c_void, PrebuildExFn>(raw[2]),
+                build: std::mem::transmute::<*mut c_void, BuildExFn>(raw[3]),
+            })
+        }
+    })
+    .as_ref()
+}
+
+/// Whether the driver of `device` (NVIDIA's) lets a program read a hit triangle's positions
+/// from the structure: its ray-tracing entry points are there and it says the shader
+/// extension is supported on this card.
+pub(crate) fn structures_read(device: &ID3D12Device) -> bool {
+    let Some(api) = structures() else {
+        return false;
+    };
+    let mut supported = 0u8;
+    // SAFETY: a live device; `supported` is the out-parameter (a C++ `bool`).
+    let status = unsafe {
+        (api.supported)(
+            device.as_raw(),
+            OP_COMMITTED_TRIANGLE_POSITIONS,
+            &raw mut supported,
+        )
+    };
+    status == 0 && supported != 0
+}
+
+/// While it lives, the pipelines this thread makes on its device take the root views'
+/// `u<slot>` for NVIDIA's shader extensions ([`extension_slot`]).
+pub(crate) struct ExtensionSlot<'a> {
+    device: &'a ID3D12Device,
+    set: SetExtensionSlotFn,
+    /// (the slot is the thread's: taken back on the thread that set it)
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for ExtensionSlot<'_> {
+    fn drop(&mut self) {
+        // SAFETY: a live device; all ones is "no slot" (`nvapi.h`).
+        unsafe { (self.set)(self.device.as_raw(), u32::MAX, 0) };
+    }
+}
+
+/// Tells the driver that the pipelines this thread makes from here on read NVIDIA's shader
+/// extensions through `u<slot>` of `space` (`NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread`),
+/// until the answer is dropped. `None` where the driver refuses.
+// Adapted from larp-more-better (GPL-3.0-or-later), crates/larp-gpu/src/nvapi.rs
+// (`enter_extn_slot_space`).
+pub(crate) fn extension_slot(
+    device: &ID3D12Device,
+    slot: u32,
+    space: u32,
+) -> Option<ExtensionSlot<'_>> {
+    let set = structures()?.slot;
+    // SAFETY: a live device.
+    let status = unsafe { set(device.as_raw(), slot, space) };
+    if status != 0 {
+        tracing::warn!(
+            status,
+            "NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread failed"
+        );
+        return None;
+    }
+    Some(ExtensionSlot {
+        device,
+        set,
+        _thread: std::marker::PhantomData,
+    })
+}
+
+/// D3D12's descriptions of a bottom level's triangles as the driver's entry points take
+/// them; `None` for inputs that are not all triangles.
+fn geometries_ex(geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC]) -> Option<Vec<GeometryEx>> {
+    if geometries.is_empty()
+        || geometries
+            .iter()
+            .any(|g| g.Type != D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES)
+    {
+        return None;
+    }
+    Some(
+        geometries
+            .iter()
+            .map(|g| {
+                let mut data = GeometryExData { raw: [0; 240] };
+                // SAFETY: a triangles description (checked above).
+                data.triangles = unsafe { g.Anonymous.Triangles };
+                GeometryEx {
+                    kind: g.Type.0 as u32,
+                    flags: g.Flags.0 as u32,
+                    data,
+                }
+            })
+            .collect(),
+    )
+}
+
+fn inputs_ex(flags: u32, descs: &[GeometryEx]) -> InputsEx {
+    InputsEx {
+        kind: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL.0,
+        flags: flags | BUILD_FLAG_ALLOW_DATA_ACCESS_EX,
+        count: descs.len() as u32,
+        layout: D3D12_ELEMENTS_LAYOUT_ARRAY.0,
+        stride: size_of::<GeometryEx>() as u32,
+        descs: descs.as_ptr() as u64,
+    }
+}
+
+/// The driver's sizes of a bottom level of triangles built with `flags` (D3D12's build
+/// flags) and so that shaders can read its triangles, through
+/// `NvAPI_D3D12_GetRaytracingAccelerationStructurePrebuildInfoEx`. `None` where the driver
+/// has no such entry point or refuses the inputs.
+// Adapted from larp-more-better (GPL-3.0-or-later), crates/larp-gpu/src/nvapi.rs
+// (`prebuild_blas_ex`).
+pub(crate) fn bottom_sizes_read(
+    device: &ID3D12Device5,
+    flags: u32,
+    geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC],
+) -> Option<D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO> {
+    let prebuild = structures()?.prebuild;
+    let descs = geometries_ex(geometries)?;
+    let inputs = inputs_ex(flags, &descs);
+    let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
+    let mut params = PrebuildExParams {
+        version: PREBUILD_EX_VER1,
+        desc: &raw const inputs,
+        info: &raw mut info,
+    };
+    // SAFETY: a live device; the descriptions, inputs and result live through the call.
+    let status = unsafe { prebuild(device.as_raw(), &raw mut params) };
+    (status == 0).then_some(info)
+}
+
+/// Records the build `desc` of a bottom level of triangles (its descriptions an array) on
+/// `list` so that shaders can read its triangles
+/// (`NvAPI_D3D12_BuildRaytracingAccelerationStructureEx`), with the post-build information
+/// `post` asks. False where the driver refuses, and nothing is recorded.
+// Adapted from larp-more-better (GPL-3.0-or-later), crates/larp-gpu/src/nvapi.rs
+// (`build_blas_ex`).
+pub(crate) fn build_bottom_read(
+    list: &ID3D12GraphicsCommandList4,
+    desc: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
+    post: Option<&D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC>,
+) -> bool {
+    let Some(build) = structures().map(|s| s.build) else {
+        return false;
+    };
+    let i = &desc.Inputs;
+    // SAFETY: a bottom level's inputs name their descriptions (the caller's contract).
+    let first = unsafe { i.Anonymous.pGeometryDescs };
+    if i.Type != D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
+        || i.DescsLayout != D3D12_ELEMENTS_LAYOUT_ARRAY
+        || first.is_null()
+    {
+        return false;
+    }
+    // SAFETY: an array of `NumDescs` descriptions that lives through the call.
+    let geometries = unsafe { std::slice::from_raw_parts(first, i.NumDescs as usize) };
+    let Some(descs) = geometries_ex(geometries) else {
+        return false;
+    };
+    let desc = BuildDescEx {
+        dest: desc.DestAccelerationStructureData,
+        inputs: inputs_ex(desc.Inputs.Flags.0 as u32, &descs),
+        source: desc.SourceAccelerationStructureData,
+        scratch: desc.ScratchAccelerationStructureData,
+    };
+    let params = BuildExParams {
+        version: BUILD_EX_VER1,
+        desc: &raw const desc,
+        posts: u32::from(post.is_some()),
+        post: post.map_or(std::ptr::null(), std::ptr::from_ref),
+    };
+    // SAFETY: an open list; the descriptions and parameters live through the call.
+    unsafe { build(list.as_raw(), &raw const params) == 0 }
 }
 
 #[cfg(test)]
