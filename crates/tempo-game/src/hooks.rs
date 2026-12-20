@@ -1222,6 +1222,32 @@ impl AudioMixUnlock {
     }
 }
 
+/// The title's table of ray-tracing quality tiers and what its reflections make from it
+/// (`tempo_hle::rtrays`). The places are larp-frontier's (`crates/larp-hle/src/rtultra.rs`,
+/// GPL-3.0-or-later, after sov87's larp-rt-ultra 2.0.0); what the rows hold was read here
+/// (`docs/notes/rt-quality-tiers.md`).
+#[derive(Debug, Clone, Copy)]
+pub struct RtTiers {
+    /// The table: four rows of 0x100 bytes, the low tier's first, then medium, high and ultra.
+    pub rows: usize,
+    /// The tier the reflections run at (an i32), written by their reset.
+    pub tier: usize,
+    /// The reflections' upscale switch (a u8): 1, the half-size trace is brought up 2x; 0, the
+    /// trace is used as it is.
+    pub upscale: usize,
+    /// The reset's live copies of the running row's vectors at +0x60 on (roughness) and at
+    /// +0x80 on (a remap).
+    pub live_rough: [usize; 3],
+    pub live_remap: [usize; 3],
+    /// The reflections' tile buffers and their views: two pairs of arrays of three u64, which
+    /// the teardown frees.
+    pub tiles: [[usize; 2]; 2],
+    /// The reflections' reset: it reads the running tier's row.
+    pub reset: Function,
+    /// The reflections' teardown.
+    pub teardown: Function,
+}
+
 /// The check at the end of the title's set-up of its output-sized targets
 /// (title+0x247_AD10): it gives them a budget (0x520_0000 on a Series X,
 /// 0x400_0000 on a Series S), places them, and breaks (`int3`) when more
@@ -1344,6 +1370,7 @@ pub struct Hooks {
     pub turn_limit: Option<Load>,
     pub weather: Option<Weather>,
     pub output_budget_check: Option<OutputBudgetCheck>,
+    pub rt_tiers: Option<RtTiers>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
     /// the transient pool's allocator for it: the deferred uploads
@@ -2408,6 +2435,29 @@ const HOOKS: &[Hooks] = &[Hooks {
     output_budget_check: Some(OutputBudgetCheck {
         rva: 0x247_AF25,
         bytes: [0x48, 0x3D, 0xFF, 0xFF, 0x1F, 0x00, 0x76, 0x01, 0xCC],
+    }),
+    rt_tiers: Some(RtTiers {
+        rows: 0x6B4_D760,
+        tier: 0x6B4_DEF4,
+        upscale: 0x6B4_DF58,
+        live_rough: [0x6B4_DF70, 0x6B4_DF80, 0x6B4_DF90],
+        live_remap: [0x876_E160, 0x876_E170, 0x876_E180],
+        tiles: [[0x876_E640, 0x876_E680], [0x876_E660, 0x876_E6A0]],
+        // push rbp; push r15; push r14; push r13.
+        reset: Function {
+            rva: 0x1EE_A9E0,
+            entry: &[0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55],
+            rip_relative: &[],
+        },
+        // push r15, r14, r13, r12, rsi, rdi, rbp, rbx; sub rsp, 28h.
+        teardown: Function {
+            rva: 0x358_D170,
+            entry: &[
+                0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
+                0xEC, 0x28,
+            ],
+            rip_relative: &[],
+        },
     }),
     weather: Some(Weather {
         // `mov r8b, 1` -> `mov r8b, bl` inside SET_WEATHER_TYPE (honors bPersist=0 on overtime transitions).

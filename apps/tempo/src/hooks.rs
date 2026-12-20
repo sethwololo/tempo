@@ -2513,6 +2513,7 @@ extern "system" fn settings_asked(manager: usize) -> u64 {
     // SAFETY: the title's settings manager, at the entry of its update's
     // condition.
     unsafe { tempo_hle::settings::asking(manager) };
+    tempo_hle::rtrays::frame();
     // SAFETY: the function as it was, with its argument.
     let original: extern "system" fn(usize) -> u64 =
         unsafe { std::mem::transmute(SETTINGS_ASK.load(Ordering::Acquire)) };
@@ -3287,6 +3288,22 @@ extern "C" fn first_person_select() {
         selecting = sym first_person_selecting,
         original = sym FIRST_PERSON_SELECT,
     )
+}
+
+/// Guards the title's ray-tracing tiers in the image at `base` and hooks its reflections' reset
+/// and teardown, if it is a build we have them for (`tempo_hle::rtrays`): the ultra tier of
+/// global illumination then runs whole, and the `rt_reflection_rays` option sets the
+/// reflections' rate. Call before the title runs.
+pub fn rt_tiers(blake3_hex: &str, base: usize) {
+    let Some(p) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.rt_tiers.as_ref()) else {
+        tracing::warn!(
+            "hook: none for this build (ray-tracing tiers): the rt_reflection_rays option does nothing"
+        );
+        return;
+    };
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
+    // code runs yet.
+    unsafe { tempo_hle::rtrays::install(base, p) };
 }
 
 /// Detours the title's camera selector in the image at `base`, if it is a
