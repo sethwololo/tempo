@@ -35,20 +35,39 @@ title's own upscaler unless said, the game standing still; runs `rs64` to `rs75`
 
 ## The measures
 
-- Time between presents, without the cap (`rs75`, quartets of 4 s windows after the first minute
-  and a half): the same-side differences reach 0.22 ms on the median and 0.30 ms on the mean; the
-  paired differences have a deviation of 0.05 and 0.10 ms. A change must be worth about a quarter
-  of a millisecond to clear this rule in a run of four minutes.
+- Time between presents, without the cap, quartets of 4 s windows after the first minute and a
+  half: the quartets' paired differences of the median lie within about 0.1 ms of their own median
+  (`rs75`: from −0.218 to +0.196, eight of ten between −0.105 and +0.007; `rs76`: −0.205 to
+  +0.042). An effect of a tenth of a millisecond can clear zero in a run of four minutes.
+- The frame's own time (the mean between presents less what was slept for the pace) spreads wider,
+  a few tenths of a millisecond from quartet to quartet, and sees what the time between presents
+  cannot where the card limits the rate: time taken off the processor's side.
 - The process's processor time is no measure: 152 to 181 ms a frame from one window to the next of
   the same side (`rs75`; 142 to 195 in `rs72`), ten of sixteen logical processors' worth, most of it
-  the title's own threads; its same-side differences reach 20 to 44 ms.
-- A control (`rs72`, `TEMPO_AB` naming a switch nothing reads, 14 quartets): no measure cleared its
-  noise; the median between presents differed by +0.012 ms between the sides.
+  the title's own threads; its quartets' differences ran from −27 to +34 ms in these runs.
+- A control (`rs72`, `TEMPO_AB` naming a switch nothing reads; the cap of 60 held): the quartets'
+  differences of the median between presents, from window 28 on, were −0.014 to +0.042 ms, with
+  zero inside their median's interval (−0.008 to +0.022).
 
-## A first use
+## The rule
 
-`TEMPO_TAKEN_WRITTEN_PAGES` (`crates/tempo-gpu/src/shadow.rs`; read at each close, 1,489 reads a
-window), without the cap (`rs75`, 10 quartets): on is −0.043 ms on the median between presents
-(below zero in 8 of 10 quartets) and −0.059 ms on the mean; neither clears the noise. What it
-saves, 0.3 to 0.5 ms of the title's threads' time a frame by its own counters, is not on the path
-that sets the frame rate in that street, where the card does.
+The effect is the median of the quartets' paired differences, and it clears zero when zero is
+outside that median's interval by the sign test (19 in 20; six quartets at least). A first rule,
+after PengVIn's replay measurements, asked the paired median less three deviations to be beyond
+what the differences between the two windows of one side reach. In a replay each side repeats
+exactly; in a running game those same-side differences hold the scene's drift, which the paired
+difference cancels: in `rs76` they reached 0.52 ms while the switch was faster in 9 quartets of 10,
+and the rule called that noise.
+
+## First uses
+
+Both switches are read at each use; without the cap, 10 quartets each, from window 28.
+
+- `TEMPO_BUFOBJ_WRITTEN_PAGES` (`crates/tempo-gpu/src/shadow.rs`; 11,332 reads a window; `rs76`):
+  on is −0.107 ms on the median between presents, below zero in 9 quartets of 10, interval −0.141
+  to −0.013: clears zero. The frame's own time is −0.480 ms (interval −0.938 to −0.122). The mean
+  between presents, −0.102 ms, does not clear (−0.204 to +0.008).
+- `TEMPO_TAKEN_WRITTEN_PAGES` (the same file; 1,489 reads a window; `rs75`): on is −0.043 ms on
+  the median between presents (below zero in 8 of 10), interval −0.105 to +0.007: does not clear.
+  What it saves, 0.3 to 0.5 ms of the title's threads' time a frame by its own counters, is not on
+  the path that sets the frame rate in that street, where the card does.

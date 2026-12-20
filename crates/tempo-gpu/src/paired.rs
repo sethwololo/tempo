@@ -17,8 +17,8 @@
 //! ([`Window`], which also reads it back): the frames, the time between presents (median, mean, 99th
 //! percentile), the time a frame slept for its pace, the process's processor time a frame, the
 //! draws a frame (which tells one view from another), and how often the switch was read.
-//! `tempo paired <log>` forms the quartets and says whether the difference clears the run's own
-//! noise.
+//! `tempo paired <log>` forms the quartets and says the effect and the interval the run gives
+//! it.
 //!
 //! Under the title's frame-rate cap the time between presents says nothing once the cap is held:
 //! it is the cap's interval whatever the frame cost. What the frame had to spare is then slept in
@@ -32,10 +32,9 @@
 //! its answer does not follow, and the window's line then says the switch was read 0 times: such a
 //! run is a control (the same side against itself), which is also how the instrument is checked.
 //!
-//! The quartet order and the rule that a difference must clear the same-side differences follow
-//! PengVIn's replay measurements (GPL-3.0-or-later; `crates/pengvin-gpu/examples/s01_pixel_replay.rs`
-//! and `s01_pixel_results/README.md`), which alternate two pipelines in one process; none of its
-//! code is here.
+//! The quartet order follows PengVIn's replay measurements (GPL-3.0-or-later;
+//! `crates/pengvin-gpu/examples/s01_pixel_replay.rs`), which alternate two pipelines in one
+//! process; none of its code is here.
 
 use std::time::{Duration, Instant};
 
