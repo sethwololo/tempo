@@ -832,8 +832,10 @@ pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
     let slot = &unsafe { &*this.cast::<List>() }.defer;
     if slot.phase.load(std::sync::atomic::Ordering::Relaxed) != crate::defer::DIRECT
         || slot.pieces_out.load(std::sync::atomic::Ordering::Relaxed) != 0
+        || slot.away.load(std::sync::atomic::Ordering::Relaxed) != 0
     {
-        // bandaid: a thread that translates a piece of the list has the piece's own host list.
+        // bandaid: a thread that translates a piece of the list has the piece's own host list
+        // (also a piece a submission took without waiting for it, `crate::defer::take_late`).
         if let Some(host) = crate::defer::piece_host(this as usize) {
             return Some(host);
         }
@@ -1493,6 +1495,144 @@ pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
     (taken, order)
 }
 
+/// bandaid experiment (`crate::defer::late_on`): a submission's lists as [`detach`] gives them,
+/// except that the lists whose pieces are not all translated come later, on the thread that
+/// sends the submission ([`Late::resolve`]).
+pub(crate) struct Late {
+    /// The lists taken, each once.
+    lists: Vec<LateList>,
+    /// The lists as the submission names them, by their place in `lists`.
+    named: Vec<usize>,
+}
+
+enum LateList {
+    /// Translated at the title's call: its host lists in order ([`detach`]).
+    Taken(Vec<Detached>),
+    /// A list recorded as pieces alone (`crate::defer::tail`), some of them not yet run: the
+    /// pieces in order, the list's upload memory, and what its first host list is told
+    /// ([`taking`]).
+    Pieces {
+        list: usize,
+        slot: std::sync::Arc<crate::defer::Slot>,
+        pieces: Vec<std::sync::Arc<crate::defer::Piece>>,
+        uploads: Vec<Vec<u8>>,
+        repeat: crate::host::Repeat,
+    },
+}
+
+/// bandaid experiment (`crate::defer::late_on`): whether [`detach_late`] takes `lists`: none
+/// waits for a memory value (those are given part by part, [`detach_parts`]).
+pub(crate) fn late_fits(lists: &[This]) -> bool {
+    crate::defer::late_on() && !lists.iter().any(|&l| cut_list(l))
+}
+
+/// bandaid experiment (`crate::defer::late_on`), on the title's thread at its execute:
+/// [`detach`] without the wait for the lists' pieces. A list recorded as pieces alone gives
+/// its pieces as they are, run or not; any other list is settled and taken as before.
+pub(crate) fn detach_late(lists: &[This]) -> Late {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut late = Late {
+        lists: Vec::with_capacity(lists.len()),
+        named: Vec::with_capacity(lists.len()),
+    };
+    let mut seen: Vec<This> = Vec::with_capacity(lists.len());
+    for &this in lists {
+        if this.is_null() {
+            continue;
+        }
+        if let Some(at) = seen.iter().position(|&t| t == this) {
+            late.named.push(at);
+            continue;
+        }
+        // SAFETY: one of our lists, closed and submitted: nothing records into it until the
+        // title resets it.
+        let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+        let slot = list.defer.clone();
+        // Recorded as pieces alone: written down from its reset to its close, so nothing went
+        // into its own host list and no part was cut off it at a wait or a write.
+        let pieces_alone = slot.phase.load(Relaxed) == crate::defer::DIRECT
+            && slot.pieces_out.load(Relaxed) != 0
+            && list.earlier.is_empty()
+            && list.gate.is_empty();
+        let taken = if pieces_alone {
+            let pieces = crate::defer::take_late(&slot);
+            let uploads =
+                std::mem::take(&mut *list.uploads.lock().unwrap_or_else(|e| e.into_inner()));
+            // (As [`taking`]; whether the first piece does work is not known before it has run:
+            // the pieces of a list hold its draws.)
+            let again = list.taken.swap(true, Relaxed);
+            if !again {
+                list.worked.store(true, Relaxed);
+            }
+            let repeat = crate::host::Repeat {
+                syncs: list.syncs.load(Relaxed) > 0,
+                again,
+                worked: again && list.worked.load(Relaxed),
+            };
+            LateList::Pieces {
+                list: this as usize,
+                slot,
+                pieces,
+                uploads,
+                repeat,
+            }
+        } else {
+            settle_execute(this);
+            let (taken, _) = detach(&[this]);
+            LateList::Taken(taken)
+        };
+        late.named.push(late.lists.len());
+        late.lists.push(taken);
+        seen.push(this);
+    }
+    late
+}
+
+impl Late {
+    /// On the thread that sends the submission: the host lists and the order they run in, as
+    /// [`detach`] gives them; the pieces not yet translated are run here or waited for.
+    pub(crate) fn resolve(self) -> (Vec<Detached>, Vec<usize>) {
+        let mut taken: Vec<Detached> = Vec::with_capacity(self.lists.len() + 4);
+        let mut places: Vec<Vec<usize>> = Vec::with_capacity(self.lists.len());
+        for list in self.lists {
+            let from = taken.len();
+            match list {
+                LateList::Taken(lists) => taken.extend(lists),
+                LateList::Pieces {
+                    list,
+                    slot,
+                    pieces,
+                    uploads,
+                    repeat,
+                } => {
+                    let made = crate::defer::finish_late(list, &slot, pieces);
+                    taken.extend(made.into_iter().map(|(host, state)| Detached {
+                        host,
+                        _uploads: Vec::new(),
+                        _state: Some(state),
+                    }));
+                    if let Some(first) = taken.get(from) {
+                        first.host.mark(repeat);
+                    }
+                    // The list's upload memory goes with its last part, which runs last.
+                    if taken.len() > from
+                        && let Some(last) = taken.last_mut()
+                    {
+                        last._uploads = uploads;
+                    }
+                }
+            }
+            places.push((from..taken.len()).collect());
+        }
+        let order = self
+            .named
+            .iter()
+            .flat_map(|&at| places[at].iter().copied())
+            .collect();
+        (taken, order)
+    }
+}
+
 pub(crate) extern "system" fn create_allocator(
     _: This,
     kind: u32,
@@ -1612,6 +1752,9 @@ extern "system" fn list_query(this: This, iid: *const Iid, out: *mut This) -> HR
 }
 extern "system" fn list_release(this: This) -> u32 {
     settle(this, "release");
+    // bandaid experiment (`crate::defer::late_on`): nor does a thread run a piece a submission took.
+    // SAFETY: the title passes one of our lists.
+    crate::defer::late_gone(&unsafe { &*this.cast::<List>() }.defer);
     // (Listed for the lists that are written down; a list still referenced stays one of them
     // and is listed again at its next reset.)
     // SAFETY: the title passes one of our lists.
@@ -1627,9 +1770,13 @@ extern "system" fn close(this: This) -> HRESULT {
     let _zone = tempo_tracy::zone!("list: close");
     if let Some(mut n) = noting(this) {
         n.notes.push(crate::defer::Note::Close);
-        drop(n);
         // SAFETY: the title passes one of our lists.
-        crate::defer::queue(this as usize, &unsafe { &*this.cast::<List>() }.defer);
+        let slot = &unsafe { &*this.cast::<List>() }.defer;
+        // bandaid experiment (`crate::defer::late_on`): the rest of the notes is the list's last piece.
+        if !(crate::defer::late_on() && crate::defer::tail(this as usize, slot, &mut n)) {
+            drop(n);
+            crate::defer::queue(this as usize, slot);
+        }
     } else if let Some(host) = host_list(this) {
         host.close();
     }

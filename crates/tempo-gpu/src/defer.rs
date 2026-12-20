@@ -288,6 +288,11 @@ pub(crate) struct Slot {
     pieces: Mutex<Vec<Arc<Piece>>>,
     /// How many those are (read on every call of the list's, so not behind the lock).
     pub(crate) pieces_out: AtomicU32,
+    /// bandaid experiment ([`late_on`]): the pieces a submission took without waiting for them
+    /// ([`take_late`]) that the line's thread has not collected yet ([`finish_late`]). While
+    /// there are any, a thread that runs one finds the piece's own host list
+    /// (`crate::list::host_list`), and the list is not freed (`crate::list`'s release).
+    pub(crate) away: AtomicU32,
     /// bandaid (`TEMPO_PAR_WAITS`): when the list was closed and when its translation began and ended (us
     /// since the first list), its notes, its rank among the frame's closes, and who ran it (0 a translating thread,
     /// 1 the thread that needed it, 2 an execute's help), for the counts of the executes that stand for it.
@@ -543,6 +548,7 @@ impl Slot {
             notes: Mutex::new(Notes::default()),
             pieces: Mutex::new(Vec::new()),
             pieces_out: AtomicU32::new(0),
+            away: AtomicU32::new(0),
             t_close: AtomicU64::new(0),
             t_begin: AtomicU64::new(0),
             t_end: AtomicU64::new(0),
@@ -566,6 +572,45 @@ pub(crate) struct Piece {
     notes: Mutex<Notes>,
     /// The host list and state it was translated into, once it is ([`DIRECT`]).
     made: Mutex<Option<(crate::host::HostList, crate::draw::State)>>,
+    /// bandaid experiment ([`late_on`]): [`LATE_TAKEN`] once a submission took it without
+    /// waiting, [`LATE_RAN`] once its notes have run. Whichever comes second finds the other:
+    /// the piece counts in [`AWAY`] from the first to the second.
+    late: AtomicU8,
+}
+const LATE_TAKEN: u8 = 1;
+const LATE_RAN: u8 = 2;
+
+/// bandaid experiment ([`late_on`]): the pieces submissions took without waiting for them whose
+/// notes have not run (signed: the two sides of [`Piece::late`] count in either order).
+static AWAY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// bandaid experiment (`TEMPO_BEHIND_LATE=1`, off by default; needs [`on`] and `crate::behind`):
+/// the title's execute does not wait for its lists' translation. A list's close makes what is
+/// left of its notes its last piece ([`tail`]), so the whole recording is pieces with host
+/// lists and states of their own; the execute hands the pieces not yet run to the line of
+/// submissions with the submission ([`take_late`], `crate::list::detach_late`), and the
+/// line's thread waits for them where the title's thread did ([`finish_late`]). The title's
+/// next frame does not begin before they have all run ([`late_barrier`]), so nothing is
+/// translated in a later frame than before.
+///
+/// What is read later than before: nothing the notes do not already read after the call
+/// (the module's head); a persistent table written meanwhile still waits for the pieces
+/// that drew with it ([`before_table_write`]).
+pub(crate) fn late_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = on()
+            && tempo_switch::flag!("TEMPO_BEHIND_LATE")
+            && piece() != 0
+            && !cfg!(feature = "diagnostics")
+            && crate::behind::on();
+        if on {
+            tracing::info!(
+                "deferred lists: the title's executes do not wait for their lists' translation; the line of submissions does (TEMPO_BEHIND_LATE=1)"
+            );
+        }
+        on
+    })
 }
 
 // SAFETY: D3D12 objects are free-threaded (as `crate::list`'s idle lists say); a piece's host
@@ -788,7 +833,15 @@ const C_HELP_NS: usize = 24;
 const C_HELP_NO_WAIT: usize = 25;
 /// bandaid (`TEMPO_EXEC_ORDER=1`): lists moved to the front of the line at their execute.
 const C_FRONTED: usize = 26;
-static COUNTS: [AtomicU64; 27] = [const { AtomicU64::new(0) }; 27];
+/// bandaid experiment ([`late_on`]): lists whose pieces a submission took without waiting and the pieces
+/// of them not yet run then; nanoseconds the line's thread spent on them (run or waited for); the frames
+/// whose begin waited for pieces and the nanoseconds.
+const C_LATE_LISTS: usize = 27;
+const C_LATE_PIECES: usize = 28;
+const C_LATE_WAIT_NS: usize = 29;
+const C_LATE_BARRIERS: usize = 30;
+const C_LATE_BARRIER_NS: usize = 31;
+static COUNTS: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
 
 /// The title wrote a descriptor slot's record (a view made in it); `again`: the slot named
 /// another view before. Counted.
@@ -1388,12 +1441,37 @@ pub(crate) fn cut(list: usize, slot: &Slot, notes: &mut Notes) {
         phase: AtomicU8::new(QUEUED),
         notes: Mutex::new(old),
         made: Mutex::new(None),
+        late: AtomicU8::new(0),
     });
     locked(&slot.pieces, L_PIECES).push(piece.clone());
     slot.pieces_out.fetch_add(1, Ordering::Release);
     add(C_PIECES, 1);
     add(C_CUT_NS, since.elapsed().as_nanos() as u64);
     give(pool, Job::Piece(list, piece));
+}
+
+/// bandaid experiment ([`late_on`]), at the list's close: the notes since the last cut, which
+/// end with the close, become the list's last piece, and the list is no longer written down.
+/// Its own host list stays as its reset found it. False without translating threads: the
+/// caller closes as before.
+pub(crate) fn tail(list: usize, slot: &Slot, notes: &mut Notes) -> bool {
+    let Some(pool) = POOL.get() else {
+        return false;
+    };
+    let piece = Arc::new(Piece {
+        phase: AtomicU8::new(QUEUED),
+        notes: Mutex::new(std::mem::take(notes)),
+        made: Mutex::new(None),
+        late: AtomicU8::new(0),
+    });
+    locked(&slot.pieces, L_PIECES).push(piece.clone());
+    // (In this order: a thread that runs the piece finds its host list by the count.)
+    slot.pieces_out.fetch_add(1, Ordering::Release);
+    slot.phase.store(DIRECT, Ordering::Release);
+    add(C_PIECES, 1);
+    add(C_QUEUED, 1);
+    give(pool, Job::Piece(list, piece));
+    true
 }
 
 /// Runs the notes of a piece of `list`, whose phase the caller set to [`RUNNING`], into a host
@@ -1408,7 +1486,10 @@ fn run_piece(list: usize, piece: &Piece) {
             PIECE.replace((&raw const host, &raw const state)),
         );
         crate::list::replay(list as crate::object::This, &notes);
-        host.close();
+        // (A list's last piece ends with the title's close: [`tail`].)
+        if !matches!(notes.notes.last(), Some(Note::Close)) {
+            host.close();
+        }
         REPLAYING.set(before.0);
         PIECE.set(before.1);
         *piece.made.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -1432,6 +1513,9 @@ fn run_piece(list: usize, piece: &Piece) {
     notes.ran();
     drop(notes);
     piece.phase.store(DIRECT, Ordering::Release);
+    if piece.late.fetch_or(LATE_RAN, Ordering::AcqRel) & LATE_TAKEN != 0 {
+        AWAY.fetch_sub(1, Ordering::AcqRel);
+    }
     drop(locked(&DONE.0, L_DONE));
     DONE.1.notify_all();
 }
@@ -1444,6 +1528,20 @@ pub(crate) fn take_pieces(
 ) -> Vec<(crate::host::HostList, crate::draw::State)> {
     let pieces = std::mem::take(&mut *locked(&slot.pieces, L_PIECES));
     let since = std::time::Instant::now();
+    let made = made_of(list, &pieces);
+    // Not before: while this thread runs a piece itself (above), the list's calls find the
+    // piece's host list only while the count says pieces are out (`crate::list::host_list`).
+    // Without that order: with the count at 0 and the list caught up, a piece's notes
+    // went into the list's own open host list (which then "did not reset"), and the piece's
+    // host list was closed unopened ("did not close").
+    slot.pieces_out.store(0, Ordering::Release);
+    add(C_PIECE_WAIT_NS, since.elapsed().as_nanos() as u64);
+    made
+}
+
+/// The host lists and states `pieces` of `list` were translated into, in order: those no
+/// thread has begun are run here, the others waited for.
+fn made_of(list: usize, pieces: &[Arc<Piece>]) -> Vec<(crate::host::HostList, crate::draw::State)> {
     // Those no thread has begun, from the last back (the translating threads take the first).
     for piece in pieces.iter().rev() {
         if piece
@@ -1455,7 +1553,7 @@ pub(crate) fn take_pieces(
         }
     }
     let mut made = Vec::with_capacity(pieces.len());
-    for piece in &pieces {
+    for piece in pieces {
         let mut done = locked(&DONE.0, L_DONE);
         while piece.phase.load(Ordering::Acquire) != DIRECT {
             done = DONE
@@ -1467,14 +1565,83 @@ pub(crate) fn take_pieces(
         drop(done);
         made.extend(piece.made.lock().unwrap_or_else(|e| e.into_inner()).take());
     }
-    // Not before: while this thread runs a piece itself (above), the list's calls find the
-    // piece's host list only while the count says pieces are out (`crate::list::host_list`).
-    // Without that order: with the count at 0 and the list caught up, a piece's notes
-    // went into the list's own open host list (which then "did not reset"), and the piece's
-    // host list was closed unopened ("did not close").
-    slot.pieces_out.store(0, Ordering::Release);
-    add(C_PIECE_WAIT_NS, since.elapsed().as_nanos() as u64);
     made
+}
+
+/// bandaid experiment ([`late_on`]), on the title's thread at its execute: the pieces of the
+/// list, in order, run or not; they are the submission's from here ([`finish_late`]).
+pub(crate) fn take_late(slot: &Slot) -> Vec<Arc<Piece>> {
+    let pieces = std::mem::take(&mut *locked(&slot.pieces, L_PIECES));
+    // (Before the count of pieces out goes: `crate::list::host_list`.)
+    slot.away.fetch_add(pieces.len() as u32, Ordering::AcqRel);
+    for piece in &pieces {
+        if piece.late.fetch_or(LATE_TAKEN, Ordering::AcqRel) & LATE_RAN == 0 {
+            AWAY.fetch_add(1, Ordering::AcqRel);
+            add(C_LATE_PIECES, 1);
+        }
+    }
+    slot.pieces_out.store(0, Ordering::Release);
+    add(C_LATE_LISTS, 1);
+    pieces
+}
+
+/// bandaid experiment ([`late_on`]), on the line's thread: what [`take_pieces`] gives for the
+/// pieces [`take_late`] took.
+pub(crate) fn finish_late(
+    list: usize,
+    slot: &Slot,
+    pieces: Vec<Arc<Piece>>,
+) -> Vec<(crate::host::HostList, crate::draw::State)> {
+    let since = std::time::Instant::now();
+    let made = made_of(list, &pieces);
+    slot.away.fetch_sub(pieces.len() as u32, Ordering::AcqRel);
+    add(C_LATE_WAIT_NS, since.elapsed().as_nanos() as u64);
+    drop(locked(&DONE.0, L_DONE));
+    DONE.1.notify_all();
+    made
+}
+
+/// bandaid experiment ([`late_on`]), where the title begins a frame (`crate::frame`'s origin
+/// event): every piece a submission took without waiting has run, this thread taking work
+/// off the translating threads' line while it waits. So what a frame's lists read is read
+/// before the title's next frame begins, as when its executes waited.
+pub(crate) fn late_barrier() {
+    if AWAY.load(Ordering::Acquire) <= 0 {
+        return;
+    }
+    let since = std::time::Instant::now();
+    while AWAY.load(Ordering::Acquire) > 0 {
+        match POOL.get().and_then(take) {
+            Some(job) => job.run(false),
+            None => {
+                let done = locked(&DONE.0, L_DONE);
+                if AWAY.load(Ordering::Acquire) > 0 {
+                    drop(
+                        DONE.1
+                            .wait_timeout(done, std::time::Duration::from_micros(500))
+                            .unwrap_or_else(|e| e.into_inner()),
+                    );
+                }
+            }
+        }
+    }
+    add(C_LATE_BARRIERS, 1);
+    add(C_LATE_BARRIER_NS, since.elapsed().as_nanos() as u64);
+}
+
+/// bandaid experiment ([`late_on`]), before the title's list is freed: no thread runs a piece
+/// of it any more (a piece's notes go through the list's entry points).
+pub(crate) fn late_gone(slot: &Slot) {
+    while slot.away.load(Ordering::Acquire) != 0 {
+        let done = locked(&DONE.0, L_DONE);
+        if slot.away.load(Ordering::Acquire) != 0 {
+            drop(
+                DONE.1
+                    .wait_timeout(done, std::time::Duration::from_micros(500))
+                    .unwrap_or_else(|e| e.into_inner()),
+            );
+        }
+    }
 }
 
 /// Runs the notes of `list`, whose phase the caller set to [`RUNNING`].
@@ -1873,6 +2040,18 @@ pub(crate) fn report(frames: f64) {
         tracing::info!(
             "bandaid execute order (TEMPO_EXEC_ORDER=1), a frame: {:.1} lists moved to the front of the line at their execute",
             c[C_FRONTED] / frames
+        );
+    }
+    if late_on() {
+        tracing::info!(
+            "deferred lists late (TEMPO_BEHIND_LATE=1), a frame: {:.1} lists handed to the line of submissions with {:.1} pieces not yet \
+             translated; the line's thread ran or stood for their pieces {:.2} ms; {:.2} frames began with pieces not yet translated, \
+             the title's thread helping or standing {:.2} ms",
+            c[C_LATE_LISTS] / frames,
+            c[C_LATE_PIECES] / frames,
+            c[C_LATE_WAIT_NS] / 1e6 / frames,
+            c[C_LATE_BARRIERS] / frames,
+            c[C_LATE_BARRIER_NS] / 1e6 / frames,
         );
     }
     if help_on() {

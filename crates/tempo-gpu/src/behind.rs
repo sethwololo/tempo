@@ -88,6 +88,9 @@ pub(crate) enum Job {
         /// What frame generation goes by, if an upscaler dispatch is among
         /// the lists (`crate::dlssfg::taken`).
         inputs: Option<crate::dlssfg::Inputs>,
+        /// bandaid experiment (`crate::defer::late_on`): in place of `head`, the lists as the
+        /// title's call left them, some not yet translated (`crate::list::detach_late`).
+        late: Option<Box<crate::list::Late>>,
         called: Instant,
     },
     /// A queue's Signal of a fence (its address).
@@ -135,7 +138,10 @@ impl Job {
     /// that, since the layer's own submissions take numbers between them.
     fn weight(&self) -> u64 {
         match self {
-            Job::Submit { parts, .. } => 2 * (1 + parts.len() as u64),
+            // (A late one may send the heap's pass ahead of its lists: one more.)
+            Job::Submit { parts, late, .. } => {
+                2 * (1 + parts.len() as u64 + u64::from(late.is_some()))
+            }
             Job::Present { .. } => 4,
             _ => 0,
         }
@@ -340,13 +346,32 @@ fn serve() {
                 head,
                 parts,
                 inputs,
+                late,
                 called,
             } => {
                 lag(SUBMIT_LAG, called);
+                crate::parwaits::line(true);
+                // bandaid experiment (`crate::defer::late_on`): the lists not yet translated at the
+                // title's call are, here; then what the title's thread did with translated lists.
+                let head = match late {
+                    Some(late) => {
+                        let (taken, order) = late.resolve();
+                        let ahead =
+                            crate::heapahead::before_hosts(taken.iter().map(|list| list.host()));
+                        if let Some(ahead) = ahead {
+                            crate::queue::line_submit(
+                                queue as This,
+                                Some((vec![ahead], vec![0])),
+                                Vec::new(),
+                            );
+                        }
+                        (!taken.is_empty()).then_some((taken, order))
+                    }
+                    None => head,
+                };
                 if let Some(inputs) = inputs {
                     crate::dlssfg::given(inputs);
                 }
-                crate::parwaits::line(true);
                 crate::queue::line_submit(queue as This, head, parts);
                 crate::parwaits::line(false);
             }
@@ -469,14 +494,36 @@ pub(crate) fn submit(
     parts: crate::list::Parts,
     inputs: Option<crate::dlssfg::Inputs>,
 ) {
-    add(SUBMITS, 1);
-    push(Job::Submit {
+    submit_job(Job::Submit {
         queue,
         head,
         parts,
         inputs,
+        late: None,
         called: Instant::now(),
     });
+}
+
+/// bandaid experiment (`crate::defer::late_on`): the title's ExecuteCommandLists on `queue`,
+/// its lists taken as they are (`crate::list::detach_late`).
+pub(crate) fn submit_late(
+    queue: usize,
+    late: crate::list::Late,
+    inputs: Option<crate::dlssfg::Inputs>,
+) {
+    submit_job(Job::Submit {
+        queue,
+        head: None,
+        parts: Vec::new(),
+        inputs,
+        late: Some(Box::new(late)),
+        called: Instant::now(),
+    });
+}
+
+fn submit_job(job: Job) {
+    add(SUBMITS, 1);
+    push(job);
     let most = runs_most();
     let full = line().runs > most;
     if full {

@@ -340,6 +340,14 @@ pub(crate) fn wants(lists: &[This]) -> bool {
 }
 
 pub(crate) fn before(lists: &[This]) -> Option<Detached> {
+    before_hosts(lists.iter().flat_map(|&l| crate::list::host_lists_of(l)))
+}
+
+/// [`before`] for the host lists of a submission, taken from the title's lists already
+/// (`crate::list::Late`).
+pub(crate) fn before_hosts<'a>(
+    mut hosts: impl Iterator<Item = &'a crate::host::HostList>,
+) -> Option<Detached> {
     if !on() && !order() {
         return None;
     }
@@ -349,11 +357,7 @@ pub(crate) fn before(lists: &[This]) -> Option<Detached> {
             return None;
         }
     }
-    if !lists
-        .iter()
-        .flat_map(|&l| crate::list::host_lists_of(l))
-        .any(|h| h.used(ASKED))
-    {
+    if !hosts.any(|h| h.used(ASKED)) {
         return None;
     }
     let mut st = state();
