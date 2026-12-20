@@ -9,8 +9,8 @@
 //! 75.9 ms with their bytes, and under Wine each one also takes the lock
 //! over the process's memory map.
 //!
-//! Here the bytes are copied by one `rep movsb`, only where the source is
-//! known readable from our own notes, decided before the copy
+//! Here the bytes are copied by bounded loads and stores, only where the
+//! source is known readable from our own notes, decided before the copy
 //! (`crate::watch::read_only_why`): every 64 KiB block of the range is
 //! view memory we made read-only ourselves and the runtime has not remapped
 //! since, and the copy runs while the runtime cannot remap it
@@ -35,10 +35,24 @@
 //!   every reader ([`read`] says why such a view is readable).
 //!
 //! A vectored handler stays as a backstop: an access violation or in-page
-//! error at the routine's one copy instruction sends the thread to the
+//! error inside either routine's copy sends the thread to that routine's
 //! failure return, and the kernel then reads the range. The reads above
 //! expect none; one reader relies on it ([`copy_known`] of memory that
 //! may be gone). Guard pages and stack overflows are not taken.
+//!
+//! The two copy routines, the handler's ranges and their tests are ported
+//! from VODKA (skuza-oss/vodka, GPL-3.0-or-later, a modified version of
+//! larp), `crates/larp-gpu/src/safecopy.rs` at v0.8.1 (its 82fd387, a89d025,
+//! 8a34cee, 16e2d10 and 5be1e92, by skuza-oss and skuzadev), in place of
+//! larp's one `rep movsb`: SSE2 loads and stores with overlapping heads and
+//! tails under 256 bytes, a 256-byte AVX2 loop from there where the
+//! processor has it. Its switch for the length where the second begins is
+//! left out. Measured here (a Ryzen 7 9800X3D, each copy from another place
+//! of a 256 MiB source) into write-combined memory, as the fed heap's
+//! upload memory is: 200 bytes 131 to 20 ns, 1 KiB 98 to 51 ns, 3.6 KiB (the
+//! fed heap's mean cache write-back) 252 to 162 ns, 16 KiB 775 to 720 ns,
+//! 128 KiB the same; into plain memory 48 bytes 10.8 to 4.4 ns, 3.6 KiB 206
+//! to 182 ns, 128 KiB 4.4 to 5.0 us.
 
 #[cfg(target_arch = "x86_64")]
 std::arch::global_asm!(
@@ -48,26 +62,175 @@ std::arch::global_asm!(
     ".def tempo_read_in_place; .scl 2; .type 32; .endef",
     ".seh_proc tempo_read_in_place",
     "tempo_read_in_place:",
-    "push rdi",
-    ".seh_pushreg rdi",
-    "push rsi",
-    ".seh_pushreg rsi",
     ".seh_endprologue",
-    "mov rdi, rcx",
-    "mov rsi, rdx",
-    "mov rcx, r8",
     ".globl tempo_read_in_place_at",
     "tempo_read_in_place_at:",
-    "rep movsb",
+    // Only volatile Windows x64 registers. No AVX state on this path.
+    "cmp r8, 64",
+    "jb 8f",
+    "2:",
+    "movdqu xmm0, [rdx]",
+    "movdqu xmm1, [rdx + 16]",
+    "movdqu xmm2, [rdx + 32]",
+    "movdqu xmm3, [rdx + 48]",
+    "movdqu [rcx], xmm0",
+    "movdqu [rcx + 16], xmm1",
+    "movdqu [rcx + 32], xmm2",
+    "movdqu [rcx + 48], xmm3",
+    "add rdx, 64",
+    "add rcx, 64",
+    "sub r8, 64",
+    "jz 7f",
+    "cmp r8, 64",
+    "jae 2b",
+    "8:",
+    "cmp r8, 32",
+    "jb 3f",
+    // Head and overlapping tail stay inside the remaining 32..63 bytes.
+    "lea r9, [rdx + r8 - 32]",
+    "lea r10, [rcx + r8 - 32]",
+    "movdqu xmm0, [rdx]",
+    "movdqu xmm1, [rdx + 16]",
+    "movdqu [rcx], xmm0",
+    "movdqu [rcx + 16], xmm1",
+    "movdqu xmm0, [r9]",
+    "movdqu xmm1, [r9 + 16]",
+    "movdqu [r10], xmm0",
+    "movdqu [r10 + 16], xmm1",
+    "jmp 7f",
+    "3:",
+    "cmp r8, 16",
+    "jb 4f",
+    "movdqu xmm0, [rdx]",
+    "movdqu xmm1, [rdx + r8 - 16]",
+    "movdqu [rcx], xmm0",
+    "movdqu [rcx + r8 - 16], xmm1",
+    "jmp 7f",
+    "4:",
+    "cmp r8, 8",
+    "jb 5f",
+    "mov rax, [rdx]",
+    "mov r9, [rdx + r8 - 8]",
+    "mov [rcx], rax",
+    "mov [rcx + r8 - 8], r9",
+    "jmp 7f",
+    "5:",
+    "cmp r8, 4",
+    "jb 6f",
+    "mov eax, [rdx]",
+    "mov r9d, [rdx + r8 - 4]",
+    "mov [rcx], eax",
+    "mov [rcx + r8 - 4], r9d",
+    "jmp 7f",
+    "6:",
+    "test r8, r8",
+    "jz 7f",
+    // First, middle and last are all in range even for a single byte.
+    "mov r9, r8",
+    "shr r9, 1",
+    "mov al, [rdx]",
+    "mov r10b, [rdx + r9]",
+    "mov r11b, [rdx + r8 - 1]",
+    "mov [rcx], al",
+    "mov [rcx + r9], r10b",
+    "mov [rcx + r8 - 1], r11b",
+    "7:",
+    ".globl tempo_read_in_place_end",
+    "tempo_read_in_place_end:",
     "xor eax, eax",
-    "pop rsi",
-    "pop rdi",
     "ret",
     ".globl tempo_read_in_place_fault",
     "tempo_read_in_place_fault:",
     "mov eax, 1",
-    "pop rsi",
-    "pop rdi",
+    "ret",
+    ".seh_endproc",
+    ".p2align 4",
+    ".globl tempo_read_in_place_avx2",
+    ".def tempo_read_in_place_avx2; .scl 2; .type 32; .endef",
+    ".seh_proc tempo_read_in_place_avx2",
+    "tempo_read_in_place_avx2:",
+    ".seh_endprologue",
+    ".globl tempo_read_in_place_avx2_at",
+    "tempo_read_in_place_avx2_at:",
+    // Keep the Windows x64 arguments in volatile registers, including on
+    // the fault exit. Two cache-line pairs per iteration, in store order.
+    "cmp r8, 256",
+    "jb 3f",
+    "2:",
+    "cmp r8, 512",
+    "jb 8f",
+    "prefetcht0 [rdx + 256]",
+    "prefetcht0 [rdx + 384]",
+    "8:",
+    "vmovdqu ymm0, [rdx]",
+    "vmovdqu ymm1, [rdx + 32]",
+    "vmovdqu ymm2, [rdx + 64]",
+    "vmovdqu ymm3, [rdx + 96]",
+    "vmovdqu [rcx], ymm0",
+    "vmovdqu [rcx + 32], ymm1",
+    "vmovdqu [rcx + 64], ymm2",
+    "vmovdqu [rcx + 96], ymm3",
+    "vmovdqu ymm0, [rdx + 128]",
+    "vmovdqu ymm1, [rdx + 160]",
+    "vmovdqu ymm2, [rdx + 192]",
+    "vmovdqu ymm3, [rdx + 224]",
+    "vmovdqu [rcx + 128], ymm0",
+    "vmovdqu [rcx + 160], ymm1",
+    "vmovdqu [rcx + 192], ymm2",
+    "vmovdqu [rcx + 224], ymm3",
+    "add rdx, 256",
+    "add rcx, 256",
+    "sub r8, 256",
+    "cmp r8, 256",
+    "jae 2b",
+    "test r8, r8",
+    "jz 6f",
+    "3:",
+    "test r8b, 128",
+    "jz 4f",
+    "vmovdqu ymm0, [rdx]",
+    "vmovdqu ymm1, [rdx + 32]",
+    "vmovdqu ymm2, [rdx + 64]",
+    "vmovdqu ymm3, [rdx + 96]",
+    "vmovdqu [rcx], ymm0",
+    "vmovdqu [rcx + 32], ymm1",
+    "vmovdqu [rcx + 64], ymm2",
+    "vmovdqu [rcx + 96], ymm3",
+    "add rdx, 128",
+    "add rcx, 128",
+    "4:",
+    "test r8b, 64",
+    "jz 5f",
+    "vmovdqu ymm0, [rdx]",
+    "vmovdqu ymm1, [rdx + 32]",
+    "vmovdqu [rcx], ymm0",
+    "vmovdqu [rcx + 32], ymm1",
+    "add rdx, 64",
+    "add rcx, 64",
+    "5:",
+    "test r8b, 32",
+    "jz 7f",
+    "vmovdqu ymm0, [rdx]",
+    "vmovdqu [rcx], ymm0",
+    "add rdx, 32",
+    "add rcx, 32",
+    "7:",
+    // Entry is at least 64 bytes, so even a one-byte remainder has a
+    // complete final vector inside the original range.
+    "and r8, 31",
+    "jz 6f",
+    "vmovdqu ymm0, [rdx + r8 - 32]",
+    "vmovdqu [rcx + r8 - 32], ymm0",
+    "6:",
+    "vzeroupper",
+    ".globl tempo_read_in_place_avx2_end",
+    "tempo_read_in_place_avx2_end:",
+    "xor eax, eax",
+    "ret",
+    ".globl tempo_read_in_place_avx2_fault",
+    "tempo_read_in_place_avx2_fault:",
+    "vzeroupper",
+    "mov eax, 1",
     "ret",
     ".seh_endproc",
 );
@@ -77,9 +240,38 @@ unsafe extern "C" {
     /// Copies `len` bytes from `src` to `dst`; 0 if done, 1 if a page
     /// faulted (part of `dst` may be written).
     fn tempo_read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32;
-    /// The copy instruction, and where a fault in it goes on.
+    fn tempo_read_in_place_avx2(dst: *mut u8, src: *const u8, len: usize) -> u32;
+    /// The copy instruction range `[at, end)`, and where a fault in it goes on.
     static tempo_read_in_place_at: u8;
+    static tempo_read_in_place_end: u8;
     static tempo_read_in_place_fault: u8;
+    static tempo_read_in_place_avx2_at: u8;
+    static tempo_read_in_place_avx2_end: u8;
+    static tempo_read_in_place_avx2_fault: u8;
+}
+
+/// The length from which a copy goes to the 256-byte loop, where the
+/// processor has AVX2. That routine's tail backs up into the vector before
+/// it, so nothing under 64 bytes may go there.
+#[cfg(target_arch = "x86_64")]
+const AVX2_FROM: usize = 256;
+
+/// Copies `len` bytes from `src` to `dst` with the routine for their
+/// length; 0 if done, 1 if a page faulted (part of `dst` may be written).
+///
+/// # Safety
+/// `dst` is mapped writable memory of `len` bytes, apart from the source,
+/// and the vectored handler is installed ([`install`]).
+#[cfg(target_arch = "x86_64")]
+#[inline]
+unsafe fn read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32 {
+    if len >= AVX2_FROM && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the caller's; the processor has AVX2 and `len` is 64 or more.
+        unsafe { tempo_read_in_place_avx2(dst, src, len) }
+    } else {
+        // SAFETY: the caller's.
+        unsafe { tempo_read_in_place(dst, src, len) }
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -103,18 +295,27 @@ fn install() {
                 return EXCEPTION_CONTINUE_SEARCH;
             }
             let context = &mut *(*info).ContextRecord;
-            if context.Rip as usize != std::ptr::addr_of!(tempo_read_in_place_at) as usize {
-                return EXCEPTION_CONTINUE_SEARCH;
-            }
+            let rip = context.Rip as usize;
+            let within = |at: &u8, end: &u8| {
+                rip >= std::ptr::from_ref(at) as usize && rip < std::ptr::from_ref(end) as usize
+            };
             // Not expected (the source is known readable, the destination
             // is ours): the kernel reads the range, as it would have.
-            context.Rip = std::ptr::addr_of!(tempo_read_in_place_fault) as u64;
-            EXCEPTION_CONTINUE_EXECUTION
+            if within(&tempo_read_in_place_at, &tempo_read_in_place_end) {
+                context.Rip = std::ptr::addr_of!(tempo_read_in_place_fault) as u64;
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            if within(&tempo_read_in_place_avx2_at, &tempo_read_in_place_avx2_end) {
+                context.Rip = std::ptr::addr_of!(tempo_read_in_place_avx2_fault) as u64;
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            EXCEPTION_CONTINUE_SEARCH
         }
     }
     static ONCE: std::sync::Once = std::sync::Once::new();
     // SAFETY: the handler reads the exception and moves only a thread that
-    // faulted on our copy instruction to that routine's failure return.
+    // faulted inside one of our two copy routines to that routine's failure
+    // return.
     ONCE.call_once(|| unsafe {
         AddVectoredExceptionHandler(1, Some(on_fault));
     });
@@ -271,8 +472,8 @@ pub(crate) fn steps_line(frames: f64) {
     }
 }
 
-/// Copies `len` bytes of title memory at `src` to `dst` with the routine's
-/// one instruction and nothing asked first: for a source the caller knows
+/// Copies `len` bytes of title memory at `src` to `dst` with nothing asked
+/// first: for a source the caller knows
 /// committed (the fed heap's memory, `crate::heapfeed`, shown whole by the
 /// runtime's views when its card buffer was made, and reserved for the
 /// run), or for one that may be gone, where a failed read is the answer
@@ -332,7 +533,7 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
             // bytes; the source is committed readable memory of the
             // title's for the run (a fault goes to the failure return).
             let done = crate::vmcalls::timed(
-                || unsafe { tempo_read_in_place(dst, src, len) } == 0,
+                || unsafe { read_in_place(dst, src, len) } == 0,
                 |_| crate::vmcalls::Vm::ReadInPlace,
             );
             step_read(if done { how::HEAPS } else { how::FAULTED });
@@ -365,7 +566,7 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
         // hand, or shown by views the runtime mapped committed, and stay
         // committed while `_held` is held.
         let done = crate::vmcalls::timed(
-            || unsafe { tempo_read_in_place(dst, src, len) } == 0,
+            || unsafe { read_in_place(dst, src, len) } == 0,
             |_| crate::vmcalls::Vm::ReadInPlace,
         );
         step_read(if done { taken } else { how::FAULTED });
@@ -375,5 +576,122 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
     {
         let _ = (src, dst, len);
         false
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_avx2_routine_copies_every_length_from_64_exactly() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        install();
+        let src: Vec<u8> = (0..2048).map(|i| (i ^ (i >> 7)) as u8).collect();
+        let mut dst = [0xcc; 2048];
+        for len in 64..=1536 {
+            let from = len % 31;
+            let to = 1 + len % 37;
+            dst.fill(0xcc);
+            // SAFETY: the handler is installed, the processor has AVX2, the
+            // length is 64 or more and both buffers hold the whole range.
+            let result = unsafe {
+                tempo_read_in_place_avx2(dst[to..].as_mut_ptr(), src[from..].as_ptr(), len)
+            };
+            assert_eq!(result, 0);
+            assert_eq!(&dst[to..to + len], &src[from..from + len]);
+            assert!(dst[..to].iter().chain(&dst[to + len..]).all(|&b| b == 0xcc));
+        }
+    }
+
+    #[test]
+    fn every_length_to_512_and_around_a_page_is_copied_exactly_and_no_further() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
+            VirtualFree, VirtualProtect,
+        };
+        const PAGE: usize = 4096;
+        let src: Vec<u8> = (0..2 * PAGE).map(|i| (i ^ (i >> 8)) as u8).collect();
+        let mut dst = [0xcc; PAGE + 66];
+        let mut expected = dst;
+        install();
+        for len in (0..=512).chain([PAGE - 1, PAGE, PAGE + 1]) {
+            for from in 0..32 {
+                for to in 0..32 {
+                    let span = len + 65;
+                    expected[..span].fill(0xcc);
+                    expected[to..to + len].copy_from_slice(&src[from..from + len]);
+                    dst[..span].fill(0xcc);
+                    assert!(copy_known(
+                        src[from..].as_ptr(),
+                        dst[to..].as_mut_ptr(),
+                        len
+                    ));
+                    assert_eq!(&dst[..span], &expected[..span], "{len} {from} {to}");
+                    if len >= AVX2_FROM {
+                        // The SSE2 routine's long loop too, where the
+                        // processor's AVX2 keeps `copy_known` from it.
+                        dst[..span].fill(0xcc);
+                        // SAFETY: the same buffers and handler as above.
+                        let result = unsafe {
+                            tempo_read_in_place(dst[to..].as_mut_ptr(), src[from..].as_ptr(), len)
+                        };
+                        assert_eq!(result, 0);
+                        assert_eq!(&dst[..span], &expected[..span], "SSE2 {len} {from} {to}");
+                    }
+                }
+            }
+        }
+        // Two readable pages and a third with no access.
+        // SAFETY: a new allocation of ours.
+        let base = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                3 * PAGE,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            )
+        }
+        .cast::<u8>();
+        assert!(!base.is_null());
+        let mut old = 0;
+        // SAFETY: the first two pages are written, the third only protected.
+        unsafe {
+            std::ptr::copy_nonoverlapping(src.as_ptr(), base, src.len());
+            assert_ne!(
+                VirtualProtect(base.add(src.len()).cast(), PAGE, PAGE_NOACCESS, &mut old),
+                0
+            );
+        }
+        for len in 1..=PAGE + 1 {
+            let offset = src.len() - len;
+            let start = base.wrapping_add(offset);
+            // A copy whose last byte is in the third page faults; the one
+            // that ends at the page's edge is whole.
+            // SAFETY: the handler is installed and `dst` holds `len` bytes.
+            assert_eq!(
+                unsafe { read_in_place(dst.as_mut_ptr(), start.wrapping_add(1), len) },
+                1
+            );
+            assert!(copy_known(start, dst.as_mut_ptr(), len));
+            assert_eq!(&dst[..len], &src[offset..]);
+        }
+        // SAFETY: the allocation above, after its last use.
+        assert_ne!(unsafe { VirtualFree(base.cast(), 0, MEM_RELEASE) }, 0);
+    }
+
+    #[test]
+    fn a_source_that_faults_is_a_failed_copy_and_the_next_copy_is_whole() {
+        let mut dst = [0xcc; 256];
+        for len in [1, 8, 64, 128, 255, 256] {
+            // The null page: both routines' failure returns, the
+            // destination untouched.
+            assert!(!copy_known(std::ptr::null(), dst.as_mut_ptr(), len));
+            assert_eq!(dst, [0xcc; 256]);
+        }
+        assert!(copy_known([42; 256].as_ptr(), dst.as_mut_ptr(), dst.len()));
+        assert_eq!(dst, [42; 256]);
     }
 }
