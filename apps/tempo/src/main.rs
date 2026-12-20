@@ -93,7 +93,7 @@ enum Command {
     },
     /// Say what a paired measurement found: the windows of a run made with
     /// `TEMPO_AB=<switch>` are read from its log, taken four by four, and
-    /// the switch's effect is weighed against the run's own noise.
+    /// the switch's effect is said with the interval the run gives it.
     Paired {
         /// The run's log.
         log: PathBuf,
