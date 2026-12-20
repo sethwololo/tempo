@@ -475,6 +475,14 @@ static REFUSED: AtomicU64 = AtomicU64::new(0);
 /// Ticks since the last line that went without the sleep
 /// ([`cpu_bound::sleeps_now`]).
 static UNSLEPT: AtomicU64 = AtomicU64::new(0);
+/// Microseconds in the driver's sleep before a game tick, since the start.
+static SLEPT_EVER_US: AtomicU64 = AtomicU64::new(0);
+
+/// The time the driver's sleep before the game ticks has taken so far, in microseconds: with the
+/// frame clock's (`crate::frame::paced_us`), what the frames had to spare (`crate::paired`).
+pub(crate) fn slept_us() -> u64 {
+    SLEPT_EVER_US.load(Relaxed)
+}
 
 fn mark(api: Backend, frame: u64, kind: Kind) {
     let given = match api {
@@ -524,6 +532,7 @@ pub fn tick_begin() {
         let slept = before.elapsed().as_micros() as u64;
         SLEEPS.fetch_add(1, Relaxed);
         SLEPT_US.fetch_add(slept, Relaxed);
+        SLEPT_EVER_US.fetch_add(slept, Relaxed);
         LONGEST_US.fetch_max(slept, Relaxed);
     }
     TICK.store(frame, Relaxed);

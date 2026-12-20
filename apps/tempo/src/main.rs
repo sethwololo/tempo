@@ -13,6 +13,7 @@ mod inspect;
 mod mfg;
 mod mips;
 mod mods;
+mod paired;
 mod pieces;
 mod precompile;
 mod run;
@@ -89,6 +90,26 @@ enum Command {
         /// List every missing `dll!function`, most used first.
         #[arg(long)]
         missing: bool,
+    },
+    /// Say what a paired measurement found: the windows of a run made with
+    /// `TEMPO_AB=<switch>` are read from its log, taken four by four, and
+    /// the switch's effect is weighed against the run's own noise.
+    Paired {
+        /// The run's log.
+        log: PathBuf,
+        /// The first window taken (a quartet is taken whole or not at all).
+        #[arg(long)]
+        from: Option<u64>,
+        /// The last window taken.
+        #[arg(long)]
+        to: Option<u64>,
+        /// Only quartets whose windows have this many draws a frame at
+        /// least, to keep one view of a run that shows several.
+        #[arg(long)]
+        draws_from: Option<f64>,
+        /// Only quartets whose windows have this many draws a frame at most.
+        #[arg(long)]
+        draws_to: Option<f64>,
     },
     /// List the `dll!export` pairs an import library describes.
     LibExports {
@@ -476,6 +497,21 @@ fn main() -> Result<()> {
             strict,
             missing,
         } => census::run(paths, strict, missing),
+        Command::Paired {
+            log,
+            from,
+            to,
+            draws_from,
+            draws_to,
+        } => paired::run(
+            &log,
+            paired::Kept {
+                from,
+                to,
+                draws_from,
+                draws_to,
+            },
+        ),
         Command::LibExports { lib, list } => inspect::lib_exports(&lib, list),
         Command::ShaderInfo {
             paths,

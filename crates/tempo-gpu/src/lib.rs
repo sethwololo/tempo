@@ -108,6 +108,7 @@ pub mod object;
 mod output_mode;
 pub mod overlay;
 pub mod pager;
+pub mod paired;
 /// What ends the host's render passes, counted.
 #[cfg(feature = "diagnostics")]
 mod passes;

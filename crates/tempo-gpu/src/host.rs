@@ -9748,6 +9748,8 @@ struct Meter {
     /// The caption the window had, once read.
     caption: Option<Vec<u16>>,
     plots: Plots,
+    /// `TEMPO_AB`: the switch alternated window by window, each measured.
+    paired: Option<crate::paired::Paired>,
     /// Lines of frames that took long ([`Meter::hitch`]) said since the
     /// frame-rate line, and such frames not said since the last one was.
     hitches: [u32; 2],
@@ -9784,6 +9786,7 @@ impl Meter {
             intervals: Vec::new(),
             caption: None,
             plots: Plots::new(),
+            paired: crate::paired::Paired::from_switch(),
             hitches: [0; 2],
         }
     }
@@ -9896,6 +9899,9 @@ impl Meter {
         if let Some(took) = took {
             self.intervals
                 .push(took.as_micros().min(u128::from(u32::MAX)) as u32);
+        }
+        if let Some(paired) = &mut self.paired {
+            paired.frame(now, took);
         }
         let shares = self.plots.frame();
         if let Some(took) = took {

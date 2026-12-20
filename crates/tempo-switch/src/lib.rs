@@ -15,11 +15,59 @@
 //! `now`, which reads it again. `docs/switches.md` lists every switch (a test
 //! of the workspace checks it against the sources).
 //!
+//! One [`Flag`] may be held by the program instead ([`hold`]): a paired
+//! measurement alternates it while the layer runs, and [`Flag::get`] then
+//! answers what is held, not what it read. That costs every other read one
+//! more atomic load.
+//!
 //! The words and [`on`], [`word`]: from larpcity (174ff25; GPL-3.0-or-later).
 
 use std::ffi::OsStr;
 use std::str::FromStr;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+
+/// What [`hold`] holds its switch at: 0 nothing held, 1 off, 2 on.
+static HELD: AtomicU8 = AtomicU8::new(0);
+/// The switch [`hold`] holds: one name for the life of the process.
+static HELD_NAME: OnceLock<String> = OnceLock::new();
+/// Reads of the held switch that [`hold`] answered.
+static HELD_READS: AtomicU64 = AtomicU64::new(0);
+
+/// Holds the on/off switch `name` at `on` from now, whatever the environment
+/// says, until the next call: every [`Flag::get`] of that name answers `on`
+/// (so does the [`flag!`] macro). One switch can be held in a process: a
+/// second name panics.
+///
+/// Only a read made at each use follows it. A reader that keeps the answer
+/// (a `OnceLock` of its own, a field set when an object is made) or reads
+/// with [`Flag::now`] or [`on`] does not, and [`held_reads`] stays where it
+/// was. The caller answers for the switch being one whose two paths may
+/// change places while the layer runs.
+pub fn hold(name: &str, on: bool) {
+    let kept = HELD_NAME.get_or_init(|| name.to_owned());
+    assert!(
+        kept == name,
+        "one switch is held in a process: {kept} is, {name} asked"
+    );
+    HELD.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+}
+
+/// How many reads [`hold`] has answered so far: none in a stretch of the run
+/// means nothing there read the held switch at its use.
+pub fn held_reads() -> u64 {
+    HELD_READS.load(Ordering::Relaxed)
+}
+
+/// The held answer for the switch `name`, if it is the one held.
+fn held(name: &str) -> Option<bool> {
+    let at = HELD.load(Ordering::Relaxed);
+    if at == 0 || HELD_NAME.get().map(String::as_str) != Some(name) {
+        return None;
+    }
+    HELD_READS.fetch_add(1, Ordering::Relaxed);
+    Some(at == 2)
+}
 
 /// Read the switch `name` from the environment: off when unset or an off
 /// word, on for an on word, and on with a warning for any other value. Each
@@ -94,8 +142,12 @@ impl Flag {
         }
     }
 
-    /// Whether it is on, as read at the first call.
+    /// Whether it is on, as read at the first call; while the program holds
+    /// this switch ([`hold`]), what it is held at.
     pub fn get(&self) -> bool {
+        if let Some(on) = held(self.name) {
+            return on;
+        }
         *self.value.get_or_init(|| self.now())
     }
 
@@ -300,8 +352,33 @@ fn said(value: Option<&OsStr>) -> Said<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Said, said, value_on, word_in};
+    use super::{Flag, Said, held_reads, hold, said, value_on, word_in};
     use std::ffi::OsStr;
+
+    /// One test holds a switch: the hold is the process's.
+    #[test]
+    fn a_held_switch_answers_what_it_is_held_at_and_no_other_switch_does() {
+        static HELD: Flag = Flag::off("TEMPO_TEST_HELD");
+        static HELD_ON: Flag = Flag::on("TEMPO_TEST_HELD");
+        static OTHER: Flag = Flag::on("TEMPO_TEST_NOT_HELD");
+        // Before any hold each answers its own default.
+        assert!(!HELD.get() && HELD_ON.get() && OTHER.get());
+        let before = held_reads();
+
+        hold("TEMPO_TEST_HELD", true);
+        assert!(HELD.get() && HELD_ON.get() && OTHER.get());
+        assert!(crate::flag!("TEMPO_TEST_HELD"));
+        hold("TEMPO_TEST_HELD", false);
+        assert!(!HELD.get() && !HELD_ON.get() && OTHER.get());
+        assert!(!crate::flag!("TEMPO_TEST_HELD", on));
+        // Six reads of the held name were answered; the other switch's were not counted.
+        assert_eq!(held_reads() - before, 6);
+        // A read from the environment is not held.
+        assert!(HELD_ON.now());
+
+        let second = std::panic::catch_unwind(|| hold("TEMPO_TEST_HELD_TOO", true));
+        assert!(second.is_err(), "a second name is refused");
+    }
 
     fn said_str(value: &str) -> Said<'_> {
         said(Some(OsStr::new(value)))
