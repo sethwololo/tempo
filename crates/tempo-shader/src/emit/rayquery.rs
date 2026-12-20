@@ -871,8 +871,7 @@ impl<'a> Lower<'a> {
             .outputs
             .iter()
             .any(|o| matches!(o.1, Meaning::BaryI | Meaning::BaryJ));
-        let (after, read) =
-            committed_hit_reads(&mut self.s, d, rq, hit, needs_bary, hit_reads_guarded());
+        let (after, read) = committed_hit_reads(&mut self.s, d, rq, hit, needs_bary);
         self.cur = after;
         let HitReads {
             front,
@@ -1331,26 +1330,6 @@ fn query_barycentrics(s: &mut Shader, c: usize, rq: V, committed: bool) -> [V; 2
     [bi, bj]
 }
 
-/// Whether the getters of a committed hit's own values (its face, barycentrics, instance,
-/// geometry and primitive) are called only in the lanes whose query committed a triangle
-/// ([`committed_hit_reads`]). D3D12 allows them for a committed hit alone and leaves what
-/// they give after a miss undefined; the committed status and `CommittedRayT` are allowed
-/// in every state (the DXR specification's "RayQuery intrinsics",
-/// <https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html#rayquery-intrinsics>).
-///
-/// On every host but NVIDIA's, whose translations were checked in the form that reads them
-/// in every traced lane and selects by the hit afterwards (the host's maker is in the
-/// shader cache's key).
-///
-/// From funk-larp v1.8.0 (its 91adcd8, `committed_record` in
-/// `crates/larp-shader/src/emit/rayquery.rs`), which has it for every host from VODKA
-/// v0.8.0 (its 6a18028, by slashkeyvalue, from vodka-rdna 18c57226 and FrancescoGrazioso's
-/// pull request #2060 to VODKA); VODKA reports that it prevents hangs and device losses in
-/// ray queries on AMD's RDNA 4 cards. Not seen here: this PC's card is NVIDIA's.
-fn hit_reads_guarded() -> bool {
-    !super::host_nvidia()
-}
-
 /// What a committed triangle hit alone has ([`committed_hit_reads`]).
 struct HitReads {
     /// Whether the triangle faces the ray.
@@ -1363,27 +1342,31 @@ struct HitReads {
     geometry: V,
 }
 
-/// The committed hit's own values of query `rq`, from block `d`, where `hit` says whether
-/// the query committed a triangle: read in `d` itself, or, `only_on_hit`, in a block the
-/// lanes that hit enter, the others getting no face, zeros and 0.0. The block the code goes
-/// on in, and the values there.
+/// The committed hit's own values of query `rq` (its face, barycentrics, instance, geometry
+/// and primitive), from block `d`, where `hit` says whether the query committed a triangle:
+/// their getters are called in a block only the lanes that hit enter, the others getting no
+/// face, zeros and 0.0. The block the code goes on in, and the values there.
+///
+/// D3D12 allows those getters for a committed hit alone and leaves what they give after a
+/// miss undefined; the committed status and `CommittedRayT` are allowed in every state (the
+/// DXR specification's "RayQuery intrinsics",
+/// <https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html#rayquery-intrinsics>).
+///
+/// From funk-larp v1.8.0 (its 91adcd8, `committed_record` in
+/// `crates/larp-shader/src/emit/rayquery.rs`), which has it from VODKA v0.8.0 (its 6a18028,
+/// by slashkeyvalue, from vodka-rdna 18c57226 and FrancescoGrazioso's pull request #2060 to
+/// VODKA); VODKA reports that it prevents hangs and device losses in ray queries on AMD's
+/// RDNA 4 cards (not seen here: this PC's card is NVIDIA's).
 fn committed_hit_reads(
     s: &mut Shader,
     d: usize,
     rq: V,
     hit: V,
     needs_bary: bool,
-    only_on_hit: bool,
 ) -> (usize, HitReads) {
     let (i1, i32t) = (s.t.i1, s.t.i32);
-    let (read, join) = match only_on_hit {
-        true => {
-            let (read, join) = (s.m.new_block(), s.m.new_block());
-            s.m.terminate(d, Term::CondBr(hit, read, join));
-            (read, Some(join))
-        }
-        false => (d, None),
-    };
+    let (read, join) = (s.m.new_block(), s.m.new_block());
+    s.m.terminate(d, Term::CondBr(hit, read, join));
     let front = s.op(
         read,
         "rayQuery_StateScalar.i1",
@@ -1402,17 +1385,6 @@ fn committed_hit_reads(
         209,
         &[rq],
     );
-    let Some(join) = join else {
-        return (
-            d,
-            HitReads {
-                front,
-                bary,
-                fields,
-                geometry,
-            },
-        );
-    };
     s.m.terminate(read, Term::Br(join));
     let (fls, zero, no_t) = (s.m.bool(false), s.m.i32(0), s.m.f32(0));
     let either = |s: &mut Shader, v: V, miss: V| {
@@ -1435,7 +1407,7 @@ mod structure_tests {
 
     /// A compute program that reads a query's committed hit as [`committed_hit_reads`]
     /// writes it and stores what it read; the blocks it added.
-    fn reads_program(only_on_hit: bool) -> (Vec<u8>, usize) {
+    fn reads_program() -> (Vec<u8>, usize) {
         let mut s = Shader::new(false);
         s.threads = Some([1, 1, 1]);
         let b = s.entry;
@@ -1455,7 +1427,7 @@ mod structure_tests {
         let one = s.m.i32(1);
         let hit = s.m.cmp(b, pred::EQ, status, one);
         let before = s.m.new_block();
-        let (after, read) = committed_hit_reads(&mut s, b, rq, hit, true, only_on_hit);
+        let (after, read) = committed_hit_reads(&mut s, b, rq, hit, true);
         let added = s.m.new_block() - before - 1;
         let front = s.m.cast(after, Cast::ZExt, read.front, i32t);
         let mut stored = vec![front, read.geometry];
@@ -1482,20 +1454,18 @@ mod structure_tests {
         (s.finish(), added)
     }
 
-    /// The committed hit's own getters in a block only the lanes that hit enter: two blocks
-    /// more than the form that reads in every lane, and a container the DXIL validator
-    /// takes either way (where the SDK has it).
+    /// The committed hit's own getters are in a block only the lanes that hit enter (the
+    /// block and the one the lanes meet in again), and the container is one the DXIL
+    /// validator takes (where the SDK has it).
     #[test]
     fn a_committed_hits_values_are_read_only_where_it_hit() {
-        for (only_on_hit, blocks) in [(false, 0), (true, 2)] {
-            let (mut blob, added) = reads_program(only_on_hit);
-            assert_eq!(added, blocks, "only on a hit: {only_on_hit}");
-            if let Some(path) = crate::emit::validator::Validator::default_path() {
-                let mut v =
-                    crate::emit::validator::Validator::load(Some(&path)).expect("load dxil.dll");
-                v.validate(&mut blob)
-                    .expect("DXIL validation of a program that reads a committed hit");
-            }
+        let (mut blob, added) = reads_program();
+        assert_eq!(added, 2);
+        if let Some(path) = crate::emit::validator::Validator::default_path() {
+            let mut v =
+                crate::emit::validator::Validator::load(Some(&path)).expect("load dxil.dll");
+            v.validate(&mut blob)
+                .expect("DXIL validation of a program that reads a committed hit");
         }
     }
 
