@@ -7085,6 +7085,7 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     LATE_STATS[12].fetch_add(us, Ordering::Relaxed);
     LATE_WAITED[why.min(10)].fetch_add(us, Ordering::Relaxed);
     SUBMISSION_US[1].fetch_add(us, Ordering::Relaxed);
+    crate::reflex::waited_for_card(us);
 }
 
 /// What the thread that lands flights fetches card copies' pieces with
@@ -9898,6 +9899,9 @@ impl Meter {
         }
         let shares = self.plots.frame();
         if let Some(took) = took {
+            // Whether the processor limits the frame rate, for the driver's sleep.
+            let in_present = present.swap_present.unwrap_or_default();
+            crate::reflex::frame_presented(in_present.as_micros() as u64);
             self.hitch(took, &shares, &present);
         }
         #[cfg(feature = "diagnostics")]
