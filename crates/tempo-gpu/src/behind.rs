@@ -115,6 +115,10 @@ pub(crate) enum Job {
         reflex: Option<(u64, bool)>,
         called: Instant,
     },
+    /// The title's submit thread began a frame at the origin event: where its
+    /// submissions begin in the line, for the driver's marker
+    /// (`crate::reflex::submit_begin`).
+    Begin { frame: u64 },
 }
 
 // SAFETY: D3D12 objects are free-threaded; a job is touched by the thread
@@ -130,6 +134,7 @@ impl Job {
             Job::Signal { .. } => 2,
             Job::Wait { .. } => 3,
             Job::Present { .. } => 4,
+            Job::Begin { .. } => 5,
         }
     }
 
@@ -148,7 +153,14 @@ impl Job {
     }
 }
 
-const KINDS: [&str; 5] = ["nothing", "a submission", "a signal", "a wait", "a present"];
+const KINDS: [&str; 6] = [
+    "nothing",
+    "a submission",
+    "a signal",
+    "a wait",
+    "a present",
+    "a frame's begin",
+];
 
 struct Line {
     items: VecDeque<Job>,
@@ -399,8 +411,12 @@ fn serve() {
                 lag(PRESENT_LAG, called);
                 crate::queue::line_present(texture, over, reflex);
             }
+            Job::Begin { frame } => crate::reflex::submit_begun(frame),
         }
-        add(BUSY + kind as usize - 1, began.elapsed().as_micros() as u64);
+        // (A frame's begin is one call to the driver: not timed.)
+        if kind <= 4 {
+            add(BUSY + kind as usize - 1, began.elapsed().as_micros() as u64);
+        }
         NOW.store(0, Relaxed);
         {
             let mut line = line();
@@ -542,6 +558,14 @@ pub(crate) fn signal(queue: usize, fence: usize, value: u64) {
         value,
         called: Instant::now(),
     });
+}
+
+/// The title's submit thread began `frame` (`crate::reflex::submit_begin`):
+/// the line's thread tells the driver when it comes to it, so that the
+/// marker stands before the frame's submissions as the driver sees them and
+/// after those of the frame before.
+pub(crate) fn begin(frame: u64) {
+    push(Job::Begin { frame });
 }
 
 /// The title's Wait on `queue`.

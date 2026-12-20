@@ -102,6 +102,7 @@ start.
 | `TEMPO_ONE_QUEUE=1` | The title's compute submissions run on the graphics queue, in order, to tell whether a fault needs two queues. |
 | `TEMPO_MNK_BINDINGS` | A `bindings.ini` that maps mouse and keyboard to the pad. |
 | `TEMPO_INPUT_SCRIPT` | A script of timed pad input played on slot 0, for runs nobody plays. |
+| `TEMPO_REFLEX_CPU_SLEEP` | Reflex through NVAPI while the processor limits the frame rate. `auto` (the default): the game tick goes without the driver's sleep and the driver's low latency mode is paused while the card is idle part of each frame by the driver's own reports (`crate::reflex::cpu_bound`), and both are back at the frame that finds the card busy, a wait for it, a blocked present or the frame cap; frame generation, asked for or running, keeps the sleep. `always`: the sleep before every tick, as before. `never`: no sleep, and the mode paused from the first tick. Through Streamline the sleep stays on every frame. |
 
 ## Diagnostics
 

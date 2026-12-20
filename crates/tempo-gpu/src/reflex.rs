@@ -50,6 +50,13 @@
 //! and out of the loading screen) a present can come out of order, and
 //! vkd3d-proton then leaves it without a number.
 //!
+//! While the processor limits the frame rate there is no queue in front of
+//! the card to keep short, and the driver's sleep only delays the next
+//! frame. [`cpu_bound`] tells such stretches by the card's idle time, and
+//! the tick then goes without the sleep, with the driver's low latency mode
+//! paused. Only NVAPI allows that: Streamline asks for the sleep and the
+//! markers on every frame.
+//!
 //! The mode is asked for ([`set`]: off, on, or on with boost, which also
 //! holds the card at its highest clock whatever the load) by the layer's
 //! settings, at the start and from its menu while the title runs. What is
@@ -67,11 +74,16 @@ use std::time::Instant;
 
 use windows::core::Interface;
 
+mod cpu_bound;
+
+pub(crate) use cpu_bound::{frame_presented, paced, waited_for_card};
+
 /// NVAPI's functions, by their numbers for `nvapi_QueryInterface`.
 const INITIALIZE: u32 = 0x0150_E828;
 const SET_SLEEP_MODE: u32 = 0xAC1C_A9E0;
 const SLEEP: u32 = 0x852C_D1D2;
 const SET_LATENCY_MARKER: u32 = 0xD998_4C05;
+const GET_LATENCY: u32 = 0x1A58_7F9C;
 
 /// `NV_SET_SLEEP_MODE_PARAMS_V1`.
 #[repr(C)]
@@ -84,6 +96,20 @@ struct SleepMode {
     use_markers: u8,
     use_min_queue_time: u8,
     reserved: [u8; 30],
+}
+
+impl SleepMode {
+    fn new(low_latency: bool, boost: bool) -> Self {
+        Self {
+            version: version::<Self>(),
+            low_latency: u8::from(low_latency),
+            boost: u8::from(boost),
+            minimum_interval_us: 0,
+            use_markers: 1,
+            use_min_queue_time: 0,
+            reserved: [0; 30],
+        }
+    }
 }
 
 /// `NV_LATENCY_MARKER_PARAMS_V1`.
@@ -121,6 +147,19 @@ struct Api {
     set_sleep_mode: unsafe extern "C" fn(*mut c_void, *mut SleepMode) -> i32,
     sleep: unsafe extern "C" fn(*mut c_void) -> i32,
     marker: unsafe extern "C" fn(*mut c_void, *mut Marker) -> i32,
+    /// Not there with an old driver: Reflex works without it, and the
+    /// automatic policy ([`cpu_bound`]) then keeps the sleep.
+    latency: Option<unsafe extern "C" fn(*mut c_void, *mut cpu_bound::LatencyResults) -> i32>,
+}
+
+impl Api {
+    /// Gives the driver its low latency mode: NVAPI's status.
+    fn give_mode(&self, low_latency: bool, boost: bool) -> i32 {
+        let mut mode = SleepMode::new(low_latency, boost);
+        // SAFETY: the host device and a structure of the version it names.
+        // The mode is the device's: a swap chain made later takes it.
+        unsafe { (self.set_sleep_mode)(self.device as *mut c_void, &mut mode) }
+    }
 }
 
 /// What the driver's low latency mode is asked to be.
@@ -137,7 +176,8 @@ pub enum Mode {
 /// asked to be on.
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 /// The mode asked for, the one last given to the driver (`NONE` before the
-/// first), and whether the driver has the mode on.
+/// first), and whether the driver took it. A pause while the processor limits
+/// the frame rate changes none of them: it is in [`cpu_bound::Pace`] alone.
 static WANTED: AtomicU8 = AtomicU8::new(Mode::Off as u8);
 static GIVEN: AtomicU8 = AtomicU8::new(NONE);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -201,7 +241,10 @@ pub(crate) fn presenting_frame() -> u64 {
     PRESENTING.load(Relaxed)
 }
 
-/// Gives the mode asked for to the driver: one thread at a time.
+/// Gives the mode asked for to the driver: one thread at a time. The call
+/// that gives it through NVAPI is made under the lock of [`cpu_bound::Pace`],
+/// as a pause and its end are, and any mode given starts a new generation
+/// there. NVAPI is loaded before that lock is taken.
 #[cold]
 fn give(wanted: u8) {
     static GIVING: Mutex<()> = Mutex::new(());
@@ -222,6 +265,7 @@ fn give(wanted: u8) {
         } else {
             tracing::warn!("Reflex: Streamline refused the mode; no sleep and no markers");
         }
+        cpu_bound::pace().given(given, LAST.load(Relaxed));
         ACTIVE.store(given, Relaxed);
         GIVEN.store(wanted, Relaxed);
         return;
@@ -242,6 +286,7 @@ fn give(wanted: u8) {
                 "Reflex: Skodar's Streamline refused the mode (slReflexSetOptions); no sleep and no markers"
             );
         }
+        cpu_bound::pace().given(given, LAST.load(Relaxed));
         ACTIVE.store(given, Relaxed);
         GIVEN.store(wanted, Relaxed);
         return;
@@ -252,6 +297,7 @@ fn give(wanted: u8) {
     } else {
         API.get()
     };
+    let mut pace = cpu_bound::pace();
     let active = match api {
         None => false,
         Some(Err(why)) => {
@@ -262,19 +308,7 @@ fn give(wanted: u8) {
         }
         Some(Ok(api)) => {
             let boost = wanted == Mode::Boost as u8;
-            let mut mode = SleepMode {
-                version: version::<SleepMode>(),
-                low_latency: u8::from(on),
-                boost: u8::from(boost),
-                minimum_interval_us: 0,
-                use_markers: 1,
-                use_min_queue_time: 0,
-                reserved: [0; 30],
-            };
-            // SAFETY: the host device and a structure of the version it
-            // names. The mode is the device's: a swap chain made later
-            // takes it.
-            let status = unsafe { (api.set_sleep_mode)(api.device as *mut c_void, &mut mode) };
+            let status = api.give_mode(on, boost);
             if status != 0 {
                 tracing::warn!(
                     status,
@@ -293,6 +327,7 @@ fn give(wanted: u8) {
             }
         }
     };
+    pace.given(active, LAST.load(Relaxed));
     ACTIVE.store(active, Relaxed);
     GIVEN.store(wanted, Relaxed);
 }
@@ -350,6 +385,15 @@ fn load() -> Result<Api, String> {
             Ok(f)
         }
     };
+    // SAFETY: as below.
+    let latency = find(GET_LATENCY, "NvAPI_D3D_GetLatency")
+        .ok()
+        .map(|f| unsafe {
+            std::mem::transmute::<
+                *mut c_void,
+                unsafe extern "C" fn(*mut c_void, *mut cpu_bound::LatencyResults) -> i32,
+            >(f)
+        });
     // SAFETY: each is NVAPI's function of that number, with its signature
     // from NVAPI's header.
     let (set_sleep_mode, sleep, marker) = unsafe {
@@ -372,6 +416,7 @@ fn load() -> Result<Api, String> {
         set_sleep_mode,
         sleep,
         marker,
+        latency,
     })
 }
 
@@ -427,6 +472,9 @@ static OF_THEIR_OWN: AtomicU64 = AtomicU64::new(0);
 static NOT_BEGUN: AtomicU64 = AtomicU64::new(0);
 static NOT_RUN: AtomicU64 = AtomicU64::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
+/// Ticks since the last line that went without the sleep
+/// ([`cpu_bound::sleeps_now`]).
+static UNSLEPT: AtomicU64 = AtomicU64::new(0);
 
 fn mark(api: Backend, frame: u64, kind: Kind) {
     let given = match api {
@@ -453,9 +501,15 @@ fn mark(api: Backend, frame: u64, kind: Kind) {
 /// sleep, then the simulation of a new frame begins.
 pub fn tick_begin() {
     let Some(api) = api() else { return };
+    let sleeps = match api {
+        Backend::Nvapi(api) => cpu_bound::sleeps_now(api),
+        Backend::Streamline | Backend::Skodar => true,
+    };
     // Numbered first: Streamline's sleep is for the frame about to begin.
     let frame = number();
-    {
+    if !sleeps {
+        UNSLEPT.fetch_add(1, Relaxed);
+    } else {
         let _zone = tempo_tracy::zone!("Reflex: the driver's sleep before the game tick");
         let before = Instant::now();
         let slept_ok = match api {
@@ -524,6 +578,17 @@ pub fn frame_posted(token: u64) {
 
 /// The title's submit thread begins a frame at the origin event: the oldest
 /// posted one, or with none posted one of its own.
+///
+/// Where the title's queue calls go through a line (`crate::behind`), the
+/// driver sees a frame's submissions when the line's thread makes them,
+/// which below the frame cap is after this thread has begun the next frame.
+/// The driver gives a submission to the frame whose submission began last,
+/// so a marker made here left the frame before without any work on the card
+/// in the driver's reports (one frame in four to eight of a run at 48 fps:
+/// its present's start, and no time of the driver's or the card's), and its
+/// work counted in this one. Through NVAPI the marker is therefore made by
+/// the line's thread, in the line's order ([`submit_begun`]). See
+/// `docs/notes/host-reflex-reports.md`.
 pub(crate) fn submit_begin() {
     let Some(api) = api() else { return };
     let frame = {
@@ -535,7 +600,19 @@ pub(crate) fn submit_begin() {
         submitting.current = Some(frame);
         frame.0
     };
-    mark(api, frame, Kind::SubmitStart);
+    if matches!(api, Backend::Nvapi(_)) && crate::behind::on() {
+        crate::behind::begin(frame);
+    } else {
+        mark(api, frame, Kind::SubmitStart);
+    }
+}
+
+/// The line's thread comes to the submissions of `frame`
+/// ([`submit_begin`]).
+pub(crate) fn submit_begun(frame: u64) {
+    if let Some(api) = api() {
+        mark(api, frame, Kind::SubmitStart);
+    }
 }
 
 /// The title presents: the frame its submission ends and its present
@@ -560,6 +637,7 @@ pub(crate) fn present_begin_of(called: Option<(u64, bool)>) -> u64 {
     if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
     mark(api, frame, Kind::SubmitEnd);
     mark(api, frame, Kind::PresentStart);
+    cpu_bound::pace().presented(frame);
     PRESENTING.store(frame, Relaxed);
     frame
 }
@@ -581,8 +659,9 @@ pub(crate) fn line() {
     }
     let sleeps = SLEEPS.swap(0, Relaxed);
     let slept = SLEPT_US.swap(0, Relaxed);
+    let unslept = UNSLEPT.swap(0, Relaxed);
     tracing::debug!(
-        "Reflex since the last line: {} sleeps before a game tick, {:.1} ms on average, the longest {:.1} ms; presents with a tick's frame number {} and with one of their own {}; built frames the render thread did not begin {} and posted ones the submit thread did not {}; calls refused {}",
+        "Reflex since the last line: {} sleeps before a game tick, {:.1} ms on average, the longest {:.1} ms; presents with a tick's frame number {} and with one of their own {}; built frames the render thread did not begin {} and posted ones the submit thread did not {}; calls refused {}; ticks without a sleep {unslept}",
         sleeps,
         slept as f64 / 1e3 / sleeps.max(1) as f64,
         LONGEST_US.swap(0, Relaxed) as f64 / 1e3,
@@ -592,4 +671,5 @@ pub(crate) fn line() {
         NOT_RUN.swap(0, Relaxed),
         REFUSED.swap(0, Relaxed),
     );
+    cpu_bound::line(unslept);
 }
