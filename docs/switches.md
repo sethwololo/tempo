@@ -40,7 +40,7 @@ start.
 | Switch | Setting |
 |---|---|
 | `TEMPO_RESOLUTION` | Output size, at the title's start (`2560x1440`, `1920x1080`, ...). |
-| `TEMPO_FRAME_RATE` | Frame-rate cap: 30, 40 or 60. |
+| `TEMPO_FRAME_RATE` | Frame-rate cap: 30, 40 or 60. Another number is written to the title as it is: 240 lifts the cap for a measurement ([notes/paired-measurement.md](notes/paired-measurement.md)); not tried for play. |
 | `TEMPO_UPSCALER` | `dlss`, `fsr`, or `off` (the title's own upscaler, its imports left unhooked). |
 | `TEMPO_UPSCALER_SCALE` | Render size while DLSS or FSR upscales, a part of each side of the output. |
 | `TEMPO_SHARPENING` | Sharpening of the upscaled picture, 0 to 1. |
@@ -122,6 +122,7 @@ start.
 | `TEMPO_SHADER_NAMES` | A file of `hash<TAB>name` lines naming programs in those sums and in the profiler. |
 | `TEMPO_TRACY_WAIT=<seconds>` | Waits that long for the Tracy profiler to connect. |
 | `TEMPO_TRACY_FINE=1` | Tracy zones in the hottest paths too. |
+| `TEMPO_AB=<switch>[:seconds]` | A paired measurement inside one run (`tempo_gpu::paired`, [notes/paired-measurement.md](notes/paired-measurement.md)): the named on/off switch is held off and on by turns, window by window (5 seconds unless said; off, on, on, off, then on, off, off, on), from the first frame, and each window ends with a line of what its frames cost after its first second (time between presents, processor time, draws). `tempo paired <log>` weighs the difference against the run's own noise. Only a switch read at each use follows (the line counts its reads), and only one whose two paths may change places while the layer runs should be named; a name no switch has makes a control run. |
 | `TEMPO_NOTE_BUFFERS=1` | A log line for each host object of 1 MiB or more as it is made and destroyed. |
 | `TEMPO_STACKS=<seconds>,...` | Every thread's stack at those times (diagnostics). |
 | `TEMPO_CAPTURE=<folder>` | Presented frames as PNG (each power of two, and on demand with F5 in a build with diagnostics). |

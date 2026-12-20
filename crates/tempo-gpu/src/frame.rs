@@ -42,6 +42,15 @@ static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
 /// The interval the title's frame-rate cap makes, in microseconds; 0 before one is known.
 static CAP_US: AtomicU64 = AtomicU64::new(0);
 static FRAME: AtomicU64 = AtomicU64::new(0);
+/// Microseconds the title's waits for a frame's origin slept for the tick, so far.
+static PACED_US: AtomicU64 = AtomicU64::new(0);
+
+/// The time the title's waits for a frame's origin have slept for the clock's tick so far, in
+/// microseconds: with the driver's sleep before the game ticks (`crate::reflex::slept_us`), what
+/// the frames had to spare (`crate::paired`).
+pub(crate) fn paced_us() -> u64 {
+    PACED_US.load(Ordering::Relaxed)
+}
 
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
     CLOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -186,6 +195,9 @@ pub(crate) extern "system" fn wait(
         wait = Duration::ZERO;
     }
     crate::framewaits::slept(wait.min(limit).as_micros() as u64);
+    if origin {
+        PACED_US.fetch_add(wait.min(limit).as_micros() as u64, Ordering::Relaxed);
+    }
     crate::reflex::paced(wait.min(limit).as_micros() as u64);
     let hr = if wait > limit {
         std::thread::sleep(limit);
