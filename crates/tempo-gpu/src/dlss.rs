@@ -2334,7 +2334,7 @@ pub(crate) fn report(frames: f64) {
          with nothing recorded (no host list or resource), {:.2} without an exposure texture; {fsr}; queries {:.2} \
          phase counts, {:.2} jitters, {:.2} memory, {:.2} other; jitter passed {jitter}; pre-exposure passed {pre}; \
          last render {}x{}, output {}x{}; since the start {} DLSS features made, {} released, {} mode picks answered \
-         with FidelityFX",
+         with FidelityFX; {:.2} dispatches of a denoiser left out for Ray Reconstruction",
         per(&EVALUATED),
         per(&RECONSTRUCTED),
         per(&HIT_DISTANCES),
@@ -2353,6 +2353,7 @@ pub(crate) fn report(frames: f64) {
         CREATED.load(Relaxed),
         RELEASED.load(Relaxed),
         FORCED.load(Relaxed),
+        crate::rrsignal::take_left_out() as f64 / frames,
     );
 }
 

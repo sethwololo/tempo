@@ -504,6 +504,8 @@
   "settings.reflex.label": "NVIDIA Reflex",
   "settings.resolution.about": "La taille de l'image et de la fenêtre du jeu. Par défaut, la taille de l'écran (la plus grande de la liste qui y tient).",
   "settings.resolution.label": "Résolution",
+  "settings.rr_glass.about": "Avec Ray Reconstruction activé, les reflets dans le verre lui parviennent avec moins du filtrage propre au jeu, comme les autres reflets. Désactivé, le jeu les filtre entièrement avant.",
+  "settings.rr_glass.label": "Ray Reconstruction sur le verre",
   "settings.rr_model.about": "Le modèle avec lequel DLSS Ray Reconstruction débruite (Ray Reconstruction activé) : D, E ou F. Par défaut, c'est le choix du pilote.",
   "settings.rr_model.label": "Modèle Ray Reconstruction",
   "settings.safe_mode.about": "Upscaler, génération d'images et Reflex désactivés et aucun mod chargé au prochain démarrage, quoi que disent leurs lignes : pour un jeu qui ne démarre pas ou affiche une image incorrecte.",

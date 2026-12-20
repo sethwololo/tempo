@@ -313,7 +313,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .ok()
             .filter(|v| (80.0..=500.0).contains(v)),
         // One of the option's own values, by its text.
-        Target::Reflex | Target::RayReconstruction | Target::HdrTonemap | Target::HdrGrade(_) => s
+        Target::Reflex
+        | Target::RayReconstruction
+        | Target::RrGlass
+        | Target::HdrTonemap
+        | Target::HdrGrade(_) => s
             .choices
             .iter()
             .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
@@ -378,6 +382,9 @@ fn ours(target: Target, value: Option<f64>) {
         }
         Target::Upscaler => tempo_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
         Target::RayReconstruction => tempo_gpu::dlss::ask_rr(value == Some(1.0)),
+        Target::RrGlass => {
+            tempo_gpu::rrsignal::ask(tempo_gpu::rrsignal::RrSignal::Glass, value == Some(1.0))
+        }
         Target::UpscalerScale => tempo_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
         Target::Sharpening => tempo_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::Exposure => tempo_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
@@ -429,7 +436,8 @@ fn ours_status(def: &Setting) -> String {
         Target::Sharpening => tempo_gpu::sharpen::status(),
         Target::Exposure => tempo_gpu::planes::exposure_status(),
         Target::HdrTonemap => tempo_gpu::tonemap::status(),
-        Target::HudPlacement
+        Target::RrGlass
+        | Target::HudPlacement
         | Target::HudScale
         | Target::PerfOverlay(_)
         | Target::HdrPaperWhite
@@ -770,6 +778,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Reflex
             | Target::Upscaler
             | Target::RayReconstruction
+            | Target::RrGlass
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator
@@ -809,6 +818,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Reflex
             | Target::Upscaler
             | Target::RayReconstruction
+            | Target::RrGlass
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator

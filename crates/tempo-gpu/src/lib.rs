@@ -131,6 +131,7 @@ pub mod root;
 pub mod rootsize;
 mod rrdecode;
 mod rrhit;
+pub mod rrsignal;
 mod rt;
 mod safecopy;
 mod sampler;

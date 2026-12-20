@@ -206,7 +206,7 @@ impl Setting {
                 "renodrt_tone_mapper",
                 "Needs RenoDRT as the HDR tone mapper",
             ),
-            "rr_model" => (
+            "rr_model" | "rr_glass" => (
                 "ray_reconstruction",
                 &["on"],
                 "ray_reconstruction_on",

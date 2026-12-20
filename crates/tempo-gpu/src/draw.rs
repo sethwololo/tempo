@@ -5832,7 +5832,9 @@ impl State {
             once!("dispatch: dropped, with a graphics pipeline");
             return;
         }
-        let p = self.rr_variant(p);
+        let Some(p) = self.rr_variant(p) else {
+            return;
+        };
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
@@ -6912,15 +6914,26 @@ impl State {
     }
 
     /// The host pipeline a dispatch with `p`, the bound compute pipeline's,
-    /// runs with: its Ray Reconstruction variant
-    /// (`crate::pipeline::rr_pipeline`) in the frames Ray Reconstruction
-    /// denoises (`crate::dlss::rr_denoising`), for a program that has one;
-    /// `p` itself otherwise.
-    fn rr_variant<'p>(&self, p: &'p HostPipeline) -> &'p HostPipeline {
+    /// runs with: `p` itself, but in the frames Ray Reconstruction denoises
+    /// (`crate::dlss::rr_denoising`), where the program is a denoiser of a
+    /// signal asked for (`crate::rrsignal`): its Ray Reconstruction variant
+    /// (`crate::pipeline::rr_pipeline`) once that is made, or `None`, the
+    /// dispatch left out, for a denoiser that works in place over its signal.
+    fn rr_variant<'p>(&self, p: &'p HostPipeline) -> Option<&'p HostPipeline> {
         if !crate::dlss::rr_denoising() {
-            return p;
+            return Some(p);
         }
-        crate::pipeline::rr_pipeline(self.pipeline as This).unwrap_or(p)
+        let Some(signal) = crate::pipeline::rr_signal(self.pipeline as This) else {
+            return Some(p);
+        };
+        if !crate::rrsignal::asked(signal) {
+            return Some(p);
+        }
+        if signal.left_out() {
+            crate::rrsignal::left_out(signal);
+            return None;
+        }
+        Some(crate::pipeline::rr_pipeline(self.pipeline as This).unwrap_or(p))
     }
 
     /// Before a dispatch of `p`: while ray reconstruction runs, the
@@ -9009,7 +9022,11 @@ impl State {
             return false;
         };
         let p = if kind == DISPATCH && p.compute {
-            self.rr_variant(p)
+            // (left out: done, nothing of it runs)
+            let Some(p) = self.rr_variant(p) else {
+                return true;
+            };
+            p
         } else {
             p
         };

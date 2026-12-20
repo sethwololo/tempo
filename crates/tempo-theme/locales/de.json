@@ -504,6 +504,8 @@
   "settings.reflex.label": "NVIDIA Reflex",
   "settings.resolution.about": "Die Größe von Bild und Fenster des Spiels. Auf Standard die Größe des Monitors (die größte aus der Liste, die darauf passt).",
   "settings.resolution.label": "Auflösung",
+  "settings.rr_glass.about": "Bei eingeschalteter Ray Reconstruction erreichen die Spiegelungen in Glas sie mit weniger von der eigenen Filterung des Spiels, wie die übrigen Spiegelungen. Aus: Das Spiel filtert sie vorher vollständig.",
+  "settings.rr_glass.label": "Ray Reconstruction auf Glas",
   "settings.rr_model.about": "Das Modell, mit dem DLSS Ray Reconstruction entrauscht (Ray Reconstruction an): D, E oder F. Standard ist die Wahl des Treibers.",
   "settings.rr_model.label": "Ray-Reconstruction-Modell",
   "settings.safe_mode.about": "Upscaler, Frame-Generierung und Reflex beim nächsten Start aus und keine Mod geladen, was auch immer ihre Zeilen sagen: für ein Spiel, das nicht startet oder ein falsches Bild zeigt.",
