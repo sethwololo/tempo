@@ -1452,6 +1452,15 @@ pub const SETTINGS: &[Setting] = &[
         &[c("full", 1.0)],
     ),
     launch(
+        Page::RayTracing,
+        "rt_cache_cells",
+        "Light cache cells",
+        "How long the game's light cache keeps a place that only its own rays reach. The game's own is 64 frames; long is 255: far trees and buildings in a reflection no longer go dark every few seconds where the view is wide.",
+        "TEMPO_RT_CACHE_CELLS",
+        "64 frames",
+        &[c("long", 1.0)],
+    ),
+    launch(
         Page::Effects,
         "anisotropy",
         "Anisotropic filtering",
