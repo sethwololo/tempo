@@ -4391,8 +4391,8 @@ fn owned_upload(shadow: &Arc<Shadow>, why: Upload) {
 /// [`Shadow::written_since`]: every close sends the whole copy.
 const WRITTEN_NEVER: u64 = u64::MAX;
 
-/// What a write lock's close sends of the buffer object's copy `shadow` (a
-/// taken buffer's with the experiment [`TAKEN_WRITTEN`]):
+/// What a write lock's close sends of the buffer object's copy `shadow` (or
+/// a taken buffer's, [`TAKEN_WRITTEN`]):
 /// `None`, all of it; else the spans of it (offsets from its start) the
 /// title wrote since its last upload, at the kernel's 4 KiB pages
 /// (`crate::watch::written_spans`). The rest of the copy already holds the
@@ -4424,8 +4424,8 @@ fn written_since(shadow: &Shadow, why: Upload) -> Option<Vec<(usize, usize)>> {
     let object = shadow.uploaded.as_ref();
     let asked = match object {
         Some(_) => ASKED.get(),
-        // The experiment ([`TAKEN_WRITTEN`]): a taken buffer's copy that is
-        // not a readback object's.
+        // A taken buffer's copy that is not a readback object's
+        // ([`TAKEN_WRITTEN`]).
         None => shadow.taken && shadow.readback.is_none() && !shadow.pieces && TAKEN_WRITTEN.get(),
     };
     if !asked {
@@ -4467,30 +4467,32 @@ fn written_since(shadow: &Shadow, why: Upload) -> Option<Vec<(usize, usize)>> {
     Some(spans)
 }
 
-/// Experiment `TEMPO_TAKEN_WRITTEN_PAGES=1`: a write lock's close on a taken
-/// buffer (not a readback object's) sends only the pages the title wrote
-/// since the copy's last upload, as a buffer object's ([`written_since`]).
+/// A write lock's close on a taken buffer (not a readback object's) sends
+/// only the pages the title wrote since the copy's last upload, as a buffer
+/// object's ([`written_since`]); `TEMPO_TAKEN_WRITTEN_PAGES=0` sends the
+/// whole copy. On by default since 2026-12-20 (the user's decision; an
+/// experiment before).
 /// It changes what the copy holds: shaders write most of these copies in
 /// place, and what they wrote in pages the title did not write since stays
 /// there, as in the console's one memory, where a whole close puts title
 /// memory's bytes (which never saw the shaders' writes) back over it.
 ///
-/// On the balcony of one run nine closes a frame sent 8.0 MB; with the
-/// experiment 0.76 MB (six closes sent 0.54 MB of written pages, the others
+/// On the balcony of one run nine closes a frame sent 8.0 MB whole; with
+/// the written pages alone 0.76 MB (six closes sent 0.54 MB of them, the others
 /// were a copy's first or mostly written), and the closes' time on the
 /// title's threads went from 1.3-1.5 to 0.93-0.99 ms a frame; the pictures
 /// were alike. Sending whole only the copies the card had written, to keep
-/// them as they are without the experiment, left 5.8 MB: the card writes
-/// eight of the nine.
-static TAKEN_WRITTEN: tempo_switch::Flag = tempo_switch::Flag::off("TEMPO_TAKEN_WRITTEN_PAGES");
+/// them as a whole close leaves them, left 5.8 MB: the card writes eight of
+/// the nine.
+static TAKEN_WRITTEN: tempo_switch::Flag = tempo_switch::Flag::on("TEMPO_TAKEN_WRITTEN_PAGES");
 
-/// The experiment's counts since the start: closes that sent only what was
+/// The taken buffers' counts since the start: closes that sent only what was
 /// written, their bytes sent, bytes not sent (by them and by closes with
 /// nothing written), closes with nothing written, closes that sent all of
 /// it.
 static TAKEN_CLOSES: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
-/// The experiment's line (with `TEMPO_PAR_WAITS`' lines).
+/// The taken buffers' line (with `TEMPO_PAR_WAITS`' lines).
 pub(crate) fn taken_written_report(frames: f64) {
     static LAST: Mutex<[u64; 5]> = Mutex::new([0; 5]);
     if !TAKEN_WRITTEN.get() || frames <= 0.0 {
