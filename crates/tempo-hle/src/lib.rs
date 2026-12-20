@@ -37,6 +37,7 @@ pub mod mouselook;
 pub mod picker;
 pub mod rainrange;
 mod registry;
+pub mod rtrays;
 pub mod runtime;
 pub mod settings;
 pub mod spatial_fallback;

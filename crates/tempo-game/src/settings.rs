@@ -1443,6 +1443,15 @@ pub const SETTINGS: &[Setting] = &[
         &[v("native", 0.0, ""), c("streamline", 1.0)],
     ),
     launch(
+        Page::RayTracing,
+        "rt_reflection_rays",
+        "Reflection rays",
+        "How many rays trace the reflections. The game's own is one ray to four pixels of the rendered picture, filtered up; full is one a pixel, at any global illumination quality: sharper, steadier reflections for more of the card's time. Game build 1.0.2.1 only.",
+        "TEMPO_RT_REFLECTION_RAYS",
+        "one to four pixels",
+        &[c("full", 1.0)],
+    ),
+    launch(
         Page::Effects,
         "anisotropy",
         "Anisotropic filtering",
