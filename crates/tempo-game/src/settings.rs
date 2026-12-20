@@ -67,6 +67,10 @@ pub enum Target {
     /// DLSS Ray Reconstruction in place of Super Resolution while DLSS
     /// upscales (`tempo_gpu::dlss` `ask_rr`): 0 off, 1 on.
     RayReconstruction,
+    /// While Ray Reconstruction denoises, the title's own denoiser of the
+    /// reflections in glass held back as the opaque ones' is
+    /// (`tempo_gpu::rrsignal`): 0 off, 1 on.
+    RrGlass,
     /// The upscaled picture's sharpening (`tempo_gpu::sharpen`): 0 off
     /// to 1.
     Sharpening,
@@ -125,6 +129,7 @@ impl Target {
             Target::OutputSize { .. } => Some("the display's size"),
             Target::Upscaler => Some("off"),
             Target::RayReconstruction => Some("off"),
+            Target::RrGlass => Some("off"),
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("off"),
             Target::Reflex => Some("on"),
@@ -163,6 +168,7 @@ impl Target {
             | Target::Reflex
             | Target::Upscaler
             | Target::RayReconstruction
+            | Target::RrGlass
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator
@@ -599,7 +605,7 @@ pub const SECTIONS: &[Section] = &[
         Page::Upscaling,
         "ray_reconstruction",
         "Ray Reconstruction",
-        &["ray_reconstruction", "rr_model"],
+        &["ray_reconstruction", "rr_model", "rr_glass"],
     ),
     section(
         Page::Upscaling,
@@ -870,6 +876,16 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::RayReconstruction,
         choices: SWITCH,
         when: When::Reset,
+        env: None,
+    },
+    Setting {
+        key: "rr_glass",
+        page: Page::Upscaling,
+        label: "Ray Reconstruction on glass",
+        about: "With Ray Reconstruction on, the reflections in glass reach it with less of the game's own filtering, as the other reflections do. Off, the game filters them fully first.",
+        target: Target::RrGlass,
+        choices: SWITCH,
+        when: When::Now,
         env: None,
     },
     Setting {

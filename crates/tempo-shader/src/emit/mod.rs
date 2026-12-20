@@ -733,8 +733,19 @@ pub fn has_rr_variant(hash: u64) -> bool {
     by_hash::rr_variant_of(hash) != by_hash::RrReflections::default()
 }
 
-/// [`translate`] of a container as its Ray Reconstruction variant: the temporal
-/// resolve of the title's opaque ray-traced reflections ([`has_rr_variant`])
+pub use by_hash::RrSignal;
+
+/// The ray-traced signal the program whose hash is `hash` denoises, if it is
+/// one whose denoiser can be held back while DLSS Ray Reconstruction denoises:
+/// by a variant of its translation ([`has_rr_variant`]), or by leaving its
+/// dispatches out ([`RrSignal::left_out`]).
+pub fn rr_signal_of(hash: u64) -> Option<RrSignal> {
+    by_hash::rr_signal_of(hash)
+}
+
+/// [`translate`] of a container as its Ray Reconstruction variant: a temporal
+/// resolve of the title's ray-traced reflections ([`has_rr_variant`]: the
+/// opaque ones' and the glass's)
 /// with its history held to fewer frames, for the frames DLSS Ray
 /// Reconstruction denoises (`bitcode::opt`'s `rr_reflections`,
 /// `docs/notes/rt-reflection-denoiser.md`). Any other program translates as by

@@ -551,6 +551,54 @@ pub(super) fn opt_passes_of(h: u64) -> Option<u32> {
 const RT_OPAQUE_TEMPORAL_RESOLVE: u64 = 0x7188_3e40_620a_567a;
 const RT_OPAQUE_SPATIAL_FILTER_STD: u64 = 0x6338_1c32_50b2_87fa;
 const RT_OPAQUE_SPATIAL_FILTER: u64 = 0xff6f_df23_ce0b_9048;
+/// The temporal resolve of the reflections in glass (`CS_TemporalResolve1_Alpha`): it blends its
+/// history as the opaque resolve does, and runs every frame with the title's settings as they
+/// come. The water's (`CS_TemporalResolve2_Water`, `9a33a94e28209a2f`) is a program of another
+/// shape, with no such blend, and has no variant (`docs/notes/rt-signals.md`).
+const RT_GLASS_TEMPORAL_RESOLVE: u64 = 0x3499_2f2b_65a7_89a5;
+/// The denoisers of the local lights' ray-traced shadow mask, which work in place over the
+/// mask: `CS_DenoiseShadowMaskLDSPacked` at the title's own level of those shadows,
+/// `CS_DenoiseShadowMaskPoissonDisc` and `CS_DenoiseShadowMaskLDS` above it
+/// (`docs/notes/rt-signals.md`).
+const RT_LOCAL_SHADOW_DENOISERS: [u64; 3] = [
+    0x0ea6_fac3_8d09_6770,
+    0xb1eb_5db3_61c1_0621,
+    0xa7ea_75e2_653e_54d1,
+];
+
+/// A ray-traced signal of the title's whose denoiser can be held back while DLSS Ray
+/// Reconstruction denoises: each is asked for apart (`tempo_gpu::rrsignal`), the opaque
+/// reflections with Ray Reconstruction itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RrSignal {
+    /// The opaque reflections: their temporal resolve's history is capped ([`rr_variant_of`]).
+    Opaque,
+    /// The reflections in glass: likewise.
+    Glass,
+    /// The local lights' shadow mask: its denoiser, which works in place, is not dispatched.
+    LocalShadows,
+}
+
+impl RrSignal {
+    /// Whether the signal's programs are left out of the frame (their dispatches not made)
+    /// rather than run as a variant of their translation.
+    pub fn left_out(self) -> bool {
+        matches!(self, RrSignal::LocalShadows)
+    }
+}
+
+/// The signal the program with hash `h` denoises, if it is one Ray Reconstruction can take
+/// the place of.
+pub(super) fn rr_signal_of(h: u64) -> Option<RrSignal> {
+    match h {
+        RT_OPAQUE_TEMPORAL_RESOLVE | RT_OPAQUE_SPATIAL_FILTER_STD | RT_OPAQUE_SPATIAL_FILTER => {
+            Some(RrSignal::Opaque)
+        }
+        RT_GLASS_TEMPORAL_RESOLVE => Some(RrSignal::Glass),
+        h if RT_LOCAL_SHADOW_DENOISERS.contains(&h) => Some(RrSignal::LocalShadows),
+        _ => None,
+    }
+}
 
 thread_local! {
     /// The program being emitted on this thread is its Ray Reconstruction variant
@@ -585,6 +633,15 @@ fn rr_rt_blend() -> Option<f32> {
     }
 }
 
+/// The cap of the glass resolve's history weight in its Ray Reconstruction variant, from its
+/// switch's number read as [`rr_rt_blend`] reads the opaque resolve's: 0.9 unset.
+fn rr_blend(given: Option<f32>) -> Option<f32> {
+    match given {
+        None => Some(0.9),
+        Some(c) => (c.is_finite() && c < 0.999).then(|| c.clamp(0.0, 0.99)),
+    }
+}
+
 /// Whether the neighbour blurs before the temporal resolve take no samples in their Ray
 /// Reconstruction variant: only with `TEMPO_RR_RT_BLUR=0` (an experiment's switch). They are
 /// kept: without them the outliers are more, and the picture no cleaner.
@@ -614,6 +671,12 @@ pub(super) fn rr_variant_of(h: u64) -> RrReflections {
         RT_OPAQUE_SPATIAL_FILTER_STD | RT_OPAQUE_SPATIAL_FILTER => RrReflections {
             history_cap: None,
             no_blur: rr_rt_no_blur(),
+        },
+        // (`TEMPO_RR_GLASS_BLEND`: an experiment's switch, as `TEMPO_RR_RT_BLEND` is the opaque
+        // resolve's.)
+        RT_GLASS_TEMPORAL_RESOLVE => RrReflections {
+            history_cap: rr_blend(tempo_switch::number!("TEMPO_RR_GLASS_BLEND", f32)),
+            no_blur: false,
         },
         _ => RrReflections::default(),
     }
@@ -1022,7 +1085,8 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     let rr = rr_variant_of(h);
     if rr != RrReflections::default()
         && (tempo_switch::number!("TEMPO_RR_RT_BLEND", f32).is_some()
-            || tempo_switch::number!("TEMPO_RR_RT_BLUR", u32).is_some())
+            || tempo_switch::number!("TEMPO_RR_RT_BLUR", u32).is_some()
+            || tempo_switch::number!("TEMPO_RR_GLASS_BLEND", f32).is_some())
     {
         f.u64(13);
         match rr.history_cap {
@@ -1121,13 +1185,42 @@ mod tests {
             );
             assert!(!super::super::has_rr_variant(h));
         }
-        // (the glass resolve: not in the G-buffer the guides come from)
-        let glass = 0x3499_2f2b_65a7_89a5;
+        // (the glass's resolve: a variant too, asked for apart; the water's has none)
+        if std::env::var_os("TEMPO_RR_GLASS_BLEND").is_none() {
+            let h = RT_GLASS_TEMPORAL_RESOLVE;
+            assert_eq!(rr_reflections_of(h), RrReflections::default());
+            assert_eq!(as_rr_variant(|| rr_reflections_of(h)), capped);
+            assert!(super::super::has_rr_variant(h));
+        }
+        assert!(!super::super::has_rr_variant(0x9a33_a94e_2820_9a2f));
+    }
+
+    /// Each program of a denoiser Ray Reconstruction can take the place of names its signal,
+    /// the shadow mask's are left out of the frame and have no variant, and no other program
+    /// names one.
+    #[test]
+    fn a_denoiser_names_its_signal() {
         assert_eq!(
-            as_rr_variant(|| rr_reflections_of(glass)),
-            RrReflections::default()
+            rr_signal_of(RT_OPAQUE_TEMPORAL_RESOLVE),
+            Some(RrSignal::Opaque)
         );
-        assert!(!super::super::has_rr_variant(glass));
+        assert_eq!(
+            rr_signal_of(RT_OPAQUE_SPATIAL_FILTER),
+            Some(RrSignal::Opaque)
+        );
+        assert_eq!(
+            rr_signal_of(RT_GLASS_TEMPORAL_RESOLVE),
+            Some(RrSignal::Glass)
+        );
+        for h in RT_LOCAL_SHADOW_DENOISERS {
+            assert_eq!(rr_signal_of(h), Some(RrSignal::LocalShadows));
+            assert!(RrSignal::LocalShadows.left_out());
+            assert!(!super::super::has_rr_variant(h));
+        }
+        assert!(!RrSignal::Glass.left_out());
+        // (the glass's transmission pass, and a program of no denoiser)
+        assert_eq!(rr_signal_of(0xcad2_edef_5ece_a3ba), None);
+        assert_eq!(rr_signal_of(0), None);
     }
 
     /// Each program once per table: of a hash [`TABLE`], [`WHOLE`] or [`OWN_BARRIERS`] names

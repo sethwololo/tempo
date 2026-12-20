@@ -504,6 +504,8 @@
   "settings.reflex.label": "NVIDIA Reflex",
   "settings.resolution.about": "ゲームの画面とウィンドウのサイズ。既定のままなら、ディスプレイのサイズ（一覧のうち収まる最大のもの）になります。",
   "settings.resolution.label": "解像度",
+  "settings.rr_glass.about": "Ray Reconstruction がオンのとき、ガラスの反射も他の反射と同じく、ゲーム自身のフィルターを弱めた状態で渡します。オフでは、ゲームが先に完全にフィルターをかけます。",
+  "settings.rr_glass.label": "ガラスの Ray Reconstruction",
   "settings.rr_model.about": "DLSS Ray Reconstruction がノイズ除去に使うモデル（Ray Reconstruction がオンのとき）：D、E または F。既定はドライバーの選択です。",
   "settings.rr_model.label": "Ray Reconstruction モデル",
   "settings.safe_mode.about": "各項目の設定にかかわらず、次回起動時にアップスケーラー、フレーム生成、Reflex をオフにし、MOD も読み込みません：ゲームが起動しない、または画面がおかしい場合に使います。",

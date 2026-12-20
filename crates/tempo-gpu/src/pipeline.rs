@@ -597,6 +597,8 @@ struct Pipeline {
     /// Its Ray Reconstruction variant's ([`rr_pipeline`]), queued when a
     /// dispatch first asks for it; `None` for a pipeline that has none.
     rr: OnceLock<Option<Arc<make::Pending>>>,
+    /// The ray-traced signal its program denoises ([`rr_signal`]), if one.
+    rr_signal: OnceLock<Option<tempo_shader::emit::RrSignal>>,
     /// One of the ray-tracing structure builder's ([`of_builder`]): never made nor run.
     builder: bool,
 }
@@ -652,12 +654,34 @@ pub(crate) fn quad_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     )
 }
 
+/// The ray-traced signal a title compute pipeline's program denoises, where
+/// it is one whose denoiser can be held back while Ray Reconstruction
+/// denoises (`tempo_shader::emit::rr_signal_of`, `crate::rrsignal`); `None`
+/// for any other pipeline.
+pub(crate) fn rr_signal(this: This) -> Option<tempo_shader::emit::RrSignal> {
+    if this.is_null() {
+        return None;
+    }
+    let p = pipeline(this);
+    *p.rr_signal.get_or_init(|| {
+        let [program] = &p.shaders[..] else {
+            return None;
+        };
+        if program.stage != "compute" {
+            return None;
+        }
+        u64::from_str_radix(&program.hash, 16)
+            .ok()
+            .and_then(tempo_shader::emit::rr_signal_of)
+    })
+}
+
 /// The Ray Reconstruction variant of a title compute pipeline's host
 /// pipeline: its program's variant in place of the program
-/// (`tempo_shader::emit::translate_rr_variant`: the temporal resolve of the
-/// title's opaque ray-traced reflections with its history held to fewer
+/// (`tempo_shader::emit::translate_rr_variant`: a temporal resolve of the
+/// title's ray-traced reflections with its history held to fewer
 /// frames, `docs/notes/rt-reflection-denoiser.md`). `None` for a pipeline
-/// that has none (all but that one), while it is being made, or if it cannot be made:
+/// that has none (all but those), while it is being made, or if it cannot be made:
 /// the dispatch then runs the program as the title's.
 pub(crate) fn rr_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     if this.is_null() {
@@ -900,6 +924,7 @@ fn hand_out(
         host,
         quad,
         rr: OnceLock::new(),
+        rr_signal: OnceLock::new(),
         builder,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),

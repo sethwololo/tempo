@@ -504,6 +504,8 @@
   "settings.reflex.label": "NVIDIA Reflex",
   "settings.resolution.about": "游戏画面和窗口的尺寸。保持默认时为显示器的尺寸（列表中能容纳的最大一项）。",
   "settings.resolution.label": "分辨率",
+  "settings.rr_glass.about": "开启 Ray Reconstruction 时，玻璃中的反射与其他反射一样，经过较少的游戏自身滤波后交给它。关闭时，游戏先对其完整滤波。",
+  "settings.rr_glass.label": "玻璃上的 Ray Reconstruction",
   "settings.rr_model.about": "DLSS Ray Reconstruction 降噪所用的模型（Ray Reconstruction 开启时）：D、E 或 F。默认由驱动选择。",
   "settings.rr_model.label": "Ray Reconstruction 模型",
   "settings.safe_mode.about": "下次启动时关闭超分辨率器、帧生成和 Reflex，并且不加载任何模组，无论它们各自的选项如何：用于游戏无法启动或画面不正常的情况。",
