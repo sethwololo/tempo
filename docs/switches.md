@@ -62,6 +62,7 @@ start.
 | `TEMPO_HDR_PAPER_WHITE` | On an HDR10 output, the brightness in nits of white in the layer's panels and in the interface where the title hands it over as a plane of its own: 80 to 500 (203 by default). The scene's brightness, peak and black level are the title's own settings (the `hdr_brightness`, `hdr_peak` and `hdr_black_level` rows; `docs/notes/hdr.md`). |
 | `TEMPO_DLSS_RR_PRESET` | Ray Reconstruction's model: `d`, `e` or `f` (the driver's by default). |
 | `TEMPO_RT_REFLECTION_RAYS` | The rate of the ray-traced reflections: `full` traces one ray a pixel of the render size at every tier of global illumination (the title's own, by default: one ray to four pixels below the ultra tier). The `rt_reflection_rays` row (`docs/notes/rt-quality-tiers.md`). |
+| `TEMPO_RT_CACHE_CELLS` | The life of the cells of the title's irradiance cache that only the cache's own rays mark: `long` is 255 frames (the title's own, by default: 64), so what a reflection shows far away keeps its sun where the view is wide. The `rt_cache_cells` row (`docs/notes/irradiance-cache-cells.md`). |
 | `TEMPO_FG_BACKEND` | DLSS frame generation's path: the layer's own (`native`, the default) or `streamline`. |
 | `TEMPO_NO_VIGNETTE=1` | The title's darkening toward the corners left out. |
 | `TEMPO_NO_SCREEN_GRADIENT=1` | The title's dark top and bottom edges left out. |

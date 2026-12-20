@@ -75,13 +75,22 @@ const NO_SCREEN_GRADIENT_DM: &[Code] = include!("by_hash/no_screen_gradient_dm.r
 /// [`NO_VIGNETTE`].
 const NO_LENS_FLARE: &[Code] = include!("by_hash/no_lens_flare.rs");
 
+/// `TEMPO_RT_CACHE_CELLS=long` (the `rt_cache_cells` row): entries of [`CODE`]'s kind that make
+/// the cells the irradiance cache's own rays mark live 255 frames, not 64; see the file. Off, as
+/// [`NO_VIGNETTE`].
+const LONG_CACHE_CELLS: &[Code] = include!("by_hash/long_cache_cells.rs");
+
+fn long_cache_cells() -> bool {
+    tempo_switch::word!("TEMPO_RT_CACHE_CELLS", ["long"]).is_some()
+}
+
 fn no_lens_flare() -> bool {
     tempo_switch::flag!("TEMPO_NO_LENS_FLARE")
 }
 
-/// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`] and
-/// [`NO_LENS_FLARE`]) for a program's GFX10 code as stored, on this host, in the table's order: a
-/// program may have several, each a stretch of its own.
+/// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`],
+/// [`NO_LENS_FLARE`] and [`LONG_CACHE_CELLS`]) for a program's GFX10 code as stored, on this
+/// host, in the table's order: a program may have several, each a stretch of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
     let asked = super::postfx::asked();
@@ -89,6 +98,7 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (asked.vignette, NO_VIGNETTE),
         (asked.gradient, NO_SCREEN_GRADIENT_DM),
         (no_lens_flare(), NO_LENS_FLARE),
+        (long_cache_cells(), LONG_CACHE_CELLS),
     ];
     CODE.iter()
         .chain(
