@@ -38,7 +38,7 @@ use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-use windows::core::{Interface, s};
+use windows::core::Interface;
 use windows_sys::Win32::Foundation::{GetLastError, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, GetWriteWatch, MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT,
@@ -66,39 +66,7 @@ const TILE: usize = 64 << 10;
 /// reads only where it equals nothing the probe writes, so that no load is
 /// dropped; thread 0 stores the element at `probe` (bytes) into `dst`, for
 /// the check that the card read what the CPU wrote.
-const SHADER: &str = r"
-ByteAddressBuffer src : register(t0);
-RWByteAddressBuffer dst : register(u0);
-cbuffer c : register(b0) { uint stride; uint probe; uint write; uint mark; };
-[numthreads(256, 1, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
-    if (write == 2) {
-        dst.Store4(id.x * 16, uint4(id.x, 0, mark, id.x * 4));
-        return;
-    }
-    if (write == 3) {
-        dst.Store(id.x * 4, id.x);
-        return;
-    }
-    if (write != 0) {
-        for (uint k = 0; k < 16; k++) {
-            uint e = id.x + k * stride;
-            dst.Store4(e * 16, uint4(id.x, k, mark, e * 4));
-        }
-        return;
-    }
-    uint4 acc = 0;
-    for (uint k = 0; k < 16; k++) {
-        acc ^= src.Load4((id.x + k * stride) * 16);
-    }
-    if (id.x == 0) {
-        dst.Store4(0, src.Load4(probe));
-    }
-    if (all(acc == uint4(1, 2, 3, 0x5eed))) {
-        dst.Store4(16, acc);
-    }
-}
-";
+const SHADER: &str = include_str!("hlsl/memprobe.hlsl");
 
 /// Elements (16 bytes) per slice of the pass: one per thread.
 const STRIDE: usize = SIZE / 16 / 16;
@@ -363,7 +331,7 @@ impl Gpu {
                 .map_err(w)?;
             let code = match shader {
                 Some(code) => code,
-                None => crate::host::compile(SHADER, s!("main"), s!("cs_5_1")).map_err(w)?,
+                None => crate::hlsl::program!("memprobe", SHADER, "main", "cs_5_1").map_err(w)?,
             };
             let pipeline: ID3D12PipelineState = device
                 .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {

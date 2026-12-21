@@ -201,62 +201,7 @@ pub(crate) fn on() -> bool {
     settings().on() && GIVEN_UP.get().is_none()
 }
 
-const SOURCE: &str = r#"
-cbuffer Constants : register(b0) {
-    float sharp_strength;
-    float sharp_clamp;
-    float vibrance;
-    // Nits of the paper white where the target holds nits (HDR), else 0.
-    float white;
-    float3 balance;
-    float pad2;
-    int2 last;
-};
-Texture2D<float4> picture : register(t0);
-
-static const float3 LUMA_709 = float3(0.2126, 0.7152, 0.0722);
-static const float3 LUMA_AP1 = float3(0.2722287, 0.6740818, 0.0536895);
-
-// The colour as the maths takes it, and back (module comment).
-float3 coded(float3 c) {
-    return white > 0.0 ? pow(max(c, 0.0) / white, 1.0 / 2.2) : c;
-}
-float3 stored(float3 v) {
-    return white > 0.0 ? pow(max(v, 0.0), 2.2) * white : max(v, 0.0);
-}
-float luma_of(float3 v) {
-    return dot(v, white > 0.0 ? LUMA_AP1 : LUMA_709);
-}
-
-void vs(uint id : SV_VertexID, out float4 position : SV_Position) {
-    // One triangle over the whole target.
-    float2 at = float2((id << 1) & 2, id & 2);
-    position = float4(at * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
-}
-
-float luma_at(int2 p) {
-    return luma_of(coded(picture.Load(int3(clamp(p, int2(0, 0), last), 0)).rgb));
-}
-
-float4 ps(float4 position : SV_Position) : SV_Target {
-    int2 p = int2(position.xy);
-    float4 colour = picture.Load(int3(p, 0));
-    float3 rgb = coded(colour.rgb);
-    if (sharp_strength > 0.0) {
-        float corners = luma_at(p + int2(-1, -1)) + luma_at(p + int2(1, -1)) + luma_at(p + int2(-1, 1)) + luma_at(p + int2(1, 1));
-        float edges = luma_at(p + int2(0, -1)) + luma_at(p + int2(-1, 0)) + luma_at(p + int2(1, 0)) + luma_at(p + int2(0, 1));
-        float luma = luma_of(rgb);
-        float blur = (corners + 2.0 * edges + 4.0 * luma) / 16.0;
-        rgb += clamp((luma - blur) * sharp_strength, -sharp_clamp, sharp_clamp);
-    }
-    if (vibrance != 0.0) {
-        float luma = luma_of(rgb);
-        float saturation = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
-        rgb = luma + (rgb - luma) * (1.0 + vibrance * balance * (1.0 - saturate(saturation)));
-    }
-    return float4(stored(rgb), colour.a);
-}
-"#;
+const SOURCE: &str = include_str!("hlsl/postfx.hlsl");
 
 /// The shader's constants: strength, clamp, vibrance, the paper white
 /// (`white`: 0 where the target holds no nits), balance, (pad), the last
@@ -409,9 +354,8 @@ impl Pass {
         device: &ID3D12Device,
         format: DXGI_FORMAT,
     ) -> windows::core::Result<ID3D12PipelineState> {
-        use windows::core::s;
-        let vs = crate::host::compile(SOURCE, s!("vs"), s!("vs_5_1"))?;
-        let ps = crate::host::compile(SOURCE, s!("ps"), s!("ps_5_1"))?;
+        let vs = crate::hlsl::program!("postfx.vs", SOURCE, "vs", "vs_5_1")?;
+        let ps = crate::hlsl::program!("postfx.ps", SOURCE, "ps", "ps_5_1")?;
         let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE {
             pShaderBytecode: bytes.as_ptr().cast(),
             BytecodeLength: bytes.len(),
@@ -896,7 +840,7 @@ mod tests {
     #[test]
     fn shader_compiles() {
         use windows::core::s;
-        crate::host::compile(SOURCE, s!("vs"), s!("vs_5_1")).expect("vertex shader compiles");
-        crate::host::compile(SOURCE, s!("ps"), s!("ps_5_1")).expect("pixel shader compiles");
+        crate::hlsl::fxc(SOURCE, s!("vs"), s!("vs_5_1")).expect("vertex shader compiles");
+        crate::hlsl::fxc(SOURCE, s!("ps"), s!("ps_5_1")).expect("pixel shader compiles");
     }
 }

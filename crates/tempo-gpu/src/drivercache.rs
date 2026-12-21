@@ -106,7 +106,7 @@ fn compile_probe() -> windows::core::Result<()> {
     let source = format!(
         "RWByteAddressBuffer u : register(u0); [numthreads(1, 1, 1)] void main() {{ u.Store(0, {number}u); }}"
     );
-    let code = crate::host::compile(&source, s!("main"), s!("cs_5_1"))?;
+    let code = crate::hlsl::fxc(&source, s!("main"), s!("cs_5_1"))?;
     let params = [crate::host::root_param_descriptor(
         D3D12_ROOT_PARAMETER_TYPE_UAV,
         0,

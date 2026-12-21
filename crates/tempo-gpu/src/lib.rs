@@ -40,6 +40,7 @@ mod copyslab;
 mod heapahead;
 mod heapcopies;
 mod heaps;
+mod hlsl;
 mod hostmem;
 mod hoststall;
 mod made;

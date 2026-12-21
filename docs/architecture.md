@@ -45,6 +45,15 @@ and the two ends must agree. `tempo-shader/src/emit/reference_tests.rs` runs the
 tree's DXIL on the card, a lane a dispatch, and holds the list of the instructions that leave
 their models there ([notes/reference-cases-on-the-card.md](notes/reference-cases-on-the-card.md)).
 
+The layer's own passes around the title's programs (the planes' composition, the card's checks,
+the ray-tracing buffers' decoding, frame generation's inputs, the sharpening, the overlay's glass)
+are HLSL files of `tempo-gpu/src/hlsl/` (and `mvfg.hlsl`, `nis/`). `tempo-gpu/build.rs` has a row
+a program and compiles each with `dxc` into the build's output, and `crate::hlsl::program!` gives
+a pass its DXIL: the game compiles none of them (13 compilations and 296 ms of a start before,
+measured in a street scene), and they are the same instruction set as the translations.
+`TEMPO_LAYER_FXC=1` compiles the same text in the game with the older compiler, as before; the
+driver cache's probe, whose text changes each start, always does.
+
 A frame is kept to look at again by PIX's capture library (`TEMPO_PIX`, `tempo-gpu/src/pix.rs`):
 the layer asks it for the frame after a present, and the file replays outside the game, event by
 event, to the same picture ([notes/frame-replay.md](notes/frame-replay.md)). It replays the host's

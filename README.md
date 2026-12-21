@@ -244,7 +244,8 @@ may enter the repository and how a change is checked. Work happens on the `devel
 holds the released versions, which follow semantic versioning.
 
 Requirements: Rust (pinned in `rust-toolchain.toml`), the MSVC toolchain with a C++17 compiler, and
-`dxc` (the one `DXC` names, else the newest of the Windows Kits, else `dxc` on the path).
+`dxc` (the one `DXC` names, else the newest of the Windows Kits, else `dxc` on the path), which
+compiles the layer's own shaders (`crates/tempo-gpu/src/hlsl/`) as part of the build.
 
 ```
 cargo build --release -p tempo -p tempo-launcher

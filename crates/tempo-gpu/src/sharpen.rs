@@ -16,7 +16,7 @@
 //! NVIDIA's sources (Image Scaling SDK 1.0.3, MIT: `nis/LICENSE.txt`),
 //! unchanged, `NVSharpen` with the options NVIDIA's `NISOptimizer` gives
 //! sharpening alone on its own cards (DLSS runs on no other), compiled by
-//! `D3DCompile` at the first pass (`crate::host::compile`, cs_5_1; NIS's
+//! the build (`crate::hlsl`; under `TEMPO_LAYER_FXC` by `D3DCompile`, cs_5_1: NIS's
 //! HLSL 5 path takes both compilers it may be, Microsoft's and Wine's
 //! vkd3d-shader). NIS reads one texture and writes another; DLSS wrote the
 //! title's output, so the output's first subresource is copied into a
@@ -332,8 +332,11 @@ impl Pass {
     }
 
     fn make(&self, device: &ID3D12Device, hdr: bool) -> windows::core::Result<ID3D12PipelineState> {
-        use windows::core::s;
-        let code = crate::host::compile(&source(hdr), s!("main"), s!("cs_5_1"))?;
+        let code = if hdr {
+            crate::hlsl::program!("nis.hdr", &source(true), "main", "cs_5_1")
+        } else {
+            crate::hlsl::program!("nis.sdr", &source(false), "main", "cs_5_1")
+        }?;
         // SAFETY: the description points at the live code and root
         // signature through the call.
         unsafe {
@@ -618,3 +621,28 @@ pub(crate) fn report(frames: f64) {
 // bandaid: host objects counted where they are made (`crate::parwaits::Made`).
 #[allow(unused_imports)]
 use crate::parwaits::Made as _;
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+
+    /// The macros the build gives dxc are the options [`source`] writes ahead of the text
+    /// for the older compiler.
+    #[test]
+    fn the_build_compiles_with_the_options_the_older_text_begins_with() {
+        for (hdr, built) in [
+            (false, crate::hlsl::macros!("NIS_SDR")),
+            (true, crate::hlsl::macros!("NIS_HDR")),
+        ] {
+            let text = source(hdr);
+            let mut lines = text.lines();
+            for one in built.split(';') {
+                let (name, value) = one.split_once('=').expect("a macro and its value");
+                assert_eq!(
+                    lines.next(),
+                    Some(format!("#define {name} {value}").as_str())
+                );
+            }
+        }
+    }
+}
