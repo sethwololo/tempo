@@ -101,10 +101,17 @@ followed. Of a glass door that fills the screen, the camera still:
 A moving pixel is one whose standard deviation over eight frames in a row passes 5 of 255; the
 p99 is that deviation's 99th percentile in the part of the screen with the fence.
 
+Over VIrage's reference track the frame takes 16.65 ms at the title's own rate, 16.60 at
+`quarter` (every zone's range of runs crosses the title's) and 18.43 at `full`; the zone over
+open water loses the most at `full`, 75.2 to 57.3 frames a second.
+
 Source: observed and measured — 2026-12-21, the same scene and card, 3840x2160 output, one run a
 cell: the title's own upscaler at two thirds, and DLSS's DLAA (preset K) without Ray
-Reconstruction; the traced colour of one frame dumped at both sizes.
-Used by: the `rt_reflection_rays` row's help.
+Reconstruction; the traced colour of one frame dumped at both sizes. The frame times: VIrage
+0.7.3, virage-reference, the title's default settings, no frame-rate cap, the median of each
+zone's runs with nothing else loading the computer (four to six at the title's rate, two or three
+at the others).
+Used by: the `rt_reflection_rays` row's help, `README.md`.
 
 ## The title's programs lose rays of a trace past 5.6 million texels
 
