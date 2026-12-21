@@ -86,6 +86,14 @@ calls, not the title's: it shows what a frame did, and does not run a changed la
 8. **Adapted code is credited.** Code from another project whose licence GPL-3.0 can take names
    its origin at the item and in [CREDITS.md](../CREDITS.md). Nothing of the title's (its code,
    its programs, its file names) and no table of unknown origin is in the tree.
+9. **State has an owner.** What a subsystem keeps between calls is a structure with its
+   operations as methods; the process has one, behind the subsystem's functions, and a test makes
+   its own, so tests run side by side and reach what a process-wide `static` kept out of them. The
+   inherited `static`s become such structures a subsystem at a time, first where a test needs a
+   lock or cannot be written: the allocator of streamed memory (`tempo_gpu::pager`), the turns of
+   the fed heap's direct path (`tempo_gpu::heapfeed`), the mouse on the menus and the carries of
+   the XMA voices (`tempo_hle`). A `static` stays for the process's one, a switch read once, and a
+   count that only a log line reads.
 
 ## Decisions the notes cite
 
