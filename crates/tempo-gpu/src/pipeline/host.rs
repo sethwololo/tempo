@@ -1670,14 +1670,6 @@ fn code_bytes(code: &D3D12_SHADER_BYTECODE) -> Vec<u8> {
         .to_vec()
 }
 
-static ROOT_SHARED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static ROOT_DISTINCT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// bandaid: `TEMPO_ROOT_SHARE=1`, read once.
-fn root_share() -> bool {
-    tempo_switch::flag!("TEMPO_ROOT_SHARE")
-}
-
 fn root_signature(
     device: &ID3D12Device,
     params: &[D3D12_ROOT_PARAMETER1],
@@ -1724,32 +1716,6 @@ fn root_signature(
         let blob = blob.ok_or_else(windows::core::Error::empty)?;
         let bytes =
             std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
-        // bandaid (`TEMPO_ROOT_SHARE=1`, off by default): one root signature object per distinct blob, so that a
-        // bind between pipelines of one layout sets no root signature and sends no argument again
-        // (`crate::draw::State::bind`: `host_roots`, `Sent::begin`). Counted: blobs met again, of them answered by
-        // another object than the first (what the sharing saves).
-        if root_share() {
-            static SHARED: std::sync::Mutex<
-                Option<std::collections::HashMap<Vec<u8>, ID3D12RootSignature>>,
-            > = std::sync::Mutex::new(None);
-            let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
-            let shared = shared.get_or_insert_with(Default::default);
-            if let Some(root) = shared.get(bytes) {
-                ROOT_SHARED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                return Ok((root.clone(), bytes.to_vec()));
-            }
-            let root: ID3D12RootSignature = device.par_made(9).CreateRootSignature(0, bytes)?;
-            shared.insert(bytes.to_vec(), root.clone());
-            let n = ROOT_DISTINCT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            if n.is_power_of_two() && n >= 64 {
-                tracing::info!(
-                    distinct = n,
-                    shared = ROOT_SHARED.load(std::sync::atomic::Ordering::Relaxed),
-                    "host root signatures: one object per distinct blob (TEMPO_ROOT_SHARE=1)"
-                );
-            }
-            return Ok((root, bytes.to_vec()));
-        }
         Ok((
             device.par_made(9).CreateRootSignature(0, bytes)?,
             bytes.to_vec(),

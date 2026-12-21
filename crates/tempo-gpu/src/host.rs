@@ -2011,18 +2011,6 @@ pub fn on_frame_thread(start: fn()) {
 /// workers, the texture thread, the frame pacer. The layer's other
 /// threads (pipeline compiles, writers, watchers, the window) do not call
 /// it.
-/// `TEMPO_OBJECT_ONCE=1`, read once ([`Host::submit`]'s open uses).
-fn object_once() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_OBJECT_ONCE");
-        if on {
-            tracing::info!("submission: each buffer object goes up once a submission (TEMPO_OBJECT_ONCE=1; larp-homie a7b8618)");
-        }
-        on
-    })
-}
-
 /// bandaid, `TEMPO_MIRROR_AHEAD=1` (off by default): the slots a submission's texture drain makes (in a heavy
 /// scene: 2.4 ms of the submitting thread a frame in burst frames, 0.4 in others) are made on a helper thread
 /// of their own, in the same order, while the submitting thread goes on with the submission's other sends (taken
@@ -2132,20 +2120,6 @@ pub(crate) mod mirror_ahead {
             v[2] / 1e6 / frames
         );
     }
-}
-
-/// bandaid, `TEMPO_OPT_LIST_REUSE=1` (off by default; Kirk Sweeney's larp-homie cc0d9dd): no second clear of a list
-/// at its reset after its release, the recycled lists' locks taken once per batch, no lock at the close of a list
-/// that moved no texture of ours.
-pub(crate) fn list_reuse() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_OPT_LIST_REUSE");
-        if on {
-            tracing::info!("host lists: reset and recycle fast paths (TEMPO_OPT_LIST_REUSE=1; larp-homie cc0d9dd, Kirk Sweeney)");
-        }
-        on
-    })
 }
 
 pub(crate) fn frame_thread() {
@@ -2744,12 +2718,6 @@ pub(crate) struct HostList {
     /// resting state now, each with the state it is in
     /// ([`HostList::own_use`]): back there before the list closes.
     away: Mutex<Vec<(std::sync::Arc<crate::resource::HostTexture>, u32)>>,
-    /// bandaid (`TEMPO_OPT_LIST_REUSE=1`; Kirk Sweeney, larp-homie cc0d9dd): `away` may hold something, so that
-    /// `own_back` takes no lock on a list that never moved a texture of ours.
-    has_away: std::sync::atomic::AtomicBool,
-    /// bandaid (the same): the list was opened since its last `clear`, so that `reset` skips a second `clear` of a
-    /// list `release` cleared.
-    dirty: std::sync::atomic::AtomicBool,
     /// The twins of depth textures the list's commands name
     /// ([`HostList::holds_twin`]), by twin.
     twins: Mutex<FastMap<usize, std::sync::Arc<crate::resource::Twin>>>,
@@ -7800,8 +7768,6 @@ impl Host {
                 named: Mutex::default(),
                 entries: Mutex::default(),
                 away: Mutex::default(),
-                has_away: std::sync::atomic::AtomicBool::new(false),
-                dirty: std::sync::atomic::AtomicBool::new(true),
                 twins: Mutex::default(),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
@@ -8126,11 +8092,7 @@ impl HostList {
     pub(crate) fn reset(&self) {
         #[cfg(feature = "diagnostics")]
         let started = std::time::Instant::now();
-        // bandaid (`TEMPO_OPT_LIST_REUSE=1`, Kirk Sweeney's larp-homie cc0d9dd): a list `release` cleared and nothing
-        // opened since is not cleared twice.
-        if !list_reuse() || self.dirty.load(Ordering::Relaxed) {
-            self.clear();
-        }
+        self.clear();
         self.open();
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(
@@ -8179,9 +8141,6 @@ impl HostList {
         let lease =
             crate::submitzones::host(|| crate::allocators::open(crate::allocators::DIRECT, list))?;
         leases[side] = Some(lease);
-        if side == LEASE_LIST {
-            self.dirty.store(true, Ordering::Relaxed);
-        }
         Ok(())
     }
 
@@ -8214,8 +8173,6 @@ impl HostList {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.has_away.store(false, Ordering::Relaxed);
-        self.dirty.store(false, Ordering::Relaxed);
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pass_state.store(false, Ordering::Relaxed);
         self.pipelines

@@ -19,47 +19,6 @@ use crate::host::host;
 mod buffer_index;
 use buffer_index::BufferIndex;
 
-// bandaid, `TEMPO_OPT_VIEW_MIRROR=1` (off by default): Kirk Sweeney's larp-homie b65a2f4 (+ ecc6949), as larp-dilih 1.1
-// carries it, without its 64 `made` stripes. (Its bit a slot for the buffer views went into `BufferIndex`, which
-// every heap has.)
-/// The null view kind a title slot holds ([`NULL_KIND_OTHER`]: not null, or a null view of a texture's own kind).
-const NULL_KIND_OTHER: u8 = 0;
-const NULL_KIND_CBV: u8 = 1;
-const NULL_KIND_BUF_SRV: u8 = 2;
-const NULL_KIND_BUF_UAV: u8 = 3;
-const NULL_KIND_DEFAULT_SRV: u8 = 4;
-
-/// The null view kind [`null_for`] writes for `view`, where it is one of the fixed ones.
-fn null_kind_for(view: &View) -> u8 {
-    let is_buffer = |r: &usize| crate::resource::buffer_bytes(*r as crate::object::This).is_some();
-    match view {
-        View::Constant(..) => NULL_KIND_CBV,
-        View::Placed(false, resource, _) if resource[0] == 1 => NULL_KIND_BUF_SRV,
-        View::Shader(r, desc) if is_buffer(r) || desc.is_some_and(|d| d[1] == 1) => {
-            NULL_KIND_BUF_SRV
-        }
-        View::Placed(true, resource, _) if resource[0] == 1 => NULL_KIND_BUF_UAV,
-        View::Unordered(r, _, desc) if is_buffer(r) || desc.is_some_and(|d| d[1] == 1) => {
-            NULL_KIND_BUF_UAV
-        }
-        _ => NULL_KIND_OTHER,
-    }
-}
-
-/// bandaid, `TEMPO_OPT_VIEW_MIRROR=1` (off by default; Kirk Sweeney, larp-homie b65a2f4): a slot that holds the null
-/// view of the kind wanted is not written again, the stride table is written only where a dword changes, and a
-/// slot that holds no buffer view takes no lock of the buffer set.
-pub(crate) fn view_mirror() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_OPT_VIEW_MIRROR");
-        if on {
-            tracing::info!("host view heaps: null kinds, stride table copy (TEMPO_OPT_VIEW_MIRROR=1; larp-homie b65a2f4, Kirk Sweeney)");
-        }
-        on
-    })
-}
-
 pub(crate) struct HostHeap {
     pub(crate) heap: ID3D12DescriptorHeap,
     cpu: usize,
@@ -87,9 +46,6 @@ pub(crate) struct HostHeap {
     /// ([`HostHeap::make_from`]). Its lock is held by every making from the
     /// read of the record to the end of its judgement.
     made: Made,
-    /// bandaid (`TEMPO_OPT_VIEW_MIRROR=1`; Kirk Sweeney, larp-homie b65a2f4): per title slot, the null view kind it
-    /// holds (`NULL_KIND_*`), changed under its `made` part's lock; empty when off and in sampler heaps.
-    null_kind: Box<[std::sync::atomic::AtomicU8]>,
     /// The host resource each slot views, held while the slot does: shaders
     /// index heaps directly, so a slot the title has not rewritten since it
     /// released the resource may still be read, and a freed host resource
@@ -113,9 +69,6 @@ pub(crate) struct HostHeap {
     /// (`tempo_shader::emit::SLOT_STRIDES`): an upload buffer of
     /// `SLOT_STRIDES_COUNT` dwords, its GPU address and its mapping.
     strides: Option<(ID3D12Resource, u64, usize)>,
-    /// bandaid (`TEMPO_OPT_VIEW_MIRROR=1`; Kirk Sweeney, larp-homie b65a2f4): `strides` as last written, in RAM;
-    /// empty when off.
-    strides_held: Box<[std::sync::atomic::AtomicU32]>,
     /// View heaps: the bytes (0, 4, 8 or 12) by which the raw buffer view
     /// at each host slot begins before the console's view it was made from
     /// (`tempo_shader::emit::SLOT_SHIFTS`; 0 for any other view), written
@@ -577,13 +530,6 @@ impl HostHeap {
             sampler,
             heap_view: Default::default(),
             made: Made::new(count as usize),
-            null_kind: (0..if view_mirror() && !sampler {
-                count as usize
-            } else {
-                0
-            })
-                .map(|_| std::sync::atomic::AtomicU8::new(NULL_KIND_DEFAULT_SRV))
-                .collect(),
             kept: (0..slots_end).map(|_| Mutex::new(None)).collect(),
             // (A view heap's first dynamic slot is the heap view's for good:
             // `HostHeap::heap_view`; with the loop report its second is
@@ -591,14 +537,6 @@ impl HostHeap {
             next: Mutex::new((0, (0..dynamic).map(|at| at < fixed).collect())),
             free: std::sync::atomic::AtomicU32::new(dynamic.saturating_sub(fixed)),
             too_long: std::sync::atomic::AtomicU32::new(u32::MAX),
-            strides_held: if view_mirror() && strides.is_some() {
-                let len = (count as usize).min(tempo_shader::emit::SLOT_STRIDES_COUNT as usize);
-                (0..len)
-                    .map(|_| std::sync::atomic::AtomicU32::new(0))
-                    .collect()
-            } else {
-                Box::new([])
-            },
             strides,
             shifts,
             buffers: BufferIndex::new(if sampler { 0 } else { count }),
@@ -1351,14 +1289,6 @@ impl HostHeap {
         true
     }
 
-    /// bandaid (`TEMPO_OPT_VIEW_MIRROR=1`; Kirk Sweeney, larp-homie b65a2f4): the null view kind title slot `index`
-    /// holds now (nothing when off).
-    fn set_null_kind(&self, index: u32, kind: u8) {
-        if let Some(k) = self.null_kind.get(index as usize) {
-            k.store(kind, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
     /// Whether title slot `index` holds a host resource for what it shows.
     pub(crate) fn keeps(&self, index: u32) -> bool {
         self.kept
@@ -1399,14 +1329,8 @@ impl HostHeap {
             return;
         }
         match view_at(key as u32, (key >> 32) as u32) {
-            Some(view) => {
-                null_for(&view, self.cpu(index));
-                self.set_null_kind(index, null_kind_for(&view));
-            }
-            None => {
-                null_view(self.cpu(index));
-                self.set_null_kind(index, NULL_KIND_DEFAULT_SRV);
-            }
+            Some(view) => null_for(&view, self.cpu(index)),
+            None => null_view(self.cpu(index)),
         }
         self.keep(index, None);
     }
@@ -1481,14 +1405,8 @@ impl HostHeap {
         // view is a typed one of an integer format (its d16 accesses move
         // bits); readers of the stride mask them off.
         let kind = view.map_or(0, view_kind);
-        // bandaid (`TEMPO_OPT_VIEW_MIRROR=1`; Kirk Sweeney, larp-homie b65a2f4): an unchanged dword (by the RAM copy)
-        // is not written into the write-combined mapping.
         if let Some((_, _, data)) = &self.strides
             && index < tempo_shader::emit::SLOT_STRIDES_COUNT
-            && self.strides_held.get(index as usize).is_none_or(|held| {
-                held.swap(stride.unwrap_or(0), std::sync::atomic::Ordering::Relaxed)
-                    != stride.unwrap_or(0)
-            })
         {
             // SAFETY: inside the mapping; shaders read it while we write (a
             // dword, either value is one the slot had).
@@ -1998,7 +1916,6 @@ impl HostHeap {
                 }
                 made[index as usize] = 0;
                 self.make_null(index);
-                self.set_null_kind(index, NULL_KIND_DEFAULT_SRV);
                 self.note_buffer(index, None);
                 crate::texevents::not_shown(handle);
             } else if for_draw {
@@ -2118,8 +2035,6 @@ impl HostHeap {
             {
                 crate::bufahead::written(address, len);
             }
-            // bandaid (`TEMPO_OPT_VIEW_MIRROR=1`): what the slot was made from before this making.
-            let prev_made = made[index as usize];
             made[index as usize] = if later { 0 } else { key };
             if for_draw {
                 crate::parwaits::mark(crate::parwaits::M_VIEWS, 1);
@@ -2171,25 +2086,7 @@ impl HostHeap {
                 make(&view, self.cpu(index))
             };
             if kept.is_none() && !self.sampler {
-                // bandaid (`TEMPO_OPT_VIEW_MIRROR=1`; Kirk Sweeney, larp-homie b65a2f4): a slot made from nothing that
-                // holds the null view of this kind already is not written again.
-                let wanted = if self.null_kind.is_empty() {
-                    NULL_KIND_OTHER
-                } else {
-                    null_kind_for(&view)
-                };
-                let holds = prev_made == 0
-                    && wanted != NULL_KIND_OTHER
-                    && self
-                        .null_kind
-                        .get(index as usize)
-                        .is_some_and(|k| k.load(std::sync::atomic::Ordering::Relaxed) == wanted);
-                if !holds {
-                    null_for(&view, self.cpu(index));
-                    self.set_null_kind(index, wanted);
-                }
-            } else if kept.is_some() {
-                self.set_null_kind(index, NULL_KIND_OTHER);
+                null_for(&view, self.cpu(index));
             }
             // A shader view the title placed at an object's memory, made
             // at its write.

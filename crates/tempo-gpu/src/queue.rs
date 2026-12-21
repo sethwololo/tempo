@@ -358,15 +358,8 @@ fn send_batch(batch: &mut Batch, why: usize) {
     BATCH_STATS[why].fetch_add(1, Ordering::Relaxed);
     BATCH_STATS[B_SENT].fetch_add(1, Ordering::Relaxed);
     BATCH_STATS[B_LISTS].fetch_add(batch.lists as u64, Ordering::Relaxed);
-    // bandaid: the next batch gets the room this one grew to (traced: the submitting thread grew these
-    // vectors list by list, a host list moved at each growth).
-    let room = if crate::list::prealloc() {
-        (batch.taken.capacity(), batch.order.capacity())
-    } else {
-        (0, 0)
-    };
-    let taken = std::mem::replace(&mut batch.taken, Vec::with_capacity(room.0));
-    let order = std::mem::replace(&mut batch.order, Vec::with_capacity(room.1));
+    let taken = std::mem::take(&mut batch.taken);
+    let order = std::mem::take(&mut batch.order);
     batch.lists = 0;
     batch.executes = 0;
     batch.last = None;

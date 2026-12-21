@@ -1462,7 +1462,6 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
     let stripe = stripe(handle);
     #[cfg(feature = "diagnostics")]
     let mut again = false;
-    let mut spins = 0u32;
     loop {
         let before = stripe.load(Ordering::Acquire);
         if before.is_multiple_of(STRIPE_DONE) {
@@ -1481,28 +1480,8 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
         {
             again = true;
         }
-        // bandaid (`TEMPO_SPIN_YIELD=1`): a writer taken off its core mid-write is not waited for by spinning on
-        // this one; after 32 turns the reader gives its core away until the writer has run.
-        spins += 1;
-        if spins >= 32 && spin_yield() {
-            spins = 0;
-            std::thread::yield_now();
-        } else {
-            std::hint::spin_loop();
-        }
+        std::hint::spin_loop();
     }
-}
-
-/// bandaid: `TEMPO_SPIN_YIELD=1` (off by default: readers of a record spin until its write is done), read once.
-fn spin_yield() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_SPIN_YIELD");
-        if on {
-            tracing::info!("descriptors: a reader of a record being written yields its core after 32 turns (TEMPO_SPIN_YIELD=1)");
-        }
-        on
-    })
 }
 
 /// The first `N` words at `handle`: at a 16-byte boundary (a slot of the
