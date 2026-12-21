@@ -8,8 +8,7 @@
 //
 // passes: 1 prep (B's motion dilated by nearest depth), 0 clear (keys and level 0, before each generated frame),
 // 2 scatter keys (B's texels to time t, 2x2 footprint, the nearest wins), 3 scatter motion (the winners),
-// 4 pyramid down (farthest valid child), 5 pyramid up (holes take the parent), 6 resolve at the picture's size;
-// 7 the title's interface put back over a frame generated from pictures without it (crate::mvfg::interface).
+// 4 pyramid down (farthest valid child), 5 pyramid up (holes take the parent), 6 resolve at the picture's size.
 
 cbuffer Constants : register(b0)
 {
@@ -488,37 +487,5 @@ bool near_edge(bool inA_, int2 q, float zP)
             o = a0 * (1.0 - t) + b0 * t;
     }
     outImg[p] = out_of(o.rgb, b0.a);
-}
-#elif PASS == 7 // ---------------- interface: the title's interface over a generated frame ----------------
-// (crate::mvfg::interface) frameA the title's picture, frameB the same without its interface (crate::hudless): the
-// generated frame was made from pictures without it, so where the two differ the interface is put back from the
-// picture, unmoved, in proportion to the difference (its edges and translucent parts partly).
-[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
-{
-    const int2 p = int2(id.xy);
-    if (p.x >= int(osz.x) || p.y >= int(osz.y))
-        return;
-    const float4 shown = frameA.Load(int3(p, 0));
-    const float3 bare = frameB.Load(int3(p, 0)).rgb;
-    const bool is_hdr = (flags & F_HDR) != 0u;
-    const bool is_pq = (flags & F_PQ) != 0u;
-    const float3 s_lin = is_pq ? pq_decode(shown.rgb) : shown.rgb;
-    const float3 b_lin = is_pq ? pq_decode(bare) : bare;
-    const float3 d = abs(s_lin - b_lin);
-    float w = max(d.r, max(d.g, d.b));
-    if (is_hdr || is_pq)
-        w /= max(1.0, max(max(s_lin.r, max(s_lin.g, s_lin.b)), max(b_lin.r, max(b_lin.g, b_lin.b))));
-    w = saturate(w * 64.0);
-    if (w > 0.0)
-    {
-        if (is_pq)
-        {
-            const float4 gen = outImg[p];
-            const float3 g_lin = pq_decode(gen.rgb);
-            outImg[p] = float4(pq_encode(lerp(g_lin, s_lin, w)), lerp(gen.a, shown.a, w));
-        }
-        else
-            outImg[p] = lerp(outImg[p], shown, w);
-    }
 }
 #endif

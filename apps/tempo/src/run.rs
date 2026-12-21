@@ -403,11 +403,9 @@ fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
     }
     // Each upscaler readied by itself: one missing leaves the other.
     let mut ready = false;
-    let (amd, ditto) = (tempo_hle::ffx::Library::Amd, tempo_hle::ffx::Library::Ditto);
     for (upscaler, name, prepared) in [
         (dlss::DLSS, "DLSS", dlss::prepare()),
-        (dlss::FSR, "FSR", tempo_hle::fsr::prepare(amd)),
-        (dlss::DITTO, "DittoSR", tempo_hle::fsr::prepare(ditto)),
+        (dlss::FSR, "FSR", tempo_hle::fsr::prepare()),
         (dlss::XESS, "XeSS", tempo_hle::xess::prepare()),
     ] {
         match prepared {
@@ -422,7 +420,7 @@ fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
         }
     }
     if !ready {
-        not_used("none of DLSS, FSR, DittoSR and XeSS is there");
+        not_used("none of DLSS, FSR and XeSS is there");
         // DLSS and FSR are optional: the title's own temporal upscaler then (`hooks::upscaler_own`).
         crate::hooks::upscaler_own(image.base(), &mode);
         return Ok(());

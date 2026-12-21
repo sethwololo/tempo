@@ -16,9 +16,6 @@
 //! The passes are recorded on [`crate::dlssfg`]'s list, with a root signature, pipelines and a shader-visible heap of
 //! their own; the shaders are the build's (`crate::hlsl`; before it they were compiled by `D3DCompile` at the first context,
 //! cs_5_1). A failure there makes no context, and [`crate::dlssfg`] says why.
-//!
-//! [`interface`] is a pass of the same shader for any generator given the title's picture without its interface
-//! ([`crate::hudless`]): it puts the interface back, unmoved, over the frames generated from such pictures.
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -55,8 +52,7 @@ const SCATTER: usize = 3;
 const DOWN: usize = 4;
 const UP: usize = 5;
 const RESOLVE: usize = 6;
-const INTERFACE: usize = 7;
-const PASSES: usize = 8;
+const PASSES: usize = 7;
 
 /// Pass `pass`'s program: the build's, or under `TEMPO_LAYER_FXC` the text compiled now
 /// with the pass's number ahead of it (`crate::hlsl`).
@@ -70,7 +66,6 @@ fn program(pass: usize) -> windows::core::Result<Vec<u8>> {
         4 => crate::hlsl::program!("mvfg.4", &older(), "main", "cs_5_1"),
         5 => crate::hlsl::program!("mvfg.5", &older(), "main", "cs_5_1"),
         6 => crate::hlsl::program!("mvfg.6", &older(), "main", "cs_5_1"),
-        7 => crate::hlsl::program!("mvfg.7", &older(), "main", "cs_5_1"),
         _ => Err(windows::core::Error::empty()),
     }
 }
@@ -104,8 +99,8 @@ mod hdr_tests {
 
         // The build made a program for the last pass, with the pass's number as its macro
         // (`build.rs` has a row a pass).
-        assert_eq!(PASSES, 8);
-        assert_eq!(crate::hlsl::macros!("MVFG_7"), "PASS=7");
+        assert_eq!(PASSES, 7);
+        assert_eq!(crate::hlsl::macros!("MVFG_6"), "PASS=6");
         for pass in 0..PASSES {
             let source = format!("#define PASS {pass}\n{SOURCE}");
             crate::hlsl::fxc(
@@ -766,115 +761,4 @@ impl Context {
         history.valid = true;
         Ok(())
     }
-}
-
-/// Whether [`interface`] can run: its shader compiled (the first call compiles it).
-pub(crate) fn interface_ready() -> bool {
-    crate::host::host().is_some_and(|host| shared(&host.device).is_ok())
-}
-
-/// Records on `list` the title's interface put back over `outputs`, frames generated from its pictures without it:
-/// where `picture` (the title's) and `hudless` (the same before the interface was drawn, [`crate::hudless`]) differ,
-/// `picture`'s, unmoved, so the interface does not move with the scene. `picture` and `hudless` of `size` and
-/// `format`, in the state of a shader's read outside the pixel stage; the outputs in that of unordered access; each
-/// left as it was. Err: what failed.
-pub(crate) fn interface(
-    list: &ID3D12GraphicsCommandList,
-    picture: &ID3D12Resource,
-    hudless: &ID3D12Resource,
-    outputs: &[ID3D12Resource],
-    size: [u32; 2],
-    format: DXGI_FORMAT,
-) -> Result<(), String> {
-    let host = crate::host::host().ok_or("no host device")?;
-    let device = &host.device;
-    let shared = shared(device)?;
-    // SAFETY: live resources.
-    let (a, b) = unsafe { (picture.GetDesc(), hudless.GetDesc()) };
-    if (a.Width, a.Height) != (b.Width, b.Height) || read_format(a.Format) != read_format(b.Format)
-    {
-        return Err(format!(
-            "the picture ({}x{} format {}) and the one without the interface ({}x{} format {}) differ",
-            a.Width, a.Height, a.Format.0, b.Width, b.Height, b.Format.0
-        ));
-    }
-    if outputs.is_empty() {
-        return Ok(());
-    }
-    let mut flags = 0;
-    if read_format(format) == DXGI_FORMAT_R16G16B16A16_FLOAT {
-        flags |= F_HDR;
-    } else if pq(format) {
-        flags |= F_PQ;
-    }
-    let constants = Constants {
-        osz: size,
-        flags,
-        ..Default::default()
-    };
-    // One table a frame: t0 the picture, t1 the one without the interface, u9 the frame; the pass reads no other.
-    let first = shared.next.fetch_add(outputs.len() as u32, Relaxed);
-    let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: read_format(format),
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                ..Default::default()
-            },
-        },
-    };
-    let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
-        Format: write_format(format),
-        ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
-        Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_UAV {
-                MipSlice: 0,
-                PlaneSlice: 0,
-            },
-        },
-    };
-    let mut tables = Vec::with_capacity(outputs.len());
-    for (k, output) in outputs.iter().enumerate() {
-        let slot = (first + k as u32) % TABLES * TABLE;
-        let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE {
-            ptr: shared.cpu + ((slot + at) * shared.step) as usize,
-        };
-        // SAFETY: live resources and slots of our heap.
-        unsafe {
-            device.CreateShaderResourceView(picture, Some(&srv), cpu(0));
-            device.CreateShaderResourceView(hudless, Some(&srv), cpu(1));
-            device.CreateUnorderedAccessView(output, None::<&ID3D12Resource>, Some(&uav), cpu(15));
-        }
-        tables.push(D3D12_GPU_DESCRIPTOR_HANDLE {
-            ptr: shared.gpu + u64::from(slot * shared.step),
-        });
-    }
-    let all_uav = D3D12_RESOURCE_BARRIER {
-        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
-        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
-        Anonymous: D3D12_RESOURCE_BARRIER_0 {
-            UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
-                pResource: std::mem::ManuallyDrop::new(None),
-            }),
-        },
-    };
-    // SAFETY: an open list; our heap, root signature and pipeline, live for the run; tables written above; the
-    // caller's resources live until the list has run.
-    unsafe {
-        // (the generator's writes to the frames finished before they are read here)
-        list.ResourceBarrier(std::slice::from_ref(&all_uav));
-        list.SetDescriptorHeaps(&[Some(shared.views.clone())]);
-        list.SetComputeRootSignature(&shared.root);
-        list.SetPipelineState(&shared.pipelines[INTERFACE]);
-        list.SetComputeRoot32BitConstants(0, CONSTANTS, (&constants as *const Constants).cast(), 0);
-        for table in tables {
-            list.SetComputeRootDescriptorTable(1, table);
-            list.Dispatch(size[0].div_ceil(8), size[1].div_ceil(8), 1);
-        }
-        list.ResourceBarrier(std::slice::from_ref(&all_uav));
-    }
-    Ok(())
 }

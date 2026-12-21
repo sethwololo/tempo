@@ -169,10 +169,6 @@ pub enum Generator {
     Fsr,
     /// The layer's own, from the title's motion vectors ([`crate::mvfg`]).
     Mvfg,
-    /// DittoSR's, through its runtime, on the same path as AMD's
-    /// ([`crate::ffx::Library::Ditto`]); one frame to each of the title's.
-    /// Named only, never the default.
-    Ditto,
     /// Skodar: NVIDIA's, through Streamline, whose swap chain shows and
     /// paces the frames ([`crate::skodar`], the tempo-framegen build's);
     /// chosen at the start. Named only, never the default.
@@ -180,14 +176,13 @@ pub enum Generator {
 }
 
 /// The generators.
-const GENERATORS: usize = 5;
+const GENERATORS: usize = 4;
 
 impl Generator {
     const ALL: [Generator; GENERATORS] = [
         Generator::Dlss,
         Generator::Fsr,
         Generator::Mvfg,
-        Generator::Ditto,
         Generator::Skodar,
     ];
 
@@ -200,16 +195,7 @@ impl Generator {
             Generator::Dlss => "DLSS",
             Generator::Fsr => "FSR",
             Generator::Mvfg => "MVFG",
-            Generator::Ditto => "DittoSR",
             Generator::Skodar => "Skodar",
-        }
-    }
-
-    /// The FidelityFX runtime of a generator on the FSR path.
-    fn library(self) -> crate::ffx::Library {
-        match self {
-            Generator::Ditto => crate::ffx::Library::Ditto,
-            _ => crate::ffx::Library::Amd,
         }
     }
 }
@@ -324,8 +310,7 @@ fn chosen() -> Generator {
         1 if crate::vendor::vendor() == crate::vendor::NVIDIA => Generator::Dlss,
         2 => Generator::Fsr,
         3 => Generator::Mvfg,
-        4 => Generator::Ditto,
-        5 => Generator::Skodar,
+        4 => Generator::Skodar,
         // DLSS asked on another card (AMD, Intel), where it is not there: FSR's
         _ if !can(Generator::Dlss) && can(Generator::Fsr) => Generator::Fsr,
         _ => Generator::Dlss,
@@ -359,7 +344,7 @@ pub fn ask(count: u32) -> u32 {
     wanted().1
 }
 
-/// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 DittoSR, 5 Skodar, 6 XeSS;
+/// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 Skodar, 5 XeSS;
 /// `None`: the default, DLSS where it can generate, else FSR), from any
 /// thread at any time; taken at the title's next present. Skodar and XeSS
 /// only generate where they were asked for when the host device was made
@@ -373,7 +358,7 @@ pub fn ask_generator(which: Option<u32>) {
 /// the generator asked for and frames are to be generated, else 0. Read
 /// once, when the host device is made ([`crate::xefg`]).
 pub(crate) fn asked_xess_multiplier() -> u32 {
-    if ASKED_GENERATOR.load(Relaxed) != 6 {
+    if ASKED_GENERATOR.load(Relaxed) != 5 {
         return 0;
     }
     match asked() {
@@ -385,7 +370,7 @@ pub(crate) fn asked_xess_multiplier() -> u32 {
 /// Skodar is the generator asked for (read when the host device is made:
 /// [`crate::skodar::wanted`]).
 pub(crate) fn skodar_asked() -> bool {
-    ASKED_GENERATOR.load(Relaxed) == 5
+    ASKED_GENERATOR.load(Relaxed) == 4
 }
 
 /// No generator was chosen ("Automatic"), and frames are to be generated:
@@ -525,7 +510,6 @@ pub fn prepare() -> Vec<String> {
             .get_or_init(|| match generator {
                 Generator::Dlss => available_dlss(),
                 Generator::Fsr => available_fsr(),
-                Generator::Ditto => available_ditto(),
                 Generator::Mvfg => available_mvfg(),
                 Generator::Skodar => available_skodar(),
             })
@@ -536,7 +520,7 @@ pub fn prepare() -> Vec<String> {
                 "frame generation by {name} available: at most {most} generated to each frame of the title ({}x){}",
                 most + 1,
                 match generator {
-                    Generator::Dlss | Generator::Mvfg | Generator::Ditto => String::new(),
+                    Generator::Dlss | Generator::Mvfg => String::new(),
                     Generator::Fsr => format!("; versions {}", FSR_VERSIONS.get().map_or(String::new(), |v| v.join(", "))),
                     Generator::Skodar => "; frames shown by Streamline's swap chain".to_owned(),
                 }
@@ -604,26 +588,12 @@ fn available_mvfg() -> Result<u32, String> {
 
 /// The most frames FSR generates to one of the title's, or why it is not
 /// there: AMD's runtime, and a version of its frame generation for the card.
-/// The most frames DittoSR generates to one of the title's, or why it is
-/// not there: its runtime. It lists no frame generation versions; whether
-/// it makes a context (its ini's `frame_gen=1`) is found when one is made.
-fn available_ditto() -> Result<u32, String> {
-    crate::ffx::prepare(crate::ffx::Library::Ditto)
-        .map_err(|why| format!("DittoSR is not there: {why}"))?;
-    if CAMERA_SOURCE.get().is_none() {
-        return Err(NO_CAMERA_HOOK.to_owned());
-    }
-    Ok(FSR_MOST)
-}
-
 fn available_fsr() -> Result<u32, String> {
-    let amd = crate::ffx::Library::Amd;
-    crate::ffx::prepare(amd)
-        .map_err(|why| format!("AMD's FidelityFX runtime is not there: {why}"))?;
+    crate::ffx::prepare().map_err(|why| format!("AMD's FidelityFX runtime is not there: {why}"))?;
     if CAMERA_SOURCE.get().is_none() {
         return Err(NO_CAMERA_HOOK.to_owned());
     }
-    let versions: Vec<String> = crate::ffx::versions(amd, crate::ffx::CREATE_FRAMEGENERATION)
+    let versions: Vec<String> = crate::ffx::versions(crate::ffx::CREATE_FRAMEGENERATION)
         .into_iter()
         .map(|(_, name)| name)
         .collect();
@@ -1350,13 +1320,12 @@ fn counts_are_held_to_what_the_card_generates() {
 #[cfg(test)]
 #[test]
 fn generators_by_their_settings_number() {
-    // The settings' frame_generator values: 1 dlss, 2 fsr, 3 mvfg.
+    // The settings' frame_generator values: 1 dlss, 2 fsr, 3 mvfg, 4 skodar.
     for (n, g) in [
         (1, Generator::Dlss),
         (2, Generator::Fsr),
         (3, Generator::Mvfg),
-        (4, Generator::Ditto),
-        (5, Generator::Skodar),
+        (4, Generator::Skodar),
     ] {
         assert_eq!(Generator::ALL[n - 1], g);
         assert_eq!(g.index() + 1, n);
@@ -1732,8 +1701,7 @@ fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Option<Feature>
         // Streamline makes its own: never asked here.
         Generator::Skodar => None,
         Generator::Dlss => make_ngx(list, picture, render).map(Of::Ngx),
-        generator @ (Generator::Fsr | Generator::Ditto) => match crate::fsrfg::Context::make(
-            generator.library(),
+        generator @ Generator::Fsr => match crate::fsrfg::Context::make(
             [picture.0, picture.1],
             DXGI_FORMAT(picture.2),
             render,
@@ -2281,7 +2249,7 @@ pub(crate) fn present(
         render: inputs.render,
         flags: match generator {
             Generator::Dlss | Generator::Mvfg | Generator::Skodar => 0,
-            Generator::Fsr | Generator::Ditto => crate::fsrfg::flags(
+            Generator::Fsr => crate::fsrfg::flags(
                 inputs.depth_inverted,
                 inputs.vectors_jittered,
                 inputs.vectors_at_output,
@@ -2320,19 +2288,33 @@ pub(crate) fn present(
         // one does (`crate::barriers::bracket`); our pictures and copies in
         // their states of rest, which they are left in.
         unsafe {
-            let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            let (mut read, mut unread) =
+                crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
             for plane in over {
-                let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_COPY_SOURCE);
+                let (there, from) =
+                    crate::barriers::bracket(plane.0, crate::barriers::ACCESS_COPY_SOURCE);
                 read.extend(there);
                 unread.extend(from);
             }
             crate::barriers::record_textures(list, &read);
-            list.ResourceBarrier(&[transition(&pictures.kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            list.ResourceBarrier(&[transition(
+                &pictures.kept,
+                PICTURE_REST,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+            )]);
             list.CopyResource(&pictures.kept, &shown.texture);
             for ((ours, _), plane) in pictures.over.iter().zip(over) {
-                list.ResourceBarrier(&[transition(ours, OVER_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                list.ResourceBarrier(&[transition(
+                    ours,
+                    OVER_REST,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                )]);
                 list.CopyResource(ours, &plane.0.texture);
-                list.ResourceBarrier(&[transition(ours, D3D12_RESOURCE_STATE_COPY_DEST, OVER_REST)]);
+                list.ResourceBarrier(&[transition(
+                    ours,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    OVER_REST,
+                )]);
             }
             crate::barriers::record_textures(list, &unread);
             list.ResourceBarrier(&[transition(
@@ -2374,28 +2356,20 @@ pub(crate) fn present(
                         for index in 1..=each {
                             let result = evaluate(list, &evaluation, index);
                             if !succeeded(result) {
-                                failure = Some(format!("evaluation {index} of {each} returned {result:#x}"));
+                                failure = Some(format!(
+                                    "evaluation {index} of {each} returned {result:#x}"
+                                ));
                                 break;
                             }
                         }
                     }
                     Of::Fsr(context) => {
-                        // DittoSR's generation ignores the picture without the
-                        // interface its configuration names, and moves all it is
-                        // given: it is given that picture, and the interface is
-                        // put back over its frame, unmoved ([`crate::mvfg::interface`]).
-                        let bare = hudless.as_ref().filter(|h| {
-                            context.library() == crate::ffx::Library::Ditto && crate::mvfg::interface_ready() && {
-                                let (a, b) = (h.GetDesc(), pictures.kept.GetDesc());
-                                (a.Width, a.Height, a.Format) == (b.Width, b.Height, b.Format)
-                            }
-                        });
                         let [right, up, forward, position] = view.axes();
                         let frame = crate::fsrfg::Frame {
                             swap_chain,
                             depth: &inputs.copies.depth,
                             vectors: &inputs.copies.vectors,
-                            picture: bare.unwrap_or(&pictures.kept),
+                            picture: &pictures.kept,
                             output: &pictures.generated[0],
                             size,
                             format,
@@ -2413,15 +2387,6 @@ pub(crate) fn present(
                             hudless: hudless.as_ref(),
                         };
                         failure = context.generate(list, &frame).err();
-                        if let (None, Some(bare)) = (&failure, bare) {
-                            let generated = &pictures.generated[..1];
-                            if let Err(why) = crate::mvfg::interface(list, &pictures.kept, bare, generated, size, format) {
-                                static SAID: AtomicBool = AtomicBool::new(false);
-                                if !SAID.swap(true, Relaxed) {
-                                    tracing::warn!("DittoSR frame generation: the interface not put back ({why})");
-                                }
-                            }
-                        }
                     }
                     Of::Mvfg(context) => {
                         let frame = crate::mvfg::Frame {
@@ -2454,7 +2419,11 @@ pub(crate) fn present(
                     )]);
                 }
             }
-            list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
+            list.ResourceBarrier(&[transition(
+                &pictures.kept,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                PICTURE_REST,
+            )]);
         }
     });
     // What the list names, until it has run.
@@ -3293,8 +3262,8 @@ pub(crate) fn report(frames: f64) {
     }
     let take = |v: &AtomicU64| v.swap(0, Relaxed) as f64;
     let per_second = |v: f64| if seconds > 0.0 { v / seconds } else { 0.0 };
-    let [dlss, fsr, mvfg, ditto, skodar] = Generator::ALL.map(|g| g.index());
-    for (name, index) in [("MVFG", mvfg), ("DittoSR", ditto), ("Skodar", skodar)] {
+    let [dlss, fsr, mvfg, skodar] = Generator::ALL.map(|g| g.index());
+    for (name, index) in [("MVFG", mvfg), ("Skodar", skodar)] {
         tracing::debug!(
             "  frame generation by {name}: per second {:.1} frames generated; per frame of the title {:.2} failed",
             per_second(take(&GENERATED[index])),

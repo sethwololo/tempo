@@ -459,7 +459,7 @@
   "settings.first_person.label": "First person",
   "settings.frame_generation.about": "Puts generated frames between the game's. Smoother, with a little more input delay: best when the game already runs past 40. FSR makes one a frame; 3x and 4x with DLSS need an RTX 50.",
   "settings.frame_generation.label": "Frame generation",
-  "settings.frame_generator.about": "Auto is DLSS on an RTX 40 or 50 and FSR on the others. MVFG is tempo's own, for any card. XeSS is installed on the System page, and Ditto is not included. XeSS and Skodar (DLSS through NVIDIA Streamline) are taken at the next start.",
+  "settings.frame_generator.about": "Auto is DLSS on an RTX 40 or 50 and FSR on the others. MVFG is tempo's own, for any card. XeSS is installed on the System page. XeSS and Skodar (DLSS through NVIDIA Streamline) are taken at the next start.",
   "settings.frame_generator.label": "Generator",
   "settings.frame_rate.about": "A low, steady limit looks smoother than a high one that swings. 120 asks a lot of the CPU.",
   "settings.frame_rate.label": "Frame rate limit",

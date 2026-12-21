@@ -640,16 +640,14 @@ mod tests {
     /// that is not all capitals (an acronym), and is not a name written alike in every
     /// language.
     fn words(text: &str) -> bool {
-        const NAMES: [&str; 11] = [
+        const NAMES: [&str; 9] = [
             "DualSense",
             "Series X",
             "Series S",
             "PlayStation",
             "Xbox",
             "Streamline",
-            "DittoSR",
             "XeSS",
-            "Ditto",
             "Skodar",
             "RenoDRT",
         ];

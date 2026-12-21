@@ -459,7 +459,7 @@
   "settings.first_person.label": "От первого лица",
   "settings.frame_generation.about": "Вставляет созданные кадры между игровыми. Плавнее, с чуть большей задержкой: лучше, когда игра уже даёт больше 40. FSR делает один на кадр; 3x и 4x с DLSS требуют RTX 50.",
   "settings.frame_generation.label": "Генерация кадров",
-  "settings.frame_generator.about": "Авто берёт DLSS на RTX 40 и 50 и FSR на остальных. MVFG — собственный у tempo, для любой карты. XeSS ставится на странице «Система», Ditto не входит в комплект. XeSS и Skodar (DLSS через NVIDIA Streamline) включаются при следующем запуске.",
+  "settings.frame_generator.about": "Авто берёт DLSS на RTX 40 и 50 и FSR на остальных. MVFG — собственный у tempo, для любой карты. XeSS ставится на странице «Система». XeSS и Skodar (DLSS через NVIDIA Streamline) включаются при следующем запуске.",
   "settings.frame_generator.label": "Генератор",
   "settings.frame_rate.about": "Низкий ровный предел плавнее высокого, который скачет. 120 сильно нагружает процессор.",
   "settings.frame_rate.label": "Предел кадров",
