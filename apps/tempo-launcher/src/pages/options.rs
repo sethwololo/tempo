@@ -81,6 +81,8 @@ pub struct Options {
     path: PathBuf,
     file: file::File,
     pub console: Console,
+    /// The size of the picture: the one chosen, else the main display's.
+    pub output: (u32, u32),
     ultrawide: bool,
     playstation_pad: bool,
     safe_mode: bool,
@@ -113,6 +115,7 @@ impl Options {
         Options {
             path,
             console,
+            output,
             ultrawide: u64::from(output.0) * 9 > u64::from(output.1) * 16,
             playstation_pad,
             safe_mode,

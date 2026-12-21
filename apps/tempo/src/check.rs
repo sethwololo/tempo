@@ -6,10 +6,11 @@
 //! - The card: the default adapter (the one a run's device is made on),
 //!   its driver, and whether a device there has what the layer requires
 //!   (`tempo_gpu::check`); then, on the device a run makes, the vendors'
-//!   runtimes it finds: DLSS, Streamline, FidelityFX. On an NVIDIA card,
-//!   whether this program's driver profile gives the shader heap its
+//!   runtimes it finds: DLSS, Streamline, FidelityFX and, on an Intel
+//!   card, XeSS. On an NVIDIA card, whether this program's driver profile gives the shader heap its
 //!   larger size (`tempo_gpu::nvprofile`, `shader-heap`).
-//! - The processor: the instructions of the console's processor that it
+//! - Whether Windows has HDR on for a display.
+//! - The processor: its fast cores, and the instructions of the console's processor that it
 //!   lacks, which a run then does in software, more slowly
 //!   (`tempo_loader` `console_insn`).
 //! - Windows: its build number.
@@ -35,16 +36,21 @@ pub fn run() -> Result<()> {
     println!("barriers       {}", yes(host.enhanced_barriers));
     println!("mesh           {}", yes(host.mesh_shaders));
     if host.device.is_ok() {
-        upscalers();
+        upscalers(host.adapter.as_ref().is_some_and(|a| a.vendor == 0x8086));
     }
     if host.adapter.as_ref().is_some_and(|a| a.vendor == 0x10DE) {
         shader_heap();
     }
+    println!("hdr            {}", yes(tempo_gpu::hdr::windows_hdr()));
     println!("windows        {}", windows_build());
     println!("processor      {}", brand());
     println!(
         "threads        {}",
         std::thread::available_parallelism().map_or(0, |n| n.get())
+    );
+    println!(
+        "cores          {}",
+        tempo_gpu::cpus::Topology::detect().fast_cores
     );
     let missing = missing_instructions();
     println!(
@@ -60,8 +66,9 @@ pub fn run() -> Result<()> {
 
 /// The vendors' runtimes as a run finds them (`tempo_core::vendor`), on the
 /// host device a run makes: DLSS upscaling, Streamline's frame generation
-/// (set up with the device) and AMD's FidelityFX.
-fn upscalers() {
+/// (set up with the device), AMD's FidelityFX and, on an `intel` card,
+/// Intel's XeSS (asking loads it, which another card has no use for).
+fn upscalers(intel: bool) {
     let answer = |found: Result<String, String>| match found {
         Ok(_) => "yes".to_owned(),
         Err(why) => format!("no: {why}"),
@@ -79,6 +86,9 @@ fn upscalers() {
     };
     println!("streamline     {streamline}");
     println!("fsr            {}", answer(tempo_gpu::fsr::prepare()));
+    if intel {
+        println!("xess           {}", answer(tempo_gpu::xess::prepare()));
+    }
 }
 
 /// The size this program's NVIDIA driver profile gives the shader heap:

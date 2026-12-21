@@ -44,6 +44,7 @@
 //! Its parameter maps are a C++ interface, called through its table of
 //! virtual functions, whose layout is checked at start ([`Layout`]).
 
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -237,6 +238,14 @@ pub fn missing(upscaler: u32, why: &str) {
     {
         let _ = slot.set(why.to_owned());
     }
+}
+
+/// `upscaler` ([`DLSS`], [`FSR`] or [`XESS`]) can answer in this run.
+pub fn there(upscaler: u32) -> bool {
+    let missing = upscaler
+        .checked_sub(1)
+        .and_then(|i| MISSING.get(i as usize));
+    live() && missing.is_some_and(|why| why.get().is_none())
 }
 
 /// Asks for a render size of `scale` of the output size (to the title's
@@ -458,15 +467,17 @@ pub fn own_upscaled_size(
     }
 }
 
-/// The sizes the title was last given, said once for each: what it renders
-/// at, what its upscaler makes of it, and the output's. `None` for an
-/// upscaled size that is the output's (DLSS and FSR).
+/// The sizes the title was given, said when they change for an output's size
+/// (it asks for more than one output's in a frame): what it renders at, what
+/// its upscaler makes of it, and the output's. `None` for an upscaled size
+/// that is the output's (DLSS and FSR).
 pub fn sizes(render: (i32, i32), upscaled: Option<(i32, i32)>, output: (i32, i32)) {
-    static SAID: Mutex<[(i32, i32); 3]> = Mutex::new([(0, 0); 3]);
+    type Size = (i32, i32);
+    static SAID: Mutex<BTreeMap<Size, [Size; 2]>> = Mutex::new(BTreeMap::new());
     let upscaled = upscaled.unwrap_or(output);
-    let now = [render, upscaled, output];
-    let was = std::mem::replace(&mut *SAID.lock().unwrap_or_else(|e| e.into_inner()), now);
-    if was != now {
+    let now = [render, upscaled];
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if said.insert(output, now) != Some(now) {
         tracing::info!(
             render = format_args!("{}x{}", render.0, render.1),
             upscaled = format_args!("{}x{}", upscaled.0, upscaled.1),

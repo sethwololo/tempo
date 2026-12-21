@@ -172,6 +172,39 @@ fn every_page_is_laid_out_in_the_least_window() {
     }
 }
 
+/// A computer that speaks for HDR, fewer people and fewer cars beside [`CHANGED`].
+fn this_pc() -> crate::system::System {
+    crate::system::System::parse(
+        "adapter        NVIDIA GeForce RTX 4070\nvendor         10DE\nmemory         12000 MB\n\
+         dlss           yes\nhdr            yes\ncores          6\ndevice         yes\n",
+    )
+}
+
+/// Opens the list of what this computer speaks for, which must hold something.
+#[test]
+fn what_this_computer_speaks_for_is_taken_with_a_press() {
+    let mut w = Window::new("this-pc", CHANGED);
+    w.app.system = Some(Arc::new(OnceLock::from(Ok(this_pc()))));
+    w.app.page = Page::Settings;
+    w.rest();
+    let pages = tempo_game::settings::Page::ALL.len() as f32;
+    w.press(pos2(80.0, 144.0 + 38.0 * pages + 17.0));
+    // The button that takes them all stands under the last one: found by pressing down the list.
+    let chosen = |w: &Window, key: &str| -> Option<String> {
+        let file = tempo_game::settings::file::File::parse(&w.settings());
+        file.entries()
+            .find(|e| e.key == key)
+            .map(|e| e.value.to_owned())
+    };
+    assert_eq!(chosen(&w, "hdr"), None);
+    for y in (100..700).step_by(12) {
+        w.press(pos2(260.0, y as f32));
+    }
+    assert_eq!(chosen(&w, "hdr").as_deref(), Some("on"));
+    assert_eq!(chosen(&w, "crowd_density").as_deref(), Some("50%"));
+    assert_eq!(chosen(&w, "traffic_density").as_deref(), Some("50%"));
+}
+
 /// The pages in the language of `TEMPO_LANGUAGE`, written to `target/launcher-samples` to be
 /// looked at: `cargo test -p tempo-launcher launcher_samples -- --ignored`.
 #[test]
@@ -213,7 +246,13 @@ fn launcher_samples() {
         w.point(pos2(320.0, 104.0));
         w.picture(&format!("settings-{i:02}-{}", page.section()));
     }
-    w.press(pos2(80.0, 144.0 + 38.0 * 10.0 + 17.0));
+    let after = 144.0 + 38.0 * tempo_game::settings::Page::ALL.len() as f32 + 17.0;
+    w.press(pos2(80.0, after));
+    w.picture("settings-this-pc-asked");
+    let _ = w.app.system.as_ref().unwrap().set(Ok(this_pc()));
+    w.point(pos2(320.0, 180.0));
+    w.picture("settings-this-pc");
+    w.press(pos2(80.0, after + 38.0));
     w.picture("settings-changed");
     for (page, name) in [
         (Page::Mods, "mods"),

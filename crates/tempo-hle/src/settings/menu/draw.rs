@@ -73,6 +73,11 @@ pub(super) enum Value {
     },
     /// Fixed by the environment: its value.
     Fixed(String),
+    /// What it is at, and what this computer speaks for.
+    Advised {
+        now: String,
+        to: String,
+    },
 }
 
 #[derive(Clone)]
@@ -91,6 +96,11 @@ pub(super) enum What {
         item: usize,
         open: bool,
         text: String,
+    },
+    /// Takes all the list speaks for.
+    All {
+        item: usize,
+        text: &'static str,
     },
 }
 
@@ -120,6 +130,8 @@ pub(super) struct View {
     pub tab: usize,
     /// The tab that stands apart from those before it.
     pub apart: Option<usize>,
+    /// The tab's options are taken, not changed.
+    pub takes: bool,
     pub lines: Vec<Line>,
     /// What the cursor is on.
     pub at: usize,
@@ -143,6 +155,9 @@ pub(super) enum Hit {
     /// The next value of an item's option, or the one before.
     Step(usize, bool),
     More,
+    /// What the computer speaks for of an item, and of all of them.
+    Take(usize),
+    All,
     /// A prompt: the actions it stands for.
     Act(u32),
 }
@@ -220,6 +235,19 @@ const HINTS: [(Hint, u32); 4] = [
     ),
 ];
 
+/// The prompts where the options are taken.
+const TAKE_HINTS: [(Hint, u32); 2] = [
+    (
+        Hint {
+            pad: &[Button::A],
+            keys: &[Key::Named("Enter")],
+            what: key("menu.use_it"),
+        },
+        CONFIRM,
+    ),
+    HINTS[3],
+];
+
 fn whole(ui: &mut egui::Ui, view: &View, hits: &mut Vec<(Rect, Hit)>) {
     let all = ui.max_rect();
     let painter = ui.painter();
@@ -279,10 +307,15 @@ fn whole(ui: &mut egui::Ui, view: &View, hits: &mut Vec<(Rect, Hit)>) {
     painter.galley(pos2(inner.left(), under), said, ink);
 
     // What the buttons or keys do, each one a click presses.
-    let hints: Vec<Hint> = HINTS.iter().map(|(h, _)| Hint { ..*h }).collect();
+    let prompted: &[(Hint, u32)] = match (view.takes, view.empty) {
+        (false, _) => &HINTS,
+        (true, None) => &TAKE_HINTS,
+        (true, Some(_)) => &TAKE_HINTS[1..],
+    };
+    let hints: Vec<Hint> = prompted.iter().map(|(h, _)| *h).collect();
     let left = prompts.left() + 28.0;
     let extents = look::hints(painter, left, prompts.center().y, &hints, view.device);
-    for (extent, &(_, act)) in extents.into_iter().zip(&HINTS) {
+    for (extent, &(_, act)) in extents.into_iter().zip(prompted) {
         hits.push((extent, Hit::Act(act)));
     }
     // The line around, rounded as the overlay's copy cuts the corners.
@@ -433,6 +466,20 @@ fn options(painter: &egui::Painter, place: Rect, view: &View, hits: &mut Vec<(Re
                 );
                 found.push((band, Hit::More));
             }
+            What::All { item, text } => {
+                let on = view.at == *item;
+                if on {
+                    look::selected(&painter, band);
+                }
+                painter.text(
+                    pos2(band.left() + 14.0, band.center().y),
+                    Align2::LEFT_CENTER,
+                    text,
+                    semibold(TEXT),
+                    colour::AMBER,
+                );
+                found.push((band, Hit::All));
+            }
             What::Option {
                 item,
                 label,
@@ -553,6 +600,19 @@ fn control(
             hits.push((half(false), Hit::Step(item, true)));
             place.left()
         }
+        Value::Advised { now, to } => {
+            let ends = Ends::None;
+            let width = controls::field_width(painter, size, [to.as_str()], ends);
+            let place = controls::field(painter, size, right, width, to, true, ends);
+            hits.push((place, Hit::Take(item)));
+            let middle = place.center().y;
+            let arrow = pos2(place.left() - 16.0, middle);
+            controls::chevron(painter, arrow, vec2(1.0, 0.0), colour::DIM);
+            let font = FontId::proportional(SMALL);
+            let at = pos2(arrow.x - 14.0, middle);
+            let now = painter.text(at, Align2::RIGHT_CENTER, now, font, colour::DIM);
+            now.left()
+        }
         Value::Fixed(text) => painter
             .text(
                 right,
@@ -574,7 +634,12 @@ pub(super) fn check_hits(view: &View) {
     for tab in 0..view.tabs.len() {
         assert!(has(Hit::Tab(tab)), "tab {tab}");
     }
-    for act in [PREV_PAGE, NEXT_PAGE, CONFIRM, RESET_ONE, RESET_PAGE, BACK] {
+    let acts = if view.takes {
+        &[PREV_PAGE, NEXT_PAGE, CONFIRM, BACK][..]
+    } else {
+        &[PREV_PAGE, NEXT_PAGE, CONFIRM, RESET_ONE, RESET_PAGE, BACK][..]
+    };
+    for &act in acts {
         assert!(has(Hit::Act(act)), "{act:#x}");
     }
     let whole = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT));
@@ -589,7 +654,7 @@ pub(super) fn check_hits(view: &View) {
         {
             assert!(has(Hit::Item(*item)), "item {item}");
             let changes = hits.iter().any(|(_, h)| match h {
-                Hit::Stop(i, _) | Hit::Rail(i, ..) | Hit::Step(i, _) => i == item,
+                Hit::Stop(i, _) | Hit::Rail(i, ..) | Hit::Step(i, _) | Hit::Take(i) => i == item,
                 _ => false,
             });
             assert!(changes || matches!(value, Value::Fixed(_)), "item {item}");
