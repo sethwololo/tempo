@@ -1251,6 +1251,9 @@ pub struct RtTiers {
     /// The reflections' upscale switch (a u8): 1, the half-size trace is brought up 2x; 0, the
     /// trace is used as it is.
     pub upscale: usize,
+    /// The least spacing of the screen probes the title has run at (an i32): it takes the
+    /// lesser of it and the running row's, and it never grows back by itself.
+    pub least_spacing: usize,
     /// The reset's live copies of the running row's vectors at +0x60 on (roughness) and at
     /// +0x80 on (a remap).
     pub live_rough: [usize; 3],
@@ -2478,6 +2481,7 @@ const HOOKS: &[Hooks] = &[Hooks {
         rows: 0x6B4_D760,
         tier: 0x6B4_DEF4,
         upscale: 0x6B4_DF58,
+        least_spacing: 0x6B4_DC88,
         live_rough: [0x6B4_DF70, 0x6B4_DF80, 0x6B4_DF90],
         live_remap: [0x876_E160, 0x876_E170, 0x876_E180],
         // vminss xmm0, xmm0, [the ceiling] -> [the budget xmm0 was just loaded from].

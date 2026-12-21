@@ -7,6 +7,11 @@
 //! aliased tiles cleared before the reflections' teardown. Its tuning presets and its other
 //! changes to the tiers' values are not taken: the tiers stay the title's.
 //!
+//! Also this tree's own: when the reflections leave a full-size trace for a half-size one, their
+//! first pair of tile arrays gets back its own tiles, which the title left behind, and the least
+//! spacing of the screen probes is forgotten at each reset, as larp-frontier's full-res Q3 does
+//! (`docs/notes/rt-quality-tiers.md`).
+//!
 //! What is this tree's own: a tier's row holds three fields that are 1 where the reflections
 //! are traced at half the render size each way and 0 in the ultra tier's row, and of those
 //! texels the title leaves out up to three of four, by a ceiling its data gives (0.2 for glass)
@@ -19,7 +24,7 @@
 //!   pixel, where the render size is one the title's programs can count ([`counted`]), and as
 //!   `quarter` above it.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use tempo_game::hooks::RtTiers;
 
@@ -34,6 +39,9 @@ const HALF: [usize; 3] = [0x20, 0x24, 0x28];
 /// reflections' constants take `1 / (e1 - e0)`.
 const ROUGH: [usize; 2] = [0x60, 0x70];
 const REMAP: [usize; 3] = [0x80, 0x90, 0xA0];
+/// The spacing of the screen probes in every row but the ultra tier's, and what the title starts
+/// [`RtTiers::least_spacing`] at.
+const SPACING: i32 = 32;
 /// The high tier's ranges, finite in `1 / (e1 - e0)`, for the ultra tier's `[1, 1, 1, 1]`.
 const SAFE_ROUGH: [f32; 4] = [1.0, 2.0, 1.0, 1.0];
 const SAFE_REMAP: [f32; 4] = [0.0, 0.25, 0.0, 0.0];
@@ -45,8 +53,14 @@ static BASE: AtomicUsize = AtomicUsize::new(0);
 static PLACES: std::sync::OnceLock<&'static RtTiers> = std::sync::OnceLock::new();
 /// The upscale switch held 1 before the title ran: it may be kept in step.
 static UPSCALE_OK: AtomicBool = AtomicBool::new(false);
+/// The least spacing of the probes held [`SPACING`] before the title ran: it may be put back.
+static SPACING_OK: AtomicBool = AtomicBool::new(false);
 static MADE_FINITE: AtomicU32 = AtomicU32::new(0);
 static CLEARED: AtomicU32 = AtomicU32::new(0);
+static PUT_BACK: AtomicU32 = AtomicU32::new(0);
+/// The first array of each pair of tile arrays (buffers, views) as the half-size trace made it:
+/// kept while a full-size trace has the array hold the second's, 0 where not known.
+static OWN: [[AtomicU64; 3]; 2] = [const { [const { AtomicU64::new(0) }; 3] }; 2];
 
 /// How many rays trace the reflections (`TEMPO_RT_REFLECTION_RAYS`, the `rt_reflection_rays`
 /// row).
@@ -197,9 +211,63 @@ unsafe fn upscale_in_step(base: usize, p: &RtTiers) {
     }
 }
 
+/// What a pair of tile arrays holds in one slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    /// Nothing yet.
+    Empty,
+    /// The first array's own tile.
+    Own(u64),
+    /// The second array's tile, which a full-size trace has the first hold as well.
+    Shared(u64),
+}
+
+fn slot(first: u64, second: u64) -> Slot {
+    match first {
+        0 => Slot::Empty,
+        x if x == second => Slot::Shared(x),
+        x => Slot::Own(x),
+    }
+}
+
+/// The first array of each pair given back its own tiles where it holds the second's and its own
+/// are known, and its own kept where it holds them; how many slots were given back.
+///
+/// A full-size trace has the reset copy the second array's tiles into the first and leaves the
+/// first's own where they are, neither freed nor used. A half-size trace has it make the first's
+/// again from what the first holds, and given the second's it keeps them: both arrays would
+/// then name the same tiles at the half size, a grid of light squares over every reflection.
+///
+/// # Safety
+/// `base` is the image `p` is of, with the title's reset or teardown not yet past its entry.
+unsafe fn own_tiles(base: usize, p: &RtTiers) -> u32 {
+    let mut n = 0;
+    for (own, [a, b]) in OWN.iter().zip(p.tiles) {
+        for (k, own) in own.iter().enumerate() {
+            let at = base + a + k * 8;
+            // SAFETY: the caller's: the build's tile arrays, three u64 each.
+            let (first, second): (u64, u64) = unsafe { (read(at), read(base + b + k * 8)) };
+            match slot(first, second) {
+                Slot::Empty => {}
+                Slot::Own(x) => own.store(x, Relaxed),
+                Slot::Shared(_) => {
+                    let x = own.load(Relaxed);
+                    if x != 0 {
+                        // SAFETY: as above.
+                        unsafe { write(at, x) };
+                        n += 1;
+                    }
+                }
+            }
+        }
+    }
+    n
+}
+
 /// At the entry of the reflections' reset, called with the title's settings object: the rows at
-/// the rate the render size allows, the vectors finite and the switch in step, before the reset
-/// copies the tier's row.
+/// the rate the render size allows, the vectors finite, the switch in step, the first tile
+/// arrays' own tiles given back and the probes' least spacing forgotten, before the reset copies
+/// the tier's row.
 unsafe extern "C" fn resetting(regs: *mut tempo_loader::callhook::Regs) {
     let (base, Some(p)) = (BASE.load(Relaxed), PLACES.get()) else {
         return;
@@ -225,16 +293,30 @@ unsafe extern "C" fn resetting(regs: *mut tempo_loader::callhook::Regs) {
         }
         make_finite(base, p);
         upscale_in_step(base, p);
+        // Left at the ultra tier's 8, the probes of a lower tier keep their spacing, about 2.5 ms
+        // a frame more at 2560x1440 for as long as the title runs.
+        if SPACING_OK.load(Relaxed) {
+            write(base + p.least_spacing, SPACING);
+        }
+        let n = own_tiles(base, p);
+        if n > 0 && PUT_BACK.fetch_add(1, Relaxed) < 4 {
+            tracing::info!(
+                n,
+                "reflections: their first tile arrays held the second's after a full-size trace; given back their own"
+            );
+        }
     }
 }
 
-/// At the entry of the reflections' teardown: with a full-size trace two of its tile arrays
-/// hold the same buffers and views, and it frees both. The first array's slots that the
-/// second also holds are cleared, so each is freed once.
+/// At the entry of the reflections' teardown, which frees both arrays of each pair: where the
+/// first holds the second's tiles (a full-size trace) it is given back its own, so each tile is
+/// freed once and none is left behind; where its own are not known, the slot is cleared.
 unsafe extern "C" fn tearing_down(_regs: *mut tempo_loader::callhook::Regs) {
     let (base, Some(p)) = (BASE.load(Relaxed), PLACES.get()) else {
         return;
     };
+    // SAFETY: the build `install` checked; the title's thread at the teardown's entry.
+    unsafe { own_tiles(base, p) };
     let mut cleared = 0;
     for [a, b] in p.tiles {
         for k in 0..3 {
@@ -248,10 +330,14 @@ unsafe extern "C" fn tearing_down(_regs: *mut tempo_loader::callhook::Regs) {
             }
         }
     }
+    // What the teardown frees is no longer the first arrays' own.
+    for own in OWN.iter().flatten() {
+        own.store(0, Relaxed);
+    }
     if cleared > 0 && CLEARED.fetch_add(1, Relaxed) < 4 {
         tracing::info!(
             cleared,
-            "reflections: their teardown would have freed tiles two arrays share twice; cleared in the first"
+            "reflections: their teardown would have freed tiles two arrays share twice, and the first's own are not known; cleared in the first"
         );
     }
 }
@@ -301,6 +387,9 @@ pub unsafe fn install(base: usize, p: &'static RtTiers) {
     }
     let hooked = reset.is_ok() && teardown.is_ok();
     UPSCALE_OK.store(hooked, Relaxed);
+    // SAFETY: the caller's.
+    let least: i32 = unsafe { read(base + p.least_spacing) };
+    SPACING_OK.store(hooked && least == SPACING, Relaxed);
     let mut rate = if hooked { asked() } else { Rate::Title };
     if rate != Rate::Title {
         for c in &p.ceilings {
@@ -319,6 +408,7 @@ pub unsafe fn install(base: usize, p: &'static RtTiers) {
     tracing::info!(
         finite,
         hooked,
+        least,
         asked = ?asked(),
         ?rate,
         "reflections: the rate of their rays (rt_reflection_rays); the ultra tier's vectors that gave NaN are made finite and the upscale switch follows the tier"
@@ -398,6 +488,14 @@ mod tests {
         assert!(!counted(3154, 1774) && !counted(3840, 2160));
         // Every angle, 0 to 1, past the end of the range; and the constants stay finite.
         assert!(EVERY_ANGLE[1] < 0.0 && !degenerate(EVERY_ANGLE));
+    }
+
+    #[test]
+    fn a_slot_tells_the_first_arrays_own_tile_from_the_seconds() {
+        assert_eq!(slot(0, 0), Slot::Empty);
+        assert_eq!(slot(0, 5), Slot::Empty);
+        assert_eq!(slot(4, 5), Slot::Own(4));
+        assert_eq!(slot(5, 5), Slot::Shared(5));
     }
 
     #[test]
