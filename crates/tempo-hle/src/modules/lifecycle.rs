@@ -261,9 +261,13 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // A user close (close button, Alt+F4, window or taskbar menu); a
-    // console title never sees one, nor a WM_CLOSE from it.
-    if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize {
+    // A user close (close button, Alt+F4, window or taskbar menu), or another
+    // program's (`taskkill`, a WM_CLOSE posted); a console title never sees
+    // one. Left to the title's procedure, a WM_CLOSE destroys the window and
+    // the title runs on without it, its sound still playing.
+    if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize
+        || message == wm::WM_CLOSE && hwnd_is_top_level(hwnd)
+    {
         end_title("window closed", Box::new(|| {}));
         return 0;
     }
