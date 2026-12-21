@@ -237,6 +237,48 @@ And in the code:
   warnings as errors, and the tests pass.
 - Facts the layer relies on are written down with their sources ([docs/notes/](docs/notes/)).
 
+## Performance
+
+We measure with [VIrage](https://github.com/VIrage-bench/VIrage), an open benchmark that starts a
+new game and flies the camera along the same route, by day and by night, in the same weather, in
+every run. These are the results of its reference track at 3840x2160 with the graphics settings
+at their defaults, the ones the game has on the console: the game's own upscaler, from a
+2560x1440 picture.
+
+| Part of the track | Average fps | 99 % of the frames take at most | *Reflection rays* at quarter | at full |
+| --- | --- | --- | --- | --- |
+| **Whole track** | **60.0** | **29.1 ms** | **60.2** | **54.3** |
+| From the shore out over the water | 75.2 | 16.6 ms | 75.3 | 57.3 |
+| Over downtown streets | 58.3 | 25.9 ms | 58.4 | 54.5 |
+| Along the coast | 60.7 | 22.6 ms | 61.1 | 56.7 |
+| Down a town road | 62.2 | 22.1 ms | 62.7 | 58.7 |
+| A walk through a house | 60.6 | 21.9 ms | 60.4 | 52.8 |
+| A fast drive, 180 km/h | 54.4 | 33.4 ms | 54.5 | 51.3 |
+
+*Reflection rays* (*Settings > Advanced > Ray tracing*) is how many rays trace the reflections.
+The game's own is one to four pixels at most, and one to sixteen on glass. **Quarter** is one to
+four everywhere: reflections in glass are steadier and thin things in them come out whole, at no
+cost we could measure. **Full** is one a pixel and takes 1.8 ms more a frame; on glass the
+picture is not better than quarter's.
+
+Measured on 2026-12-21 on a Ryzen 7 9800X3D, a GeForce RTX 4090 (driver 621.47), 32 GB of memory
+and Windows 11, with the code of `develop` after 0.5.0, VIrage 0.7.3 and no mods. The frame-rate
+cap was lifted to see past it: in play it is 30, 40 or 60. Each number is the median of the runs
+in which VIrage saw no other program load the computer in that part: four to six runs at the
+defaults, two or three at the other two. Runs of the same settings differ by up to 5 %.
+
+To repeat it, in a Command Prompt opened in the folder VIrage is unpacked in:
+
+```
+set TEMPO_RESOLUTION=3840x2160
+set TEMPO_DISPLAY_MODE=window
+set TEMPO_FRAME_RATE=240
+set TEMPO_NO_MODS=1
+virage.exe --track virage-reference --env-prefix TEMPO_ --executable <tempo.exe> --game <the game's program>
+```
+
+`TEMPO_RT_REFLECTION_RAYS=quarter` or `full` gives the other two columns.
+
 ## Building and contributing
 
 Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first, for the rules on what
