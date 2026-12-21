@@ -8,7 +8,8 @@
 //! goes as the choice changes, set in under the option it hangs on ([`Placed::child`]).
 //!
 //! An option of [`super::SETTINGS`] that is on no page is still read from the settings file: it
-//! is one nobody found an effect of, or that a kinder option stands for.
+//! is one nobody found an effect of (docs/notes/title-settings.md, "Twenty-six of the title's
+//! options change nothing under the layer"), or that a kinder option stands for.
 
 use std::sync::OnceLock;
 
@@ -242,16 +243,6 @@ pub const SECTIONS: &[Section] = &[
         &[row("reflex")],
     ),
     section(
-        Page::Upscaling,
-        "graphics_card",
-        "Graphics card",
-        &[
-            more("async_compute_enabled"),
-            more("transfer_queues_enabled"),
-            more("vrs_enabled"),
-        ],
-    ),
-    section(
         Page::Picture,
         "colour",
         "Colour",
@@ -291,37 +282,19 @@ pub const SECTIONS: &[Section] = &[
         Page::Textures,
         "texture_quality",
         "Quality",
-        &[
-            row("texture_detail"),
-            row("anisotropy"),
-            row("tex_lod_scale_global"),
-        ],
+        &[row("texture_detail"), row("anisotropy")],
     ),
     section(
         Page::Textures,
         "memory",
         "Memory",
-        &[
-            row("card_budget"),
-            row("stream_budget"),
-            more("texture_streaming_quality"),
-            more("max_tex_upgrades_per_frame"),
-        ],
+        &[row("card_budget"), row("stream_budget")],
     ),
     section(
         Page::Textures,
         "surfaces",
         "Surfaces",
-        &[
-            more("pom_quality"),
-            more("decal_quality"),
-            more("decoration_resolution_shift"),
-            more("vehicle_max_texture_quality"),
-            more("weapon_max_texture_quality"),
-            more("ped_max_texture_quality"),
-            more("ped_prop_max_texture_quality"),
-            more("manual_mip_bias"),
-        ],
+        &[more("decoration_resolution_shift"), more("manual_mip_bias")],
     ),
     section(
         Page::Shadows,
@@ -333,28 +306,20 @@ pub const SECTIONS: &[Section] = &[
             more("shadow_soft_shadows"),
             more("directional_screen_space_shadow_quality"),
             more("shadow_long_shadows"),
-            more("world_height_shadow_quality"),
         ],
     ),
     section(
         Page::Shadows,
         "other_lights",
         "Street lights, headlights and other lights",
-        &[
-            row("local_shadow_quality"),
-            row("rt_local_shadows"),
-            row("rt_lod_light_shadows"),
-        ],
+        &[row("local_shadow_quality"), row("rt_local_shadows")],
     ),
     section(
         Page::Shadows,
         "casters",
         "What casts a shadow",
         &[
-            more("rt_dynamic_shadows"),
-            more("shadow_grass_shadows"),
             more("shadow_particle_shadows"),
-            more("shadow_alpha_shadow_quality"),
             more("shadow_alpha_tinted_shadows"),
         ],
     ),
@@ -367,7 +332,6 @@ pub const SECTIONS: &[Section] = &[
             row("rt_cache_cells"),
             more("lighting_quality"),
             more("subsurface_scatter_quality"),
-            more("alpha_transmission"),
             more("timecycle_quality"),
         ],
     ),
@@ -375,13 +339,7 @@ pub const SECTIONS: &[Section] = &[
         Page::Light,
         "reflections",
         "Reflections",
-        &[
-            row("reflection_quality"),
-            row("rt_reflection_rays"),
-            row("mirror_quality"),
-            more("bvh_quality"),
-            more("ssro_sample_count"),
-        ],
+        &[row("rt_reflection_rays"), row("mirror_quality")],
     ),
     section(
         Page::Light,
@@ -390,7 +348,6 @@ pub const SECTIONS: &[Section] = &[
         &[
             row("volumetrics_quality"),
             more("volumetrics_lighting_quality"),
-            more("volumetrics_raymarch_resolution_unclamped"),
         ],
     ),
     section(
@@ -400,8 +357,6 @@ pub const SECTIONS: &[Section] = &[
         &[
             row("draw_scale"),
             more("lod_scale"),
-            more("grass_lod"),
-            more("small_cull_threshold"),
             more("imposter_quality"),
         ],
     ),
@@ -417,8 +372,6 @@ pub const SECTIONS: &[Section] = &[
         "Plants and ground",
         &[
             row("tree_quality"),
-            row("tessellation"),
-            more("tree_tessellation_enabled"),
             more("deepsurface_quality"),
             more("map_msaa"),
         ],

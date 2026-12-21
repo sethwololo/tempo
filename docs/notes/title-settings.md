@@ -107,6 +107,58 @@ Source: observed — 2026-12-21, on an RTX 4090 with a 3840x2160 display, one ru
 ended 45 s after the first apply.
 Used by: `tempo_game::settings::Setting::default_value` (`settings/own.rs`).
 
+## Twenty-six of the title's options change nothing under the layer
+
+Each option of the title's was taken to both ends of its choices and back with the game running,
+the way the menu changes it, in scenes held still by a script (the clock paused, clear weather, no
+wind, the time scale at 0): a street by day (15:30) and by night (0:05), a road by woods with grass
+and palms seen from a fixed script camera, and a coast seen from 12 m. A state's picture is the
+median of five window captures; it is compared, by 32×32 blocks, with the default states before and
+after it, whose own differences are the noise (in the street a median of 0.3 % of the blocks). The
+frame time is the layer's own. The options that might act only when the world is loaded were set in
+the settings file before a start instead, all at one end, and that start was compared with two
+default starts of the same scene by the regions that do not move between starts (the road, the
+grass, the trees, the player's clothes).
+
+These changed nothing in the picture or the frame time, with the game running nor from the start:
+
+| Option | Where it was looked for |
+|---|---|
+| `tex_lod_scale_global`, `texture_streaming_quality`, `max_tex_upgrades_per_frame`, `vehicle_max_texture_quality`, `weapon_max_texture_quality`, `ped_max_texture_quality`, `ped_prop_max_texture_quality` | street by day; all at their lowest from the start, by the woods |
+| `pom_quality`, `decal_quality` | street by day, the woods; from the start |
+| `tessellation`, `tree_tessellation_enabled`, `grass_lod`, `small_cull_threshold` | street by day, the woods; from the start (the start with this list at one end drew about 70 of 5,350 draws fewer, and looked the same) |
+| `world_height_shadow_quality`, `shadow_grass_shadows`, `shadow_alpha_shadow_quality` | street by day, the woods; from the start |
+| `alpha_transmission` | street by day and by night, the woods; from the start |
+| `rt_dynamic_shadows`, `bvh_quality`, `reflection_quality`, `volumetrics_raymarch_resolution_unclamped` | street by day; from the start |
+| `ssro_sample_count` | street by day and by night; from the start |
+| `rt_lod_light_shadows` | street by night |
+| `vrs_enabled` | street by day; from the start |
+| `async_compute_enabled`, `transfer_queues_enabled` | street by day (the frame time) |
+
+They are on no page: the settings file still reads them. Their values are in the first section.
+
+What did change, for the record: `exposure`, `texture_detail`, `directional_shadow_quality`,
+`shadow_soft_shadows`, `global_illumination_quality`, `lod_scale`, `draw_scale`, `vehicle_lod_bias`,
+`taa`, `lighting_quality`, `volumetrics_lighting_quality` and, less, `decoration_resolution_shift`,
+`manual_mip_bias`, `rt_directional_shadows`, `directional_screen_space_shadow_quality`,
+`vehicle_hd_count` by day; `local_shadow_quality`, `rt_local_shadows` and `shadow_long_shadows` by
+night; `tree_quality` by the woods (ultra, +0.5 ms).
+
+Showed nothing here, and stay, because none of the scenes could show them: `volumetrics_quality`
+(no fog in clear weather), `lens_flares_screen_res_div_exponent` (no sun in view),
+`particle_quality` and `shadow_particle_shadows` (no smoke or sparks), `shadow_alpha_tinted_shadows`
+(no coloured glass), `mirror_quality` (no mirror), `damage_models_enabled`,
+`hair_simulation_quality`, `hair_gpu_memory_budget` and `fur_display_quality` (nothing damaged, no
+crowd, no animal), `deepsurface_quality` (no tracks in sand or mud), `map_msaa` (the map), and the
+eight water options: at the coast the sea and the boats go on moving with the time scale at 0, so
+the waves are elsewhere in every state, and none of them changed the sea's colour, detail, foam or
+reflections there. `imposter_quality` (ultra, by the woods), `timecycle_quality` (by night) and
+`subsurface_scatter_quality` (by day) were at the edge of the noise.
+
+Source: observed — 2026-12-21, on an RTX 4090, at 2560x1440 rendered at 1/1 with the title's own
+upscaler, the scenes held by a VISE script.
+Used by: `tempo_game::settings::layout` (the options on no page).
+
 ## The language is the player's, from the first start
 
 The title asks the system for the language of its texts, and keeps the one it had when the player's
