@@ -45,6 +45,31 @@ render) with Ray Reconstruction, a balcony by a glass door, the card's time by p
 lines, the fields written in the running process right after it was mapped.
 Used by: `tempo_hle::rtrays` (`rt_reflection_rays = full`).
 
+## At the title's rate, glass gets one ray to sixteen pixels a frame
+
+The pre-pass of the see-through surfaces' reflections (`d2b169b82f67ec5b`, `CS_RayPrePass_Alpha`)
+runs over every texel of its half-size targets, but lets one texel of each 2x2 block trace and
+writes all ones, "not traced", in the other three of its ray target. The texel is the same one in
+every block of the screen and another in another frame. So a frame has one ray to a 4x4 block of
+render pixels there, where the opaque reflections have most of their blocks whole (one ray to a
+2x2 quad) and only some thinned; the glass's temporal resolve (`34992f2b65a789a5`) fills the rest
+from the neighbours and the history. It is the program's own choice, not rays the layer loses.
+
+With one ray a pixel (`rt_reflection_rays = full`), on a glass door that fills the screen, the
+camera still, DLAA: the pixels whose value moves by more than 5 of 255 (standard deviation over
+eight frames in a row) go from 1.11 % to 0.74 % of the screen, the 99th percentile of that
+deviation from 5.26 to 4.31, and the reflected outlines are sharp where they were soft with a
+pale rim. Thin things in the reflection (a chain-link fence, the line above a railing) stay
+dotted at both rates; why is not known.
+
+Source: observed and measured — 2026-12-21, GeForce RTX 4090, 3840x2160 render and output, DLSS's
+DLAA (preset K) without Ray Reconstruction, the start of VIrage 0.7.3's jason-house zone: every
+target of one frame dumped (diagnostics build, `TEMPO_CAPTURE`) in two runs, in which 0.95 of the
+traced colour's texels in one place of the 2x2 blocks held a value and none in the other three;
+the store of all ones in the program's translation, disassembled (`dxc -dumpbin`); one run a rate
+for the numbers.
+Used by: the `rt_reflection_rays` row (`tempo_game::settings`).
+
 ## A full-rate trace needs the reflections' upscale switch at 0, and the title sets it to 1
 
 The byte at `<exe>+0x6B4DF58` is 1 when the title runs, and the title writes 1 into it again
