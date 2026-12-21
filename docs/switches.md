@@ -116,6 +116,7 @@ start.
 | `TEMPO_AFTERMATH=<folder>` | NVIDIA Aftermath crash dumps into the folder (builds with the `aftermath` feature). |
 | `TEMPO_DLSS_LOG=1` | NGX's own log lines. |
 | `TEMPO_PIX=1` | PIX's capture libraries loaded before the device is made. With `TEMPO_CAPTURE=<folder>` too, a file named `pix` put in the folder has the frame after the next present written whole to `frame-<n>.wpix` there, for PIX or `pixtool` to replay ([note](notes/frame-replay.md)). Ray-tracing buffers are then whole and every ray-tracing structure has a buffer of its own. |
+| `TEMPO_LAYER_FXC=1` | Experiment: the layer's own passes (`tempo-gpu/src/hlsl/`) are compiled in the game by the older compiler (`D3DCompile`, DXBC), as they were, in place of the DXIL the build made of the same text with `dxc`. For telling a difference of the two compilers from one of the layer. |
 | `TEMPO_GPU_TIMING` | Each list timed on its own, slow ones logged with their commands (diagnostics). |
 | `TEMPO_CARD_TIMES` | The card's time summed by what ran, printed with the frame line; a card frame (present's copy to present's copy) of 65 ms or more has a line with its heaviest kinds. |
 | `TEMPO_CARD_FIND` | With `TEMPO_CARD_TIMES`: parts of names (a program's hash), by commas, whose kinds are printed whatever their rank. A program's own time needs a mark at each dispatch or draw: `TEMPO_CARD_MARKS=off` (on by default, `lists`, takes the lists' own stamps alone). |

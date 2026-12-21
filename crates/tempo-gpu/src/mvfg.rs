@@ -14,7 +14,7 @@
 //! is made, or after a reset, has no frame before: the generated frames are the title's picture.
 //!
 //! The passes are recorded on [`crate::dlssfg`]'s list, with a root signature, pipelines and a shader-visible heap of
-//! their own; the shaders are compiled by `D3DCompile` when the first context is made (`crate::host::compile`,
+//! their own; the shaders are the build's (`crate::hlsl`; before it they were compiled by `D3DCompile` at the first context,
 //! cs_5_1). A failure there makes no context, and [`crate::dlssfg`] says why.
 //!
 //! [`interface`] is a pass of the same shader for any generator given the title's picture without its interface
@@ -58,6 +58,23 @@ const RESOLVE: usize = 6;
 const INTERFACE: usize = 7;
 const PASSES: usize = 8;
 
+/// Pass `pass`'s program: the build's, or under `TEMPO_LAYER_FXC` the text compiled now
+/// with the pass's number ahead of it (`crate::hlsl`).
+fn program(pass: usize) -> windows::core::Result<Vec<u8>> {
+    let older = || format!("#define PASS {pass}\n{SOURCE}");
+    match pass {
+        0 => crate::hlsl::program!("mvfg.0", &older(), "main", "cs_5_1"),
+        1 => crate::hlsl::program!("mvfg.1", &older(), "main", "cs_5_1"),
+        2 => crate::hlsl::program!("mvfg.2", &older(), "main", "cs_5_1"),
+        3 => crate::hlsl::program!("mvfg.3", &older(), "main", "cs_5_1"),
+        4 => crate::hlsl::program!("mvfg.4", &older(), "main", "cs_5_1"),
+        5 => crate::hlsl::program!("mvfg.5", &older(), "main", "cs_5_1"),
+        6 => crate::hlsl::program!("mvfg.6", &older(), "main", "cs_5_1"),
+        7 => crate::hlsl::program!("mvfg.7", &older(), "main", "cs_5_1"),
+        _ => Err(windows::core::Error::empty()),
+    }
+}
+
 // The shader's flags.
 const F_DEPTH_INVERTED: u32 = 1;
 const F_HDR: u32 = 2;
@@ -85,9 +102,13 @@ mod hdr_tests {
         assert!(!pq_with(DXGI_FORMAT_R16G16B16A16_FLOAT, true));
         assert!(!pq_with(DXGI_FORMAT_R8G8B8A8_UNORM, true));
 
+        // The build made a program for the last pass, with the pass's number as its macro
+        // (`build.rs` has a row a pass).
+        assert_eq!(PASSES, 8);
+        assert_eq!(crate::hlsl::macros!("MVFG_7"), "PASS=7");
         for pass in 0..PASSES {
             let source = format!("#define PASS {pass}\n{SOURCE}");
-            crate::host::compile(
+            crate::hlsl::fxc(
                 &source,
                 windows::core::s!("main"),
                 windows::core::s!("cs_5_1"),
@@ -263,13 +284,8 @@ impl Shared {
         let started = std::time::Instant::now();
         let mut pipelines = Vec::with_capacity(PASSES);
         for pass in 0..PASSES {
-            let source = format!("#define PASS {pass}\n{SOURCE}");
-            let code = crate::host::compile(
-                &source,
-                windows::core::s!("main"),
-                windows::core::s!("cs_5_1"),
-            )
-            .map_err(|e| format!("its pass {pass} did not compile ({e})"))?;
+            let code =
+                program(pass).map_err(|e| format!("its pass {pass} did not compile ({e})"))?;
             // SAFETY: the description points at the live code and root signature through the call.
             let pso = unsafe {
                 device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
@@ -286,7 +302,7 @@ impl Shared {
         }
         tracing::info!(
             ms = started.elapsed().as_millis() as u64,
-            "MVFG frame generation: {PASSES} passes compiled"
+            "MVFG frame generation: {PASSES} passes made"
         );
         // SAFETY: plain queries of a live heap and device.
         unsafe {

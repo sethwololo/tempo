@@ -45,44 +45,8 @@ impl Host {
     }
 
     pub(super) fn make_card_work(&self) -> windows::core::Result<CardWork> {
-        use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
-        use windows::Win32::Graphics::Direct3D::ID3DBlob;
-        let mut code: Option<ID3DBlob> = None;
-        let mut errors: Option<ID3DBlob> = None;
-        let source = CARD_COMPARE_WIDE;
-        // SAFETY: the source and names live through the call; the out
-        // pointer is ours.
-        let compiled = unsafe {
-            D3DCompile(
-                source.as_ptr().cast(),
-                source.len(),
-                windows::core::s!("card compare"),
-                None,
-                None,
-                windows::core::s!("main"),
-                windows::core::s!("cs_5_1"),
-                0,
-                0,
-                &mut code,
-                Some(&mut errors),
-            )
-        };
-        if let Err(e) = compiled {
-            if let Some(errors) = errors {
-                let text = unsafe {
-                    std::slice::from_raw_parts(
-                        errors.GetBufferPointer().cast::<u8>(),
-                        errors.GetBufferSize(),
-                    )
-                };
-                tracing::warn!(
-                    "card compare: its shader did not compile: {}",
-                    String::from_utf8_lossy(text)
-                );
-            }
-            return Err(e);
-        }
-        let code = code.ok_or_else(windows::core::Error::empty)?;
+        let code = crate::hlsl::program!("card_compare", CARD_COMPARE_WIDE, "main", "cs_5_1")
+            .inspect_err(|_| tracing::warn!("card compare: its shader did not compile"))?;
         let list = || self.own_pair().ok_or_else(windows::core::Error::empty);
         // A megabyte of results: 262,144 pieces, 16 GB of declared ranges
         // in one submission.
@@ -92,12 +56,10 @@ impl Host {
             .ok_or_else(windows::core::Error::empty)?;
         name(&differs, || "card compare results".into());
         let root = card_compare_root_signature(&self.device)?;
-        // SAFETY: the blob's own bytes.
+        // SAFETY: the description points at the live code and root signature
+        // through the call.
         unsafe {
-            let bytes = std::slice::from_raw_parts(
-                code.GetBufferPointer().cast::<u8>(),
-                code.GetBufferSize(),
-            );
+            let bytes = code.as_slice();
             let pso: ID3D12PipelineState = self.device.par_made(7).CreateComputePipelineState(
                 &D3D12_COMPUTE_PIPELINE_STATE_DESC {
                     pRootSignature: std::mem::transmute_copy(&root),
@@ -130,28 +92,8 @@ impl Host {
     /// [`CardInflight`] for `results` bytes of the compare's results; `None`
     /// (and the old fetch) if the shader or the memory cannot be had.
     pub(super) fn make_card_inflight(&self, results: u64) -> Option<CardInflight> {
-        use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
-        use windows::Win32::Graphics::Direct3D::ID3DBlob;
         let made = (|| -> windows::core::Result<CardInflight> {
-            let mut code: Option<ID3DBlob> = None;
-            // SAFETY: the source and names live through the call; the out
-            // pointer is ours.
-            unsafe {
-                D3DCompile(
-                    CARD_FETCH.as_ptr().cast(),
-                    CARD_FETCH.len(),
-                    windows::core::s!("card fetch in flight"),
-                    None,
-                    None,
-                    windows::core::s!("main"),
-                    windows::core::s!("cs_5_1"),
-                    0,
-                    0,
-                    &mut code,
-                    None,
-                )?;
-            }
-            let code = code.ok_or_else(windows::core::Error::empty)?;
+            let code = crate::hlsl::program!("card_fetch", CARD_FETCH, "main", "cs_5_1")?;
             let slots = inflight_slots(INFLIGHT_FETCH_BYTES);
             let (table, table_data) = self
                 .shared_buffer(Pool::ReadBack, 4 + results)
@@ -166,12 +108,10 @@ impl Host {
             // on the card with it yet.
             unsafe { table_data.cast::<u32>().write_volatile(0) };
             let root = card_fetch_root_signature(&self.device)?;
-            // SAFETY: the blob's own bytes.
+            // SAFETY: the description points at the live code and root
+            // signature through the call.
             unsafe {
-                let bytes = std::slice::from_raw_parts(
-                    code.GetBufferPointer().cast::<u8>(),
-                    code.GetBufferSize(),
-                );
+                let bytes = code.as_slice();
                 let pso: ID3D12PipelineState = self.device.par_made(7).CreateComputePipelineState(
                     &D3D12_COMPUTE_PIPELINE_STATE_DESC {
                         pRootSignature: std::mem::transmute_copy(&root),
