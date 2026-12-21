@@ -1251,9 +1251,16 @@ pub struct RtTiers {
     /// +0x80 on (a remap).
     pub live_rough: [usize; 3],
     pub live_remap: [usize; 3],
+    /// Where the reflections' constants take the lesser of the tier's ray budget and the
+    /// ceiling the title's data gives, one a signal (opaque, see-through, water): the `vminss`
+    /// made to read the budget it already holds, so the budget alone counts.
+    pub ceilings: [Load; 3],
     /// The reflections' tile buffers and their views: two pairs of arrays of three u64, which
     /// the teardown frees.
     pub tiles: [[usize; 2]; 2],
+    /// The width and the height the title renders at, each a function (an offset in the image)
+    /// of the settings object the reset is called with.
+    pub render_size: [usize; 2],
     /// The reflections' reset: it reads the running tier's row.
     pub reset: Function,
     /// The reflections' teardown.
@@ -2466,7 +2473,26 @@ const HOOKS: &[Hooks] = &[Hooks {
         upscale: 0x6B4_DF58,
         live_rough: [0x6B4_DF70, 0x6B4_DF80, 0x6B4_DF90],
         live_remap: [0x876_E160, 0x876_E170, 0x876_E180],
+        // vminss xmm0, xmm0, [the ceiling] -> [the budget xmm0 was just loaded from].
+        ceilings: [
+            Load {
+                rva: 0x358_EDBE,
+                old: &[0xC5, 0xFA, 0x5D, 0x05, 0xBA, 0xB7, 0x5B, 0x07],
+                new: &[0xC5, 0xFA, 0x5D, 0x05, 0x32, 0xF2, 0x5B, 0x03],
+            },
+            Load {
+                rva: 0x358_EE59,
+                old: &[0xC5, 0xFA, 0x5D, 0x05, 0x23, 0xB7, 0x5B, 0x07],
+                new: &[0xC5, 0xFA, 0x5D, 0x05, 0x9B, 0xF1, 0x5B, 0x03],
+            },
+            Load {
+                rva: 0x358_EEE8,
+                old: &[0xC5, 0xFA, 0x5D, 0x05, 0x98, 0xB6, 0x5B, 0x07],
+                new: &[0xC5, 0xFA, 0x5D, 0x05, 0x10, 0xF1, 0x5B, 0x03],
+            },
+        ],
         tiles: [[0x876_E640, 0x876_E680], [0x876_E660, 0x876_E6A0]],
+        render_size: [0x07B_4DC0, 0x07B_4D80],
         // push rbp; push r15; push r14; push r13.
         reset: Function {
             rva: 0x1EE_A9E0,

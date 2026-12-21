@@ -8,11 +8,16 @@
 //! changes to the tiers' values are not taken: the tiers stay the title's.
 //!
 //! What is this tree's own: a tier's row holds three fields that are 1 where the reflections
-//! are traced at half the render size each way and 0 in the ultra tier's row, and they are what
-//! the rate follows at any tier (`docs/notes/rt-quality-tiers.md`). `rt_reflection_rays = full`
-//! (`TEMPO_RT_REFLECTION_RAYS=full`) makes them 0 in every row before the title runs: one ray a
-//! pixel of the render size at the tier the settings choose, the global illumination left as
-//! that tier has it.
+//! are traced at half the render size each way and 0 in the ultra tier's row, and of those
+//! texels the title leaves out up to three of four, by a ceiling its data gives (0.2 for glass)
+//! and by the angle a surface is seen at (`docs/notes/rt-quality-tiers.md`). The global
+//! illumination is left as the tier the settings choose has it:
+//!
+//! - `rt_reflection_rays = quarter` lifts the ceiling and the angle's range: every texel of the
+//!   half-size trace has its ray, one to four pixels of the render size.
+//! - `rt_reflection_rays = full` does that and makes the three fields 0 in every row: one ray a
+//!   pixel, where the render size is one the title's programs can count ([`counted`]), and as
+//!   `quarter` above it.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 
@@ -32,6 +37,9 @@ const REMAP: [usize; 3] = [0x80, 0x90, 0xA0];
 /// The high tier's ranges, finite in `1 / (e1 - e0)`, for the ultra tier's `[1, 1, 1, 1]`.
 const SAFE_ROUGH: [f32; 4] = [1.0, 2.0, 1.0, 1.0];
 const SAFE_REMAP: [f32; 4] = [0.0, 0.25, 0.0, 0.0];
+/// A range that gives every angle all its rays: what is ranged is 0 (seen head-on) to 1 (seen
+/// along), and a texel is left out only below `e1`.
+const EVERY_ANGLE: [f32; 4] = [-1.0, -0.5, -1.0, -1.0];
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static PLACES: std::sync::OnceLock<&'static RtTiers> = std::sync::OnceLock::new();
@@ -40,9 +48,77 @@ static UPSCALE_OK: AtomicBool = AtomicBool::new(false);
 static MADE_FINITE: AtomicU32 = AtomicU32::new(0);
 static CLEARED: AtomicU32 = AtomicU32::new(0);
 
-/// `TEMPO_RT_REFLECTION_RAYS=full` (the `rt_reflection_rays` row).
-fn full_asked() -> bool {
-    tempo_switch::word!("TEMPO_RT_REFLECTION_RAYS", ["full"]).is_some()
+/// How many rays trace the reflections (`TEMPO_RT_REFLECTION_RAYS`, the `rt_reflection_rays`
+/// row).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rate {
+    /// The title's own.
+    Title,
+    /// Every texel of the title's trace: one ray to four pixels below the ultra tier.
+    Quarter,
+    /// One ray a pixel at every tier.
+    Full,
+}
+
+fn asked() -> Rate {
+    match tempo_switch::word!("TEMPO_RT_REFLECTION_RAYS", ["quarter", "full"]) {
+        Some("quarter") => Rate::Quarter,
+        Some("full") => Rate::Full,
+        _ => Rate::Title,
+    }
+}
+
+/// The rate the title's rows were made for ([`install`]): a [`Rate`].
+static RATE: AtomicU32 = AtomicU32::new(Rate::Title as u32);
+
+fn running() -> Rate {
+    const QUARTER: u32 = Rate::Quarter as u32;
+    const FULL: u32 = Rate::Full as u32;
+    match RATE.load(Relaxed) {
+        QUARTER => Rate::Quarter,
+        FULL => Rate::Full,
+        _ => Rate::Title,
+    }
+}
+
+/// Whether the title's programs can count the texels of a trace this size: they find a ray's
+/// three words at `3.0 * (y * width + x)`, an f32, which holds no odd number past 2^24. Over
+/// it (3840x2160, 1.5 times it) neighbours share their words and every other column is black.
+fn counted(width: i32, height: i32) -> bool {
+    3 * i64::from(width) * i64::from(height) <= 1 << 24
+}
+
+/// The three fields of `tier`'s row ([`HALF`]) at `rate`, for a render size the title's
+/// programs can count or not.
+fn half(rate: Rate, tier: usize, counted: bool) -> i32 {
+    i32::from(match rate {
+        Rate::Title => tier != ULTRA,
+        Rate::Quarter => tier != ULTRA || !counted,
+        Rate::Full => !counted,
+    })
+}
+
+/// The rows of the table at `rows` made to trace at `rate` a render size the title's programs
+/// can count or not.
+///
+/// # Safety
+/// `rows` is the title's table (or four rows of 0x100 writable bytes, aligned to 16).
+unsafe fn set_rate(rows: usize, rate: Rate, counted: bool) {
+    if rate == Rate::Title {
+        return;
+    }
+    for t in 0..TIERS {
+        let row = rows + t * ROW;
+        // SAFETY: the caller's.
+        unsafe {
+            for at in REMAP {
+                write(row + at, EVERY_ANGLE);
+            }
+            for at in HALF {
+                write(row + at, half(rate, t, counted));
+            }
+        }
+    }
 }
 
 /// # Safety
@@ -117,17 +193,36 @@ unsafe fn upscale_in_step(base: usize, p: &RtTiers) {
         }
         let half: i32 = read(base + p.rows + tier * ROW + HALF[0]);
         write(base + p.upscale, u8::from(half != 0));
+        tempo_gpu::indirect::reflections_at_full_size(half == 0);
     }
 }
 
-/// At the entry of the reflections' reset (its callers pass nothing this reads): the vectors
-/// finite and the switch in step before the reset copies the tier's row.
-unsafe extern "C" fn resetting(_regs: *mut tempo_loader::callhook::Regs) {
+/// At the entry of the reflections' reset, called with the title's settings object: the rows at
+/// the rate the render size allows, the vectors finite and the switch in step, before the reset
+/// copies the tier's row.
+unsafe extern "C" fn resetting(regs: *mut tempo_loader::callhook::Regs) {
     let (base, Some(p)) = (BASE.load(Relaxed), PLACES.get()) else {
         return;
     };
-    // SAFETY: the build `install` checked; the title's own thread at its reset.
+    let rate = running();
+    // SAFETY: the build `install` checked; the title's own thread at its reset, which calls the
+    // same two functions with the same object right after.
     unsafe {
+        if rate != Rate::Title {
+            let [width, height] = p.render_size.map(|f| {
+                let f: unsafe extern "C" fn(u64) -> i32 = std::mem::transmute(base + f);
+                f((*regs).rcx)
+            });
+            let counted = counted(width, height);
+            set_rate(base + p.rows, rate, counted);
+            tracing::info!(
+                ?rate,
+                width,
+                height,
+                counted,
+                "reflections: reset at this render size (not counted: traced at half of it, the title's programs lose rays past 2^24 / 3 pixels)"
+            );
+        }
         make_finite(base, p);
         upscale_in_step(base, p);
     }
@@ -162,8 +257,8 @@ unsafe extern "C" fn tearing_down(_regs: *mut tempo_loader::callhook::Regs) {
 }
 
 /// Before the title runs, in the image at `base` that `p` is of: the ultra tier's vectors made
-/// finite, the reset and the teardown hooked, and with `rt_reflection_rays = full` every row
-/// made to trace the reflections at full size.
+/// finite, the reset and the teardown hooked, and every row made to trace the reflections at the
+/// rate `rt_reflection_rays` asks for.
 ///
 /// # Safety
 /// `base` is the title's image of the build `p` is for, mapped and writable where its data
@@ -206,26 +301,27 @@ pub unsafe fn install(base: usize, p: &'static RtTiers) {
     }
     let hooked = reset.is_ok() && teardown.is_ok();
     UPSCALE_OK.store(hooked, Relaxed);
-    let full = full_asked() && hooked;
-    if full {
-        for t in 0..TIERS {
-            for at in HALF {
-                // SAFETY: the caller's: the rows checked above.
-                unsafe { write(rows + t * ROW + at, 0i32) };
+    let mut rate = if hooked { asked() } else { Rate::Title };
+    if rate != Rate::Title {
+        for c in &p.ceilings {
+            // SAFETY: the title's code as the table has it (`patch_bytes` compares it), one
+            // instruction for one of the same length; no title thread runs yet.
+            let r = unsafe { tempo_loader::callhook::patch_bytes(base + c.rva, c.old, c.new) };
+            if let Err(e) = r {
+                tracing::warn!("reflections: a signal's ceiling of rays not lifted: {e}");
+                rate = Rate::Title;
             }
         }
     }
+    // SAFETY: the caller's: the rows checked above.
+    unsafe { set_rate(rows, rate, true) };
+    RATE.store(rate as u32, Relaxed);
     tracing::info!(
         finite,
         hooked,
-        "reflections: {} (rt_reflection_rays); the ultra tier's vectors that gave NaN are made finite and the upscale switch follows the tier",
-        if full {
-            "one ray a pixel of the render size at every tier"
-        } else if full_asked() {
-            "full rate asked for and left off (the hooks are not there): one ray to four pixels below the ultra tier"
-        } else {
-            "one ray to four pixels below the ultra tier, the title's own"
-        }
+        asked = ?asked(),
+        ?rate,
+        "reflections: the rate of their rays (rt_reflection_rays); the ultra tier's vectors that gave NaN are made finite and the upscale switch follows the tier"
     );
 }
 
@@ -265,6 +361,43 @@ mod tests {
         // The medium tier's ranges, as the title has them.
         assert!(!degenerate([0.5, 1.0, 0.5, 0.5]));
         assert!(!degenerate([0.75, 1.0, 0.75, 0.75]));
+    }
+
+    #[test]
+    fn a_rate_changes_only_what_it_is_made_of() {
+        #[repr(align(16))]
+        struct Table([u8; TIERS * ROW]);
+        let set = |rate, counted| {
+            let mut table = Table([7; TIERS * ROW]);
+            // SAFETY: four rows of bytes of its own.
+            unsafe { set_rate(table.0.as_mut_ptr() as usize, rate, counted) };
+            table.0
+        };
+        let halves = |table: [u8; TIERS * ROW]| {
+            [0, 1, 2, 3].map(|t| HALF.map(|at| i32::from(table[t * ROW + at])))
+        };
+        for counted in [true, false] {
+            assert_eq!(set(Rate::Title, counted), [7; TIERS * ROW]);
+            for rate in [Rate::Quarter, Rate::Full] {
+                let table = set(rate, counted);
+                for (k, word) in table.chunks_exact(4).enumerate() {
+                    let at = k * 4 % ROW;
+                    let ours = HALF.contains(&at) || (0x80..0xB0).contains(&at);
+                    assert_eq!(word != [7; 4], ours, "{rate:?} {k}");
+                }
+            }
+            // Never a full-size trace the title's programs lose rays of.
+            let ultra = i32::from(!counted);
+            assert_eq!(
+                halves(set(Rate::Quarter, counted)),
+                [[1; 3], [1; 3], [1; 3], [ultra; 3]]
+            );
+            assert_eq!(halves(set(Rate::Full, counted)), [[ultra; 3]; 4]);
+        }
+        assert!(counted(2560, 1440) && counted(3152, 1773));
+        assert!(!counted(3154, 1774) && !counted(3840, 2160));
+        // Every angle, 0 to 1, past the end of the range; and the constants stay finite.
+        assert!(EVERY_ANGLE[1] < 0.0 && !degenerate(EVERY_ANGLE));
     }
 
     #[test]

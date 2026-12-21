@@ -13,31 +13,32 @@ the title has them, 3 with `global_illumination_quality = ultra`.
 | Field | low | medium | high | ultra |
 |---|---|---|---|---|
 | +0x00, +0x04 (i32), +0x0C (f32): the screen probes' spacing, a multiplier, a scale | 32, 2, 2.0 | 32, 4, 2.0 | 32, 4, 2.0 | 8, 1, 4.0 |
-| +0x20, +0x24, +0x28 (i32) | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 | 0, 0, 0 |
+| +0x20, +0x24, +0x28 (i32): the opaque, see-through and water reflections traced at half the render size each way | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 | 0, 0, 0 |
 | +0x2C, +0x30, +0x38 (i32) | 2, 2, 4 | 2, 2, 4 | 2, 2, 4 | 16, 16, 16 |
 | +0x40 (i32) | 12 | 24 | 24 | 32 |
 | +0x60 (four f32) | 0.5, 1, 0.5, 0.5 | 0.5, 1, 0.5, 0.5 | 1, 2, 1, 1 | 1, 1, 1, 1 |
 | +0x70 | 0.25, 0.75, … | 0.25, 0.75, … | 0.5, 0.75, … | 1, 1, 1, 1 |
-| +0x80, +0x90, +0xA0 | 0.5, 1, … | 0.75, 1, … | 0, 0.25, … | 1, 1, 1, 1 |
+| +0x80, +0x90, +0xA0: the angles over which the same three get their rays, `e0, e1` | 0.5, 1, … | 0.75, 1, … | 0, 0.25, … | 1, 1, 1, 1 |
+| +0xB0, +0xB4, +0xB8 (f32): the same three's budget of rays | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
 | +0xF0 (i32) | 16 | 16 | 16 | 32 |
 
 Source: observed — 2026-12-20, the running title's memory read at those places (a read of the
 process this tree started), with the settings as the title has them and with
 `global_illumination_quality = ultra`. Where the table and the tier are, and what the probes'
 fields and the vectors are: larp-frontier `crates/larp-hle/src/rtultra.rs` (GPL-3.0-or-later),
-after sov87's larp-rt-ultra 2.0.0.
+after sov87's larp-rt-ultra 2.0.0. The budgets, and whose each of the fields at +0x20, +0x80 and
++0xB0 is: 2026-12-21, the code that copies them to the reflections' constants, and the targets of
+a frame dumped with one signal's fields changed at a time.
 Used by: `tempo_game::hooks::RtTiers`, `tempo_hle::rtrays`.
 
-## The three fields at +0x20 are what makes the reflections full rate, at any tier
+## The three fields at +0x20 make the reflections' trace full size, at any tier
 
 With the fields at +0x20, +0x24 and +0x28 of the medium tier's row made 0 before the title runs,
 and nothing else changed, the reflections' trace (`6d7fe7745ab9c6d8`) costs what it costs at the
 ultra tier, 0.151 ms a frame against 0.106, and the programs that shade its hits 1.02 ms against
-0.85: one ray a pixel of the render size where the title's own is one to a 2x2 quad. The tier
-stays 1: the global illumination's programs cost what they did.
-
-Which of the three fields is which signal's (the opaque reflections, the see-through ones, the
-water's) is not known: they were only changed together.
+0.85: the trace has a texel a pixel of the render size where the title's own has one to a 2x2
+quad. How many of the texels get a ray is another matter (the next section). The tier stays 1:
+the global illumination's programs cost what they did.
 
 Source: measured — 2026-12-20, GeForce RTX 4090, 3840x2160 output, DLSS Performance (1920x1088
 render) with Ray Reconstruction, a balcony by a glass door, the card's time by program
@@ -45,30 +46,90 @@ render) with Ray Reconstruction, a balcony by a glass door, the card's time by p
 lines, the fields written in the running process right after it was mapped.
 Used by: `tempo_hle::rtrays` (`rt_reflection_rays = full`).
 
-## At the title's rate, glass gets one ray to sixteen pixels a frame
+## Two limits leave texels of the trace without a ray, and on glass they leave out three of four
 
-The pre-pass of the see-through surfaces' reflections (`d2b169b82f67ec5b`, `CS_RayPrePass_Alpha`)
-runs over every texel of its half-size targets, but lets one texel of each 2x2 block trace and
-writes all ones, "not traced", in the other three of its ray target. The texel is the same one in
-every block of the screen and another in another frame. So a frame has one ray to a 4x4 block of
-render pixels there, where the opaque reflections have most of their blocks whole (one ray to a
-2x2 quad) and only some thinned; the glass's temporal resolve (`34992f2b65a789a5`) fills the rest
-from the neighbours and the history. It is the program's own choice, not rays the layer loses.
+After each signal's pre-pass (`d2b169b82f67ec5b`, `CS_RayPrePass_Alpha`, for glass), the pass
+`03e3e26783a5799b` (`CS_RayBudgeting_Cull_RayBinning`) gives each texel of the trace a level from
+0 (one texel of each 2x2 block has a ray) to 3 (all have), the lesser of two:
 
-With one ray a pixel (`rt_reflection_rays = full`), on a glass door that fills the screen, the
-camera still, DLAA: the pixels whose value moves by more than 5 of 255 (standard deviation over
-eight frames in a row) go from 1.11 % to 0.74 % of the screen, the 99th percentile of that
-deviation from 5.26 to 4.31, and the reflected outlines are sharp where they were soft with a
-pale rim. Thin things in the reflection (a chain-link fence, the line above a railing) stay
-dotted at both rates; why is not known.
+- the signal's budget: the tier's field at +0xB0 on (1.0 everywhere), held under a ceiling from
+  the title's data (`<exe>+0xAB4A580`, `+0xAB4A584`, `+0xAB4A588`, written again each frame): 1.0
+  for the opaque reflections and water, **0.2 for glass**, which is level 0;
+- the angle: `3 * saturate((x - e0) / (e1 - e0))` with the tier's range at +0x80 on, where `x` is
+  0 for a surface seen head-on and 1 for one seen along. The medium tier's `[0.75, 1]` thins
+  whatever is not seen nearly along.
+
+A texel left out carries a bit of its own (29) in the ray word; all ones is a texel with nothing
+to reflect. After the trace, `09a73f5bcb3ee2e8` fills the ones left out: with the upscale switch
+at 0 with the colour of the traced neighbour nearest in depth, with 1 with nothing. The texel
+traced is the same in every block of the screen and another in another frame. So:
+
+| | Texels of the trace with a ray, glass | Pixels to a ray, glass | Pixels to a ray, opaque |
+|---|---|---|---|
+| The title's own, medium tier | 25 % | 16 | 5.9 |
+| Full size alone (the fields at +0x20 made 0) | 25 %, copied to the other three | 4 | – |
+| Half size, both limits lifted (`quarter`) | 100 % | 4 | 4 |
+| Full size, both limits lifted (`full`) | 100 % | 1 | 1 |
+
+Lifting one of the two changes nothing on glass: the other still holds.
 
 Source: observed and measured — 2026-12-21, GeForce RTX 4090, 3840x2160 render and output, DLSS's
-DLAA (preset K) without Ray Reconstruction, the start of VIrage 0.7.3's jason-house zone: every
-target of one frame dumped (diagnostics build, `TEMPO_CAPTURE`) in two runs, in which 0.95 of the
-traced colour's texels in one place of the 2x2 blocks held a value and none in the other three;
-the store of all ones in the program's translation, disassembled (`dxc -dumpbin`); one run a rate
-for the numbers.
-Used by: the `rt_reflection_rays` row (`tempo_game::settings`).
+DLAA (preset K) without Ray Reconstruction, the start of VIrage 0.7.3's jason-house zone (a glass
+door that fills the screen, the camera still): every target of one frame dumped (diagnostics
+build, `TEMPO_CAPTURE`) a configuration, the ray words' bits and the texels equal to a neighbour
+counted; the two programs' translations, disassembled (`dxc -dumpbin`); the ceilings read in the
+running process, and the three instructions that take the lesser (`<exe>+0x358EDBE`,
+`+0x358EE59`, `+0x358EEE8`).
+Used by: `tempo_game::hooks::RtTiers::ceilings`, `tempo_hle::rtrays` (`EVERY_ANGLE`), the
+`rt_reflection_rays` row (`tempo_game::settings`).
+
+## With both limits lifted, half size is steadier and more whole on glass than full size
+
+One frame of either trace has a chain-link fence seen in glass as dots: the wires are thinner
+than a texel. What the picture shows is what the title's resolve makes of the frames. The
+half-size one (`34992f2b65a789a5`), given a ray to every texel, brings the fence out whole. The
+full-size one (`1069ceb574bc92ca`), with no neighbour blur before it, leaves the fence dotted and
+the reflected edges jagged, with four times the rays; what in it makes the difference was not
+followed. Of a glass door that fills the screen, the camera still:
+
+| `rt_reflection_rays` | Render 2560x1440: moving pixels | the fence's p99 | DLAA at 3840x2160: moving pixels | the fence's p99 |
+|---|---|---|---|---|
+| the title's own | 0.10 % | 3.35 | 1.21 % | 10.67 |
+| `quarter` | 0.06 % | 1.40 | 0.18 % | 4.28 |
+| `full` | 0.02 % | 1.60 | 0.23 % (as `quarter`) | 3.86 |
+
+A moving pixel is one whose standard deviation over eight frames in a row passes 5 of 255; the
+p99 is that deviation's 99th percentile in the part of the screen with the fence.
+
+Source: observed and measured — 2026-12-21, the same scene and card, 3840x2160 output, one run a
+cell: the title's own upscaler at two thirds, and DLSS's DLAA (preset K) without Ray
+Reconstruction; the traced colour of one frame dumped at both sizes.
+Used by: the `rt_reflection_rays` row's help.
+
+## The title's programs lose rays of a trace past 5.6 million texels
+
+The trace (`6d7fe7745ab9c6d8`) and the programs that shade its hits find a ray's three words at
+`uint(3.0 * float(y * width + x))`, in 32-bit floats, which hold no odd number past 2^24. Past
+2^24 / 3 = 5,592,405 texels neighbours share their words. With a trace of 3840x2160 and a ray to
+every texel, every other column of the reflections is black from row 1456 down
+(1456 * 3840 = 5,591,040); above it the picture is whole. 2560x1440, what the title renders at for a
+3840x2160 output, is 3,686,400 texels and is under it. At full size without the limits lifted the
+loss does not show: the texels left out are filled from the ones traced.
+
+So `full` traces at full size only where the render size is under that, and as `quarter` over it,
+at the reflections' reset, which follows a change of the render size.
+
+A full-size trace also asks for more than 65,535 thread groups in some of its indirect dispatches
+(246,304 of `f41afb810c1e29c6` at 3840x2160, 115,217 of `0873f80dd84a3c5c`, the shadows of what
+the rays hit, at 2560x1440), more than D3D12 allows in one. The RTX 4090 runs them whole; the
+layer gives them in parts while the reflections are at full size
+(`tempo_gpu::indirect::reflections_at_full_size`), as it does the title's others
+([d3d12-command-signatures.md](d3d12-command-signatures.md)).
+
+Source: observed — 2026-12-21, the same scene and card: the picture and the targets dumped at
+3840x2160, the row the black columns start at, the multiply in the programs' translations,
+disassembled; the group counts from the diagnostics build's report.
+Used by: `tempo_hle::rtrays` (`counted`), `tempo_gpu::indirect` (`OVER_FULL`).
 
 ## A full-rate trace needs the reflections' upscale switch at 0, and the title sets it to 1
 

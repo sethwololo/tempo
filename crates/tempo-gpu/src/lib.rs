@@ -91,7 +91,7 @@ pub mod hdr;
 mod host;
 mod hotcount;
 pub mod hud_layout;
-mod indirect;
+pub mod indirect;
 pub mod inplace;
 pub mod list;
 #[cfg(feature = "diagnostics")]

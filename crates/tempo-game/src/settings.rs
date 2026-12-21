@@ -1462,10 +1462,10 @@ pub const SETTINGS: &[Setting] = &[
         Page::RayTracing,
         "rt_reflection_rays",
         "Reflection rays",
-        "How many rays trace the reflections. The game's own is one ray to four pixels of the rendered picture, filtered up; full is one a pixel, at any global illumination quality: sharper, steadier reflections for more of the card's time. Game build 1.0.2.1 only.",
+        "How many rays trace the reflections. The game's own is one ray to four pixels of the rendered picture, and to sixteen on glass, filtered up. Quarter is one to four everywhere: thin things seen in glass (a fence, a railing) come out whole and steady. Full is one a pixel, at any global illumination quality, for the most of the card's time: the game smooths it less, so thin things in glass are dotted again; past 5.6 million rendered pixels (a native 3840x2160) it is as quarter. Game build 1.0.2.1 only.",
         "TEMPO_RT_REFLECTION_RAYS",
-        "one to four pixels",
-        &[c("full", 1.0)],
+        "the game's",
+        &[c("quarter", 1.0), c("full", 2.0)],
     ),
     launch(
         Page::RayTracing,

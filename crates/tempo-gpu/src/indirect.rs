@@ -297,6 +297,34 @@ const OVER: &[&str] = &[
     "e4a9f58e3acfcf7b", // ProjDecalResolve_Scalarized
 ];
 
+/// The programs that pass [`PART`] only where the reflections are traced at the render size
+/// (the ultra tier, or the `rt_reflection_rays` row at full): their writer adds for each 8x8
+/// block of the trace, or for each 32 rays, at most 64,800 groups at half of 3840x2160 and
+/// 259,200 at all of it. By hash, in order.
+const OVER_FULL: &[&str] = &[
+    "03e3e26783a5799b", // CS_RayBudgeting_Cull_RayBinning
+    "0873f80dd84a3c5c", // RaytraceShadows_Mixed: 115,217 at a full trace of 2560x1440
+    "09a73f5bcb3ee2e8", // the texels left out filled from their neighbours
+    "1069ceb574bc92ca", // CS_TemporalResolveAlpha
+    "4031c6c05fa7ec48", // CS_TemporalResolveOpaque_FrameStatistics
+    "6d7fe7745ab9c6d8", // the trace
+    "7168dd781ca7efb9", // CS_RayPrePass_Opaque_SSR
+    "b7953a05b189dfc1",
+    "d2b169b82f67ec5b", // CS_RayPrePass_Alpha
+    "dd411d22d78b3625",
+    "f22a76fcb967ee59",
+    "f41afb810c1e29c6", // the rays that hit, sorted by what shades them
+];
+
+/// The reflections are traced at the render size ([`reflections_at_full_size`]).
+static FULL_SIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the reflections are traced at the render size from now on: the programs of
+/// [`OVER_FULL`] are then dispatched in parts.
+pub fn reflections_at_full_size(full: bool) {
+    FULL_SIZE.store(full, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The programs whose record's bound is read ([`Bound`]), by hash, in
 /// order.
 const BOUNDED: &[(&str, Bound)] = &[
@@ -386,9 +414,13 @@ const BOUNDED: &[(&str, Bound)] = &[
 ];
 
 /// Whether an indirect dispatch of program `hash` is executed as the title
-/// made it, and why: every program but those of [`OVER`].
+/// made it, and why: every program but those of [`OVER`], and of [`OVER_FULL`] while the
+/// reflections are traced at the render size.
 pub(crate) fn bounded(hash: &str) -> Option<Bound> {
-    if OVER.binary_search(&hash).is_ok() {
+    if OVER.binary_search(&hash).is_ok()
+        || (FULL_SIZE.load(std::sync::atomic::Ordering::Relaxed)
+            && OVER_FULL.binary_search(&hash).is_ok())
+    {
         return None;
     }
     Some(
@@ -621,7 +653,14 @@ mod tests {
 
     #[test]
     fn the_programs_run_in_parts_are_in_order_and_not_read_as_bounded() {
-        assert!(OVER.windows(2).all(|pair| pair[0] < pair[1]));
+        for list in [OVER, OVER_FULL] {
+            assert!(list.windows(2).all(|pair| pair[0] < pair[1]));
+        }
+        for hash in OVER_FULL {
+            // Whole while the reflections are traced at half size.
+            assert_eq!(bounded(hash), Some(Bound::Unread), "{hash}");
+            assert!(OVER.binary_search(hash).is_err(), "{hash}");
+        }
         assert!(BOUNDED.windows(2).all(|pair| pair[0].0 < pair[1].0));
         for hash in OVER {
             assert_eq!(bounded(hash), None, "{hash}");
