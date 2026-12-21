@@ -158,6 +158,10 @@ enum Command {
         /// of the title's ray-traced reflections) as that variant.
         #[arg(long)]
         rr_variant: bool,
+        /// Translate nothing: count the programs' instructions by name and modifiers (the
+        /// programs that hold each, and how many times).
+        #[arg(long)]
+        mnemonics: bool,
     },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
@@ -527,6 +531,7 @@ fn main() -> Result<()> {
             record,
             against,
             rr_variant,
+            mnemonics,
         } => {
             // `TEMPO_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
             // there, with the end of the title's slots that follows from it.
@@ -544,6 +549,7 @@ fn main() -> Result<()> {
                 record,
                 against,
                 rr_variant,
+                mnemonics,
             };
             translate::run(paths, asked)
         }

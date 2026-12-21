@@ -46,6 +46,9 @@ struct Tally {
     untraced_used: BTreeMap<String, usize>,
     /// Root parameters descriptors trace to that no used entry names.
     unlisted: usize,
+    /// With [`Asked::mnemonics`]: by instruction name and modifiers (`gfx10::form`), the
+    /// programs that hold it and how many times they do.
+    mnemonics: BTreeMap<String, [usize; 2]>,
     /// Vertex and pixel programs, and those whose I/O was raised.
     io_programs: usize,
     io_raised: usize,
@@ -182,6 +185,11 @@ impl Tally {
             *self.untraced_used.entry(k).or_default() += n;
         }
         self.unlisted += other.unlisted;
+        for (name, [programs, times]) in other.mnemonics {
+            let all = self.mnemonics.entry(name).or_default();
+            all[0] += programs;
+            all[1] += times;
+        }
         self.io_programs += other.io_programs;
         self.io_raised += other.io_raised;
         self.interpolated += other.interpolated;
@@ -259,10 +267,14 @@ pub struct Asked {
     /// Programs that have a Ray Reconstruction variant are translated as it
     /// (`emit::translate_rr_variant`).
     pub rr_variant: bool,
+    /// Count the programs' instructions by name, and translate none.
+    pub mnemonics: bool,
 }
 
 /// [`Asked::rr_variant`], for every worker.
 static RR_VARIANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// [`Asked::mnemonics`], for every worker.
+static MNEMONICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
     let Asked {
@@ -273,8 +285,10 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         record,
         against,
         rr_variant,
+        mnemonics,
     } = asked;
     RR_VARIANT.store(rr_variant, std::sync::atomic::Ordering::Relaxed);
+    MNEMONICS.store(mnemonics, std::sync::atomic::Ordering::Relaxed);
     let recording = record.is_some() || against.is_some();
     // Read first: a file that cannot be read stops the run before its minutes are spent.
     let earlier = against
@@ -400,6 +414,18 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         "containers   {} ({} duplicates skipped)",
         t.containers, t.duplicates
     );
+    if mnemonics {
+        println!(
+            "programs     {} ({} failed to decode)",
+            t.programs,
+            t.failed.values().map(|f| f.0).sum::<usize>()
+        );
+        println!("{:<44} {:>8} {:>10}", "instruction", "programs", "times");
+        for (name, [programs, times]) in &t.mnemonics {
+            println!("{name:<44} {programs:>8} {times:>10}");
+        }
+        return Ok(());
+    }
     println!(
         "programs     {} translated of {} ({} IR instructions)",
         t.translated, t.programs, t.instructions
@@ -799,6 +825,32 @@ fn translate_programs(
     checks: &mut Checks,
 ) {
     for (i, p) in programs.into_iter().enumerate() {
+        if MNEMONICS.load(std::sync::atomic::Ordering::Relaxed) {
+            t.programs += 1;
+            match tempo_shader::gfx10::decode(&p.code) {
+                Ok(insts) => {
+                    let mut times: BTreeMap<String, usize> = BTreeMap::new();
+                    for inst in &insts {
+                        let fields = inst.fields(p.wave64);
+                        let mut form = tempo_shader::gfx10::form(inst, &fields);
+                        // (a sign-extended SDWA source, which the form's name leaves out)
+                        if let tempo_shader::gfx10::Fields::Valu(v) = &fields
+                            && v.sdwa.is_some_and(|s| s.sext != 0)
+                        {
+                            form.push_str(" sext");
+                        }
+                        *times.entry(form).or_default() += 1;
+                    }
+                    for (name, n) in times {
+                        let all = t.mnemonics.entry(name).or_default();
+                        all[0] += 1;
+                        all[1] += n;
+                    }
+                }
+                Err(e) => t.fail(e.to_string(), || format!("{} {:?}", example(), p.stage)),
+            }
+            continue;
+        }
         let key = format!("{hash} {i} {:?}", p.stage);
         let mut one = t.fresh();
         if RR_VARIANT.load(std::sync::atomic::Ordering::Relaxed) {
