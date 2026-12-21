@@ -1394,6 +1394,16 @@ pub(crate) fn structure(
 
 // ---- the prebuilt structures' buffers ----
 
+/// With PIX's capture library in the process (`crate::pix::capturing`), every structure is
+/// built in a buffer of its own, released with it: a range of a slab or of the title's block
+/// that a later structure is built over at another start stays, for the library, the structure
+/// it saw built there, and at a capture's start it asks the card for every such structure's
+/// serialized size and bytes; of an overwritten one the size is whatever its bytes now say
+/// (docs/notes/frame-replay.md).
+fn own_buffers() -> bool {
+    crate::pix::capturing()
+}
+
 /// The size of a [`Slab`]. Structures are ranges of it on 256 bytes, so a structure costs its
 /// own bytes and not the 64 KiB a buffer of its own is placed on; one slab is one piece of a heap of
 /// `crate::heaps` (made and released without the kernel's allocation). Not measured: the sizes
@@ -1503,8 +1513,11 @@ impl Lease {
     /// buffer could be made (counted).
     fn take_once(size: u64, compact: bool) -> Option<Lease> {
         let len = size.max(1).next_multiple_of(256);
+        // With PIX's capture library every structure has a buffer of its own: see
+        // [`own_buffers`].
+        let own = len > SLAB_OWN || own_buffers();
         let mut s = slabs();
-        let found = if len > SLAB_OWN {
+        let found = if own {
             None
         } else {
             s.by_id
@@ -1515,7 +1528,7 @@ impl Lease {
         let (id, at) = match found {
             Some(f) => f,
             None => {
-                let whole = if len > SLAB_OWN { len } else { SLAB };
+                let whole = if own { len } else { SLAB };
                 let (resource, _) =
                     structure_buffer(whole, "ray tracing prebuilt structures", false)?;
                 crate::host::name(&resource, || "host ray tracing: prebuilt structures".into());
@@ -1878,7 +1891,9 @@ fn placed(dest: u64, need: u64, what: &'static str) -> Option<(ID3D12Resource, O
     };
     match range_at(dest) {
         None | Some((_, 0, _)) => refuse(Some(C_UNPLACED)),
-        Some((_, range, _)) if need > range => {
+        // (with a buffer of its own for every structure, [`own_buffers`], the title's range
+        // holds none)
+        Some((_, range, _)) if need > range && !own_buffers() => {
             static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             if SAID.fetch_add(1, Ordering::Relaxed) < 8 {
                 tracing::warn!(
@@ -3012,7 +3027,20 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             gone(m, dest);
             return;
         };
-        let (resource, gpu) = (block, dest);
+        // (in a buffer of its own where every structure has one, [`own_buffers`])
+        let lease = if own_buffers() {
+            let Some(lease) = Lease::take(size) else {
+                gone(m, dest);
+                return;
+            };
+            Some(Arc::new(lease))
+        } else {
+            None
+        };
+        let (resource, gpu) = match &lease {
+            Some(l) => (l.resource.clone(), l.gpu),
+            None => (block, dest),
+        };
         // The copy's positions: the destination's own range again where it holds them, else a
         // new one.
         let fits = |s: &Structure| {
@@ -3086,6 +3114,9 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             l.keep(&lease.resource);
             l.hold(Box::new(lease));
         }
+        if let Some(lease) = &lease {
+            l.hold(Box::new(lease.clone()));
+        }
         if let (Some(f), Some(r)) = (&from_range, &range) {
             let copies = &ready.copies;
             copies.copy.bind(l);
@@ -3126,7 +3157,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
                 resource,
                 gpu,
                 size,
-                lease: None,
+                lease,
                 span,
                 top,
                 updatable,
@@ -4204,12 +4235,16 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             // structure, [`Lease`]): into the mapped one's range where that is one and large
             // enough (the console's rehydrate is in place too, at the same address), else into
             // a new range, and the mapped one's goes back when the new one replaces it.
+            // With a buffer of its own for every structure ([`own_buffers`]) one the title
+            // allocated goes the rehydrate's way, and an update is made where its source stands
+            // (D3D12: an update's output needs its input's bytes), or not at all.
+            let own = own_buffers();
             let placed = match &job.block {
-                Some(block) => Some((block.clone(), job.dest, None)),
+                Some(block) if !own => Some((block.clone(), job.dest, None)),
                 // (not into a range `TEMPO_RT_STRUCT_CACHE=1` keeps: other names may map it)
-                None => match mapped.filter(|s| {
+                _ => match mapped.filter(|s| {
                     s.0 == job.top
-                        && s.2 >= info.ResultDataMaxSizeInBytes
+                        && ((own && updating) || s.2 >= info.ResultDataMaxSizeInBytes)
                         && s.5
                             .as_ref()
                             .is_some_and(|l| !l.cached.load(Ordering::Relaxed))
@@ -4218,6 +4253,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                         C[C_IN_PLACE].fetch_add(1, Ordering::Relaxed);
                         Some((s.3, s.4, s.5))
                     }
+                    None if own && updating => None,
                     None => Lease::take(info.ResultDataMaxSizeInBytes)
                         .map(|l| (l.resource.clone(), l.gpu, Some(Arc::new(l)))),
                 },
