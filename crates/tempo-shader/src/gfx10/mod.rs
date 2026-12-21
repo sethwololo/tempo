@@ -14,10 +14,12 @@
 //! 111000 MUBUF   111010 MTBUF  111100 MIMG  111101 SMEM  111110 EXP
 //! ```
 
+pub mod exec;
 mod fields;
 mod opcodes;
 mod sp3;
 
+pub(crate) use fields::BVH_A16_HALVES;
 pub use fields::{Cache, Dpp, Fields, NULL, Operand, Sdwa, Valu};
 
 use std::collections::BTreeMap;
@@ -59,10 +61,53 @@ pub struct Instruction {
 }
 
 impl Instruction {
+    pub fn new(offset: usize, encoding: Encoding, opcode: u16, words: Vec<u32>) -> Self {
+        Self {
+            offset,
+            encoding,
+            opcode,
+            words,
+        }
+    }
+
     /// AMD's name for the opcode, if it is in our table.
     pub fn name(&self) -> Option<&'static str> {
         name(self.encoding, self.opcode)
     }
+}
+
+/// The instruction's name with the modifiers its fields carry (`v_add_f32 neg sdwa`): what tells
+/// one form of an opcode from another in the reference interpreter's cases (`crate::harness`).
+/// From PengVIn, `crates/pengvin-shader/src/gfx10/mod.rs` (GPL-3.0-or-later).
+pub fn form(inst: &Instruction, fields: &Fields) -> String {
+    let mut form = inst.name().unwrap_or("?").to_owned();
+    if let Fields::Valu(v) = fields {
+        for (flag, on) in [
+            (" neg", v.neg != 0),
+            (" abs", v.abs != 0),
+            (" clamp", v.clamp),
+            (" omod", v.omod != 0),
+            (" opsel", v.opsel != 0),
+            (" sdwa", v.sdwa.is_some()),
+            (" dpp", v.dpp.is_some()),
+        ] {
+            if on {
+                form.push_str(flag);
+            }
+        }
+    }
+    match fields {
+        Fields::Image { tfe, lwe, .. } => {
+            for (flag, on) in [(" tfe", *tfe), (" lwe", *lwe)] {
+                if on {
+                    form.push_str(flag);
+                }
+            }
+        }
+        Fields::Buffer { tfe: true, .. } => form.push_str(" tfe"),
+        _ => {}
+    }
+    form
 }
 
 /// Decodes every instruction reachable from offset 0, sorted by offset.

@@ -150,6 +150,11 @@ impl HwStage {
     }
 }
 
+/// What a program's MODE register holds as it starts: singles to nearest with denormals flushed,
+/// halves and doubles to nearest with theirs kept. (Every program record of the title holds 0xC0
+/// where its float mode is: `crate::emit::lower`, `round16`.)
+pub const FLOAT_MODE: u8 = 0xC0;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeProgram {
     pub stage: HwStage,
