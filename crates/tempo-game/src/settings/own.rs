@@ -44,52 +44,29 @@ const OWN: &[(&str, &str, &str)] = &[
     ("local_shadow_quality", "high", "low"),
     ("mirror_quality", "high", "high"),
     ("particle_quality", "medium", "medium"),
-    ("reflection_quality", "low", "low"),
     ("subsurface_scatter_quality", "medium", "medium"),
-    ("tessellation", "high", "low"),
     ("volumetrics_quality", "the game's", "the game's"),
     ("water_quality", "the game's", "the game's"),
-    ("async_compute_enabled", "on", "on"),
-    ("alpha_transmission", "high", "high"),
-    ("bvh_quality", "high", "low"),
     ("damage_models_enabled", "on", "on"),
-    ("decal_quality", "high", "high"),
     ("decoration_resolution_shift", "full", "1/2"),
     ("deepsurface_quality", "high", "high"),
     ("directional_screen_space_shadow_quality", "0", "0"),
     ("fur_display_quality", "medium", "medium"),
-    ("grass_lod", "1", "0.8"),
     ("hair_gpu_memory_budget", "high", "low"),
     ("hair_simulation_quality", "high", "low"),
     ("lod_scale", "1", "1"),
-    ("tex_lod_scale_global", "1", "1"),
-    ("small_cull_threshold", "1", "1"),
-    ("max_tex_upgrades_per_frame", "5", "5"),
-    ("texture_streaming_quality", "medium", "low"),
     ("lens_flares_screen_res_div_exponent", "1/4", "1/4"),
-    ("ped_max_texture_quality", "ultra", "ultra"),
-    ("ped_prop_max_texture_quality", "ultra", "ultra"),
-    ("pom_quality", "medium", "medium"),
     ("rt_directional_shadows", "low", "low"),
     ("rt_local_shadows", "off", "off"),
-    ("rt_lod_light_shadows", "off", "off"),
-    ("rt_dynamic_shadows", "on", "on"),
-    ("shadow_alpha_shadow_quality", "medium", "low"),
     ("shadow_alpha_tinted_shadows", "on", "off"),
-    ("shadow_grass_shadows", "medium", "low"),
     ("shadow_long_shadows", "off", "off"),
     ("shadow_particle_shadows", "on", "on"),
     ("shadow_soft_shadows", "high", "high"),
-    ("ssro_sample_count", "2", "2"),
-    ("transfer_queues_enabled", "on", "on"),
     ("tree_quality", "medium", "low"),
-    ("tree_tessellation_enabled", "off", "off"),
     ("imposter_quality", "medium", "low"),
     ("vehicle_lod_bias", "0", "0"),
-    ("vehicle_max_texture_quality", "ultra", "medium"),
     ("vehicle_hd_count", "2", "0"),
     ("volumetrics_lighting_quality", "medium", "low"),
-    ("volumetrics_raymarch_resolution_unclamped", "off", "off"),
     ("water_lighting_quality", "high", "high"),
     ("water_reflection_res_x", "512", "512"),
     ("water_reflection_res_y", "256", "256"),
@@ -97,10 +74,7 @@ const OWN: &[(&str, &str, &str)] = &[
     ("water_simulation_quality", "high", "medium"),
     ("water_surface_wave_sim_quality", "high", "medium"),
     ("water_tessellation_quality", "low", "low"),
-    ("weapon_max_texture_quality", "medium", "low"),
-    ("world_height_shadow_quality", "0", "0"),
     ("map_msaa", "off", "off"),
-    ("vrs_enabled", "off", "off"),
     ("timecycle_quality", "medium", "low"),
     ("manual_mip_bias", "0", "-1.5"),
 ];
@@ -191,11 +165,11 @@ mod tests {
 
     #[test]
     fn the_default_goes_by_the_console_and_is_kept_as_default() {
-        let bvh = setting("bvh_quality");
-        assert_eq!(bvh.default_choice(Console::SeriesX), Some(2));
-        assert_eq!(bvh.default_choice(Console::SeriesS), Some(0));
-        assert_eq!(bvh.kept(Some(2), Console::SeriesX), None);
-        assert_eq!(bvh.kept(Some(2), Console::SeriesS), Some(2));
+        let shadows = setting("local_shadow_quality");
+        assert_eq!(shadows.default_choice(Console::SeriesX), Some(2));
+        assert_eq!(shadows.default_choice(Console::SeriesS), Some(0));
+        assert_eq!(shadows.kept(Some(2), Console::SeriesX), None);
+        assert_eq!(shadows.kept(Some(2), Console::SeriesS), Some(2));
         let choice = |key: &str| setting(key).default_choice(Console::SeriesX);
         assert_eq!(choice("scaling_mode"), Some(2));
         assert_eq!(choice("gamma"), Some(15));

@@ -549,7 +549,7 @@ mod tests {
 
     #[test]
     fn the_console_s_defaults_are_the_ones_shown() {
-        let s = option("tessellation");
+        let s = option("local_shadow_quality");
         let (x, on_s) = (read(""), read("console = series s\n"));
         assert_ne!(x.said(s, None), on_s.said(s, None));
         assert!(!on_s.changed(s));
