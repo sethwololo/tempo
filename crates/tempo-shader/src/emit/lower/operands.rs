@@ -304,9 +304,14 @@ impl<'a> Lower<'a> {
         let product_error = self.s.m.bin(c, Bin::Sub, product, product_part);
         let addend_error = self.s.m.bin(c, Bin::Sub, addend, addend_part);
         let error = self.s.m.bin(c, Bin::Add, product_error, addend_error);
+        self.rounded_to_odd(sum, error)
+    }
 
-        // Round to odd before narrowing. For an inexact sum, set its low bit
-        // on the side toward the exact value. An already odd sum stays put.
+    /// `sum` rounded to odd before a narrowing: where `error` (the exact value less `sum`)
+    /// is not zero, its low bit set on the side toward the exact value; an already odd sum
+    /// stays put. The narrowing then rounds as if from the exact value.
+    pub(super) fn rounded_to_odd(&mut self, sum: V, error: V) -> V {
+        let c = self.cur;
         let bits = self.as_int(sum);
         let error_bits = self.as_int(error);
         let signs = self.s.m.bin(c, Bin::Xor, bits, error_bits);
@@ -321,6 +326,112 @@ impl<'a> Lower<'a> {
         let inexact = self.s.m.cmp(c, pred::OGT, magnitude, zero);
         let result = self.s.m.select(c, inexact, odd, bits);
         self.as_float(result)
+    }
+
+    /// What `a + b` leaves out of `sum`, their f32 sum (TwoSum): exact where neither
+    /// overflows.
+    pub(super) fn sum_error(&mut self, a: V, b: V, sum: V) -> V {
+        let c = self.cur;
+        let b_part = self.s.m.bin(c, Bin::Sub, sum, a);
+        let a_part = self.s.m.bin(c, Bin::Sub, sum, b_part);
+        let a_error = self.s.m.bin(c, Bin::Sub, a, a_part);
+        let b_error = self.s.m.bin(c, Bin::Sub, b, b_part);
+        self.s.m.bin(c, Bin::Add, a_error, b_error)
+    }
+
+    /// `a * b + addend` in f32 for a narrowing to a half, of f32 inputs: the host's
+    /// multiply-add rounded to odd by the side the exact value is on, so the half is
+    /// rounded once, as the console's `v_fma_mixlo_f16` and `v_fma_mixhi_f16` are
+    /// (docs/notes/reference-cases-on-the-card.md). The side is that of the rounded
+    /// product's error (a multiply-add less the product, exact where the host fuses it)
+    /// plus the error of adding the addend to the product; where the host does not fuse,
+    /// the second alone. Where halves round toward zero ([`Self::f16_narrow`]), finite
+    /// inputs whose f32 result overflows give the largest f32 of its sign, which narrows
+    /// to the largest half as the exact value does, not the infinity. With fast float
+    /// math the multiply-add as it is.
+    pub(super) fn fused_sum_to_narrow(&mut self, a: V, b: V, addend: V) -> V {
+        let sum = self.fmad(a, b, addend);
+        if self.fast_fp() {
+            return sum;
+        }
+        let c = self.cur;
+        let product = self.s.m.bin(c, Bin::Mul, a, b);
+        let minus = self.s.m.f32(0x8000_0000);
+        let less = self.s.m.bin(c, Bin::Sub, minus, product);
+        let product_error = self.fmad(a, b, less);
+        let plain = self.s.m.bin(c, Bin::Add, product, addend);
+        let plain_error = self.sum_error(product, addend, plain);
+        let rest = self.s.m.bin(c, Bin::Add, plain_error, product_error);
+        let apart = self.s.m.bin(c, Bin::Sub, plain, sum);
+        let error = self.s.m.bin(c, Bin::Add, apart, rest);
+        // A product of two normal factors too small for an f32 is zero to the host, and
+        // its error with it: the side is then the product's sign. (Not beside a zero sum,
+        // which has no low bit to move, nor an infinite one, which stays.)
+        let zero = self.s.m.f32(0);
+        let least = self.s.m.f32(f32::MIN_POSITIVE.to_bits());
+        let mut under = self.s.m.cmp(c, pred::OEQ, product, zero);
+        for x in [a, b] {
+            let magnitude = self.unary(6, x);
+            let normal = self.s.m.cmp(c, pred::OGE, magnitude, least);
+            under = self.s.m.bin(c, Bin::And, under, normal);
+        }
+        let inf = self.s.m.f32(0x7F80_0000);
+        let magnitude = self.unary(6, sum);
+        let some = self.s.m.cmp(c, pred::OGT, magnitude, zero);
+        let under = self.s.m.bin(c, Bin::And, under, some);
+        let ends = self.s.m.cmp(c, pred::OLT, magnitude, inf);
+        let under = self.s.m.bin(c, Bin::And, under, ends);
+        let (ab, bb) = (self.as_int(a), self.as_int(b));
+        let sign = self.s.m.bin(c, Bin::Xor, ab, bb);
+        let top = self.s.m.i32(0x8000_0000);
+        let sign = self.s.m.bin(c, Bin::And, sign, top);
+        let least_bits = self.s.m.i32(f32::MIN_POSITIVE.to_bits());
+        let side = self.s.m.bin(c, Bin::Or, sign, least_bits);
+        let side = self.as_float(side);
+        let error = self.s.m.select(c, under, side, error);
+        let r = self.rounded_to_odd(sum, error);
+        if self.mode16 != Some(3) {
+            return r;
+        }
+        let mut finite = None;
+        for x in [a, b, addend] {
+            let magnitude = self.unary(6, x);
+            let one = self.s.m.cmp(c, pred::OLT, magnitude, inf);
+            finite = Some(match finite {
+                Some(all) => self.s.m.bin(c, Bin::And, all, one),
+                None => one,
+            });
+        }
+        let magnitude = self.unary(6, sum);
+        let over = self.s.m.cmp(c, pred::OEQ, magnitude, inf);
+        let over = self
+            .s
+            .m
+            .bin(c, Bin::And, over, finite.expect("three inputs"));
+        let below = self.s.m.cmp(c, pred::OLT, sum, zero);
+        let (most, lowest) = (self.s.m.f32(0x7F7F_FFFF), self.s.m.f32(0xFF7F_FFFF));
+        let largest = self.s.m.select(c, below, lowest, most);
+        self.s.m.select(c, over, largest, r)
+    }
+
+    /// `f` times `factor` as the console's output modifier scales a float result, and as
+    /// `v_cubema_f32` doubles its axis: a zero or a denormal gives +0 whatever its sign,
+    /// and a NaN stays as it is (docs/notes/reference-cases-on-the-card.md). With fast
+    /// float math the product alone.
+    pub(super) fn scaled(&mut self, f: V, factor: f32) -> V {
+        let c = self.cur;
+        let k = self.s.m.f32(factor.to_bits());
+        let product = self.s.m.bin(c, Bin::Mul, f, k);
+        if self.fast_fp() {
+            return product;
+        }
+        let magnitude = self.unary(6, f);
+        let least = self.s.m.f32(f32::MIN_POSITIVE.to_bits());
+        let tiny = self.s.m.cmp(c, pred::OLT, magnitude, least);
+        let zero = self.s.m.f32(0);
+        let r = self.s.m.select(c, tiny, zero, product);
+        let nan = self.s.m.cmp(c, pred::UNO, f, f);
+        self.s.m.select(c, nan, f, r)
     }
 
     /// `r`, the host's quotient `1 / a` (within a few ULP), moved to the reciprocal rounded

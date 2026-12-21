@@ -904,11 +904,7 @@ impl<'a> Lower<'a> {
         let mut f = f;
         match v.omod {
             0 => {}
-            k => {
-                let factor = [1.0f32, 2.0, 4.0, 0.5][usize::from(k)];
-                let c = self.s.m.f32(factor.to_bits());
-                f = self.s.m.bin(self.cur, Bin::Mul, f, c);
-            }
+            k => f = self.scaled(f, [1.0f32, 2.0, 4.0, 0.5][usize::from(k)]),
         }
         if v.clamp {
             f = self.unary(7, f);
@@ -1009,7 +1005,12 @@ impl<'a> Lower<'a> {
         if self.s.threads.is_none() && !(quad && self.s.pixel) {
             return Err("a cross-lane operation outside compute");
         }
-        debug_assert!(self.s.threads.is_none() || self.console_lanes);
+        // What makes a compute program's host lanes the console's is found before the
+        // lowering starts; cross-lane code it did not see (a number moved into VCC and
+        // then read as a lane mask, say) would ask the wave with the lanes anywhere.
+        if self.s.threads.is_some() && !self.console_lanes {
+            return Err("a cross-lane operation the lane analysis did not find");
+        }
         self.s.flags |= flags::WAVE_OPS;
         Ok(())
     }
