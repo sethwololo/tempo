@@ -1777,7 +1777,7 @@ pub(crate) static HEAP_SWEEP_FOUND: [AtomicU64; 5] = [const { AtomicU64::new(0) 
 #[cfg(feature = "diagnostics")]
 const SWEEP_PASSES: usize = 16;
 
-/// bandaid, `TEMPO_HEAP_LOOKS=lean` (off by default): the heap pass looks at a
+/// bandaid, `TEMPO_HEAP_LOOKS=lean` (the default; `off` is the earlier pass): the heap pass looks at a
 /// slot when something names it, and "written" is one of the names (`HostHeap::note_buffer` puts the slot
 /// among the changed). But the pass's own making of a written slot calls `note_buffer` too, so every
 /// slot the pass makes is named again and looked at again by the next pass, which finds it made and its
@@ -1816,7 +1816,7 @@ pub(crate) static HEAP_PASS_PARALLEL: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn looks_lean() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_HEAP_LOOKS").is_ok_and(|v| v.trim() == "lean");
+        let on = tempo_switch::value_or("TEMPO_HEAP_LOOKS", "lean").as_deref() == Some("lean");
         if on {
             tracing::info!("buffer views picked by index: a slot the pass itself makes is not looked at again by the next pass (TEMPO_HEAP_LOOKS=lean)");
         }
@@ -2558,12 +2558,9 @@ pub(crate) mod hostcalls {
         static MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
         match MODE.load(Relaxed) {
             u8::MAX => {
-                let m = match std::env::var("TEMPO_HOST_DEDUPE")
-                    .map(|v| v.trim().to_owned())
-                    .as_deref()
-                {
-                    Ok("1") => 1,
-                    Ok("check") => 2,
+                let m = match tempo_switch::value_or("TEMPO_HOST_DEDUPE", "1").as_deref() {
+                    Some("1") => 1,
+                    Some("check") => 2,
                     _ => 0,
                 };
                 MODE.store(m, Relaxed);

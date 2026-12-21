@@ -71,7 +71,7 @@ pub fn on() -> bool {
 #[cold]
 fn first(on: &AtomicU8) -> bool {
     // (Asked first at the start, outside any exception handler: `tempo_hle`'s `placement`.)
-    let is = tempo_switch::flag!("TEMPO_INSN_RECORD");
+    let is = tempo_switch::flag!("TEMPO_INSN_RECORD", on);
     on.store(if is { 2 } else { 1 }, Relaxed);
     is
 }

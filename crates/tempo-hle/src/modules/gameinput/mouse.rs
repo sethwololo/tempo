@@ -45,8 +45,8 @@ pub enum ControlsMode {
 pub(super) fn controls_mode() -> ControlsMode {
     static MODE: OnceLock<ControlsMode> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let v = std::env::var("TEMPO_CONTROLS")
-            .or_else(|_| std::env::var("DARNER_CONTROLS"))
+        let v = tempo_switch::value_or("TEMPO_CONTROLS", "mnk")
+            .or_else(|| std::env::var("DARNER_CONTROLS").ok())
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
@@ -547,7 +547,7 @@ pub(super) fn handle_window_message(
     false
 }
 
-/// `TEMPO_MOUSE_THREAD=1` (off by default): the mouse's raw input goes to a window of a thread of
+/// `TEMPO_MOUSE_THREAD` (on by default, `off` turns it off): the mouse's raw input goes to a window of a thread of
 /// its own (`tempo-mouse`), which only waits for it, and not to the game's window, whose thread
 /// takes its messages when the title gets to them: counts then reach the look as the mouse sends
 /// them, not in the lumps of that thread's turns (a frame's look with none, the next with two
@@ -555,8 +555,10 @@ pub(super) fn handle_window_message(
 pub(super) fn mouse_thread() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_MOUSE_THREAD")
-            .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
+        let on = matches!(
+            tempo_switch::value_or("TEMPO_MOUSE_THREAD", "1").as_deref(),
+            Some("1" | "on" | "true")
+        );
         if on {
             tracing::info!("mouse: raw input on a thread of its own (TEMPO_MOUSE_THREAD=1)");
         }

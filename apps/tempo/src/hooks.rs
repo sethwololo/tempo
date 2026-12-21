@@ -99,11 +99,11 @@ pub fn output_budget_check(blake3_hex: &str, base: usize) {
             p.rva
         ),
     }
-    // bandaid (`TEMPO_BACKBUFFER_BUDGET=fit`, off by default; larp-dilih 1.2.3's `backbuffer_budget`): both consoles'
+    // bandaid (`TEMPO_BACKBUFFER_BUDGET=fit`, the default, `off` leaves the budgets as they are; larp-dilih 1.2.3's `backbuffer_budget`): both consoles'
     // budgets sized for this run's output.
     // (Before: only for outputs wider than 16:9, `run.rs`; a 16:9 one past the console's own, 2560x1440 as a Series
     // S, broke in the pool's allocator, title+0x56A2A60, exit 0x80000003.) Once a run: an ultrawide output's is set.
-    if std::env::var("TEMPO_BACKBUFFER_BUDGET").is_ok_and(|v| v.trim() == "fit")
+    if tempo_switch::value_or("TEMPO_BACKBUFFER_BUDGET", "fit").as_deref() == Some("fit")
         && let Some((w, h)) = tempo_hle::settings::output_size()
     {
         backbuffer_budget(blake3_hex, base, w, h);

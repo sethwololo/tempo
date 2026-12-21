@@ -111,14 +111,14 @@ pub fn use_console_timers() {
         PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
         ProcessPowerThrottling, SetProcessInformation,
     };
-    // bandaid, TEMPO_QOS=high (off by default): the process also opts out of the system's throttling of its
+    // bandaid, TEMPO_QOS=high (the default; `off` leaves it to the system): the process also opts out of the system's throttling of its
     // execution speed, which is how a process tags itself High quality of service whatever its window's state
     // (Windows' "Quality of Service": a window in focus is High, one only visible Medium, "between High and Low",
     // one covered or minimized Low). The system's own setting, the same call on every processor; nothing about cores or masks.
-    let qos = match std::env::var("TEMPO_QOS").as_deref().map(str::trim) {
-        Ok("high") => true,
-        Ok("" | "0") | Err(_) => false,
-        Ok(other) => {
+    let qos = match tempo_switch::value_or("TEMPO_QOS", "high").as_deref() {
+        Some("high") => true,
+        Some("0") | None => false,
+        Some(other) => {
             tracing::warn!(
                 "TEMPO_QOS={other}: not known (high); the process's quality of service is left to the system"
             );

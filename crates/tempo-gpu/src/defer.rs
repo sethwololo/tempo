@@ -620,7 +620,7 @@ unsafe impl Send for Piece {}
 // SAFETY: as above; everything in it is behind a lock or atomic.
 unsafe impl Sync for Piece {}
 
-/// Whether lists are written down (`TEMPO_DEFER=1`).
+/// Whether lists are written down (`TEMPO_DEFER`, on by default).
 #[inline]
 pub(crate) fn on() -> bool {
     static ON: AtomicU8 = AtomicU8::new(0);
@@ -628,7 +628,7 @@ pub(crate) fn on() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let on = tempo_switch::flag!("TEMPO_DEFER");
+            let on = tempo_switch::flag!("TEMPO_DEFER", on);
             ON.store(if on { 2 } else { 1 }, Ordering::Relaxed);
             if on {
                 start();
@@ -1017,16 +1017,16 @@ fn add(i: usize, n: u64) {
     COUNTS[i].fetch_add(n, Ordering::Relaxed);
 }
 
-/// Starts the translating threads: `TEMPO_DEFER_WORKERS` of them (6), each
+/// Starts the translating threads: `TEMPO_DEFER_WORKERS` of them (8), each
 /// placed by `TEMPO_DEFER_CORES`: `free` (nowhere in particular, the
 /// default), `fast` (where the title's threads run: the layer's frame
 /// threads' placement), or `mask:<hex>` (those logical processors).
 fn start() {
-    // bandaid: the count is the switch's, else what the host's processors give (`crate::host::defer_workers`: half
-    // of them, 2 to 8, see `tempo-hle`'s `placement.rs` `defer_plan`), else the 6 it was. One line says which.
-    let asked = std::env::var("TEMPO_DEFER_WORKERS")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok());
+    // bandaid: the count is the switch's (8 where the environment does not name it), else, with the switch `off`,
+    // what the host's processors give (`crate::host::defer_workers`: half of them, 2 to 8, see `tempo-hle`'s
+    // `placement.rs` `defer_plan`), else the 6 it was. One line says which.
+    let asked =
+        tempo_switch::value_or("TEMPO_DEFER_WORKERS", "8").and_then(|v| v.parse::<usize>().ok());
     let planned = crate::host::defer_workers();
     let n = asked
         .or(planned.as_ref().map(|p| p.0))
@@ -1825,13 +1825,13 @@ pub(crate) fn to_front(lists: &[usize]) {
     *ready = rest;
 }
 
-/// bandaid (`TEMPO_EXEC_HELP=1`, off by default): whether the title's thread that submits, while it
+/// bandaid (`TEMPO_EXEC_HELP`, on by default, `off` turns it off): whether the title's thread that submits, while it
 /// waits for a list of its submission that a translating thread runs, translates the submission's later lists
 /// that no thread has begun (they are needed before the submission returns anyway).
 pub(crate) fn help_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = on() && tempo_switch::flag!("TEMPO_EXEC_HELP");
+        let on = on() && tempo_switch::flag!("TEMPO_EXEC_HELP", on);
         if on {
             tracing::info!(
                 "deferred lists: an execute that waits for a list under translation translates its later lists no thread \

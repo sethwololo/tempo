@@ -154,13 +154,13 @@ fn on() -> bool {
     tempo_tracy::ON || times()
 }
 
-/// bandaid, `TEMPO_CARD_MARKS=lists` (off by default): no mark at a draw or dispatch (the translators
+/// bandaid, `TEMPO_CARD_MARKS=lists` (the default; `off` marks each draw and dispatch): no mark at a draw or dispatch (the translators
 /// spent a few per cent of their time on the marks): the lists' own stamps alone, which give the
 /// card's time a list and its idle between lists (the per-pipeline kinds of the card's time are then not told).
 pub(crate) fn lists_only() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_CARD_MARKS").is_ok_and(|v| v.trim() == "lists");
+        let on = tempo_switch::value_or("TEMPO_CARD_MARKS", "lists").as_deref() == Some("lists");
         if on {
             tracing::info!(
                 "card times: the lists' own stamps only, no mark at a draw (TEMPO_CARD_MARKS=lists)"

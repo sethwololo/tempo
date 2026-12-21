@@ -53,9 +53,7 @@ const PIECE: usize = 64 << 20;
 
 /// Seconds between looks, 0 for none.
 fn every() -> u64 {
-    match std::env::var("TEMPO_DRIVER_CACHE_TRIM")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
+    match tempo_switch::value_or("TEMPO_DRIVER_CACHE_TRIM", "1").and_then(|v| v.parse::<u64>().ok())
     {
         Some(1) => DEFAULT_EVERY,
         Some(n) => n,

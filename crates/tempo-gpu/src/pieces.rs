@@ -353,12 +353,12 @@ fn state() -> StateGuard {
     StateGuard(g)
 }
 
-/// bandaid, `TEMPO_PIECES_TAKE=apart` (off by default): a submission's [`take`] settles the spaces that rest only
+/// bandaid, `TEMPO_PIECES_TAKE=apart` (the default; `off` is the earlier take): a submission's [`take`] settles the spaces that rest only
 /// if no making holds [`STATE`] now (the next making settles them), and so never waits for one.
 fn take_apart() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_PIECES_TAKE").is_ok_and(|v| v.trim() == "apart");
+        let on = tempo_switch::value_or("TEMPO_PIECES_TAKE", "apart").as_deref() == Some("apart");
         if on {
             tracing::info!("pieces: a submission takes the copies without waiting for a making (TEMPO_PIECES_TAKE=apart)");
         }
@@ -801,7 +801,7 @@ fn upload(len: u64) -> Option<Cut> {
     Some(cut)
 }
 
-/// bandaid, `TEMPO_PIECES=fast` (off by default): the pieces' bookkeeping at
+/// bandaid, `TEMPO_PIECES=fast` (the default; `off` is the earlier bookkeeping): the pieces' bookkeeping at
 /// a making and a release costs the same however many pieces are live and
 /// however cut up the large buffers' free space is.
 /// - Free units ([`Free`]): the first fit is found from a tree of the
@@ -820,7 +820,7 @@ fn upload(len: u64) -> Option<Cut> {
 pub(crate) fn fast() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_PIECES").is_ok_and(|v| v.trim() == "fast");
+        let on = tempo_switch::value_or("TEMPO_PIECES", "fast").as_deref() == Some("fast");
         if on {
             tracing::info!(
                 "pieces: makings and releases cost the same however many pieces are live (TEMPO_PIECES=fast)"

@@ -1,4 +1,4 @@
-//! `TEMPO_HEAP_COPY_COMPACT=1` (off by default): a batch of the fed heap's copies, all into one card
+//! `TEMPO_HEAP_COPY_COMPACT` (on by default, `off` turns it off): a batch of the fed heap's copies, all into one card
 //! buffer, cut to the last writer of each byte ([`plan`]). The chunks that are left are disjoint, so
 //! they go in one list, and bytes a later copy of the batch writes again are not copied. Every byte ends
 //! as the batch's last writer left it, as with the runs (`host::copy_runs_one`); the test

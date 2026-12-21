@@ -455,7 +455,7 @@ pub extern "system" fn XDspSubmitCommand(
     S_OK
 }
 
-/// bandaid (`TEMPO_DSP_AHEAD=1`, off by default): the convolution of a submitted block (the
+/// bandaid (`TEMPO_DSP_AHEAD`, on by default, `off` turns it off): the convolution of a submitted block (the
 /// title's reverb, about 2 ms a frame on the title's mixer thread) is computed by a thread of ours after the
 /// submit: its input is copied at the submit, the status says submitted, and the thread writes the output and then
 /// the status's completed ticket (the title looks at the status one block later, as at the console's coprocessor).
@@ -468,7 +468,7 @@ mod ahead {
     pub(super) fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| {
-            let on = tempo_switch::flag!("TEMPO_DSP_AHEAD");
+            let on = tempo_switch::flag!("TEMPO_DSP_AHEAD", on);
             if on {
                 tracing::info!(
                     "audio DSP: convolutions computed after the submit on a thread of the layer's, below normal priority, \

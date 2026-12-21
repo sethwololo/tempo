@@ -297,14 +297,14 @@ impl Spans {
     }
 }
 
-/// bandaid (`TEMPO_COPY_FAST=1`, off by default): the copy queue's runs worked out by sorting and
+/// bandaid (`TEMPO_COPY_FAST`, on by default, `off` turns it off): the copy queue's runs worked out by sorting and
 /// clustering ([`copy_runs_core`], talfour's, larp-homie 7d96eac: the same runs, fuzz-tested against the plain way),
 /// and the copies of a run whose source and destination bytes both follow on from the one before recorded as one
 /// copy ([`coalesced`], Kirk Sweeney's, larp-homie e9daac5).
 pub(crate) fn copy_fast() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_COPY_FAST");
+        let on = tempo_switch::flag!("TEMPO_COPY_FAST", on);
         if on {
             tracing::info!(
                 "copy queue: runs worked out by sorting and clustering (talfour, larp-homie 7d96eac), contiguous copies of \
@@ -681,13 +681,13 @@ fn copy_runs_one_plain(copies: &[(u64, u64)]) -> Vec<Vec<usize>> {
     runs
 }
 
-/// `TEMPO_HEAP_COPY_COMPACT=1` (off by default): a send's fed-heap copies cut to the last writer of each
+/// `TEMPO_HEAP_COPY_COMPACT` (on by default, `off` turns it off): a send's fed-heap copies cut to the last writer of each
 /// byte ([`crate::heapcopies::plan`]) and recorded as one list, in place of the runs of [`copy_runs_one`],
 /// each a list of its own. The card buffer ends with the same bytes.
 pub(crate) fn heap_copy_compact() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_HEAP_COPY_COMPACT");
+        let on = tempo_switch::flag!("TEMPO_HEAP_COPY_COMPACT", on);
         if on {
             tracing::info!("fed heap: a send's copies cut to the last writer of each byte, one list (TEMPO_HEAP_COPY_COMPACT=1)");
         }
@@ -2313,11 +2313,11 @@ fn create() -> windows::core::Result<Host> {
         #[cfg(feature = "aftermath")]
         crate::aftermath::initialize(&device);
         enhanced_barriers(&device)?;
-        // bandaid, a test switch (`TEMPO_D3D12_BACKGROUND=0`; after darner's `DARNER_D3D12_BACKGROUND`, its
+        // bandaid (`TEMPO_D3D12_BACKGROUND=1` leaves the runtime's background work on; after darner's `DARNER_D3D12_BACKGROUND`, its
         // `darner-gpu` `host.rs`): the runtime's background work is switched off for this run, to tell whether
         // the "D3D Background Thread"s' bursts under deferral (30 to 150 ms of processor a frame) are the driver
         // compiling shaders again or the freeing of objects.
-        if !tempo_switch::flag!("TEMPO_D3D12_BACKGROUND", on)
+        if !tempo_switch::flag!("TEMPO_D3D12_BACKGROUND")
             && let Ok(device6) = device.cast::<ID3D12Device6>()
         {
             let set = device6.SetBackgroundProcessingMode(

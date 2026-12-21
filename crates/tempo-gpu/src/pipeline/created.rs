@@ -194,7 +194,7 @@ pub(crate) fn preload_file() -> Option<&'static std::path::PathBuf> {
     static FILE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
     FILE.get_or_init(|| {
         std::env::var_os("TEMPO_PIPE_PRELOAD")
-            .filter(|v| !v.is_empty() && v != "0")
+            .filter(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("off"))
             .map(std::path::PathBuf::from)
     })
     .as_ref()

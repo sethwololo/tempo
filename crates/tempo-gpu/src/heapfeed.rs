@@ -515,7 +515,7 @@ pub(crate) fn takes_line(frames: f64) {
     );
 }
 
-/// bandaid, `TEMPO_FEED_COPY=unlocked` (off by default): an announcement takes its upload memory
+/// bandaid, `TEMPO_FEED_COPY=unlocked` (the default; `off` copies under the lock): an announcement takes its upload memory
 /// and queues its copy under the feed's lock as before, but copies the title's bytes into that
 /// memory with the lock let go. Why: the lock was found held at 40 to 50 % of 2,900 to 8,200 takes
 /// a frame, the title's threads standing 14 to 30 ms a frame for it, and what it is held for is
@@ -531,7 +531,7 @@ pub(crate) fn takes_line(frames: f64) {
 fn copy_unlocked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_FEED_COPY").is_ok_and(|v| v.trim() == "unlocked" || v.trim() == "apart");
+        let on = matches!(tempo_switch::value_or("TEMPO_FEED_COPY", "unlocked").as_deref(), Some("unlocked" | "apart"));
         if on {
             tracing::info!(
                 "the fed graphics heap: announcements copy their bytes with the feed's lock let go; a send waits for those still \
@@ -590,11 +590,11 @@ fn taker() -> Option<usize> {
     (place < TAKERS).then_some(place)
 }
 
-/// bandaid, `TEMPO_TRIM=1` (off by default): costs of normal play that feed nothing the card or the
+/// bandaid, `TEMPO_TRIM` (on by default, `off` turns it off): costs of normal play that feed nothing the card or the
 /// title needs. So far: the two clock reads of every announcement's section of the feed's lock
 /// (8,500 a frame on the title's threads, for a debug line's "ms the lock was held").
 fn trim() -> bool {
-    tempo_switch::flag!("TEMPO_TRIM")
+    tempo_switch::flag!("TEMPO_TRIM", on)
 }
 
 /// bandaid, `TEMPO_FEED_COPY=apart` (off by default; implies `unlocked`): the bytes of a released
@@ -617,7 +617,7 @@ fn trim() -> bool {
 fn apart() -> Option<&'static Apart> {
     static ON: OnceLock<Option<Apart>> = OnceLock::new();
     ON.get_or_init(|| {
-        if !std::env::var("TEMPO_FEED_COPY").is_ok_and(|v| v.trim() == "apart") {
+        if tempo_switch::value_or("TEMPO_FEED_COPY", "unlocked").as_deref() != Some("apart") {
             return None;
         }
         let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -1192,7 +1192,7 @@ fn written_now(address: usize, len: usize, event: Event) {
         written_sharded(address.max(start), end.min(stop), start, event);
         return;
     }
-    // bandaid (`TEMPO_INPLACE=1`, off by default): a cache write-back's or a transient release's
+    // bandaid (`TEMPO_INPLACE`, on by default, `off` turns it off): a cache write-back's or a transient release's
     // range, if views of sections committed whole show all of it, is copied from where it lies; worked out
     // before the feed's lock (the views' lock and the host's calls), used under it.
     let mut in_place: Vec<crate::inplace::Source> = Vec::new();
@@ -2536,7 +2536,7 @@ fn lie_line(frames: f64) {
     );
 }
 
-/// bandaid, `TEMPO_FEED_SEND=lean` (off by default): the send of the fed
+/// bandaid, `TEMPO_FEED_SEND=lean` (part of `prepared`, the default): the send of the fed
 /// heap's copies costs the submitting thread about 1 us a copy inside the title's execute, 6,800 copies
 /// a frame in a heavy scene. Lean: the copies are borrowed from the queue (no `CopyUp` with its
 /// references), the runs are worked out for the one destination without the map by destination, all
@@ -2546,7 +2546,7 @@ fn lie_line(frames: f64) {
 fn send_lean() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_FEED_SEND").is_ok_and(|v| v.trim() == "lean" || v.trim().starts_with("ahead") || v.trim().starts_with("prepared"));
+        let on = tempo_switch::value_or("TEMPO_FEED_SEND", "prepared").is_some_and(|v| v == "lean" || v.starts_with("ahead") || v.starts_with("prepared"));
         if on {
             tracing::info!(
                 "the fed graphics heap: its sends borrow the queued copies, work the runs out for one destination and execute a \
@@ -2600,7 +2600,7 @@ pub(crate) fn ahead() -> bool {
     }
     AHEAD
         .get_or_init(|| {
-            let value = std::env::var("TEMPO_FEED_SEND").ok()?;
+            let value = tempo_switch::value_or("TEMPO_FEED_SEND", "prepared")?;
             let value = value.trim();
             let (rest, prepare) = match value.strip_prefix("ahead") {
                 Some(rest) => (rest, false),
@@ -2839,7 +2839,7 @@ static PREPARED: Mutex<Vec<Batch>> = Mutex::new(Vec::new());
 /// prepared, and the ns they waited.
 static PREP: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
-/// bandaid, `TEMPO_FEED_SEND=prepared` or `prepared:<copies>` (off by default): the feed's own
+/// bandaid, `TEMPO_FEED_SEND=prepared` or `prepared:<copies>` (the default; `off` is the earlier send): the feed's own
 /// thread ([`ahead`]) does the processor work of the fed heap's sends as the copies are queued, and
 /// sends nothing: it takes up to `cap` copies from the head of the queue (those whose bytes are
 /// finished, as [`drain`] takes them), works out their runs, records and closes their lists

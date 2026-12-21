@@ -253,16 +253,16 @@ enum Mode {
 fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let mode = match std::env::var("TEMPO_CORES").as_deref().map(str::trim) {
-            Ok("title") => Mode::Title,
-            Ok("free") => Mode::Free,
-            Ok("split") => Mode::Split,   // tempo-cores
-            Ok("split2") => Mode::Split2, // tempo-cores
+        let mode = match tempo_switch::value_or("TEMPO_CORES", "smt").as_deref() {
+            Some("title") => Mode::Title,
+            Some("free") => Mode::Free,
+            Some("split") => Mode::Split,   // tempo-cores
+            Some("split2") => Mode::Split2, // tempo-cores
             // bandaid: `spill` is `fast` here; `tempo_gpu`'s `front` lifts the binding of the threads it names.
             // bandaid: `smt` is `fast` here too; `tempo_gpu`'s `front` places the threads by kind
             // (`smt_title_place`).
-            Ok("fast") | Ok("spill") | Ok("smt") | Err(_) => Mode::Fast,
-            Ok(other) => {
+            Some("fast" | "spill" | "smt") | None => Mode::Fast,
+            Some(other) => {
                 tracing::warn!("thread placement: TEMPO_CORES={other} is none of fast, title, free, split and split2; fast is used");
                 Mode::Fast
             }
