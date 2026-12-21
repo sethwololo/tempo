@@ -73,6 +73,9 @@ start.
 | `TEMPO_NO_SCREEN_OVERLAY=1` | The title's whole-screen overlay left out. |
 | `TEMPO_NO_LENS_FLARE=1` | The title's lens flares (ghosts, halos, star streaks) left out. |
 | `TEMPO_NO_DOF=1` | Depth of field left out: the circle of confusion each depth of field program works out is made 0. |
+| `TEMPO_NO_HEAT_HAZE=1` | The air that shimmers over hot ground left out: the programs that move the picture by it take their own way for no haze. |
+| `TEMPO_NO_AIM_VIGNETTE=1` | The darker corners while aiming or moving fast left out, and with them the spot the exposure is then metered on (1.0.2.1; `tempo_game::hooks::AimVignette`). |
+| `TEMPO_GAME_LANGUAGE` | The language of the title's texts, as a locale's name (`pt-BR`, `fr-FR`); Windows' own by default. The `game_language` row. |
 | `TEMPO_MOUSE_MODE` | Mouse look: `direct` (the default: the camera turns one to one) or `stick` (as the right stick). `controls.ini` wins. |
 | `TEMPO_MOUSE_SENS` | Look sensitivity, 1.0 the layer's own. `controls.ini` wins. |
 | `TEMPO_MOUSE_INVERT_Y=1` | Moving the mouse up looks down. `controls.ini` wins. |
@@ -303,7 +306,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_DS_HAPTICS=0` | No haptics on a PlayStation pad. |
 | `TEMPO_DS_TOUCHPAD` | The touchpad: `on` (the default: map pan and zoom, swipes as the D-pad), `map`, `split`, or `off`. |
 | `TEMPO_DS_TRIGGER_RUMBLE=wall` | Trigger rumble as a rigid wall in place of a vibration. |
-| `TEMPO_DS_TRIGGER_STRENGTH` | The adaptive triggers' strength at the start (the menu changes it live). |
+| `TEMPO_DS_TRIGGER_STRENGTH` | The adaptive triggers' strength: `light`, `medium` or `strong` (the title's own, by default). The `ds_trigger_strength` row. |
 | `TEMPO_HAPTICS_GAIN_DB` | The USB haptics gain in dB at the start. |
 | `TEMPO_WHEEL_SCROLL_INVERT=1` | The mouse wheel turned the other way (`controls.ini` wins). |
 | `TEMPO_PAR_SCRIPT_ONLY=1` | Test runs: no pad or key of the machine is read, only the input script. |

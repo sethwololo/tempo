@@ -15,6 +15,7 @@ mod mips;
 mod mods;
 mod paired;
 mod pieces;
+mod population;
 mod precompile;
 mod run;
 mod shader;

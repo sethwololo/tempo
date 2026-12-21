@@ -29,6 +29,27 @@ pub extern "system" fn GetModuleHandleA(name: *const u8) -> *mut c_void {
     find_module(&narrow(name), false).unwrap_or_else(|| host::get_module_handle_a(name))
 }
 
+/// The locale the title picks the language of its texts by, asked once at its start and made a
+/// number by `LocaleNameToLCID`: the `game_language` option's (`TEMPO_GAME_LANGUAGE`, a name as
+/// `pt-BR`), or Windows' own. After vodka's `crates/larp-hle/src/modules/kernel.rs`
+/// (skuza-oss/vodka, GPL-3.0-or-later).
+pub extern "system" fn GetUserDefaultLocaleName(out: *mut u16, size: i32) -> i32 {
+    let asked = std::env::var("TEMPO_GAME_LANGUAGE").unwrap_or_default();
+    let asked = asked.trim();
+    if asked.is_empty() {
+        return host::get_user_default_locale_name(out, size);
+    }
+    let name: Vec<u16> = asked.encode_utf16().chain([0]).collect();
+    if out.is_null() || (size.max(0) as usize) < name.len() {
+        host::set_last_error(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    tracing::info!("the title's language: {asked} (TEMPO_GAME_LANGUAGE)");
+    // SAFETY: the title passes a buffer of `size` characters, room for the name.
+    unsafe { std::slice::from_raw_parts_mut(out, name.len()) }.copy_from_slice(&name);
+    name.len() as i32
+}
+
 /// A NUL-terminated string from the title.
 fn narrow(text: *const u8) -> String {
     // SAFETY: the title passes a NUL-terminated string.
@@ -474,6 +495,7 @@ pub(crate) fn module() -> HleModule {
             "kernel32.dll",
             "kernelbase.dll",
             "api-ms-win-core-libraryloader-*",
+            "api-ms-win-core-localization-*",
             "api-ms-win-core-processthreads-*",
             "api-ms-win-core-debug-*",
             "api-ms-win-core-errorhandling-*",
@@ -489,6 +511,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(LoadLibraryA),
             hle_export!(LoadLibraryW),
             hle_export!(GetProcAddress),
+            hle_export!(GetUserDefaultLocaleName),
             hle_export!(FreeLibrary),
             hle_export!(DisableThreadLibraryCalls),
             hle_export!(OutputDebugStringA),
@@ -516,6 +539,7 @@ mod host {
     use std::ffi::c_void;
 
     use windows_sys::Win32::Foundation::{FreeLibrary, SetLastError};
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
     use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
     use windows_sys::Win32::System::LibraryLoader::{
         DisableThreadLibraryCalls, GetModuleFileNameA, GetModuleFileNameW, GetModuleHandleA,
@@ -532,6 +556,11 @@ mod host {
 
     // SAFETY (every function): forwarding the title's own arguments to the
     // host API of the same name.
+
+    pub(super) fn get_user_default_locale_name(out: *mut u16, size: i32) -> i32 {
+        // SAFETY: see above.
+        unsafe { GetUserDefaultLocaleName(out, size) }
+    }
 
     pub(super) fn get_module_handle_w(name: *const u16) -> *mut c_void {
         // SAFETY: see above.

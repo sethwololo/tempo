@@ -1387,6 +1387,8 @@ pub struct Hooks {
     /// frame generation draw things twice and break up what the camera
     /// follows. Made nops of its length: the way of a slow turn.
     pub turn_limit: Option<Load>,
+    pub aim_vignette: Option<AimVignette>,
+    pub population: Option<Population>,
     pub weather: Option<Weather>,
     pub output_budget_check: Option<OutputBudgetCheck>,
     pub rt_tiers: Option<RtTiers>,
@@ -2642,7 +2644,84 @@ const HOOKS: &[Hooks] = &[Hooks {
         old: &[0x0F, 0x87, 0x26, 0x03, 0, 0],
         new: &[0x90; 6],
     }),
+    aim_vignette: Some(AimVignette {
+        guards: [
+            // cmp byte [rip+7700FF6h], 1; jne +27h: the block of SPOTMETER_aiming.
+            (
+                0x49_6AAF,
+                &[0x80, 0x3D, 0xF6, 0x0F, 0x70, 0x07, 0x01, 0x75, 0x27],
+            ),
+            // test al, 40h; sete cl; or cl, bl; test cl, 1; jne +43h: the block of
+            // SPOTMETER_fast.
+            (
+                0x49_6B47,
+                &[
+                    0xA8, 0x40, 0x0F, 0x94, 0xC1, 0x08, 0xD9, 0xF6, 0xC1, 0x01, 0x75, 0x43,
+                ],
+            ),
+        ],
+    }),
+    population: Some(Population {
+        // sub rsp, 48h; vmovaps [rsp+30h], xmm7.
+        ped_desired_scale: Function {
+            rva: 0x4_0580,
+            entry: &[0x48, 0x83, 0xEC, 0x48, 0xC5, 0xF8, 0x29, 0x7C, 0x24, 0x30],
+            rip_relative: &[],
+        },
+        // Each of the four: vmovss xmm0, [rip+disp32], the first of a leaf's few products.
+        ped_density: Function {
+            rva: 0x4ED_4F00,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x09, 0xF0, 0x01],
+            rip_relative: &[4],
+        },
+        ped_scenario_density: Function {
+            rva: 0xE_9F40,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x3C, 0xB9, 0xCE, 0x06],
+            rip_relative: &[4],
+        },
+        vehicle_density: Function {
+            rva: 0x513_F300,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x0C, 0x8A, 0x36, 0x05],
+            rip_relative: &[4],
+        },
+        vehicle_parked_density: Function {
+            rva: 0x4F5_66A0,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x16, 0x55, 0x05],
+            rip_relative: &[4],
+        },
+    }),
 }];
+
+/// The darker corners while aiming or moving fast (the `aim_vignette` option). title+0x49_6970
+/// puts the modifiers of the exposure's spot meter on by the camera's state, one while aiming
+/// and one while moving fast; each brings a black vignette and moves the spot the exposure is
+/// metered on. Without them both blocks are skipped: the `jne rel8` ahead of each becomes a
+/// `jmp rel8` of the same reach.
+///
+/// From Darner's `crates/darner-loader/src/vi_patch.rs` (GPL-3.0, TrustNo1), one of the effects
+/// of ZiZc3's VI-Patch, by way of vodka's `crates/larp-game/src/hooks.rs`.
+#[derive(Debug, Clone, Copy)]
+pub struct AimVignette {
+    /// Offsets in the image of the two blocks' guards, with their bytes, each ending in the
+    /// `jne rel8` that skips its block.
+    pub guards: [(usize, &'static [u8]); 2],
+}
+
+/// The parts the title multiplies the number of its people and cars by, each a function without
+/// arguments that returns a float in xmm0 (`apps/tempo/src/population.rs`). Found by vodka's
+/// pull request #2563 (its `crates/larp-game/src/hooks.rs`).
+#[derive(Debug, Clone, Copy)]
+pub struct Population {
+    /// The part of the people the title has room for that it wants now, 0 to 1.
+    pub ped_desired_scale: Function,
+    /// The people walking about the player.
+    pub ped_density: Function,
+    /// The people at the places made for them (a bench, a bar).
+    pub ped_scenario_density: Function,
+    /// The cars driven, and the ones parked.
+    pub vehicle_density: Function,
+    pub vehicle_parked_density: Function,
+}
 
 /// The title's first-person view, which no control of its reaches
 /// (`tempo_hle::firstperson`). Seen working in this build on foot and in a
@@ -2836,6 +2915,20 @@ mod tests {
             i32::from_le_bytes(w.get_prev_day_pattern.entry[5..9].try_into().unwrap()) as isize;
         let target = (w.get_prev_day_pattern.rva + 9).wrapping_add_signed(disp);
         assert_eq!(target, w.globals.weather_sets_ptr);
+    }
+
+    /// Each guard of the aiming vignette ends in the short forward `jne` that becomes a `jmp`.
+    #[test]
+    fn the_aim_vignette_guards_end_in_a_short_jne() {
+        for h in HOOKS {
+            for (_, bytes) in h.aim_vignette.iter().flat_map(|a| a.guards) {
+                let &[.., op, reach] = bytes else {
+                    panic!("a guard of two bytes or more");
+                };
+                assert_eq!(op, 0x75, "a jne rel8");
+                assert!(reach < 0x80, "forward, over the block");
+            }
+        }
     }
 
     /// The turn limit is one `ja rel32` made nops of the same length: the way

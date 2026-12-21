@@ -180,7 +180,12 @@ pub const SECTIONS: &[Section] = &[
             row("hud_scale").with(&[Need::Ultrawide]),
         ],
     ),
-    section(Page::Display, "frames", "Frames", &[row("frame_rate")]),
+    section(
+        Page::Display,
+        "frames",
+        "Frames",
+        &[row("frame_rate"), row("vsync")],
+    ),
     section(
         Page::Display,
         "hdr",
@@ -275,7 +280,9 @@ pub const SECTIONS: &[Section] = &[
         &[
             row("lens_flare"),
             more("lens_flares_screen_res_div_exponent").with(&[Need::Chosen("lens_flare", ON)]),
+            row("heat_haze"),
             row("vignette"),
+            row("aim_vignette"),
             row("screen_gradient"),
             row("screen_overlay"),
         ],
@@ -391,11 +398,18 @@ pub const SECTIONS: &[Section] = &[
         "distance",
         "Distance",
         &[
-            row("lod_scale"),
-            row("grass_lod"),
+            row("draw_scale"),
+            more("lod_scale"),
+            more("grass_lod"),
             more("small_cull_threshold"),
             more("imposter_quality"),
         ],
+    ),
+    section(
+        Page::World,
+        "city_life",
+        "Life in the city",
+        &[row("crowd_density"), row("traffic_density")],
     ),
     section(
         Page::World,
@@ -458,7 +472,11 @@ pub const SECTIONS: &[Section] = &[
         Page::Controls,
         "controller",
         "Controller",
-        &[row("prompts")],
+        &[
+            row("prompts"),
+            row("right_stick_sensitivity"),
+            row("left_stick_sensitivity"),
+        ],
     ),
     section(
         Page::Controls,
@@ -466,6 +484,8 @@ pub const SECTIONS: &[Section] = &[
         "DualSense and DualShock 4",
         &[
             row("ds_triggers").with(&[Need::PlayStationPad]),
+            row("ds_trigger_strength")
+                .with(&[Need::PlayStationPad, Need::Chosen("ds_triggers", ON)]),
             row("ds_lightbar").with(&[Need::PlayStationPad]),
         ],
     ),
@@ -474,7 +494,7 @@ pub const SECTIONS: &[Section] = &[
         Page::Game,
         "content",
         "Content",
-        &[row("ultimate_edition"), row("movies")],
+        &[row("game_language"), row("ultimate_edition"), row("movies")],
     ),
     section(
         Page::Game,

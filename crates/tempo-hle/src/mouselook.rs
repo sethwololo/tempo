@@ -60,6 +60,8 @@ pub const DEFAULT_SENS: f32 = 0.0015;
 const STALE_US: u64 = 100_000;
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
+/// The title's image where its screens can be told ([`BUILD`]), with the look hook or without.
+static SCREENS: AtomicUsize = AtomicUsize::new(0);
 static AFTER: AtomicUsize = AtomicUsize::new(0);
 static SENS_BITS: AtomicU32 = AtomicU32::new(0);
 /// The aiming sensitivity's factor now (`ads_sensitivity`, `gameinput::mouse`): 1.0 but while a
@@ -106,6 +108,7 @@ pub fn install_for(blake3_hex: &str, base: usize) {
     // mode (reads only; `crate::vehicle`).
     if blake3_hex == BUILD {
         crate::vehicle::set_base(base);
+        SCREENS.store(base, Ordering::Release);
     }
     let Some(aim) =
         crate::modules::gameinput::aim_settings().or_else(crate::modules::gameinput::direct_aim)
@@ -473,7 +476,7 @@ fn raw_input(lparam: isize) {
 ///
 /// # Safety
 /// `entries` points at `count` entries of the live table.
-unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -> bool {
+unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -> Option<bool> {
     let (mut lo, mut hi) = (0usize, count);
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
@@ -488,27 +491,27 @@ unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -
                 unsafe {
                     let comp = ((entry + 8) as *const u64).read_unaligned();
                     if !ptr_ok(comp) {
-                        return false;
+                        return None;
                     }
                     let vtbl = (comp as *const u64).read_unaligned();
                     if !ptr_ok(vtbl)
                         || ((vtbl + 0x28) as *const u64).read_unaligned()
                             != (base + HUD_STD_STATE_VFN) as u64
                     {
-                        return false;
+                        return None;
                     }
                     if ((comp + 0x3a) as *const u8).read() != 2
                         || ((comp + 0x38) as *const u16).read_unaligned() != 0
                     {
-                        return false;
+                        return Some(false);
                     }
                     let vis = ((comp + 0x34) as *const u32).read_unaligned();
-                    return (vis & 2) != 0 || (vis & 1) == 0;
+                    return Some((vis & 2) != 0 || (vis & 1) == 0);
                 }
             }
         }
     }
-    false
+    None
 }
 
 /// The HUD manager's table: (entries, count), where it reads.
@@ -548,12 +551,11 @@ pub fn radial_wheel_active() -> bool {
         let Some((entries, count)) = hud_table(base) else {
             return false;
         };
-        if hud_comp_visible(base, entries, count, HUD_PAUSE_MENU)
-            || hud_comp_visible(base, entries, count, HUD_SHOP_MENU)
-        {
+        let shows = |hash| hud_comp_visible(base, entries, count, hash) == Some(true);
+        if shows(HUD_PAUSE_MENU) || shows(HUD_SHOP_MENU) {
             return false;
         }
-        hud_comp_visible(base, entries, count, HUD_QUICK_SELECT)
+        shows(HUD_QUICK_SELECT)
     }
 }
 
@@ -561,14 +563,29 @@ pub fn radial_wheel_active() -> bool {
 /// pause, no player yet, the pause or shop menu, a modal; `None` in the
 /// world (the weapon wheel included).
 pub fn menu_or_paused() -> Option<&'static str> {
-    let base = BASE.load(Ordering::Acquire);
+    screen_shown(BASE.load(Ordering::Acquire), false)
+}
+
+/// Whether the player is out in the world with the pad: none of the title's screens shows, the
+/// weapon wheel among them, and all that tells it was there to be read. Where it was not, the
+/// answer is no: a stick changed in a menu is worse than one left alone in play.
+///
+/// From vodka's `crates/larp-hle/src/mouselook.rs` (`pad_gameplay`, `screen_shown`).
+pub(crate) fn playing_with_pad() -> bool {
+    let base = SCREENS.load(Ordering::Acquire);
+    base != 0 && screen_shown(base, true).is_none()
+}
+
+/// The title's screen that shows, for the mouse or (`pad`) the pad: the mouse aims through the
+/// weapon wheel, and through a part of the HUD that is not there to be read.
+fn screen_shown(base: usize, pad: bool) -> Option<&'static str> {
     if base == 0 {
         return None;
     }
     if map_active() {
         return Some("map");
     }
-    // SAFETY: `BASE` is set only for the image of [`BUILD`].
+    // SAFETY: `BASE` and `SCREENS` are set only for the image of [`BUILD`].
     unsafe {
         let byte = |rva: usize| *((base + rva) as *const u8);
         if byte(UI_FRONTEND_ACTIVE) != 0 {
@@ -583,24 +600,31 @@ pub fn menu_or_paused() -> Option<&'static str> {
         if byte(SYS_PAUSE) != 0 {
             return Some("sys_pause");
         }
-        if ((base + LOCAL_PLAYER) as *const u64).read_unaligned() == 0 {
+        let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
+        if player == 0 || (pad && !ptr_ok(player)) {
             return Some("no_local_player");
         }
         if let Some((entries, count)) = hud_table(base) {
-            if hud_comp_visible(base, entries, count, HUD_PAUSE_MENU) {
+            let shows = |hash| hud_comp_visible(base, entries, count, hash).unwrap_or(pad);
+            if shows(HUD_PAUSE_MENU) {
                 return Some("pause_menu");
             }
-            if hud_comp_visible(base, entries, count, HUD_SHOP_MENU) {
+            if shows(HUD_SHOP_MENU) {
                 return Some("shop_menu");
             }
-            if hud_comp_visible(base, entries, count, HUD_QUICK_SELECT) {
-                return None;
+            if shows(HUD_QUICK_SELECT) {
+                return pad.then_some("wheel");
             }
+        } else if pad {
+            return Some("no_hud");
         }
         if ((base + EXTRA_PAUSE) as *const u32).read_unaligned() != 0 {
             return Some("extra_pause");
         }
         let modal = ((base + UI_MODAL_MGR) as *const u64).read_unaligned();
+        if pad && !ptr_ok(modal) {
+            return Some("no_modals");
+        }
         if ptr_ok(modal) && ((modal + 0x14) as *const u32).read_unaligned() != 0 {
             return Some("modal");
         }

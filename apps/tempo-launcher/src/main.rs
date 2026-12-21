@@ -640,7 +640,7 @@ mod tests {
     /// that is not all capitals (an acronym), and is not a name written alike in every
     /// language.
     fn words(text: &str) -> bool {
-        const NAMES: [&str; 9] = [
+        const NAMES: [&str; 11] = [
             "DualSense",
             "Series X",
             "Series S",
@@ -650,6 +650,8 @@ mod tests {
             "XeSS",
             "Skodar",
             "RenoDRT",
+            "Español (México)",
+            "Polski",
         ];
         let word = text
             .split(|c: char| !c.is_ascii_alphabetic())

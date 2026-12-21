@@ -2691,6 +2691,38 @@ pub fn turn_limit(blake3_hex: &str, base: usize) {
     }
 }
 
+/// Leaves out the vignette of aiming and of moving fast where the `aim_vignette` option is off
+/// (`TEMPO_NO_AIM_VIGNETTE=1`; `tempo_game::hooks::AimVignette`). Call before the title runs.
+///
+/// From vodka's `apps/larp/src/hooks.rs` (`aim_vignette`), after Darner's `vi_patch.rs`
+/// (GPL-3.0).
+pub fn aim_vignette(blake3_hex: &str, base: usize) {
+    if !tempo_switch::flag!("TEMPO_NO_AIM_VIGNETTE") {
+        return;
+    }
+    let Some(p) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.aim_vignette) else {
+        tracing::warn!("hook: none for this build (aim vignette): it stays");
+        return;
+    };
+    for (rva, guard) in p.guards {
+        let mut always = guard.to_vec();
+        let jump = guard.len() - 2;
+        always[jump] = 0xEB; // jmp rel8
+        // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
+        // code runs yet; the guard's bytes are compared before they are changed, and either of
+        // the two blocks may be skipped without the other.
+        match unsafe { tempo_loader::patch(base + rva, guard, &always) } {
+            Ok(()) => tracing::info!(
+                "hook: a vignette of aiming and speed left out (title+{:#x})",
+                rva + jump
+            ),
+            Err(e) => tracing::warn!(
+                "hook: a vignette of aiming and speed at title+{rva:#x} not left out: {e}"
+            ),
+        }
+    }
+}
+
 /// Mip streaming's decisions as they were, for the diagnostics counts
 /// (`tempo_gpu::texevents::mips`): add entry, eligible, lower caps,
 /// records' expiry, handle release, record init, owner band (the swap-in's

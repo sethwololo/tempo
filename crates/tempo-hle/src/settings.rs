@@ -309,7 +309,13 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::RayReconstruction
         | Target::RrGlass
         | Target::HdrTonemap
-        | Target::HdrGrade(_) => s
+        | Target::HdrGrade(_)
+        | Target::TriggerStrength
+        | Target::Vsync
+        | Target::DrawScale
+        | Target::PeopleDensity
+        | Target::TrafficDensity
+        | Target::StickSensitivity(_) => s
             .choices
             .iter()
             .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
@@ -416,7 +422,18 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::FrameGenerator => tempo_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => tempo_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
-        Target::Field { .. } | Target::OutputSize { .. } | Target::Launch { .. } => {}
+        Target::Vsync => tempo_gpu::ask_vsync(value == Some(1.0)),
+        Target::PeopleDensity => crate::population::ask_people(value.unwrap_or(1.0)),
+        Target::TrafficDensity => crate::population::ask_cars(value.unwrap_or(1.0)),
+        Target::StickSensitivity(stick) => {
+            crate::modules::gameinput::sticks::ask(stick, value.unwrap_or(1.0));
+        }
+        Target::TriggerStrength => crate::modules::gameinput::ask_trigger_strength(value),
+        // (what these change is in the title's block: [`applying`], [`asking`])
+        Target::Field { .. }
+        | Target::OutputSize { .. }
+        | Target::DrawScale
+        | Target::Launch { .. } => {}
     }
 }
 
@@ -432,19 +449,14 @@ fn ours_status(def: &Setting) -> String {
         Target::RayReconstruction => tempo_gpu::dlss::rr_status(),
         Target::Sharpening => tempo_gpu::sharpen::status(),
         Target::HdrTonemap => tempo_gpu::tonemap::status(),
-        Target::RrGlass
-        | Target::Exposure
-        | Target::HudPlacement
-        | Target::HudScale
-        | Target::PerfOverlay(_)
-        | Target::HdrPaperWhite
-        | Target::HdrGrade(_) => String::new(),
+        Target::PeopleDensity | Target::TrafficDensity
+            if crate::population::missing(def.target == Target::TrafficDensity) =>
+        {
+            tempo_theme::text::tr("status.not_in_this_version").to_owned()
+        }
         Target::FrameGenerator => tempo_gpu::dlssfg::status(),
         Target::TextureDetail => tempo_gpu::cardmem::texture_drop_status(),
-        Target::FirstPerson
-        | Target::Field { .. }
-        | Target::OutputSize { .. }
-        | Target::Launch { .. } => String::new(),
+        _ => String::new(),
     }
 }
 
@@ -771,24 +783,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
                 read(block, width_at, Kind::U32) as u32,
                 read(block, height_at, Kind::U32) as u32,
             )),
-            Target::UpscalerScale
-            | Target::Reflex
-            | Target::Upscaler
-            | Target::RayReconstruction
-            | Target::RrGlass
-            | Target::Sharpening
-            | Target::FrameGeneration
-            | Target::FrameGenerator
-            | Target::TextureDetail
-            | Target::FirstPerson
-            | Target::Exposure
-            | Target::HdrPaperWhite
-            | Target::HdrTonemap
-            | Target::HdrGrade(_)
-            | Target::HudPlacement
-            | Target::HudScale
-            | Target::PerfOverlay(_)
-            | Target::Launch { .. } => None,
+            _ => None,
         }
     }
 }
@@ -811,24 +806,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
                 write(block, width_at, Kind::U32, f64::from(w));
                 write(block, height_at, Kind::U32, f64::from(h));
             }
-            Target::UpscalerScale
-            | Target::Reflex
-            | Target::Upscaler
-            | Target::RayReconstruction
-            | Target::RrGlass
-            | Target::Sharpening
-            | Target::FrameGeneration
-            | Target::FrameGenerator
-            | Target::TextureDetail
-            | Target::FirstPerson
-            | Target::Exposure
-            | Target::HdrPaperWhite
-            | Target::HdrTonemap
-            | Target::HdrGrade(_)
-            | Target::HudPlacement
-            | Target::HudScale
-            | Target::PerfOverlay(_)
-            | Target::Launch { .. } => {}
+            _ => {}
         }
     }
 }
@@ -910,6 +888,19 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
     }
 }
 
+/// The part of the title's own distances the `draw_scale` option asks for, if any.
+fn draw_scale(opts: &[Opt]) -> Option<f64> {
+    opts.iter()
+        .find(|o| o.def.target == Target::DrawScale)?
+        .written()
+}
+
+/// What `scale` makes of the title's own value of `o`, for one of the fields it has a part in
+/// ([`Target::drawn`]).
+fn scaled(o: &Opt, scale: f64) -> Option<f64> {
+    Target::drawn(o.def.key, o.title?, scale)
+}
+
 /// At the entry of `frame_settings_mgr_apply(manager, block, flag)`: our
 /// values into `block`, which the title is about to make current; the
 /// title's own values read from it first where ours are not in it.
@@ -926,16 +917,39 @@ pub unsafe fn applying(block: *mut u8) {
     s.applied = true;
     let mut ours = Vec::new();
     let mut own = Vec::new();
+    let drawn = draw_scale(&s.opts);
     for o in &mut s.opts {
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
+        // The block of a later apply is one of ours with a change in it: what it holds here is
+        // what the scale made of the title's own, which the first apply had.
+        if !first
+            && o.written().is_none()
+            && let Some(to) = drawn.and_then(|scale| scaled(o, scale))
+        {
+            // SAFETY: the caller's block, writable.
+            unsafe { put(block, o.def.target, to) };
+            continue;
+        }
         if (first || o.written().is_none()) && o.title != Some(was) {
             own.push(format!("{}={}", o.def.key, o.number(was)));
         }
         match o.written() {
-            None => o.title = Some(was),
+            None => {
+                o.title = Some(was);
+                if let Some(to) = drawn.and_then(|scale| scaled(o, scale)) {
+                    // SAFETY: as above, and writable (the caller).
+                    unsafe { put(block, o.def.target, to) };
+                    ours.push(format!(
+                        "{} {} (the title's {}, by draw_scale)",
+                        o.def.key,
+                        o.number(to),
+                        o.number(was)
+                    ));
+                }
+            }
             Some(v) => {
                 if first {
                     o.title = Some(was);
@@ -1076,17 +1090,30 @@ pub unsafe fn asking(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
+    let mut fields_drawn = false;
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
         };
         o.running = pick;
-        if o.def.target.in_block()
+        if o.def.target == Target::DrawScale {
+            fields_drawn = true;
+            given.push(format!("{}={}", o.def.key, o.text(pick)));
+        } else if o.def.target.in_block()
             && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
             given.push(format!("{}={}", o.def.key, o.number(v)));
+        }
+    }
+    if fields_drawn {
+        let scale = draw_scale(&s.opts).unwrap_or(1.0);
+        for o in s.opts.iter().filter(|o| o.written().is_none()) {
+            if let Some(to) = scaled(o, scale) {
+                // SAFETY: our copy, BLOCK_SIZE bytes.
+                unsafe { put(block, o.def.target, to) };
+            }
         }
     }
     QUEUED.store(false, Ordering::Release);
