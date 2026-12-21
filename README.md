@@ -150,23 +150,24 @@ The programs are not signed: the hash shows that the download arrived whole, not
 ### Mods
 
 tempo loads the native mods of one folder, `%LOCALAPPDATA%\tempo\data\mods`, into its process
-before the game starts. A mod is a folder of its own there, as its download unpacks: tempo loads
-the `.dll` and `.asi` files of that folder and of the `mods` folder inside it (where a download
-made for a layer keeps them), so a mod's files stay together and nothing has to be moved. Loose
-`.dll` and `.asi` files in the mods folder itself load too: it is the layout other layers have,
-and an installer that asks for a layer's mods folder takes that path. The `.asi` plugins beside a
-plugin host (ViceHook) are left to the host, which loads them itself; a file name loads once, so
-two mods that each bring the host share the first one's.
+before the game starts, once *Load mods* is on in the launcher's *Mods* page (off by default).
+A mod is a folder of its own there, as its download unpacks: tempo loads the `.dll` and `.asi`
+files of that folder and of the `mods` folder inside it (where a download made for a layer
+keeps them), so a mod's files stay together and nothing has to be moved. Loose `.dll` and
+`.asi` files in the mods folder itself load too: it is the layout other layers have, and an
+installer that asks for a layer's mods folder takes that path. The `.asi` plugins beside a
+plugin host (ViceHook) are left to the host, which loads them itself; a file name loads once,
+so two mods that each bring the host share the first one's.
 
 The launcher's *Mods* page lists them, a row for each mod and one for the loose files. A mod's
 switch turns all of it off by renaming its folder to `name.off` (the ending other layers'
 launchers use); a mod of more than one file opens to show them, each with a switch of its own
-that renames that file alone, so a mod turned back on finds its files as they were. *Load mods*
-(the `mods` row of the settings) and safe mode turn them all off. The loose files load first,
-then the mods in folders from the top of the list down: the arrows beside a mod move it in that
-order, which is kept in `tempo-order.txt` in the mods folder (a name a line; a mod it does not
-name loads after the rest, by name). The run's log names each mod file loaded, and so does every
-report in `crashes.log`.
+that renames that file alone, so a mod turned back on finds its files as they were. With *Load
+mods* (the `mods` row of the settings) off, or in safe mode, none of them loads. The loose
+files load first, then the mods in folders from the top of the list down: the arrows beside a
+mod move it in that order, which is kept in `tempo-order.txt` in the mods folder (a name a
+line; a mod it does not name loads after the rest, by name). The run's log names each mod file
+loaded, and so does every report in `crashes.log`.
 
 A mod is someone else's program running inside the game, with everything your account can reach:
 use only mods from people you trust. tempo does not download or check them, and nothing of theirs
@@ -273,7 +274,7 @@ To repeat it, in a Command Prompt opened in the folder VIrage is unpacked in:
 set TEMPO_RESOLUTION=3840x2160
 set TEMPO_DISPLAY_MODE=window
 set TEMPO_FRAME_RATE=240
-set TEMPO_NO_MODS=1
+set TEMPO_MODS=0
 virage.exe --track virage-reference --env-prefix TEMPO_ --executable <tempo.exe> --game <the game's program>
 ```
 

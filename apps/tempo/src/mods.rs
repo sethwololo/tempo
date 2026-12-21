@@ -1,7 +1,7 @@
 //! Native mods: the `.dll` and `.asi` files of every mod that is on in the mods folder (`mods` in the
 //! data directory, `tempo_core::mods`: a folder for each mod, and the loose files) are loaded into this
-//! process before the title starts. The settings' `mods` row (`TEMPO_NO_MODS=1`) turns it off, and so
-//! does safe mode. The `.asi` files beside a plugin host (ViceHook) are left to that host, which loads
+//! process before the title starts, where the settings' `mods` row (`TEMPO_MODS=1`) is on: it is off by
+//! default, and safe mode turns it off. The `.asi` files beside a plugin host (ViceHook) are left to that host, which loads
 //! them itself once it has loaded.
 //!
 //! Ported from larp's `apps/larp/src/mods.rs` (github.com/larpcity/larp: `load_mods`; its folders beside the
@@ -55,11 +55,13 @@ fn name(folder: &Path, path: &Path) -> String {
         .to_string()
 }
 
-/// Loads the mods that are on, unless the settings or safe mode turn them off; before the title's image is
-/// loaded, which a plugin host waits for. What loaded is kept for the crash log.
+/// Loads the mods that are on, where the settings ask for mods; before the title's image is loaded, which a
+/// plugin host waits for. What loaded is kept for the crash log.
 pub fn load() {
-    if tempo_switch::flag!("TEMPO_NO_MODS") {
-        tracing::info!("mods: off (TEMPO_NO_MODS=1, the settings' mods row or safe mode)");
+    if !tempo_switch::flag!("TEMPO_MODS") {
+        tracing::info!(
+            "mods: off (the settings' mods row turns them on, as TEMPO_MODS=1 does; safe mode off)"
+        );
         return;
     }
     let Ok(config) = tempo_core::Config::load() else {

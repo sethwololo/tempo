@@ -155,6 +155,7 @@
   "launcher.mods.the_game_is_running_a_mod": "游戏正在运行：模组要在游戏关闭后才能启用或停用。",
   "launcher.mods.the_mods_load_from_the_top": "模组按从上到下的顺序加载，箭头可调整某个模组的位置：两个模组都带有的同名文件，加载靠上那个模组的。",
   "launcher.mods.unpack_each_mods_download_here_as": "把每个模组的下载内容解压到这里，各占一个文件夹：它的文件保持在一起，并在下方拥有自己的开关。按模组说明放入兼容层模组文件夹的零散文件同样会被加载，需要指定文件夹的安装程序可使用此路径。",
+  "launcher.mods.while_this_is_off_none_loads": "此项关闭时，下方的模组都不会加载。",
   "launcher.play.all_settings": "所有设置",
   "launcher.play.all_settings_away_from_their_default": "所有设置，已更改 {0} 项",
   "launcher.play.browse": "浏览…",

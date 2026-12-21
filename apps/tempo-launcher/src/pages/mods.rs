@@ -72,13 +72,8 @@ pub fn standing(app: &mut App) -> String {
         return String::new();
     };
     let folder = mods::folder(data);
-    let on = match app.mods.listing(&folder).found {
-        Ok((packages, loose)) => {
-            packages.iter().filter(|p| p.on).count() + loose.iter().filter(|m| m.on).count()
-        }
-        Err(_) => 0,
-    };
-    let loaded = Options::read(app).is_none_or(|o| !o.safe_mode() && loads(&o));
+    let on = how_many_on(&app.mods.listing(&folder).found);
+    let loaded = Options::read(app).is_some_and(|o| !o.safe_mode() && loads(&o));
     match on {
         0 => tr("launcher.mods.none").to_owned(),
         _ if !loaded => tr("launcher.mods.not_loaded").to_owned(),
@@ -86,12 +81,19 @@ pub fn standing(app: &mut App) -> String {
     }
 }
 
+/// The mods of the folder that are on: each folder one, and each loose file.
+fn how_many_on(found: &Result<(Vec<Package>, Vec<Mod>), String>) -> usize {
+    found.as_ref().map_or(0, |(packages, loose)| {
+        packages.iter().filter(|p| p.on).count() + loose.iter().filter(|m| m.on).count()
+    })
+}
+
 /// Whether the settings' row of mods is on.
 fn loads(o: &Options) -> bool {
     let s = option("mods");
     let default = s.default_choice(o.console);
     let now = o.current(s).ok().flatten().or(default);
-    now.is_none_or(|i| s.choices[i].text == "on")
+    now.is_some_and(|i| s.choices[i].text == "on")
 }
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
@@ -107,7 +109,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
-            card(ui, |ui| loading(app, ui));
+            card(ui, |ui| loading(app, ui, &listing.found));
             ui.add_space(16.0);
             card(ui, |ui| place(app, ui, &folder));
             ui.add_space(16.0);
@@ -117,7 +119,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
 
 /// Whether mods are loaded at all: the settings' row as a switch, what safe mode does to it,
 /// and what a mod is to this computer.
-fn loading(app: &mut App, ui: &mut egui::Ui) {
+fn loading(app: &mut App, ui: &mut egui::Ui, found: &Result<(Vec<Package>, Vec<Mod>), String>) {
     caption(ui, tr("launcher.mods.at_the_games_start"));
     ui.add_space(8.0);
     match Options::read(app) {
@@ -142,6 +144,9 @@ fn loading(app: &mut App, ui: &mut egui::Ui) {
             if o.safe_mode() {
                 ui.add_space(4.0);
                 ui.colored_label(colour::ERROR, tr("launcher.mods.safe_mode_is_on_no_mod"));
+            } else if !on && how_many_on(found) > 0 {
+                ui.add_space(4.0);
+                ui.label(tr("launcher.mods.while_this_is_off_none_loads"));
             }
         }
         None => dim(ui, tr("common.choose_the_game_on_the_play")),
