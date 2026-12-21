@@ -1,47 +1,72 @@
 //! The pipelines' progress in the top right corner while they are being
-//! made (`crate::pipeline`): a ring that fills as they are, and "Preparing
-//! shaders" with the count, and that the title gets no input yet while it
-//! is kept at its menu (`crate::pipeline::holding_input`); with the easter egg on
-//! (`tempo_theme::easter_egg`), its loop to their left, framed by a
-//! one-pixel line. Painted with egui at the corners' scale
-//! ([`super::corner_scale`]).
+//! made (`crate::pipeline`): the metronome, beating, and beside it
+//! "Preparing shaders", a bar that fills as they are made and the count;
+//! and that the title gets no input yet while it is kept at its menu
+//! (`crate::pipeline::holding_input`). With the easter egg on
+//! (`tempo_theme::easter_egg`) its loop stands in the metronome's place,
+//! framed by a one-pixel line. Painted with egui at the performance
+//! overlay's scale ([`super::corner_scale`], [`super::perf::OWN`]).
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use egui::{Align2, FontId, Pos2, Rect, Stroke, pos2, vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use image::RgbaImage;
 use image::imageops::{FilterType, resize};
 use tempo_theme::colour;
-use tempo_theme::text::tr;
+use tempo_theme::text::{tr, trf};
 
 use super::Picture;
 
-/// Around the content, in points: above and below, and at the sides.
-const PAD_Y: f32 = 12.0;
-const PAD_X: f32 = 18.0;
-/// The ring's diameter and its line, in points.
-const RING: f32 = 20.0;
-const RING_LINE: f32 = 3.5;
-/// The text's size, in points.
-const TEXT: f32 = 19.0;
-/// The panel's height, in points: the loop does not make it higher.
-const HEIGHT: f32 = 2.0 * PAD_Y + RING;
-/// Between the loop and the panel's top, bottom and left, in points.
-const CLIP_PAD: f32 = 6.0;
-/// The loop's height, in points.
-const CLIP_H: f32 = HEIGHT - 2.0 * CLIP_PAD;
-/// Between the parts, in points.
-const GAP: f32 = 12.0;
-/// Wide enough for any count, in points: the picture is cut to what is
-/// drawn.
-const MOST_W: f32 = 900.0;
+/// Around the content, in points: at the left, at the right, and above and below.
+const PAD_LEFT: f32 = 12.0;
+const PAD_RIGHT: f32 = 16.0;
+const PAD_Y: f32 = 11.0;
+/// The metronome's size, and the loop's height, in points.
+const NEEDLE: egui::Vec2 = vec2(44.0, 52.0);
+/// Between it and the words, in points.
+const GAP: f32 = 14.0;
+/// The words' column at its least: the bar is as wide as it is.
+const LEAST_W: f32 = 230.0;
+/// The sizes of the text, in points: the words, the count, and what is said of the input.
+const TEXT: f32 = 15.0;
+const COUNT: f32 = 14.0;
+const INPUT: f32 = 13.0;
+/// The bar's height, in points.
+const BAR_H: f32 = 6.0;
+/// The panel's height, in points, and with what is said of the input under the count.
+const HEIGHT: f32 = 2.0 * PAD_Y + 60.0;
+const HEIGHT_HELD: f32 = HEIGHT + 19.0;
+/// Wide enough for any language's words, in points: the picture is cut to what is drawn.
+const MOST_W: f32 = 700.0;
+/// How often the metronome is painted anew.
+const NEEDLE_EVERY: Duration = Duration::from_millis(50);
 
-/// Shows `made` of `of` from the next present on, with the easter egg's
-/// frame `frame` if it is on.
-pub(crate) fn show(made: u64, of: u64, frame: Option<usize>) {
+/// What moves beside the count, at a moment of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Moving {
+    /// The metronome, this many seconds into its beat.
+    Needle(f64),
+    /// The easter egg's loop, at this frame.
+    Clip(usize),
+}
+
+/// What is shown `since` the start, and how long until the next.
+pub(crate) fn moving(since: Duration) -> (Moving, Duration) {
+    if tempo_theme::easter_egg::on() {
+        let (frame, next) = tempo_theme::easter_egg::clip().at(since);
+        (Moving::Clip(frame), next)
+    } else {
+        (Moving::Needle(since.as_secs_f64()), NEEDLE_EVERY)
+    }
+}
+
+/// Shows `made` of `of` from the next present on, with `beside` beside them.
+pub(crate) fn show(made: u64, of: u64, beside: Moving) {
     let held = crate::pipeline::holding_input();
     super::show_in_top_right(Arc::new(move |width, height| {
-        paint(made, of, held, frame, super::corner_scale(height), width)
+        let scale = super::corner_scale(height) * super::perf::OWN;
+        paint(made, of, held, beside, scale, width)
     }));
 }
 
@@ -64,112 +89,115 @@ fn thousands(n: u64) -> String {
 }
 
 /// The picture, at `scale` pixels a point, no wider than `output_width`; `held`: the title gets
-/// no input yet, which is said after the count.
-fn paint(
-    made: u64,
-    of: u64,
-    held: bool,
-    frame: Option<usize>,
-    scale: f32,
-    output_width: u32,
-) -> Picture {
-    let clip = frame.map(|n| (n, tempo_theme::easter_egg::clip()));
-    let height = HEIGHT;
+/// no input yet, which is said under the count.
+fn paint(made: u64, of: u64, held: bool, beside: Moving, scale: f32, output_width: u32) -> Picture {
+    let height = if held { HEIGHT_HELD } else { HEIGHT };
     let most = ((MOST_W * scale) as u32).min(output_width);
+    let size = match beside {
+        Moving::Needle(_) => NEEDLE,
+        Moving::Clip(_) => vec2(
+            (NEEDLE.y * tempo_theme::easter_egg::clip().aspect()).round(),
+            NEEDLE.y,
+        ),
+    };
+    let place = Rect::from_min_size(pos2(PAD_LEFT, (height - size.y) / 2.0), size);
+    let ground = {
+        let [r, g, b, _] = colour::GROUND.to_array();
+        [r, g, b]
+    };
     let mut right = 0.0_f32;
-    let mut clip_at: Option<Rect> = None;
-    let [r, g, b, _] = colour::BLACK.to_array();
-    let picture = super::paint(
-        most,
-        (height * scale).round() as u32,
-        scale,
-        [r, g, b],
-        |ui| {
-            let painter = ui.painter();
-            let middle = height / 2.0;
-            let mut x = PAD_X;
-            if let Some((_, clip)) = clip {
-                let rect = Rect::from_min_size(
-                    pos2(CLIP_PAD, CLIP_PAD),
-                    vec2((CLIP_H * clip.aspect()).round(), CLIP_H),
-                );
-                // The line just outside the loop, which is laid in after.
-                painter.rect_stroke(
-                    rect,
-                    0.0,
-                    Stroke::new(1.0 / scale, colour::LINE_STRONG),
-                    egui::StrokeKind::Outside,
-                );
-                clip_at = Some(rect);
-                x = rect.right() + GAP;
-            }
-            let centre = pos2(x + RING / 2.0, middle);
-            let radius = (RING - RING_LINE) / 2.0;
-            painter.circle_stroke(centre, radius, Stroke::new(RING_LINE, colour::LINE_STRONG));
-            let part = if of == 0 {
-                1.0
-            } else {
-                made as f32 / of as f32
-            };
-            if part > 0.0 {
-                painter.add(egui::Shape::line(
-                    arc(centre, radius, part),
-                    Stroke::new(RING_LINE, colour::AMBER),
-                ));
-            }
-            x += RING + GAP;
-            let words = painter.text(
-                pos2(x, middle),
-                Align2::LEFT_CENTER,
-                format!("{} · ", tr("overlay.progress.preparing_shaders")),
-                FontId::proportional(TEXT),
+    let picture = super::paint(most, (height * scale).round() as u32, scale, ground, |ui| {
+        let painter = ui.painter();
+        if let Moving::Clip(_) = beside {
+            // The line just outside the loop, which is laid in after.
+            painter.rect_stroke(
+                place,
+                0.0,
+                Stroke::new(1.0 / scale, colour::LINE_STRONG),
+                egui::StrokeKind::Outside,
+            );
+        }
+        let x = place.right() + GAP;
+        let mut wide = LEAST_W;
+        let mut say = |y: f32, font: FontId, ink: Color32, text: &str| {
+            let said = painter.text(pos2(x, y), Align2::LEFT_TOP, text, font, ink);
+            wide = wide.max(said.width());
+        };
+        say(
+            PAD_Y,
+            FontId::proportional(TEXT),
+            colour::IVORY,
+            tr("overlay.progress.preparing_shaders"),
+        );
+        say(
+            PAD_Y + 41.0,
+            FontId::monospace(COUNT),
+            colour::TEXT,
+            &trf("common.of", &[&thousands(made), &thousands(of)]),
+        );
+        if held {
+            say(
+                PAD_Y + 62.0,
+                FontId::proportional(INPUT),
                 colour::TEXT,
+                tr("overlay.progress.the_controls_wait"),
             );
-            let count = painter.text(
-                pos2(words.right(), middle),
-                Align2::LEFT_CENTER,
-                format!("{} / {}", thousands(made), thousands(of)),
-                FontId::monospace(TEXT),
-                colour::IVORY,
-            );
-            let last = if held {
-                painter.text(
-                    pos2(count.right(), middle),
-                    Align2::LEFT_CENTER,
-                    format!(
-                        " · {}",
-                        tr("overlay.progress.input_waits_until_they_are_ready")
-                    ),
-                    FontId::proportional(TEXT),
-                    colour::TEXT,
-                )
-            } else {
-                count
-            };
-            right = last.right() + PAD_X;
-            ui.allocate_rect(
-                Rect::from_min_size(Pos2::ZERO, vec2(right, height)),
-                egui::Sense::hover(),
-            );
-        },
-    );
+        }
+        let part = (made as f32 / of.max(1) as f32).min(1.0);
+        let snap = |v: f32| (v * scale).round() / scale;
+        let bar = |to: f32, ink: Color32| {
+            let y = snap(PAD_Y + 27.0);
+            let area = Rect::from_min_max(pos2(snap(x), y), pos2(snap(to), y + snap(BAR_H)));
+            painter.rect_filled(area, 0.0, ink);
+        };
+        bar(x + wide, colour::LINE);
+        if part > 0.0 {
+            bar(x + part * wide, colour::AMBER);
+        }
+        right = x + wide + PAD_RIGHT;
+        ui.allocate_rect(
+            Rect::from_min_size(Pos2::ZERO, vec2(right, height)),
+            egui::Sense::hover(),
+        );
+    });
     let mut picture = cut(picture, ((right * scale).ceil() as u32).min(most));
-    if let (Some((n, _)), Some(rect)) = (clip, clip_at) {
-        lay_in(&mut picture, n, rect, scale);
+    match beside {
+        Moving::Clip(n) => lay_in(&mut picture, n, place, scale),
+        Moving::Needle(time) => lay_needle(&mut picture, time, place, scale, ground),
     }
     picture
 }
 
-/// The points along a ring's arc from the top, clockwise, for `part` of
-/// the way round.
-fn arc(centre: Pos2, radius: f32, part: f32) -> Vec<Pos2> {
-    let steps = (64.0 * part).ceil().max(2.0) as usize;
-    (0..=steps)
-        .map(|i| {
-            let angle = std::f32::consts::TAU * part * i as f32 / steps as f32;
-            centre + radius * vec2(angle.sin(), -angle.cos())
-        })
-        .collect()
+/// Lays the metronome at `time` of its beat into `picture` over `place` (in points): painted
+/// [`FINER`] times as large and brought down, since a painting has no smooth edges of its own
+/// and the metronome is all slanted lines.
+fn lay_needle(picture: &mut Picture, time: f64, place: Rect, scale: f32, ground: [u8; 3]) {
+    const FINER: u32 = 4;
+    let x0 = (place.left() * scale).round() as u32;
+    let y0 = (place.top() * scale).round() as u32;
+    let (w, h) = (
+        (place.width() * scale).ceil() as u32,
+        (place.height() * scale).ceil() as u32,
+    );
+    let fine = super::paint(w * FINER, h * FINER, scale * FINER as f32, ground, |ui| {
+        let whole = Rect::from_min_size(Pos2::ZERO, place.size());
+        tempo_theme::metronome(ui.painter(), whole, time);
+    });
+    for y in 0..h.min(picture.height.saturating_sub(y0)) {
+        for x in 0..w.min(picture.width.saturating_sub(x0)) {
+            let mut sum = [0u32; 3];
+            for v in 0..FINER {
+                let row = (y * FINER + v) * fine.width + x * FINER;
+                for p in &fine.pixels[row as usize..(row + FINER) as usize] {
+                    for (sum, &c) in sum.iter_mut().zip(p) {
+                        *sum += u32::from(c);
+                    }
+                }
+            }
+            picture.pixels[((y0 + y) * picture.width + x0 + x) as usize] =
+                sum.map(|s| (s / (FINER * FINER)) as u8);
+        }
+    }
 }
 
 /// `picture` cut to its first `width` columns.
@@ -253,20 +281,60 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_is_cut_to_its_text_and_widens_with_the_loop() {
-        let plain = paint(18_502, 60_620, false, None, 1.0, 3840);
+    fn the_panel_is_cut_to_its_text_and_has_the_metronome_or_the_loop() {
+        let before = tempo_theme::text::language();
+        tempo_theme::text::set(tempo_theme::text::Language::En);
+        let needle = |time| paint(18_502, 60_620, false, Moving::Needle(time), 1.0, 3840);
+        let plain = needle(0.5);
         assert_eq!(plain.height, HEIGHT as u32);
-        assert!(plain.width > 200 && plain.width < (MOST_W as u32) / 2);
-        // The ring's filled part is amber.
-        assert!(count(&plain, colour::AMBER) > 10);
-        let egg = paint(18_502, 60_620, true, Some(0), 1.0, 3840);
-        // The loop fits the count's height.
-        assert_eq!(egg.height, plain.height);
-        let clip_w = (CLIP_H * tempo_theme::easter_egg::clip().aspect()).round() as u32;
-        assert!(egg.width + 1 >= plain.width + clip_w);
+        let least = PAD_LEFT + NEEDLE.x + GAP + LEAST_W + PAD_RIGHT;
+        assert_eq!(plain.width, least as u32);
+        // The bar's filled part is amber: a third of it.
+        let bar = LEAST_W * BAR_H * 18_502.0 / 60_620.0;
+        let amber = count(&plain, colour::AMBER) as f32;
+        assert!(amber > bar - BAR_H && amber < bar + 400.0, "{amber}");
+        // The needle beats.
+        assert!(needle(1.5).pixels != plain.pixels);
+        let egg = paint(18_502, 60_620, true, Moving::Clip(0), 1.0, 3840);
+        assert_eq!(egg.height, HEIGHT_HELD as u32);
+        assert!(egg.width > plain.width);
         // The loop's line is drawn around it.
-        assert!(count(&egg, colour::LINE_STRONG) > 2 * clip_w as usize);
+        assert!(count(&egg, colour::LINE_STRONG) > 2 * NEEDLE.y as usize);
         // A narrow output cuts it.
-        assert!(paint(1, 2, true, None, 1.0, 100).width <= 100);
+        assert!(paint(1, 2, true, Moving::Needle(0.0), 1.0, 100).width <= 100);
+        tempo_theme::text::set(before);
+    }
+
+    /// The panel in each language, written to `target/overlay-samples` to be looked at:
+    /// `cargo test -p tempo-gpu progress_samples -- --ignored`.
+    #[test]
+    #[ignore = "writes pictures to look at"]
+    fn progress_samples() {
+        use tempo_theme::text::Language;
+        let to =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/overlay-samples");
+        std::fs::create_dir_all(&to).expect("the folder");
+        let before = tempo_theme::text::language();
+        for language in [Language::En, Language::PtBr, Language::De, Language::Ja] {
+            tempo_theme::text::set(language);
+            // (the painter's fonts are the first language's)
+            *super::super::PAINTER.lock().unwrap() = None;
+            for (name, held, beside) in [
+                ("plain", false, Moving::Needle(0.35)),
+                ("held", true, Moving::Needle(1.5)),
+                ("loop", true, Moving::Clip(3)),
+            ] {
+                let p = paint(1_950, 5_012, held, beside, 1.75, 3840);
+                let mut file = format!("P6 {} {} 255\n", p.width, p.height).into_bytes();
+                file.extend(p.pixels.iter().flatten());
+                std::fs::write(
+                    to.join(format!("shaders-{name}-{}.ppm", language.code())),
+                    file,
+                )
+                .expect("the picture");
+            }
+        }
+        tempo_theme::text::set(before);
+        *super::super::PAINTER.lock().unwrap() = None;
     }
 }

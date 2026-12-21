@@ -8,6 +8,7 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use tempo_theme::text::{tr, trf};
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
     DXGI_FORMAT, DXGI_FORMAT_R10G10B10A2_UNORM,
@@ -71,10 +72,10 @@ pub fn status() -> String {
     }
     match display_info() {
         Some([_, max, _]) if hdr_active() => {
-            format!("HDR10, the display's peak {max:.0} nits.")
+            trf("status.display_peak", &[&format_args!("{max:.0}")])
         }
-        Some(_) => "The title has made no HDR10 picture yet.".to_owned(),
-        None => "Windows' HDR is off for this display: the picture is SDR.".to_owned(),
+        Some(_) => String::new(),
+        None => tr("status.hdr_is_off_in_windows").to_owned(),
     }
 }
 

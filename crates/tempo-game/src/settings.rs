@@ -1,7 +1,8 @@
 //! The title's graphics settings the layer offers the player (the
 //! settings file and the menu over the game, `tempo_hle::settings`):
 //! where each lies in the title's settings block, its type, the values
-//! offered, and when a change reaches the picture.
+//! offered, and when a change reaches the picture. [`layout`] has where
+//! each is shown, [`own`] what it is at by default.
 //!
 //! The block (0x6F8 bytes) is the one `frame_settings_mgr_apply` takes
 //! and makes current: a profile part at +0x10 and the system part at
@@ -10,9 +11,13 @@
 //! block, as read in the title's code.
 
 pub mod file;
+mod layout;
+mod own;
 mod shown;
 
-pub use shown::{Control, Needs, capital, choice_id, heading_in, number, shown, shown_in};
+pub use layout::{Need, Now, Page, Placed, SECTIONS, Section, laid_out, placed};
+pub use own::{Console, from_the_display, title_own};
+pub use shown::{Control, capital, choice_id, number, shown, shown_in};
 
 /// The size of a settings block.
 pub const BLOCK_SIZE: usize = 0x6F8;
@@ -77,7 +82,7 @@ pub enum Target {
     /// The pictures frame generation makes to each of the title's frames
     /// (`tempo_gpu::dlssfg`): 0 none, 1 to 3.
     FrameGeneration,
-    /// What generates them (`tempo_gpu::dlssfg`): 1 DLSS, 2 FSR.
+    /// What generates them (`tempo_gpu::dlssfg`): 0 what fits the card, 1 DLSS, 2 FSR.
     FrameGenerator,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`tempo_gpu::cardmem` `ask_texture_drop`): 0 to 2.
@@ -127,18 +132,18 @@ impl Target {
         match self {
             Target::Field { .. } => None,
             Target::OutputSize { .. } => Some("the display's size"),
-            Target::Upscaler => Some("off"),
+            Target::Upscaler => Some("the game's"),
             Target::RayReconstruction => Some("off"),
             Target::RrGlass => Some("off"),
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("off"),
             Target::Reflex => Some("on"),
             Target::FrameGeneration => Some("off"),
-            Target::FrameGenerator => Some("DLSS on NVIDIA, else FSR"),
+            Target::FrameGenerator => Some("auto"),
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
-            Target::Exposure => Some("0.0 EV"),
-            Target::HdrPaperWhite => Some("203 nits"),
+            Target::Exposure => Some("0.0"),
+            Target::HdrPaperWhite => Some("203"),
             Target::HdrTonemap => Some("the game's"),
             Target::HdrGrade(
                 Grade::Contrast
@@ -218,111 +223,8 @@ pub enum When {
     /// The change goes to the same set as one that takes
     /// effect at once.
     Reset,
-    /// At the next start, for the reason given: the field's only reader
-    /// runs once.
-    Start(&'static str),
-}
-
-/// The page of the menu and the section of the file. The first five hold
-/// the options whose effect is known (the layer's own, and the title's
-/// fields read in its code), by what they change, as bandaid's launcher
-/// groups them; the rest are the title's other graphics fields, by topic,
-/// whose effect on this host is not known ([`Page::advanced`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Page {
-    /// The output: its size, rate, window, HDR and HUD.
-    Display,
-    /// Render size, anti-aliasing, upscaling and frame generation.
-    Upscaling,
-    /// The finished picture: its brightness, colour and the title's
-    /// screen effects.
-    Effects,
-    /// The view, the pad, the keyboard and the mouse.
-    Controls,
-    /// How the game starts: the console it runs as, safe mode, its movies, the pipelines made
-    /// first, the memory limits and the log.
-    Launch,
-    Shadows,
-    RayTracing,
-    Lighting,
-    Textures,
-    TextureDistance,
-    Detail,
-    Water,
-    Other,
-    /// The layer's grading of the HDR picture (`tempo_gpu::tonemap`): for those who tune a
-    /// picture by eye, so among the advanced pages.
-    HdrGrading,
-}
-
-impl Page {
-    /// Every page, in the order of the menu's tabs and the file's sections.
-    pub const ALL: [Page; 14] = [
-        Page::Display,
-        Page::Upscaling,
-        Page::Effects,
-        Page::Controls,
-        Page::Launch,
-        Page::Shadows,
-        Page::RayTracing,
-        Page::Lighting,
-        Page::Textures,
-        Page::TextureDistance,
-        Page::Detail,
-        Page::Water,
-        Page::Other,
-        Page::HdrGrading,
-    ];
-
-    /// The page's name, as its tab shows it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Page::Display => "Display",
-            Page::Upscaling => "Upscaling",
-            Page::Effects => "Picture",
-            Page::Controls => "Controls",
-            Page::Launch => "Launch",
-            Page::Shadows => "Shadows",
-            Page::RayTracing => "Ray tracing",
-            Page::Lighting => "Lighting",
-            Page::Textures => "Textures",
-            Page::TextureDistance => "Texture distance",
-            Page::Detail => "Detail",
-            Page::Water => "Water",
-            Page::Other => "Other",
-            Page::HdrGrading => "HDR grading",
-        }
-    }
-
-    /// A page of the advanced ones: the title's graphics fields whose effect on this host is
-    /// not known (no reader of them was followed in the title's code), and the layer's HDR
-    /// grading.
-    pub const fn advanced(self) -> bool {
-        !matches!(
-            self,
-            Page::Display | Page::Upscaling | Page::Effects | Page::Controls | Page::Launch
-        )
-    }
-
-    /// The settings file's section of the page's options.
-    pub fn section(self) -> &'static str {
-        match self {
-            Page::Display => "display",
-            Page::Upscaling => "upscaling",
-            Page::Effects => "effects",
-            Page::Controls => "controls",
-            Page::Launch => "launch",
-            Page::Shadows => "shadows",
-            Page::RayTracing => "ray_tracing",
-            Page::Lighting => "lighting",
-            Page::Textures => "textures",
-            Page::TextureDistance => "texture_distance",
-            Page::Detail => "detail",
-            Page::Water => "water",
-            Page::Other => "other",
-            Page::HdrGrading => "hdr_grading",
-        }
-    }
+    /// At the next start: its only reader runs once.
+    Start,
 }
 
 /// One value offered: its text in the file and the menu, and the number
@@ -356,7 +258,6 @@ impl Choice {
 pub struct Setting {
     /// The file's key (ours, not the title's).
     pub key: &'static str,
-    pub page: Page,
     pub label: &'static str,
     /// What it does, in one line.
     pub about: &'static str,
@@ -369,25 +270,6 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// What `default` stands for, as the launcher and the menu say it: `default: <value>` for
-    /// one of the layer's own options and for a field of the title's whose default is known
-    /// ([`title_default`]), else `default`, the title's own value.
-    pub fn default_text(&self) -> String {
-        match self.default_value() {
-            Some(value) => format!("default: {value}"),
-            None => "default".to_owned(),
-        }
-    }
-
-    /// The value `default` stands for, where it is known: the layer's own for one of its
-    /// options, the title's for a field of its own whose default is known
-    /// ([`title_default`]).
-    pub fn default_value(&self) -> Option<&'static str> {
-        self.target
-            .layer_default()
-            .or_else(|| title_default(self.key))
-    }
-
     /// The part of a whole the choice of `value` is by its text: `1/2` as 0.5. `None` for a
     /// value that is no choice's.
     pub fn part(&self, value: f64) -> Option<f64> {
@@ -400,30 +282,8 @@ impl Setting {
     /// the launcher gives it in the variable at Play, and a change in the menu waits for the
     /// next start.
     pub const fn at_launch(&self) -> bool {
-        matches!(self.when, When::Start(_))
+        matches!(self.when, When::Start)
     }
-}
-
-/// The title's own value of one of its fields, where it is known: read in
-/// its code (the frame-rate cap's 30, the gamma's 15) or said by its
-/// settings' defaults (temporal anti-aliasing 1, the motion blur's limit 16
-/// and scale 1).
-pub fn title_default(key: &str) -> Option<&'static str> {
-    Some(match key {
-        "frame_rate" => "30",
-        "taa" => "1",
-        "gamma" => "15",
-        "motion_blur_limit" => "16",
-        "motion_blur_scale" => "1",
-        _ => return default_done(key),
-    })
-}
-
-/// What the title does with one of its fields as it comes, where the value in
-/// the field does not say it: the scaling mode is 1/1 there, and the title's
-/// own upscaler renders at two thirds (docs/notes/title-render-size.md).
-pub fn default_done(key: &str) -> Option<&'static str> {
-    (key == "scaling_mode").then_some("2/3")
 }
 
 /// An option given at the launch alone has a variable to be given by.
@@ -456,7 +316,6 @@ const fn v(text: &'static str, value: f64, sets: &'static str) -> Choice {
 /// An option of the layer's given at the launch alone, in `env`
 /// ([`Target::Launch`]): the run reads the variable once, at its start.
 const fn launch(
-    page: Page,
     key: &'static str,
     label: &'static str,
     about: &'static str,
@@ -466,12 +325,11 @@ const fn launch(
 ) -> Setting {
     Setting {
         key,
-        page,
         label,
         about,
         target: Target::Launch { default },
         choices,
-        when: When::Start("the layer reads it once, at the start"),
+        when: When::Start,
         env: Some(env),
     }
 }
@@ -494,24 +352,37 @@ pub const SAFE_MODE_VAR: &str = "TEMPO_SAFE_MODE";
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
-/// Custom 4 and Special 5, which are not offered).
+/// Custom 4, [`QUALITY_OR_CUSTOM`], and Special 5, which is not offered).
 const QUALITY: &[Choice] = &[
     c("low", 0.0),
     c("medium", 1.0),
     c("high", 2.0),
     c("ultra", 3.0),
 ];
-/// Ray-traced sun shadows: their Low gave blocky tiles, so the row offers
-/// Medium up; left at default it keeps the title's own level.
-const QUALITY_MEDIUM_UP: &[Choice] = &[c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
+/// The same with the title's own Custom, for the two fields it leaves there: each part of the
+/// water or of the fog then goes by a field of its own.
+const QUALITY_OR_CUSTOM: &[Choice] = &[
+    c("the game's", 4.0),
+    c("low", 0.0),
+    c("medium", 1.0),
+    c("high", 2.0),
+    c("ultra", 3.0),
+];
+/// The same where the title's Low is no shadow of the kind at all.
+const QUALITY_OR_OFF: &[Choice] = &[
+    c("off", 0.0),
+    c("medium", 1.0),
+    c("high", 2.0),
+    c("ultra", 3.0),
+];
 
 const fn field(at: usize, kind: Kind) -> Target {
     Target::Field { at, kind }
 }
 
-#[allow(clippy::too_many_arguments)]
-const fn untested(
-    page: Page,
+/// A field of the title's graphics settings, with its own effect on the picture as its texts say
+/// it: read off by the title alone, the layer has no part in it.
+const fn engine(
     key: &'static str,
     label: &'static str,
     about: &'static str,
@@ -522,7 +393,6 @@ const fn untested(
 ) -> Setting {
     Setting {
         key,
-        page,
         label,
         about,
         target: field(at, kind),
@@ -530,202 +400,6 @@ const fn untested(
         when,
         env: None,
     }
-}
-
-/// A heading on a page, over the options of one kind: its title and their keys, in the order
-/// they are shown.
-pub struct Section {
-    pub page: Page,
-    /// What names the heading in the languages' files (`sections.<id>`): it stays when the
-    /// title's words change.
-    pub id: &'static str,
-    /// The title, in English.
-    pub title: &'static str,
-    pub keys: &'static [&'static str],
-}
-
-const fn section(
-    page: Page,
-    id: &'static str,
-    title: &'static str,
-    keys: &'static [&'static str],
-) -> Section {
-    Section {
-        page,
-        id,
-        title,
-        keys,
-    }
-}
-
-/// The headings of the pages that have them, each page's in its order: a page with headings
-/// has every option of its under one (a test holds it to that); the others list theirs as
-/// [`SETTINGS`] has them.
-pub const SECTIONS: &[Section] = &[
-    section(
-        Page::Display,
-        "screen",
-        "Screen",
-        &[
-            "resolution",
-            "display_mode",
-            "monitor",
-            "frame_rate",
-            "sync_interval",
-        ],
-    ),
-    section(
-        Page::Display,
-        "hdr",
-        "HDR",
-        &[
-            "hdr",
-            "hdr_brightness",
-            "hdr_peak",
-            "hdr_black_level",
-            "hdr_paper_white",
-            "hdr_tonemap",
-        ],
-    ),
-    section(
-        Page::Display,
-        "ultrawide",
-        "Ultrawide",
-        &["hud_placement", "hud_scale"],
-    ),
-    section(
-        Page::Display,
-        "performance_overlay",
-        "Performance overlay",
-        &[
-            "perf_overlay",
-            "perf_overlay_corner",
-            "perf_overlay_scale",
-            "perf_overlay_opacity",
-        ],
-    ),
-    section(
-        Page::Upscaling,
-        "upscaler",
-        "Upscaler",
-        &[
-            "upscaler",
-            "upscaler_mode",
-            "upscaler_sharpening",
-            "sr_model",
-        ],
-    ),
-    section(
-        Page::Upscaling,
-        "ray_reconstruction",
-        "Ray Reconstruction",
-        &["ray_reconstruction", "rr_model", "rr_glass"],
-    ),
-    section(
-        Page::Upscaling,
-        "frame_generation",
-        "Frame generation",
-        &["frame_generation", "frame_generator", "fg_backend"],
-    ),
-    section(Page::Upscaling, "latency", "Latency", &["reflex"]),
-    section(
-        Page::Upscaling,
-        "the_games_own",
-        "The game's own",
-        &["scaling_mode", "taa"],
-    ),
-    section(
-        Page::Effects,
-        "brightness_and_colour",
-        "Brightness and colour",
-        &["exposure", "gamma", "vibrance", "luma_sharpen"],
-    ),
-    section(
-        Page::Effects,
-        "motion_blur",
-        "Motion blur",
-        &["motion_blur", "motion_blur_limit", "motion_blur_scale"],
-    ),
-    section(
-        Page::Effects,
-        "the_games_screen_effects",
-        "The game's screen effects",
-        &[
-            "depth_of_field",
-            "lens_flare",
-            "vignette",
-            "screen_gradient",
-            "screen_overlay",
-        ],
-    ),
-    section(
-        Page::Effects,
-        "textures",
-        "Textures",
-        &["texture_detail", "anisotropy"],
-    ),
-    section(Page::Controls, "view", "View", &["first_person"]),
-    section(
-        Page::Controls,
-        "mouse",
-        "Mouse",
-        &[
-            "mouse_look",
-            "mouse_sensitivity",
-            "mouse_invert",
-            "vehicle_camera",
-        ],
-    ),
-    section(Page::Controls, "controller", "Controller", &["prompts"]),
-    section(
-        Page::Controls,
-        "dualsense",
-        "DualSense",
-        &["ds_triggers", "ds_lightbar"],
-    ),
-    section(Page::Launch, "tempo", "tempo", &["language", "log_level"]),
-    section(
-        Page::Launch,
-        "at_the_start",
-        "At the start",
-        &["movies", "warm_up", "shader_math", "safe_mode", "mods"],
-    ),
-    section(
-        Page::Launch,
-        "what_the_game_sees",
-        "What the game sees",
-        &["console", "ultimate_edition"],
-    ),
-    section(
-        Page::Launch,
-        "memory_limits",
-        "Memory limits",
-        &["stream_budget", "card_budget"],
-    ),
-];
-
-/// The options of `page` in the order it shows them, each with the title of the heading it
-/// stands under (the same for the options of one heading, empty on a page without headings).
-pub fn laid_out(page: Page) -> Vec<(&'static str, &'static Setting)> {
-    let of = |key: &str| SETTINGS.iter().find(|s| s.key == key && s.page == page);
-    let headed: Vec<(&'static str, &'static Setting)> = SECTIONS
-        .iter()
-        .filter(|section| section.page == page)
-        .flat_map(|section| {
-            section
-                .keys
-                .iter()
-                .filter_map(move |key| Some((section.title, of(key)?)))
-        })
-        .collect();
-    if !headed.is_empty() {
-        return headed;
-    }
-    SETTINGS
-        .iter()
-        .filter(|s| s.page == page)
-        .map(|s| ("", s))
-        .collect()
 }
 
 /// 0.0 to 2.0 in tenths: a dial of the HDR grading that changes nothing at 1.0.
@@ -778,7 +452,6 @@ const fn grade(
 ) -> Setting {
     Setting {
         key,
-        page: Page::HdrGrading,
         label,
         about,
         target: Target::HdrGrade(dial),
@@ -821,9 +494,8 @@ const HUNDRED_BY_FIVE: &[Choice] = &[
 pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "resolution",
-        page: Page::Display,
         label: "Resolution",
-        about: "The size of the game's picture and window. Left at default, the display's size (the largest listed one that fits it).",
+        about: "The size of the finished picture. Left at default, the monitor's own size. An ultrawide one brings up the HUD options.",
         // video.resolutionFullscreen: frame_settings_fill_device_cfg copies
         // it into the device config and takes the mode of that size from
         // the title's own fixed list (these five sizes; one not in it
@@ -848,32 +520,28 @@ pub const SETTINGS: &[Setting] = &[
             c("1664x936", size(1664, 936)),
             c("1280x720", size(1280, 720)),
         ],
-        when: When::Start(
-            "the title makes its window and back buffers at this size once, at start",
-        ),
+        when: When::Start,
         env: Some("TEMPO_RESOLUTION"),
     },
     Setting {
         key: "frame_rate",
-        page: Page::Display,
-        label: "Frame-rate cap",
-        about: "The frames a second the game aims for.",
+        label: "Frame rate limit",
+        about: "A low, steady limit looks smoother than a high one that swings. 120 asks a lot of the CPU.",
         // video.frameRateLimit: frame_settings_apply_display_q makes the
         // target interval and the game timer's least step from it at
         // every apply.
         target: field(0x660, Kind::U32),
-        choices: &[c("30", 30.0), c("40", 40.0), c("60", 60.0)],
+        choices: &[c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0)],
         when: When::Now,
         env: Some("TEMPO_FRAME_RATE"),
     },
     Setting {
         key: "upscaler",
-        page: Page::Upscaling,
         label: "Upscaler",
-        about: "What brings the rendered picture up to the output size: NVIDIA DLSS, AMD FSR, Intel XeSS (the launcher's System page installs it) or DittoSR (not included). Off, the game's own upscaler works from the render scale below, two thirds of the output size by default. DLSS on an AMD or Intel card gives FSR.",
+        about: "Renders smaller and rebuilds the picture at the output's size. Any but the game's brings up quality, sharpness and frame generation; DLSS also its model and Ray Reconstruction. XeSS is installed on the System page. DLSS on an AMD or Intel card becomes FSR.",
         target: Target::Upscaler,
         choices: &[
-            c("off", 0.0),
+            c("the game's", 0.0),
             c("dlss", 1.0),
             c("fsr", 2.0),
             c("dittosr", 4.0),
@@ -884,9 +552,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "ray_reconstruction",
-        page: Page::Upscaling,
         label: "Ray Reconstruction",
-        about: "DLSS denoises the ray-traced light and upscales in one pass, in place of Super Resolution. NVIDIA RTX only; costs frames.",
+        about: "DLSS's network in place of the game's noise filter: cleaner ray-traced reflections and shadows, for some frames. RTX cards only.",
         target: Target::RayReconstruction,
         choices: SWITCH,
         when: When::Reset,
@@ -894,9 +561,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "rr_glass",
-        page: Page::Upscaling,
         label: "Ray Reconstruction on glass",
-        about: "With Ray Reconstruction on, the reflections in glass reach it with less of the game's own filtering, as the other reflections do. Off, the game filters them fully first.",
+        about: "Hands it the reflections on glass too with less of the game's filter on them.",
         target: Target::RrGlass,
         choices: SWITCH,
         when: When::Now,
@@ -904,9 +570,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "upscaler_mode",
-        page: Page::Upscaling,
-        label: "Upscaling quality",
-        about: "The size the game renders at before the upscaler, each side as a share of the output's: DLAA 100% (anti-aliasing only), ultra quality 77%, quality 67%, balanced 58%, performance 50%, ultra performance 33%.",
+        label: "Quality",
+        about: "How large the game renders before the upscaler. Lower levels draw fewer pixels and give more frames. DLAA renders at the output's own size.",
         target: Target::UpscalerScale,
         choices: &[
             c("dlaa", 1.0),
@@ -921,9 +586,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "upscaler_sharpening",
-        page: Page::Upscaling,
-        label: "Upscaler sharpening",
-        about: "Sharpening of the upscaled picture, by the upscaler chosen.",
+        label: "Sharpness",
+        about: "Too much leaves halos around edges.",
         target: Target::Sharpening,
         choices: &[
             c("off", 0.0),
@@ -943,9 +607,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "exposure",
-        page: Page::Effects,
         label: "Exposure",
-        about: "Brightness of the finished picture, in EV steps; 0.0 leaves it as the game makes it.",
+        about: "The brightness of the finished picture, in EV steps.",
         target: Target::Exposure,
         choices: &[
             c("-2.0", -2.0),
@@ -967,9 +630,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "hud_placement",
-        page: Page::Display,
-        label: "HUD placement (ultrawide)",
-        about: "Where the radar goes on a native ultrawide output: centered with the rest of the HUD, or at the screen's left edge. Nothing on a 16:9 output.",
+        label: "HUD position",
+        about: "Where the radar stands on an ultrawide screen: centered with the rest of the HUD, or at the screen's left edge.",
         target: Target::HudPlacement,
         choices: &[c("centered", 0.0), c("screen edges", 1.0)],
         when: When::Now,
@@ -977,9 +639,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "hud_scale",
-        page: Page::Display,
-        label: "HUD scale (ultrawide)",
-        about: "The radar's size on a native ultrawide output, held at the bottom left. Nothing on a 16:9 output.",
+        label: "HUD size",
+        about: "The size of the radar on an ultrawide screen.",
         target: Target::HudScale,
         choices: &[
             c("50%", 0.5),
@@ -993,9 +654,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "perf_overlay",
-        page: Page::Display,
-        label: "Performance overlay",
-        about: "Figures drawn over the game: a compact strip (frame rate, frame time, GPU, CPU and video memory), a standard panel with a frame-time graph, or a detailed one. F9 goes through the levels while playing.",
+        label: "Overlay",
+        about: "F9 goes from one to the next while you play.",
         target: Target::PerfOverlay(Overlay::Level),
         choices: &[
             c("off", 0.0),
@@ -1008,9 +668,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "perf_overlay_corner",
-        page: Page::Display,
-        label: "Performance overlay corner",
-        about: "The corner of the screen the performance overlay stands in.",
+        label: "Corner",
+        about: "Where it stands.",
         target: Target::PerfOverlay(Overlay::Corner),
         choices: &[
             c("top left", 0.0),
@@ -1023,9 +682,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "perf_overlay_scale",
-        page: Page::Display,
-        label: "Performance overlay size",
-        about: "The size of the performance overlay; 100% follows the display's scaling.",
+        label: "Size",
+        about: "100% follows Windows' own scale.",
         target: Target::PerfOverlay(Overlay::Scale),
         choices: &[
             c("75%", 0.75),
@@ -1040,9 +698,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "perf_overlay_opacity",
-        page: Page::Display,
-        label: "Performance overlay opacity",
-        about: "How much the performance overlay's background hides the game behind it; its figures stay solid.",
+        label: "Background opacity",
+        about: "The numbers always stay solid.",
         target: Target::PerfOverlay(Overlay::Opacity),
         choices: &[
             c("25%", 0.25),
@@ -1055,9 +712,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "frame_generation",
-        page: Page::Upscaling,
         label: "Frame generation",
-        about: "Pictures generated between the game's frames: one, two or three to each (2x to 4x; FSR makes one). Needs an upscaler other than the game's own.",
+        about: "Puts generated frames between the game's. Smoother, with a little more input delay: best when the game already runs past 40. FSR makes one a frame; 3x and 4x with DLSS need an RTX 50.",
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0)],
         when: When::Now,
@@ -1065,11 +721,11 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "frame_generator",
-        page: Page::Upscaling,
-        label: "Frame generator",
-        about: "What generates them: DLSS (RTX 40 and 50; 3x and 4x on RTX 50), FSR (any card), MVFG (tempo's own, any card, up to 4x), XeSS (any card; the launcher's System page installs it), Ditto (not included) or Skodar (DLSS through NVIDIA Streamline). Skodar and XeSS are taken at the next start. DLSS on an AMD or Intel card gives FSR.",
+        label: "Generator",
+        about: "Auto is DLSS on an RTX 40 or 50 and FSR on the others. MVFG is tempo's own, for any card. XeSS is installed on the System page, and Ditto is not included. XeSS and Skodar (DLSS through NVIDIA Streamline) are taken at the next start.",
         target: Target::FrameGenerator,
         choices: &[
+            c("auto", 0.0),
             c("dlss", 1.0),
             c("fsr", 2.0),
             c("mvfg", 3.0),
@@ -1082,9 +738,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "reflex",
-        page: Page::Upscaling,
         label: "NVIDIA Reflex",
-        about: "Lower input delay: each frame starts as late as the card can take it. Boost also keeps the card at its highest clock. NVIDIA cards.",
+        about: "Starts each frame as late as the card can take it. Boost also holds the card's clock up. NVIDIA cards only.",
         target: Target::Reflex,
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
@@ -1092,9 +747,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "texture_detail",
-        page: Page::Effects,
-        label: "Texture detail",
-        about: "Streamed textures one or two levels coarser than the game asks for: each level down takes about three quarters off the nearest textures' memory. For a card whose memory fills (the VRAM line of the performance overlay, F9).",
+        label: "Detail",
+        about: "Lower it when video memory runs out: each level takes about three quarters off the weight of the textures near you.",
         target: Target::TextureDetail,
         choices: &[
             c("full", 0.0),
@@ -1106,9 +760,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "first_person",
-        page: Page::Controls,
-        label: "First-person view",
-        about: "The view from the character's eyes, on foot and driving. F7 switches it too. Game build 1.0.2.1 only.",
+        label: "First person",
+        about: "On foot and driving. F7 switches it in the game. For game version 1.0.2.1.",
         target: Target::FirstPerson,
         choices: SWITCH,
         when: When::Now,
@@ -1116,9 +769,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "scaling_mode",
-        page: Page::Upscaling,
         label: "Render scale",
-        about: "The size the game renders at, as a share of the output's: two thirds by default, as on the console; 1/1 renders at the output's size and costs the most. Not used while an upscaler of the row above is chosen.",
+        about: "The size the game renders at with its own upscaler, as a part of the output's. 1/1 is native, and costs the most.",
         // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q. The title's own upscaler
         // puts two thirds over it, so the layer gives it to that too (`tempo_gpu::dlss`
         // `ask_own_scale`; docs/notes/title-render-size.md).
@@ -1141,20 +793,19 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "taa",
-        page: Page::Upscaling,
         label: "Temporal anti-aliasing",
-        about: "The game's temporal anti-aliasing: 0 turns it off, above 0 on.",
-        // graphics.taa: frame_settings_apply_sharpen_taa_fsr (> 0, == 1).
+        about: "Smooths edges by joining several frames.",
+        // graphics.taa: frame_settings_apply_sharpen_taa_fsr (> 0, == 1). The title's own is 2
+        // on both consoles.
         target: field(0x4CC, Kind::I32),
-        choices: &[c("0", 0.0), c("1", 1.0), c("2", 2.0)],
+        choices: &[c("off", 0.0), c("on", 2.0)],
         when: When::Reset,
         env: None,
     },
     Setting {
         key: "motion_blur",
-        page: Page::Effects,
         label: "Motion blur",
-        about: "The title's motion blur.",
+        about: "On, it brings up strength and length.",
         // advancedGraphics.motionBlur: frame_settings_apply_motion_blur.
         target: field(0x56C, Kind::Bool),
         choices: SWITCH,
@@ -1163,9 +814,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "motion_blur_limit",
-        page: Page::Effects,
-        label: "Motion blur limit",
-        about: "Longest blur, the limit of the motion blur's length (the title's default is 16).",
+        label: "Longest blur",
+        about: "The longest trail it draws.",
         // advancedGraphics.motionBlurLimit: read every frame by
         // frame_settings_apply_motion_blur.
         target: field(0x570, Kind::F32),
@@ -1182,9 +832,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "motion_blur_scale",
-        page: Page::Effects,
-        label: "Motion blur scale",
-        about: "Strength of the motion blur, a factor on its length (the title's default is 1).",
+        label: "Strength",
+        about: "How much it blurs.",
         target: field(0x574, Kind::F32),
         choices: &[
             c("0.25", 0.25),
@@ -1199,9 +848,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "gamma",
-        page: Page::Effects,
         label: "Gamma",
-        about: "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).",
+        about: "The brightness of the mid tones. 15 is the middle.",
         // graphics.gamma: frame_render_settings_init_q at the renderer's
         // start, and frame_settings_listener_gamma_q, a listener of the
         // settings manager's, at every apply that changes it.
@@ -1244,7 +892,6 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "sync_interval",
-        page: Page::Display,
         label: "V-sync interval",
         about: "Display refreshes each frame is held for. It sets the frame rate only while the frame-rate cap is 0.",
         // video.vSync: frame_settings_target_fps.
@@ -1254,10 +901,9 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     launch(
-        Page::Display,
         "hdr",
         "HDR",
-        "HDR10 output: with Windows' HDR on for the display, the game renders HDR and shows it at the display's own brightness; with Windows' HDR off it stays SDR.",
+        "Turn on Windows' own HDR for the monitor first. On, it brings up brightness, peak, black level and tone mapping.",
         "TEMPO_HDR",
         "off",
         &[v("off", 0.0, ""), v("on", 1.0, "1")],
@@ -1268,9 +914,8 @@ pub const SETTINGS: &[Setting] = &[
     // of.
     Setting {
         key: "hdr_brightness",
-        page: Page::Display,
-        label: "HDR brightness",
-        about: "On an HDR10 output, how bright the game makes its picture, from 0 to 100: the game's own setting. Nothing in SDR.",
+        label: "Picture brightness",
+        about: "How bright the picture is overall. Lights still stay under the peak.",
         target: field(0x474, Kind::U32),
         choices: HUNDRED_BY_FIVE,
         when: When::Now,
@@ -1278,9 +923,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "hdr_peak",
-        page: Page::Display,
-        label: "HDR peak brightness",
-        about: "On an HDR10 output, the brightest the game lets a highlight go, in nits: the game's own setting, the display's peak unless chosen. Nothing in SDR.",
+        label: "Peak brightness",
+        about: "The most your monitor reaches, in nits. Too high, and bright lights burn out to white.",
         target: field(0x484, Kind::U32),
         choices: &[
             c("400", 400.0),
@@ -1301,9 +945,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "hdr_black_level",
-        page: Page::Display,
-        label: "HDR black level",
-        about: "On an HDR10 output, how far the game lifts its darkest tones, from 0 (black is black) to 100: the game's own setting. Nothing in SDR.",
+        label: "Black level",
+        about: "Lower is a deeper black. Raise it if dark places lose their detail.",
         target: field(0x488, Kind::U32),
         choices: HUNDRED_BY_FIVE,
         when: When::Now,
@@ -1311,9 +954,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "hdr_paper_white",
-        page: Page::Display,
-        label: "HDR paper white",
-        about: "On an HDR10 output, the brightness in nits of white in this menu and tempo's other panels, and in the game's interface where the game hands it over apart from the scene. Nothing in SDR.",
+        label: "HUD brightness",
+        about: "White in the menus, the subtitles and the HUD, in nits.",
         target: Target::HdrPaperWhite,
         choices: &[
             c("80", 80.0),
@@ -1333,9 +975,8 @@ pub const SETTINGS: &[Setting] = &[
     // own picture unless chosen.
     Setting {
         key: "hdr_tonemap",
-        page: Page::Display,
-        label: "HDR tone mapper",
-        about: "On an HDR10 output, what brings the scene's light into the display's range: the game's own, or RenoDRT (from RenoDX), which leaves shadows and mid tones as the game's and takes highlights up to the HDR peak brightness, whatever the HDR brightness. Nothing in SDR.",
+        label: "Tone mapping",
+        about: "What brings the scene's light into the monitor's range. RenoDRT, from RenoDX, keeps the game's shadows and mid tones and takes lights up to the peak; it has three options of its own under More options.",
         target: Target::HdrTonemap,
         choices: &[c("the game's", 0.0), c("RenoDRT", 1.0)],
         when: When::Now,
@@ -1346,63 +987,63 @@ pub const SETTINGS: &[Setting] = &[
     grade(
         "hdr_contrast",
         "Contrast",
-        "On an HDR10 output, the scene's contrast around mid grey, before it is tone mapped: over 1.0 more, under it less; 1.0 leaves it as the game's.",
+        "Around mid grey, before the tone mapping. 1.0 is the game's.",
         Grade::Contrast,
         TWO_BY_TENTHS,
     ),
     grade(
         "hdr_highlights",
         "Highlights",
-        "On an HDR10 output, how fast the scene brightens above mid grey, before it is tone mapped: over 1.0 brighter highlights, under it dimmer; 1.0 leaves them as the game's.",
+        "How much the scene brightens above mid grey. 1.0 is the game's.",
         Grade::Highlights,
         TWO_BY_TENTHS,
     ),
     grade(
         "hdr_shadows",
         "Shadows",
-        "On an HDR10 output, the scene below mid grey, before it is tone mapped: over 1.0 lifts the shadows, under it deepens them; 1.0 leaves them as the game's.",
+        "Over 1.0 lifts the shadows, under it deepens them. 1.0 is the game's.",
         Grade::Shadows,
         TWO_BY_TENTHS,
     ),
     grade(
         "hdr_flare",
         "Black floor",
-        "On an HDR10 output, pulls the scene's darkest tones toward black without crushing the shadows above them; 0.0 leaves them as the game's.",
+        "Pulls the darkest tones toward black without crushing the shadows above them.",
         Grade::Flare,
         ONE_BY_TENTHS,
     ),
     grade(
         "hdr_saturation",
         "Saturation",
-        "On an HDR10 output, the scene's saturation, with its hues kept (in OkLab): 0.0 is grey, 1.0 the game's, 2.0 twice the colour.",
+        "The colour of the whole scene. 0.0 is grey, 1.0 the game's.",
         Grade::Saturation,
         TWO_BY_TENTHS,
     ),
     grade(
         "hdr_highlight_saturation",
         "Highlight saturation",
-        "On an HDR10 output, the saturation of what is brighter than mid grey, more the brighter it is: 1.0 leaves it as the game's.",
+        "The colour of what is brighter than mid grey. 1.0 is the game's.",
         Grade::HighlightSaturation,
         TWO_BY_TENTHS,
     ),
     grade(
         "hdr_blowout",
         "Highlight blowout",
-        "With RenoDRT, how far the brightest highlights lose their colour toward white: 0.0 not at all, 1.0 white at the peak.",
+        "RenoDRT's: how far the brightest lights lose their colour toward white.",
         Grade::Blowout,
         ONE_BY_TENTHS,
     ),
     grade(
         "hdr_hue_correction",
         "Hue correction",
-        "With RenoDRT, whose hues highlights keep: 0.0 the game's own tone mapper's, which shift as a colour brightens, 1.0 the scene's.",
+        "RenoDRT's: whose hues lights keep. 0.0 is the game's tone mapping, 1.0 the scene.",
         Grade::HueCorrection,
         ONE_BY_TENTHS,
     ),
     grade(
         "hdr_white_clip",
         "White clip",
-        "With RenoDRT, the scene brightness that reaches the HDR peak brightness, in multiples of the scene's white: lower, highlights get there sooner and more of them end at the peak. The curve's own (128 to 256, by the peak) by default.",
+        "RenoDRT's: how bright a light has to be, against the scene's white, to reach the peak. Lower, and more of them get there.",
         Grade::WhiteClip,
         &[
             c("the curve's", 0.0),
@@ -1414,82 +1055,82 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Display,
         "display_mode",
-        "Window",
-        "How the game's window starts: a window with a frame, or borderless over its whole monitor (full screen without exclusive mode). Alt+Enter switches between the two in the game.",
+        "Mode",
+        "A window with a frame, or borderless over the whole monitor. Alt+Enter switches between the two in the game.",
         "TEMPO_DISPLAY_MODE",
         "window",
         &[v("window", 0.0, ""), v("borderless", 1.0, "borderless")],
     ),
     launch(
-        Page::Display,
         "monitor",
         "Monitor",
-        "The display the game's window opens on, by the number Windows gives it (Settings > System > Display). The output size left at default is that display's.",
+        "The monitor the window opens on, by the number Windows gives it.",
         "TEMPO_MONITOR",
-        "the main display",
+        "main",
         &[v("main", 1.0, ""), c("2", 2.0), c("3", 3.0), c("4", 4.0)],
     ),
     launch(
-        Page::Upscaling,
         "sr_model",
         "DLSS model",
-        "The model DLSS upscales with (the upscaler on DLSS): K, L or M, the transformer models. The default is M, and K at 100% (DLAA), which M is not made for.",
+        "Auto takes M, and K for DLAA.",
         "TEMPO_DLSS_PRESET",
-        "M, K for DLAA",
-        &[c("k", 11.0), c("l", 12.0), c("m", 13.0)],
+        "auto",
+        &[v("auto", 0.0, ""), c("k", 11.0), c("l", 12.0), c("m", 13.0)],
     ),
     launch(
-        Page::Upscaling,
         "rr_model",
         "Ray Reconstruction model",
-        "The model DLSS Ray Reconstruction denoises with (Ray Reconstruction on): D, E or F. The default is the driver's choice.",
+        "The model that takes the noise out. Auto leaves it to the driver.",
         "TEMPO_DLSS_RR_PRESET",
-        "the driver's",
-        &[c("d", 4.0), c("e", 5.0), c("f", 6.0)],
+        "auto",
+        &[v("auto", 0.0, ""), c("d", 4.0), c("e", 5.0), c("f", 6.0)],
     ),
     launch(
-        Page::Upscaling,
         "fg_backend",
-        "DLSS frame generation through",
-        "How DLSS frame generation reaches the card: tempo's own way (native), or NVIDIA Streamline (its files in a streamline folder beside tempo.exe).",
+        "DLSS through",
+        "How DLSS's frame generation reaches the card: directly, or through NVIDIA Streamline, whose files go in a streamline folder beside tempo.exe.",
         "TEMPO_FG_BACKEND",
         "native",
         &[v("native", 0.0, ""), c("streamline", 1.0)],
     ),
     launch(
-        Page::RayTracing,
         "rt_reflection_rays",
         "Reflection rays",
-        "How many rays trace the reflections. The game's own is one ray to four pixels of the rendered picture, and to sixteen on glass, filtered up. Quarter is one to four everywhere: thin things seen in glass (a fence, a railing) come out whole and steady. Full is one a pixel, at any global illumination quality, for the most of the card's time: the game smooths it less, so thin things in glass are dotted again; past 5.6 million rendered pixels (a native 3840x2160) it is as quarter. Game build 1.0.2.1 only.",
+        "One in 4 pixels takes the grain out of glass at no cost we could measure. One a pixel costs about 1.8 ms on an RTX 4090. For game version 1.0.2.1.",
         "TEMPO_RT_REFLECTION_RAYS",
         "the game's",
-        &[c("quarter", 1.0), c("full", 2.0)],
+        &[
+            v("the game's", 0.0, ""),
+            v("1 in 4 pixels", 1.0, "quarter"),
+            v("1 a pixel", 2.0, "full"),
+        ],
     ),
     launch(
-        Page::RayTracing,
         "rt_cache_cells",
-        "Light cache cells",
-        "How long the game's light cache keeps a place that only its own rays reach. The game's own is 64 frames; long is 255: far trees and buildings in a reflection no longer go dark every few seconds where the view is wide.",
+        "Light cache",
+        "Long keeps the light of far places for longer: trees flicker less in reflections.",
         "TEMPO_RT_CACHE_CELLS",
-        "64 frames",
-        &[c("long", 1.0)],
+        "the game's",
+        &[v("the game's", 0.0, ""), c("long", 1.0)],
     ),
     launch(
-        Page::Effects,
         "anisotropy",
         "Anisotropic filtering",
-        "How sharp textures stay at grazing angles (roads and walls seen along their length): the game's own level, or 16x on every texture the game filters this way. A small cost on the card.",
+        "Sharp textures at a shallow angle, as on roads and walls. 16x costs the card little.",
         "TEMPO_ANISOTROPY",
         "the game's",
-        &[v("the game's", 0.0, ""), v("16x", 16.0, "16")],
+        &[
+            v("the game's", 0.0, ""),
+            v("4x", 4.0, "4"),
+            v("8x", 8.0, "8"),
+            v("16x", 16.0, "16"),
+        ],
     ),
     launch(
-        Page::Effects,
         "luma_sharpen",
-        "LumaSharpen",
-        "Sharpening of the finished picture's brightness alone, with any upscaler or none: 0.4 is light, 0.65 medium, 1.0 strong.",
+        "Picture sharpness",
+        "Sharpens the brightness alone, with any upscaler or none.",
         "TEMPO_LUMASHARPEN",
         "off",
         &[
@@ -1502,10 +1143,9 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Effects,
         "vibrance",
         "Vibrance",
-        "Colour of the finished picture, raised most where it is least saturated: below 0 less colour, 0.15 light, 0.3 medium, 0.5 strong.",
+        "More colour where there is little.",
         "TEMPO_VIBRANCE",
         "off",
         &[
@@ -1518,55 +1158,49 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Effects,
         "vignette",
         "Vignette",
-        "The title's darkening toward the picture's corners.",
+        "Darkens the corners.",
         "TEMPO_NO_VIGNETTE",
         "on",
         &[v("on", 1.0, ""), v("off", 0.0, "1")],
     ),
     launch(
-        Page::Effects,
         "screen_gradient",
-        "Dark screen edges",
-        "The title's gradient that darkens the top and bottom of the picture.",
+        "Dark edges",
+        "Darkens the top and the bottom of the screen.",
         "TEMPO_NO_SCREEN_GRADIENT",
         "on",
         &[v("on", 1.0, ""), v("off", 0.0, "1")],
     ),
     launch(
-        Page::Effects,
         "screen_overlay",
-        "Screen overlay",
-        "The title's overlay over the whole picture.",
+        "Overlay",
+        "The layer the game puts over the whole picture.",
         "TEMPO_NO_SCREEN_OVERLAY",
         "on",
         &[v("on", 1.0, ""), v("off", 0.0, "1")],
     ),
     launch(
-        Page::Effects,
         "lens_flare",
         "Lens flare",
-        "The title's ghosts, halos and star streaks around bright lights.",
+        "Ghosts, halos and streaks around bright lights.",
         "TEMPO_NO_LENS_FLARE",
         "on",
         &[v("on", 1.0, ""), v("off", 0.0, "1")],
     ),
     launch(
-        Page::Effects,
         "depth_of_field",
         "Depth of field",
-        "The title's blur of what is nearer or farther than what the camera looks at.",
+        "Blurs what is out of the camera's focus, mostly in cutscenes.",
         "TEMPO_NO_DOF",
         "on",
         &[v("on", 1.0, ""), v("off", 0.0, "1")],
     ),
     launch(
-        Page::Launch,
         "language",
-        "Language",
-        "The language of tempo's own texts: the launcher, the settings menu and what tempo shows over the game. The game's own language is chosen in the game. Auto is the language Windows is shown in.",
+        "tempo's language",
+        "The launcher, this menu and the overlay.",
         "TEMPO_LANGUAGE",
         "auto",
         // (the languages of `tempo_theme::text`, by their codes there)
@@ -1584,42 +1218,33 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Launch,
         "console",
         "Console",
-        "The console the game takes this computer for: its device type and its memory. The game was made for the two Series consoles; as a PC or a devkit it may not run.",
+        "Where the graphics and the memory start from. Series S uses less video memory.",
         "TEMPO_CONSOLE",
         "Series X",
-        &[
-            v("series x", 0.0, ""),
-            v("series s", 1.0, "series-s"),
-            v("pc (experimental)", 2.0, "pc"),
-            v("devkit (experimental)", 3.0, "devkit"),
-        ],
+        &[v("series x", 0.0, ""), v("series s", 1.0, "series-s")],
     ),
     launch(
-        Page::Launch,
         "safe_mode",
         "Safe mode",
-        "Upscaler, frame generation and Reflex off and no mod loaded at the next start, whatever their rows say: for a game that does not start, or shows a wrong picture.",
+        "Opens without an upscaler, frame generation, Reflex or mods. Use it if the game does not open.",
         SAFE_MODE_VAR,
         "off",
         &[v("off", 0.0, ""), v("on", 1.0, "1")],
     ),
     launch(
-        Page::Launch,
         "mods",
         "Mods",
-        "Loads the mods that are on in the mods folder before the game starts: programs by other people that run inside the game. The launcher's Mods page lists them.",
+        "Loads the mods that are on in the Mods page.",
         NO_MODS_VAR,
         "on",
         &[v("on", 1.0, ""), v("off", 0.0, "1")],
     ),
     launch(
-        Page::Launch,
         "movies",
-        "Intro movies",
-        "The intro movie at the start: played or skipped. Skip all skips every movie of the game, those on its televisions too, which then stay dark.",
+        "Intro videos",
+        "Skip all takes out those inside the game too.",
         "TEMPO_SKIP_BINK",
         "play",
         &[
@@ -1629,10 +1254,9 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Launch,
         "shader_math",
         "Shader arithmetic",
-        "How the game's shaders, made anew for this card, do their float arithmetic. Fast: the card's fast arithmetic and plain products, some frames a second more, not exact to the console's results (on an AMD card it is exact all the same). Plain products: only the products are not exact. Exact: as the console computes. After a change the next start makes the shaders again, which takes some minutes.",
+        "Exact repeats the console's sums, a little slower. A change makes every shader again.",
         "TEMPO_SHADER_OPT",
         "fast",
         &[
@@ -1642,19 +1266,17 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Launch,
         "warm_up",
-        "Shaders compiled at the start",
-        "Used: the pipelines earlier runs drew with, about 5,000 (a quick start; others compile the first time they are drawn, which can stutter once). All: every pipeline the game is known to make, about 100,000 (a longer start, no compiling in play).",
+        "Shaders before playing",
+        "All takes longer to open, and stutters less.",
         "TEMPO_WARM",
         "used",
         &[v("used", 0.0, ""), c("all", 1.0)],
     ),
     launch(
-        Page::Launch,
         "stream_budget",
-        "Limit the game's streaming",
-        "The most memory the game fills with the textures and models it loads as you move: it loads less detail to stay under it, as on a smaller console. For a card with less memory than the game asks for, where the VRAM line of the performance overlay (F9) reaches its budget.",
+        "Streaming limit",
+        "How much memory the game fills with what it loads as you move. Lower it on a card with little memory.",
         "TEMPO_STREAM_BUDGET",
         "off",
         &[
@@ -1668,10 +1290,9 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Launch,
         "card_budget",
-        "Limit the video memory tempo uses",
-        "The most of the card's memory tempo lets the game use: near it, tempo empties its caches and moves what it can to the PC's memory, before Windows does it more slowly. For when other programs use the card at the same time, or to try how the game runs on a smaller card.",
+        "Video memory limit",
+        "How much of the card's memory tempo lets the game use. For when other programs share the card.",
         "TEMPO_CARD_BUDGET",
         "off",
         &[
@@ -1686,28 +1307,25 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Launch,
         "log_level",
         "Log",
-        "What the run's log keeps: everything (for bug reports), or warnings and errors alone.",
+        "Leave it full to report a problem.",
         "TEMPO_LOG",
         "full",
         &[v("full", 0.0, ""), v("warnings", 1.0, "warn")],
     ),
     launch(
-        Page::Launch,
         "ultimate_edition",
-        "Ultimate Edition content",
-        "For a player who owns the Ultimate Edition: the game finds the licences of its upgrade and of the item pack valid, as a console signed in to that account would. Off, it runs as the base game.",
+        "Ultimate Edition",
+        "Turn it on if you own this edition.",
         "TEMPO_ULTIMATE",
         "on",
         &[v("on", 1.0, ""), v("off", 0.0, "0")],
     ),
     launch(
-        Page::Controls,
         "prompts",
-        "Button prompts",
-        "The buttons the game's prompts show: those of the device in use, key caps, a PlayStation pad's, or an Xbox pad's.",
+        "Button icons",
+        "Auto follows the device you are using.",
         "TEMPO_PROMPTS",
         "auto",
         &[
@@ -1718,19 +1336,17 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Controls,
         "mouse_look",
-        "Mouse look",
-        "The mouse turns the camera one to one (direct), or as the right stick does (stick). controls.ini's mouse_mode wins over this.",
+        "Camera with the mouse",
+        "Direct follows the mouse one to one.",
         "TEMPO_MOUSE_MODE",
         "direct",
         &[v("direct", 0.0, ""), c("stick", 1.0)],
     ),
     launch(
-        Page::Controls,
         "mouse_sensitivity",
-        "Look sensitivity",
-        "How far the camera turns for a move of the mouse, 1.0 the layer's own. controls.ini's sensitivity wins over this.",
+        "Sensitivity",
+        "How far the camera turns with the mouse.",
         "TEMPO_MOUSE_SENS",
         "1.0",
         &[
@@ -1746,41 +1362,37 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
-        Page::Controls,
         "mouse_invert",
-        "Invert mouse Y",
-        "Moving the mouse up looks down. controls.ini's invert_y wins over this.",
+        "Invert Y axis",
+        "Moving the mouse up looks down.",
         "TEMPO_MOUSE_INVERT_Y",
         "off",
         &[v("off", 0.0, ""), v("on", 1.0, "1")],
     ),
     launch(
-        Page::Controls,
         "vehicle_camera",
-        "Vehicle camera",
-        "After the mouse turns the camera in a vehicle: it centres again after 1.5 s (recentre), stays where it was turned (stay), or centres as the title does with a pad (title's).",
+        "Camera in a vehicle",
+        "What the camera does after you let go of the mouse: it centres again, it stays, or it does what it does with a controller.",
         "TEMPO_VEHICLE_AUTO_CENTER",
         "recentre",
         &[
             v("recentre", 0.0, ""),
             v("stay", 1.0, "off"),
-            v("title's", 2.0, "on"),
+            v("the game's", 2.0, "on"),
         ],
     ),
     launch(
-        Page::Controls,
         "ds_triggers",
-        "DualSense triggers",
-        "A DualSense's adaptive triggers (weapons, the notch of the throttle when driving, trigger rumble): on whenever one is connected (auto), always on, or off.",
+        "Adaptive triggers",
+        "The resistance of a DualSense's triggers.",
         "TEMPO_DS_TRIGGERS",
-        "auto",
-        &[v("auto", 0.0, ""), v("on", 1.0, "1"), v("off", 2.0, "0")],
+        "on",
+        &[v("on", 0.0, ""), v("off", 2.0, "0")],
     ),
     launch(
-        Page::Controls,
         "ds_lightbar",
         "Light bar",
-        "The light bar of a DualSense or DualShock 4: the title's own effects (dynamic), a colour, or left as the pad has it (off).",
+        "The game's own changes with what happens on the screen.",
         "TEMPO_DS_LIGHTBAR",
         "dynamic",
         &[
@@ -1793,8 +1405,7 @@ pub const SETTINGS: &[Setting] = &[
             c("off", 6.0),
         ],
     ),
-    untested(
-        Page::Other,
+    engine(
         "desired_fps",
         "Desired frame rate",
         "A frame rate the title keeps beside the cap; no reader of it was found.",
@@ -1803,28 +1414,25 @@ pub const SETTINGS: &[Setting] = &[
         &[c("30", 30.0), c("40", 40.0), c("60", 60.0)],
         When::Now,
     ),
-    untested(
-        Page::Shadows,
+    engine(
         "directional_shadow_quality",
-        "Sun shadow quality",
-        "Quality of the sun's shadows.",
+        "Sun shadows",
+        "High takes the detail farther; Ultra makes them sharper.",
         0x4a0,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "global_illumination_quality",
-        "Global illumination quality",
-        "Quality of the global illumination.",
+        "Global illumination",
+        "The light that bounces from one surface to another.",
         0x4a8,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Other,
+    engine(
         "graphics_quality_preset",
         "Graphics quality preset",
         "The title's graphics preset number; no reader of it was found.",
@@ -1833,78 +1441,70 @@ pub const SETTINGS: &[Setting] = &[
         &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)],
         When::Now,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "lighting_quality",
-        "Lighting quality",
-        "Quality of the lighting.",
+        "Direct light",
+        "The light that comes straight from each source.",
         0x4b4,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Shadows,
+    engine(
         "local_shadow_quality",
-        "Local shadow quality",
-        "Quality of the shadows of local lights.",
+        "Shadows of lights",
+        "Resolution and detail of the shadows of street lights, headlights and lamps.",
         0x4b8,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "mirror_quality",
-        "Mirror quality",
-        "Quality of mirror reflections.",
+        "Mirrors",
+        "The reflection in mirrors.",
         0x4bc,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "particle_quality",
-        "Particle quality",
-        "Quality of particles.",
+        "Smoke and sparks",
+        "How many particles there are, and how detailed.",
         0x4c0,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "reflection_quality",
-        "Reflection quality",
-        "Quality of reflections.",
+        "Reflections",
+        "Wet streets, cars, glass. Low is what every console uses.",
         0x4c4,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "subsurface_scatter_quality",
-        "Subsurface scattering",
-        "Quality of subsurface scattering (skin and the like).",
+        "Skin",
+        "The light that passes under skin and surfaces like it.",
         0x4c8,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "tessellation",
-        "Tessellation",
-        "Tessellation level.",
+        "Ground relief",
+        "The extra geometry of the ground and the water.",
         0x4d0,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Textures,
+    engine(
         "texture_quality",
         "Texture quality",
         "Texture quality; no reader of it was found.",
@@ -1913,127 +1513,116 @@ pub const SETTINGS: &[Setting] = &[
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "volumetrics_quality",
-        "Volumetrics quality",
-        "Quality of volumetric effects (fog, light shafts).",
+        "Fog and light shafts",
+        "Fog, haze and sun rays.",
         0x4d8,
         Kind::I32,
-        QUALITY,
+        QUALITY_OR_CUSTOM,
         When::Now,
     ),
-    untested(
-        Page::Water,
+    engine(
         "water_quality",
-        "Water quality",
-        "Quality of water.",
+        "Overall quality",
+        "The overall level of the water.",
         0x4dc,
         Kind::I32,
-        QUALITY,
+        QUALITY_OR_CUSTOM,
         When::Now,
     ),
-    untested(
-        Page::Other,
+    engine(
         "async_compute_enabled",
         "Asynchronous compute",
-        "Lets the title run work on its asynchronous compute queue.",
+        "Lets the game use the card's asynchronous queue.",
         0x4f0,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "alpha_transmission",
-        "Light through thin surfaces",
-        "Quality of light through thin surfaces (leaves, cloth).",
+        "Leaves and cloth against the light",
+        "The light that comes through thin surfaces.",
         0x4f4,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::RayTracing,
+    engine(
         "bvh_quality",
-        "Ray-tracing structure quality",
-        "Quality of the ray-tracing structures; Low makes reflections blocky.",
+        "Ray tracing scene",
+        "How much of the world is in the scene the rays are traced in. Low leaves reflections in blocks.",
         0x4f8,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "damage_models_enabled",
-        "Damage models",
-        "Damage models of vehicles and objects.",
+        "Damage marks",
+        "What hits leave on people and things.",
         0x4fc,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "decal_quality",
-        "Decal quality",
-        "Quality of decals.",
+        "Decals",
+        "Tyre marks, bullet holes, stains.",
         0x500,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Textures,
+    engine(
         "decoration_resolution_shift",
-        "Decoration texture shift",
-        "Resolution of decoration textures, as a power-of-two shift down.",
+        "Tattoos",
+        "The resolution of tattoos and details like them.",
         0x504,
         Kind::I32,
-        &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)],
+        &[c("full", 0.0), c("1/2", 1.0), c("1/4", 2.0), c("1/8", 3.0)],
         When::Reset,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "deepsurface_quality",
-        "Deep surface quality",
-        "Quality of deep surfaces (snow, mud, sand that deforms).",
+        "Sand and mud",
+        "Ground that sinks under feet and wheels.",
         0x508,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Shadows,
+    engine(
         "directional_screen_space_shadow_quality",
-        "Sun screen-space shadows",
-        "Quality of the sun's screen-space shadows.",
+        "Contact shadows",
+        "Where a thing touches what holds it up.",
         0x50c,
         Kind::F32,
         &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)],
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "fur_display_quality",
-        "Fur display quality",
-        "Quality of fur.",
+        "Fur",
+        "On animals and clothes.",
         0x514,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "grass_lod",
-        "Grass detail distance",
-        "Distance scale of grass detail.",
+        "Grass",
+        "How far the grass stays whole.",
         0x518,
         Kind::F32,
         &[
             c("0.25", 0.25),
             c("0.5", 0.5),
             c("0.75", 0.75),
+            c("0.8", 0.8),
             c("1", 1.0),
             c("1.5", 1.5),
             c("2", 2.0),
@@ -2041,31 +1630,28 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "hair_gpu_memory_budget",
-        "Hair memory budget",
-        "Memory budget of hair on the card.",
+        "Hair memory",
+        "The card's memory given to hair.",
         0x51c,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "hair_simulation_quality",
-        "Hair simulation quality",
-        "Quality of the hair simulation.",
+        "Hair movement",
+        "The detail of how it moves.",
         0x520,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "lod_scale",
-        "Object detail distance",
-        "Distance scale of object detail.",
+        "Objects",
+        "How far objects keep their detailed model.",
         0x524,
         Kind::F32,
         &[
@@ -2079,11 +1665,10 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_global",
-        "Texture distance, all",
-        "Texture detail distance scale, all textures.",
+        "Distance",
+        "How far textures keep their full detail.",
         0x528,
         Kind::F32,
         &[
@@ -2097,8 +1682,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_mat_high",
         "Texture distance, high mat.",
         "Texture detail distance scale, high-detail materials.",
@@ -2115,8 +1699,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_mat_med",
         "Texture distance, medium mat.",
         "Texture detail distance scale, medium-detail materials.",
@@ -2133,8 +1716,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_mat_low",
         "Texture distance, low mat.",
         "Texture detail distance scale, low-detail materials.",
@@ -2151,8 +1733,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_buildings",
         "Texture distance, buildings",
         "Texture detail distance scale, buildings.",
@@ -2169,8 +1750,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_objects",
         "Texture distance, objects",
         "Texture detail distance scale, objects.",
@@ -2187,8 +1767,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_hd",
         "Texture distance, HD models",
         "Texture detail distance scale, high-detail models.",
@@ -2205,8 +1784,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_orphan_hd",
         "Texture distance, lone HD",
         "Texture detail distance scale, high-detail models without a parent.",
@@ -2223,8 +1801,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_lod",
         "Texture distance, distant",
         "Texture detail distance scale, distant models.",
@@ -2241,8 +1818,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_slod1",
         "Texture distance, far 1",
         "Texture detail distance scale, far models, level 1.",
@@ -2259,8 +1835,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_slod2",
         "Texture distance, far 2",
         "Texture detail distance scale, far models, level 2.",
@@ -2277,8 +1852,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_slod3",
         "Texture distance, far 3",
         "Texture detail distance scale, far models, level 3.",
@@ -2295,8 +1869,7 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::TextureDistance,
+    engine(
         "tex_lod_scale_slod4",
         "Texture distance, far 4",
         "Texture detail distance scale, far models, level 4.",
@@ -2313,11 +1886,10 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "small_cull_threshold",
-        "Small object cull size",
-        "Size under which small objects are not drawn.",
+        "Small things",
+        "The size under which a thing is not drawn.",
         0x55c,
         Kind::F32,
         &[
@@ -2329,11 +1901,10 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::Textures,
+    engine(
         "max_tex_upgrades_per_frame",
-        "Texture upgrades a frame",
-        "Texture detail upgrades the streamer makes a frame at most.",
+        "Upgrades per frame",
+        "How many textures gain detail in each frame.",
         0x560,
         Kind::I32,
         &[
@@ -2346,164 +1917,142 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::Textures,
+    engine(
         "texture_streaming_quality",
-        "Texture streaming quality",
-        "Quality of texture streaming.",
+        "Streaming quality",
+        "How far away textures load in full.",
         0x564,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "lens_flares_screen_res_div_exponent",
-        "Lens flare resolution shift",
-        "Resolution of lens flares, as a power-of-two division of the screen.",
+        "Lens flare resolution",
+        "The size it is drawn at, as a part of the screen's.",
         0x568,
         Kind::I32,
-        &[
-            c("0", 0.0),
-            c("1", 1.0),
-            c("2", 2.0),
-            c("3", 3.0),
-            c("4", 4.0),
-        ],
+        &[c("full", 0.0), c("1/2", 1.0), c("1/4", 2.0), c("1/8", 3.0)],
         When::Now,
     ),
-    untested(
-        Page::Textures,
+    engine(
         "ped_max_texture_quality",
-        "People texture limit",
-        "Highest texture quality of people.",
+        "Limit on people",
+        "The best texture a person gets.",
         0x57c,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Textures,
+    engine(
         "ped_prop_max_texture_quality",
-        "People props texture limit",
-        "Highest texture quality of people's props.",
+        "Limit on accessories",
+        "Hats, glasses and what people carry.",
         0x580,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Textures,
+    engine(
         "pom_quality",
-        "Parallax occlusion quality",
-        "Quality of parallax occlusion mapping.",
+        "Surface relief",
+        "Depth on flat surfaces such as brick and cobblestone.",
         0x584,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::RayTracing,
+    engine(
         "rt_directional_shadows",
-        "Ray-traced sun shadows",
-        "Ray-traced shadows of the sun: Medium at least.",
+        "Sun shadows, ray traced",
+        "Shadows of the sun traced by rays. Low can leave them in blocks.",
         0x588,
-        Kind::I32,
-        QUALITY_MEDIUM_UP,
-        When::Now,
-    ),
-    untested(
-        Page::RayTracing,
-        "rt_local_shadows",
-        "Ray-traced local shadows",
-        "Ray-traced shadows of local lights.",
-        0x58c,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::RayTracing,
+    engine(
+        "rt_local_shadows",
+        "Shadows of lights, ray traced",
+        "At Low the game uses ordinary shadows.",
+        0x58c,
+        Kind::I32,
+        QUALITY_OR_OFF,
+        When::Now,
+    ),
+    engine(
         "rt_lod_light_shadows",
-        "Ray-traced distant lights",
-        "Ray-traced shadows of distant lights.",
+        "Distant lights, ray traced",
+        "Shadows of lights far from the camera.",
         0x590,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::RayTracing,
+    engine(
         "rt_dynamic_shadows",
-        "Ray-traced moving shadows",
-        "Ray-traced shadows of moving objects.",
+        "Moving things, ray traced",
+        "People and cars in the ray-traced shadows.",
         0x591,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Shadows,
+    engine(
         "shadow_alpha_shadow_quality",
-        "See-through shadow quality",
-        "Quality of shadows of see-through surfaces.",
+        "See-through things",
+        "Shadows of see-through surfaces.",
         0x59c,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Shadows,
+    engine(
         "shadow_alpha_tinted_shadows",
-        "Tinted see-through shadows",
-        "Tinted shadows of see-through surfaces.",
+        "Coloured glass tints its shadow",
+        "The colour of the glass passes to the shadow.",
         0x5a0,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Shadows,
+    engine(
         "shadow_grass_shadows",
-        "Grass shadows",
-        "Quality of grass shadows.",
+        "Grass",
+        "Shadows of the grass.",
         0x5a4,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Shadows,
+    engine(
         "shadow_long_shadows",
         "Long shadows",
-        "Long shadows.",
+        "Takes the shadows of the sun and the moon farther.",
         0x5a8,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Shadows,
+    engine(
         "shadow_particle_shadows",
-        "Particle shadows",
-        "Shadows of particles.",
+        "Smoke and particles",
+        "Whether smoke casts a shadow.",
         0x5a9,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Shadows,
+    engine(
         "shadow_soft_shadows",
-        "Soft shadows",
-        "Soft shadows.",
+        "Soft edges",
+        "How much a shadow's edge is softened.",
         0x5ac,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Other,
+    engine(
         "sharpen_intensity",
         "Sharpening strength (adv.)",
         "A second sharpening strength, of the advanced part; no reader of it was found.",
@@ -2521,61 +2070,55 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "ssro_sample_count",
-        "Screen-space samples",
-        "Samples of the screen-space reflection and occlusion.",
+        "Screen space samples",
+        "Samples of the reflections' occlusion.",
         0x5b8,
         Kind::I32,
         &[c("1", 1.0), c("2", 2.0), c("4", 4.0), c("8", 8.0)],
         When::Now,
     ),
-    untested(
-        Page::Other,
+    engine(
         "transfer_queues_enabled",
         "Transfer queues",
-        "Lets the title use its transfer queues.",
+        "Copies data in a queue of its own.",
         0x5c4,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "tree_quality",
-        "Tree quality",
-        "Quality of trees.",
+        "Trees",
+        "The detail of trees, and how far it reaches.",
         0x5c8,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "tree_tessellation_enabled",
-        "Tree tessellation",
-        "Tessellation of trees.",
+        "Tree relief",
+        "Extra geometry on the trunks.",
         0x5cc,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "imposter_quality",
-        "Imposter quality",
-        "Quality of imposters (flat stand-ins for distant objects).",
+        "Far silhouettes",
+        "The flat pictures that stand in for what is far away.",
         0x5d0,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "vehicle_lod_bias",
-        "Vehicle detail bias",
-        "Detail bias of vehicles.",
+        "Vehicle distance",
+        "When a vehicle changes to a simpler model.",
         0x5d4,
         Kind::F32,
         &[
@@ -2587,21 +2130,19 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::Textures,
+    engine(
         "vehicle_max_texture_quality",
-        "Vehicle texture limit",
-        "Highest texture quality of vehicles.",
+        "Limit on vehicles",
+        "The best texture a vehicle gets.",
         0x5d8,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Detail,
+    engine(
         "vehicle_hd_count",
-        "High-detail vehicles",
-        "Vehicles in high detail at once.",
+        "Vehicles in full detail",
+        "How many at the same time.",
         0x5dc,
         Kind::I32,
         &[
@@ -2615,41 +2156,37 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "volumetrics_lighting_quality",
-        "Volumetric lighting quality",
-        "Quality of the lighting of volumetric effects.",
+        "Light inside the fog",
+        "How light spreads in the fog.",
         0x5e0,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "volumetrics_raymarch_resolution_unclamped",
-        "Volumetric full resolution",
-        "Ray marching of volumetric effects at an unclamped resolution.",
+        "Full resolution",
+        "No limit on its resolution. Heavy.",
         0x5e8,
         Kind::Bool,
         SWITCH,
         When::Reset,
     ),
-    untested(
-        Page::Water,
+    engine(
         "water_lighting_quality",
-        "Water lighting quality",
-        "Quality of the lighting of water.",
+        "Light on water",
+        "Over the water and under it.",
         0x5ec,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Water,
+    engine(
         "water_reflection_res_x",
-        "Water reflection width",
-        "Width of the water reflection.",
+        "Reflection width",
+        "In pixels.",
         0x5f0,
         Kind::I32,
         &[
@@ -2660,11 +2197,10 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::Water,
+    engine(
         "water_reflection_res_y",
-        "Water reflection height",
-        "Height of the water reflection.",
+        "Reflection height",
+        "In pixels.",
         0x5f4,
         Kind::I32,
         &[
@@ -2675,101 +2211,91 @@ pub const SETTINGS: &[Setting] = &[
         ],
         When::Now,
     ),
-    untested(
-        Page::Water,
+    engine(
         "water_reflection_ssr",
-        "Water screen-space reflection",
-        "Screen-space reflections on water.",
+        "Reflections on water",
+        "Those taken from what is already on the screen.",
         0x5f8,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Water,
+    engine(
         "water_simulation_quality",
-        "Water simulation quality",
-        "Quality of the water simulation.",
+        "Waves",
+        "Waves, wakes and ripples.",
         0x604,
         Kind::I32,
         QUALITY,
         When::Reset,
     ),
-    untested(
-        Page::Water,
+    engine(
         "water_surface_wave_sim_quality",
-        "Water wave simulation",
-        "Quality of the water surface wave simulation.",
+        "Open sea",
+        "The waves of the surface out at sea.",
         0x608,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Water,
+    engine(
         "water_tessellation_quality",
-        "Water tessellation",
-        "Tessellation of water.",
+        "Water relief",
+        "The extra geometry of the surface.",
         0x60c,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Textures,
+    engine(
         "weapon_max_texture_quality",
-        "Weapon texture limit",
-        "Highest texture quality of weapons.",
+        "Limit on weapons",
+        "The best texture a weapon gets.",
         0x610,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Shadows,
+    engine(
         "world_height_shadow_quality",
-        "Height-map shadow quality",
-        "Quality of the world height-map shadows.",
+        "Terrain shadows",
+        "The large shadows of the land itself.",
         0x614,
         Kind::F32,
         &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)],
         When::Now,
     ),
-    untested(
-        Page::Other,
+    engine(
         "map_msaa",
-        "Map multisampling",
-        "Multisampling of the map.",
+        "Map anti-aliasing",
+        "On the map of the pause menu.",
         0x618,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Other,
+    engine(
         "vrs_enabled",
-        "Variable-rate shading",
-        "Variable-rate shading.",
+        "Variable rate shading",
+        "Some passes shade fewer pixels where there is little detail.",
         0x619,
         Kind::Bool,
         SWITCH,
         When::Now,
     ),
-    untested(
-        Page::Lighting,
+    engine(
         "timecycle_quality",
-        "Time-of-day quality",
-        "Quality of the time-of-day effects.",
+        "Time of day",
+        "The detail of the light and the sky through the day.",
         0x61c,
         Kind::I32,
         QUALITY,
         When::Now,
     ),
-    untested(
-        Page::Textures,
+    engine(
         "manual_mip_bias",
-        "Texture level bias",
-        "Texture level bias added by hand (below 0 sharper, above 0 blurrier).",
+        "Sharpness bias",
+        "Below zero is sharper, and may shimmer.",
         0x620,
         Kind::F32,
         &[
@@ -2784,47 +2310,3 @@ pub const SETTINGS: &[Setting] = &[
         When::Now,
     ),
 ];
-
-#[cfg(test)]
-mod section_tests {
-    use super::{Page, SECTIONS, SETTINGS, laid_out};
-
-    #[test]
-    fn a_page_with_headings_has_each_of_its_options_under_one_once() {
-        for section in SECTIONS {
-            for key in section.keys {
-                let named = SETTINGS.iter().find(|s| s.key == *key);
-                assert_eq!(
-                    named.map(|s| s.page),
-                    Some(section.page),
-                    "{key} under {:?}",
-                    section.title
-                );
-            }
-        }
-        for page in Page::ALL {
-            let shown = laid_out(page);
-            let mut keys: Vec<&str> = shown.iter().map(|(_, s)| s.key).collect();
-            let mut all: Vec<&str> = SETTINGS
-                .iter()
-                .filter(|s| s.page == page)
-                .map(|s| s.key)
-                .collect();
-            keys.sort_unstable();
-            all.sort_unstable();
-            assert_eq!(keys, all, "{page:?}");
-            // The pages a player reads have headings; the advanced ones are plain lists.
-            let headed = shown.iter().all(|(title, _)| !title.is_empty());
-            assert_eq!(headed, !page.advanced(), "{page:?}");
-        }
-    }
-
-    #[test]
-    fn a_heading_s_options_stand_together() {
-        let shown = laid_out(Page::Controls);
-        let at = |key: &str| shown.iter().position(|(_, s)| s.key == key).unwrap();
-        assert_eq!(at("ds_lightbar"), at("ds_triggers") + 1);
-        assert_eq!(shown[at("ds_triggers")].0, "DualSense");
-        assert_eq!(shown[at("mouse_look")].0, "Mouse");
-    }
-}

@@ -199,7 +199,7 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
     }
     let sizes = app.shaders.sizes.as_ref().and_then(|s| s.get()).cloned();
     ui.horizontal(|ui| {
-        caption(ui, tr("launcher.shaders.caches"), colour::DIM);
+        caption(ui, tr("launcher.shaders.caches"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .small_button(tr("launcher.shaders.count_again"))
@@ -334,6 +334,8 @@ pub fn progress_now(app: &App) -> Option<(u64, u64)> {
 /// How the pipelines stand, said for the player.
 pub struct Summary {
     pub headline: String,
+    /// The same in a word or two, where what it is of is said already.
+    pub short: &'static str,
     pub tone: egui::Color32,
     pub about: String,
     /// A precompile would spare the next start minutes.
@@ -345,8 +347,9 @@ pub struct Summary {
 pub fn summary(app: &App) -> Option<Summary> {
     use crate::precompiled::Standing;
     let cache = app.cache.as_ref()?;
-    let said = |headline: &str, tone, about: String, suggest| Summary {
+    let said = |headline: &str, short, tone, about: String, suggest| Summary {
         headline: headline.to_owned(),
+        short,
         tone,
         about,
         suggest,
@@ -361,7 +364,8 @@ pub fn summary(app: &App) -> Option<Summary> {
         };
         return Some(said(
             tr("launcher.shaders.precompiling"),
-            colour::AMBER,
+            tr("launcher.shaders.short_compiling"),
+            colour::IVORY,
             about,
             false,
         ));
@@ -378,6 +382,7 @@ pub fn summary(app: &App) -> Option<Summary> {
     Some(match standing {
         Standing::Made { pipelines, at } => said(
             tr("launcher.shaders.shaders_ready"),
+            tr("launcher.shaders.short_ready"),
             colour::OK,
             trf(
                 "launcher.shaders.all_shaders_were_made_with_this",
@@ -387,6 +392,7 @@ pub fn summary(app: &App) -> Option<Summary> {
         ),
         Standing::NewListed { pipelines, at } => said(
             tr("launcher.shaders.shaders_ready"),
+            tr("launcher.shaders.short_ready"),
             colour::OK,
             trf(
                 "launcher.shaders.shaders_were_made_runs_since_listed",
@@ -396,31 +402,36 @@ pub fn summary(app: &App) -> Option<Summary> {
         ),
         Standing::NoList => said(
             tr("launcher.shaders.no_shaders_listed_yet"),
-            colour::DIM,
+            tr("launcher.shaders.short_at_the_first_start"),
+            colour::IVORY,
             tr("launcher.shaders.the_first_start_lists_and_compiles").to_owned(),
             suggest,
         ),
         Standing::Never => said(
             tr("launcher.shaders.precompile_recommended"),
-            colour::AMBER,
+            tr("launcher.shaders.short_to_compile"),
+            colour::IVORY,
             tr("launcher.shaders.not_precompiled_from_this_launcher_yet").to_owned(),
             suggest,
         ),
         Standing::Cleared => said(
             tr("launcher.shaders.precompile_recommended"),
-            colour::AMBER,
+            tr("launcher.shaders.short_to_compile"),
+            colour::IVORY,
             tr("launcher.shaders.the_compiled_shaders_were_cleared_the").to_owned(),
             suggest,
         ),
         Standing::NewDriver => said(
             tr("launcher.shaders.precompile_recommended"),
-            colour::AMBER,
+            tr("launcher.shaders.short_to_compile"),
+            colour::IVORY,
             tr("launcher.shaders.the_driver_changed_since_the_last").to_owned(),
             suggest,
         ),
         Standing::NewTempo => said(
             tr("launcher.shaders.precompile_recommended"),
-            colour::AMBER,
+            tr("launcher.shaders.short_to_compile"),
+            colour::IVORY,
             tr("launcher.shaders.tempo_was_updated_since_the_last").to_owned(),
             suggest,
         ),
@@ -457,22 +468,26 @@ pub fn precompile_button(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, 
         let stop = egui::Button::new(
             RichText::new(tr("common.stop"))
                 .font(tempo_theme::semibold(15.0))
-                .color(colour::ERROR),
+                .color(colour::IVORY),
         )
         .fill(colour::RAISED)
-        .stroke(egui::Stroke::new(1.0_f32, colour::ERROR));
+        .stroke(egui::Stroke::new(1.0_f32, colour::LINE_STRONG));
         if ui.add_sized(size, stop).clicked() {
             app.precompile.stop();
         }
         return;
     }
+    let blocked = cannot_precompile(app);
+    let (ink, fill) = match blocked {
+        None => (colour::GROUND, colour::AMBER),
+        Some(_) => (colour::DIM, colour::RAISED),
+    };
     let go = egui::Button::new(
         RichText::new(tr("launcher.shaders.precompile"))
             .font(tempo_theme::bold(15.0))
-            .color(colour::BLACK),
+            .color(ink),
     )
-    .fill(colour::AMBER);
-    let blocked = cannot_precompile(app);
+    .fill(fill);
     let button = ui
         .add_enabled_ui(blocked.is_none(), |ui| ui.add_sized(size, go))
         .inner
@@ -485,12 +500,11 @@ pub fn precompile_button(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, 
 /// The bar of a running precompile.
 pub fn progress_bar(app: &App, ui: &mut egui::Ui) {
     let part = progress_now(app).map_or(0.0, |(made, of)| made as f32 / of.max(1) as f32);
-    ui.add(
-        egui::ProgressBar::new(part)
-            .fill(colour::AMBER)
-            .desired_height(8.0)
-            .corner_radius(tempo_theme::RADIUS),
-    );
+    let (bar, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
+    let made = bar.with_max_x(bar.left() + bar.width() * part.clamp(0.0, 1.0));
+    ui.painter().rect_filled(bar, 3.0, colour::LINE_STRONG);
+    ui.painter().rect_filled(made, 3.0, colour::AMBER);
 }
 
 /// The precompile: how it stands, its button, its progress and its outcome.
@@ -506,14 +520,14 @@ fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             .collect()
     };
     let running = app.precompile.running();
-    caption(ui, tr("launcher.shaders.precompile"), colour::DIM);
+    caption(ui, tr("launcher.shaders.precompile"));
     ui.add_space(4.0);
     // What the last precompile of this session came to, where it went
     // wrong; else how the pipelines stand.
     let (headline, tone, about) = match &app.precompile.state {
         State::Stopped { .. } if !running => (
             tr("launcher.shaders.stopped").to_owned(),
-            colour::AMBER,
+            colour::IVORY,
             tr("launcher.shaders.what_was_made_is_kept_the").to_owned(),
         ),
         State::Ended { code, .. } if !running && *code != Some(0) => (

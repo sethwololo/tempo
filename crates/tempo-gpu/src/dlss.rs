@@ -51,6 +51,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use tempo_theme::text::trf;
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use windows::core::Interface;
 
@@ -183,20 +184,24 @@ pub fn ask_rr(on: bool) {
 /// For the settings menu: how Ray Reconstruction stands against what was
 /// asked; empty with nothing to say.
 pub fn rr_status() -> String {
-    if !ASKED_RR.load(Relaxed) {
+    if !ASKED_RR.load(Relaxed) || pick(ASKED_UPSCALER.load(Relaxed), ready) != DLSS {
         return String::new();
     }
-    if pick(ASKED_UPSCALER.load(Relaxed), ready) != DLSS {
-        return "Only with DLSS as the upscaler.".to_owned();
+    if ready(DLSS_RR) {
+        status()
+    } else {
+        not_available("Ray Reconstruction")
     }
-    if !ready(DLSS_RR) {
-        let why = MISSING[DLSS_RR as usize - 1]
-            .get()
-            .or(MISSING[0].get())
-            .map_or("not readied", String::as_str);
-        return format!("Not there: {why}.");
-    }
-    status()
+}
+
+/// For the settings menu: `what` was asked for and cannot be had.
+pub(crate) fn not_available(what: &str) -> String {
+    trf("status.not_available", &[&what])
+}
+
+/// For the settings menu: `what` runs.
+pub(crate) fn in_use(what: &str) -> String {
+    trf("status.in_use", &[&what])
 }
 
 fn pick(asked: u32, ready: impl Fn(u32) -> bool) -> u32 {
@@ -282,65 +287,41 @@ pub fn live() -> bool {
 }
 
 /// For the settings menu: how the upscaler stands against what was asked
-/// for: which answers (and FSR's version), why one asked is not there, or
-/// when what is asked is taken; empty with nothing to say.
+/// for: one asked that cannot be had, and which answers (with its version);
+/// empty with nothing to say. The log says why one is not there.
 pub fn status() -> String {
-    if let Some(why) = NOT_USED.get() {
-        return format!("Not there: {why}.");
-    }
-    let mut said = Vec::new();
     let asked = ASKED_UPSCALER.load(Relaxed);
-    if matches!(asked, DLSS | FSR | DITTO | XESS) && !ready(asked) {
-        let why = MISSING[asked as usize - 1]
-            .get()
-            .map_or("not readied", String::as_str);
-        said.push(format!("{} not there: {why}.", name(asked)));
+    let missing =
+        matches!(asked, DLSS | FSR | DITTO | XESS) && (NOT_USED.get().is_some() || !ready(asked));
+    let mut said = Vec::new();
+    if missing {
+        said.push(not_available(name(asked)));
     }
-    match TAKEN.load(Relaxed) {
-        taken if taken != NOT_TAKEN && taken != asked_for() => {
-            said.push(
-                if live() {
-                    "Waits for the title's frame reset."
-                } else {
-                    "Taken at the next start."
-                }
-                .to_owned(),
-            );
+    let taken = TAKEN.load(Relaxed);
+    if NOT_USED.get().is_some() || taken == NOT_TAKEN || taken != asked_for() {
+        return said.join(" ");
+    }
+    let which = upscaler_of(taken);
+    let version = match which {
+        DITTO => crate::fsr::version(crate::ffx::Library::Ditto),
+        FSR => crate::fsr::version(crate::ffx::Library::Amd),
+        XESS => crate::xess::version(),
+        _ => None,
+    };
+    let fell_back = RR_FELL_BACK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some();
+    match which {
+        DLSS_RR if fell_back => {
+            said.push(in_use(name(DLSS)));
+            said.push(not_available("Ray Reconstruction"));
         }
-        taken => match upscaler_of(if taken == NOT_TAKEN {
-            asked_for()
-        } else {
-            taken
-        }) {
-            DLSS => said.push("DLSS answers.".to_owned()),
-            DITTO => said.push(
-                crate::fsr::version(crate::ffx::Library::Ditto)
-                    .map_or("DittoSR answers.".to_owned(), |v| {
-                        format!("DittoSR {v} answers.")
-                    }),
-            ),
-            DLSS_RR => said.push(
-                match RR_FELL_BACK
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_deref()
-                {
-                    Some(why) => {
-                        format!("DLSS Super Resolution in place of Ray Reconstruction: {why}.")
-                    }
-                    None => "DLSS Ray Reconstruction answers.".to_owned(),
-                },
-            ),
-            XESS => said.push(
-                crate::xess::version()
-                    .map_or("XeSS answers.".to_owned(), |v| format!("XeSS {v} answers.")),
-            ),
-            FSR => said.push(
-                crate::fsr::version(crate::ffx::Library::Amd)
-                    .map_or("FSR answers.".to_owned(), |v| format!("FSR {v} answers.")),
-            ),
-            _ => {}
-        },
+        DLSS | DLSS_RR | DITTO | FSR | XESS => said.push(in_use(&match version {
+            Some(v) => format!("{} {v}", name(which)),
+            None => name(which).to_owned(),
+        })),
+        _ => {}
     }
     said.join(" ")
 }

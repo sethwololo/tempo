@@ -91,112 +91,23 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
     };
 }
 
-/// What the bar says of the updates, and its colour: that this launcher has just been updated,
+/// What the bar says of the updates: that this launcher has just been updated,
 /// until this tab is shown, or that a newer version is out.
-pub fn notice(app: &App) -> Option<(String, egui::Color32)> {
+pub fn notice(app: &App) -> Option<String> {
     let page = &app.updates;
     if page.running() {
         return None;
     }
     if let Some(release) = page.newer() {
-        let said = trf("launcher.updates.update_available", &[&release.version]);
-        return Some((said, colour::OK));
+        return Some(trf(
+            "launcher.updates.update_available",
+            &[&release.version],
+        ));
     }
     let current = Version::current();
     page.from
         .filter(|from| !page.seen && *from < current)
-        .map(|_| (trf("launcher.updates.updated_to", &[&current]), colour::OK))
-}
-
-/// On the Play page: how this version stands against the latest release in a headline and a
-/// line, the check, and the way to this tab, where an update is asked for.
-pub fn brief(app: &mut App, ui: &mut egui::Ui) {
-    use egui_flex::{Flex, item};
-    let ctx = ui.ctx().clone();
-    caption(ui, tr("common.updates"), colour::DIM);
-    ui.add_space(6.0);
-    let current = Version::current();
-    let this = trf("launcher.updates.this_is_tempo", &[&current]);
-    let headline = |ui: &mut egui::Ui, text: String, tone| {
-        let text = RichText::new(text)
-            .font(tempo_theme::bold(17.0))
-            .color(tone);
-        ui.add(egui::Label::new(text).wrap());
-    };
-    let page = &app.updates;
-    let asked = page.latest.as_ref().map(|asked| asked.get());
-    let checking = matches!(asked, Some(None));
-    let newer = page.newer().map(|release| release.version);
-    if page.running() {
-        headline(
-            ui,
-            tr("launcher.updates.updating").to_owned(),
-            colour::AMBER,
-        );
-    } else if let Some(version) = newer {
-        headline(
-            ui,
-            trf("launcher.updates.tempo_is_out", &[&version]),
-            colour::AMBER,
-        );
-        dim(ui, &this);
-    } else {
-        match asked {
-            Some(Some(Ok(_))) => {
-                headline(
-                    ui,
-                    tr("launcher.updates.tempo_is_up_to_date").to_owned(),
-                    colour::OK,
-                );
-                dim(ui, &this);
-            }
-            Some(Some(Err(why))) => {
-                headline(ui, this, colour::IVORY);
-                let said = trf("common.not_checked", &[why]);
-                ui.add(egui::Label::new(RichText::new(said).color(colour::AMBER)).wrap());
-            }
-            Some(None) => {
-                headline(ui, this, colour::IVORY);
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.weak(tr("common.checking"));
-                });
-            }
-            None => {
-                headline(ui, this, colour::IVORY);
-                dim(ui, tr("launcher.updates.not_checked_for_updates_yet"));
-            }
-        }
-    }
-    ui.add_space(10.0);
-    // The button for what stands, then the way to the tab: on one row, or wrapped.
-    let (mut check, mut open) = (false, false);
-    Flex::horizontal()
-        .wrap(true)
-        .gap(egui::vec2(12.0, 8.0))
-        .align_items(egui_flex::FlexAlign::Center)
-        .show(ui, |flex| {
-            if let Some(version) = newer {
-                let label = RichText::new(trf("launcher.updates.update_to", &[&version]))
-                    .font(tempo_theme::semibold(14.5))
-                    .color(colour::BLACK);
-                let button = egui::Button::new(label).fill(colour::AMBER);
-                open |= flex.add(item(), button).clicked();
-            } else {
-                let button = egui::Button::new(tr("launcher.updates.check_for_updates"));
-                let item = item().enabled(!checking && !app.updates.running());
-                check = flex.add(item, button).clicked();
-            }
-            let link = egui::Link::new(tr("launcher.updates.updates_on_the_system_page"));
-            open |= flex.add(item(), link).clicked();
-        });
-    if check {
-        app.updates.failed = None;
-        app.updates.latest = Some(update::check(move || ctx.request_repaint()));
-    }
-    if open {
-        app.open_system(super::system::Tab::Updates);
-    }
+        .map(|_| trf("launcher.updates.updated_to", &[&current]))
 }
 
 /// What keeps an update from starting now, if anything.
@@ -214,7 +125,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         app.updates.previous = Some(kept.map(|(version, _)| version));
     }
     card(ui, |ui| {
-        caption(ui, tr("common.updates"), colour::DIM);
+        caption(ui, tr("common.updates"));
         ui.add_space(6.0);
         state(app, ui, current);
         ui.add_space(10.0);
@@ -235,14 +146,11 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(16.0);
     card(ui, |ui| {
-        caption(
-            ui,
-            tr("launcher.updates.when_the_launcher_starts"),
-            colour::DIM,
-        );
+        caption(ui, tr("launcher.updates.when_the_launcher_starts"));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            switch(ui, &mut app.choices.check_updates);
+            let label = tr("launcher.updates.check_for_updates");
+            switch(ui, &mut app.choices.check_updates, true, label);
             ui.add_space(8.0);
             ui.label(RichText::new(tr("launcher.updates.check_for_updates")).color(colour::TEXT));
         });
@@ -257,7 +165,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(16.0);
         card(ui, |ui| {
             let what = trf("launcher.updates.what_is_new_in", &[&release.version]);
-            caption(ui, &what, colour::DIM);
+            caption(ui, &what);
             ui.add_space(8.0);
             notes(ui, &release.notes);
             ui.add_space(8.0);
@@ -373,7 +281,7 @@ fn buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             let label = trf("launcher.updates.update_to", &[&release.version]);
             let label = RichText::new(label)
                 .font(tempo_theme::semibold(14.5))
-                .color(colour::BLACK);
+                .color(colour::GROUND);
             let button = egui::Button::new(label).fill(colour::AMBER);
             let can = busy.is_none() && app.cache.is_some();
             let button = ui

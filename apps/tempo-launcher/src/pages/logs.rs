@@ -157,7 +157,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &mut page.follow,
             tr("launcher.logs.auto_scroll"),
-            colour::AMBER,
+            colour::IVORY,
         );
         if ui
             .button(tr("launcher.logs.open_the_logs_folder"))
@@ -232,7 +232,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 .any(|e| matches!(e, egui::Event::MouseWheel { delta, .. } if delta.y > 0.0))
     });
     egui::Frame::new()
-        .fill(colour::BLACK)
+        .fill(colour::GROUND)
         .stroke(egui::Stroke::new(1.0_f32, colour::LINE))
         .corner_radius(tempo_theme::RADIUS)
         .inner_margin(egui::Margin::same(10))

@@ -455,15 +455,15 @@ fn show(view: &View) {
     overlay::show_dialog(Arc::new(move |width, height| paint(&view, width, height)));
 }
 
-const BACKGROUND: Color32 = colour::BODY;
+const BACKGROUND: Color32 = colour::GROUND;
 const BORDER: Color32 = colour::LINE;
 const SELECTED: Color32 = colour::RAISED;
-const FIELD: Color32 = colour::SURFACE;
+const FIELD: Color32 = colour::PANEL;
 const HEADING: Color32 = colour::IVORY;
 const TEXT: Color32 = colour::TEXT;
 const DIM: Color32 = colour::DIM;
 const VALUE: Color32 = colour::AMBER;
-const WARN: Color32 = colour::ORANGE;
+const WARN: Color32 = colour::ERROR;
 /// Corners, in points.
 const RADIUS: f32 = tempo_theme::RADIUS as f32;
 
@@ -485,9 +485,8 @@ fn height_of(view: &View) -> f32 {
     2.0 * MARGIN + 40.0 + body + if view.note.is_some() { 30.0 } else { 0.0 } + 52.0
 }
 
-/// The picture of `view` for an output `width` x `height`: in points of
-/// one pixel each for each 1080 rows of the output, as the settings menu
-/// scales.
+/// The picture of `view` for an output `width` x `height`, scaled as the
+/// settings menu is ([`overlay::dialog_scale`]).
 fn paint(view: &View, width: u32, height: u32) -> Picture {
     let scale = overlay::dialog_scale(height);
     let (w, h) = (
@@ -660,7 +659,7 @@ fn list_ui(
         let rect = Rect::from_min_size(Pos2::new(inner.left(), at), vec2(inner.width(), ROW - 4.0));
         hits.push((rect, Hit::Row(n)));
         if n == view.cursor {
-            look::selected(painter, rect, view.device);
+            look::selected(painter, rect);
         } else if n % 2 == 1 {
             painter.rect_filled(rect, RADIUS, FIELD);
         }

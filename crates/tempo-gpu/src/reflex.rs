@@ -188,18 +188,14 @@ pub fn set(mode: Mode) {
     WANTED.store(mode as u8, Relaxed);
 }
 
-/// For the settings menu: how the mode stands now.
+/// For the settings menu: a mode the driver did not take; empty with nothing to say.
 pub fn status() -> String {
     let wanted = WANTED.load(Relaxed);
-    if GIVEN.load(Relaxed) != wanted {
-        return "Given to the driver at the title's next frame.".to_owned();
-    }
-    match API.get() {
-        Some(Err(why)) if wanted != Mode::Off as u8 => format!("Not there: {why}."),
-        _ if wanted != Mode::Off as u8 && !ACTIVE.load(Relaxed) => {
-            "The driver refused the mode.".to_owned()
-        }
-        _ => String::new(),
+    let refused = matches!(API.get(), Some(Err(_))) || !ACTIVE.load(Relaxed);
+    if wanted != Mode::Off as u8 && GIVEN.load(Relaxed) == wanted && refused {
+        crate::dlss::not_available("NVIDIA Reflex")
+    } else {
+        String::new()
     }
 }
 

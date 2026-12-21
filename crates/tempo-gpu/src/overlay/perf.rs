@@ -4,14 +4,15 @@
 //! to none ([`cycle`]):
 //!
 //! - compact: one strip of the title's frame rate and frame time, how busy
-//!   the card and the processor are, and the card's memory;
-//! - standard: the rate and the time, the slowest hundredth of the last
-//!   minute's frames, a graph of the last frames' times, the card's and the
-//!   processor's time a frame, and the card's memory;
-//! - detailed: with those, the slowest thousandth and the longest frame, the
-//!   card's idle time and what a frame copies, the process's memory, the
-//!   card's memory by what the layer keeps in it (`crate::hostmem`), and the
-//!   host pipelines made and being made.
+//!   the card and the processor are, the card's memory and the process's,
+//!   and under them a tick for each of the last frames;
+//! - standard: the rate, a graph of the last frames' times, the slowest
+//!   hundredth of the last minute's frames, the card's and the processor's
+//!   time a frame and how busy they are, the card's memory and the process's;
+//! - detailed: the same column and, further down it, the slowest thousandth
+//!   and the longest frame, the card's idle time and what a frame copies, the
+//!   host pipelines made and being made, and the card's memory by what the
+//!   layer keeps in it (`crate::hostmem`).
 //!
 //! The level it starts at, its corner, its size and how much of the frame
 //! shows through are rows of the settings (`tempo_game::settings`), which
@@ -31,6 +32,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use super::Corner;
 
 mod draw;
+
+/// The overlay's size beside the corner panels' at the same scale: its text is smaller in
+/// points than theirs, and is read during play. The shaders' panel is drawn at it too
+/// (`super::progress`).
+pub(super) const OWN: f32 = 7.0 / 6.0;
 
 /// The most room the overlay takes across the output at its own size, in the corner panels'
 /// points: the other panels at the top stand clear of it (`super::panels`).
@@ -278,7 +284,7 @@ pub(crate) struct Vram {
     /// The PC's memory shared with the card, in use and its budget, once it
     /// is used.
     pub(crate) shared: Option<(u64, u64)>,
-    /// What is in use, by group, largest first; none of nothing.
+    /// What is in use, by group, in [`Group::ALL`]'s order; none of nothing.
     pub(crate) groups: Vec<(Group, u64)>,
 }
 
@@ -310,6 +316,8 @@ pub(crate) struct Reading {
     pub(crate) cpu_share: f32,
     /// The process's private memory in the PC's physical memory.
     pub(crate) ram: u64,
+    /// The PC's physical memory.
+    pub(crate) ram_of: u64,
     pub(crate) vram: Option<Vram>,
     /// Host pipelines made and loaded so far, those being made now and
     /// those queued behind them.
@@ -320,7 +328,8 @@ pub(crate) struct Reading {
 
 /// The card's memory by group: `pools` (the layer's, with their bytes) and
 /// the free space of its heaps, with what of `used` no pool names counted
-/// with the small pools; largest first, none of nothing.
+/// with the small pools; in [`Group::ALL`]'s order, so that a group keeps its
+/// place while the figures change, none of nothing.
 fn groups(pools: &[(crate::hostmem::Pool, u64)], free: u64, used: u64) -> Vec<(Group, u64)> {
     let named: u64 = pools.iter().map(|p| p.1).sum::<u64>() + free;
     let mut bytes = [0u64; Group::ALL.len()];
@@ -329,13 +338,11 @@ fn groups(pools: &[(crate::hostmem::Pool, u64)], free: u64, used: u64) -> Vec<(G
     }
     bytes[Group::Other as usize] += used.saturating_sub(named);
     bytes[Group::Free as usize] += free;
-    let mut groups: Vec<(Group, u64)> = Group::ALL
+    Group::ALL
         .into_iter()
         .map(|g| (g, bytes[g as usize]))
         .filter(|g| g.1 > 0)
-        .collect();
-    groups.sort_by_key(|g| std::cmp::Reverse(g.1));
-    groups
+        .collect()
 }
 
 mod sampler {
@@ -515,6 +522,7 @@ mod sampler {
                 idle,
                 cpu_share: cpu_share(),
                 ram: crate::host::private_resident(),
+                ram_of: crate::host::installed_ram(),
                 vram,
                 pipelines: made + loaded,
                 making: if waiting > 0 { making } else { 0 },

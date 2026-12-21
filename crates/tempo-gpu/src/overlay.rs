@@ -117,8 +117,9 @@ enum Place {
     Dialog = 3,
 }
 
-/// In the order they are drawn: the dialog last, over the others.
-const PLACES: [Place; 4] = [Place::Middle, Place::Corner, Place::TopRight, Place::Dialog];
+/// In the order they are drawn: the corners', then the menu over them where they meet, and the
+/// dialog last.
+const PLACES: [Place; 4] = [Place::Corner, Place::TopRight, Place::Middle, Place::Dialog];
 
 /// Paints a dialog for an output of the size given (width, height).
 pub type Paint = std::sync::Arc<dyn Fn(u32, u32) -> Picture + Send + Sync>;
@@ -298,10 +299,11 @@ const RULE_H: u32 = 12;
 /// the game loses only its corner pixel.
 pub const RADIUS: u32 = 2 * tempo_theme::RADIUS as u32;
 
-/// The scale a dialog is painted at for an output `height` rows high: one
-/// pixel a point for each 1080 rows, as the settings menu scales.
+/// The scale the menu and a dialog are painted at for an output `height` rows high: one pixel a
+/// point for each 1080 rows, in eighths (1440 rows: 1.375), so that they take the same part of
+/// the screen at every size, down to where their text would no longer be read.
 pub fn dialog_scale(height: u32) -> f32 {
-    (height / 1080).max(1) as f32
+    ((height as f32 / 1080.0 * 8.0).round() / 8.0).clamp(0.75, 4.0)
 }
 
 /// Between the corners' panels and the output's edges, before scaling.
@@ -369,7 +371,7 @@ const fn rgb(c: Color32) -> [u8; 3] {
     [c.r(), c.g(), c.b()]
 }
 
-const BACKGROUND: [u8; 3] = rgb(theme::BLACK);
+const BACKGROUND: [u8; 3] = rgb(theme::GROUND);
 const RULE: [u8; 3] = rgb(theme::LINE);
 const MARK: [u8; 3] = rgb(theme::IVORY);
 
@@ -379,9 +381,9 @@ fn tone(tone: Tone) -> [u8; 3] {
         Tone::Text => rgb(theme::TEXT),
         Tone::Dim => rgb(theme::DIM),
         Tone::Value => rgb(theme::AMBER),
-        Tone::Fixed => rgb(theme::ORANGE),
+        Tone::Fixed => rgb(theme::ERROR),
         Tone::Now => rgb(theme::OK),
-        Tone::Later => rgb(theme::SAND),
+        Tone::Later => rgb(theme::DIM),
         Tone::Rgb(colour) => colour,
     }
 }

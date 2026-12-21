@@ -1,8 +1,9 @@
 //! tempo's look, one for the launcher and for the panels the layer draws
 //! over the game: three colours (black, ivory and amber) and the shades
-//! between them, Work Sans for text and Nordwand Mono for figures and
-//! code, corners rounded by three points, and the mark (a metronome,
-//! `assets/tempo-logo.svg`), drawn with egui's shapes.
+//! between them ([`colour`]), Work Sans for text and Nordwand Mono for figures and
+//! code, the controls an option is changed with ([`controls`]), corners rounded by three
+//! points, and the mark (a metronome, `assets/tempo-logo.svg`), drawn with egui's shapes,
+//! which beats while shaders are made ([`metronome`]).
 //!
 //! The easter egg ([`easter_egg`]) is an animation shown while shaders are
 //! being made, by the launcher and over the game, when the launcher's
@@ -17,44 +18,42 @@
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect};
 use egui::{Shape, Stroke, TextStyle, vec2};
 
-/// The colours. The first three are the look's; the rest are shades
-/// between black and ivory, and the colours of states.
+pub mod controls;
 pub mod easter_egg;
 pub mod text;
 
+/// The colours: a ground, a panel on it and what is raised on the panel, each lighter than the
+/// one before; ivory for what is said first and amber for three things alone (the main action,
+/// where the player is, and what they changed).
 pub mod colour {
     use egui::Color32;
 
-    /// The background of what is drawn over the game, and the darkest.
-    pub const BLACK: Color32 = Color32::from_rgb(0x08, 0x08, 0x08);
-    /// Headings, values chosen, and text that matters most.
+    /// The ground: the launcher's body, the menu's, and the text on amber and ivory.
+    pub const GROUND: Color32 = Color32::from_rgb(0x0D, 0x0D, 0x0C);
+    /// A panel on the ground.
+    pub const PANEL: Color32 = Color32::from_rgb(0x1B, 0x1A, 0x17);
+    /// The row or the page the player is on, a key's cap.
+    pub const RAISED: Color32 = Color32::from_rgb(0x2A, 0x28, 0x22);
+    /// Around a panel, and around what can be changed.
+    pub const LINE: Color32 = Color32::from_rgb(0x38, 0x35, 0x2E);
+    /// Around a switch and a button, a slider's rail, and the line that ties an option to the one
+    /// it hangs on.
+    pub const LINE_STRONG: Color32 = Color32::from_rgb(0x5D, 0x57, 0x4A);
+    /// Headings, values, and text that matters most.
     pub const IVORY: Color32 = Color32::from_rgb(0xF3, 0xE8, 0xD0);
-    /// The one accent: what to press, the value under the cursor, warnings.
-    pub const AMBER: Color32 = Color32::from_rgb(0xEF, 0xB5, 0x20);
-
-    /// The launcher's body, under its cards.
-    pub const BODY: Color32 = Color32::from_rgb(0x0D, 0x0D, 0x0C);
-    /// A card, a title band.
-    pub const SURFACE: Color32 = Color32::from_rgb(0x14, 0x13, 0x11);
-    /// A chip, a button, the row under the cursor.
-    pub const RAISED: Color32 = Color32::from_rgb(0x22, 0x20, 0x1C);
-    /// Lines around cards and between parts.
-    pub const LINE: Color32 = Color32::from_rgb(0x2B, 0x28, 0x23);
-    /// Lines around what can be pressed.
-    pub const LINE_STRONG: Color32 = Color32::from_rgb(0x3A, 0x36, 0x2F);
     /// Body text.
-    pub const TEXT: Color32 = Color32::from_rgb(0xCF, 0xC5, 0xAE);
+    pub const TEXT: Color32 = Color32::from_rgb(0xD6, 0xCC, 0xB6);
     /// What is said in passing: hints, paths, labels of values.
     pub const DIM: Color32 = Color32::from_rgb(0xA9, 0x9F, 0x8A);
+    /// The one accent.
+    pub const AMBER: Color32 = Color32::from_rgb(0xFF, 0xC2, 0x0E);
+    /// Amber under the pointer.
+    pub const AMBER_LIT: Color32 = Color32::from_rgb(0xFF, 0xD0, 0x4A);
 
-    /// All is well; takes effect at once.
+    /// All is well.
     pub const OK: Color32 = Color32::from_rgb(0x8F, 0xCB, 0x8A);
-    /// Something is wrong.
-    pub const ERROR: Color32 = Color32::from_rgb(0xE8, 0x73, 0x5A);
-    /// Set elsewhere, or past what it should be.
-    pub const ORANGE: Color32 = Color32::from_rgb(0xE8, 0x93, 0x4A);
-    /// Takes effect later.
-    pub const SAND: Color32 = Color32::from_rgb(0xD9, 0xC0, 0x8F);
+    /// Something is wrong, is past what it should be, or is held from outside.
+    pub const ERROR: Color32 = Color32::from_rgb(0xFF, 0x7A, 0x3D);
 }
 
 /// Corners, in points.
@@ -204,24 +203,24 @@ pub fn install(ctx: &egui::Context) {
         v.dark_mode = true;
         v.override_text_color = None;
         v.weak_text_color = Some(DIM);
-        v.hyperlink_color = AMBER;
-        v.faint_bg_color = SURFACE;
-        v.extreme_bg_color = BLACK;
-        v.text_edit_bg_color = Some(BLACK);
+        v.hyperlink_color = IVORY;
+        v.faint_bg_color = PANEL;
+        v.extreme_bg_color = GROUND;
+        v.text_edit_bg_color = Some(GROUND);
         v.code_bg_color = RAISED;
-        v.warn_fg_color = AMBER;
+        v.warn_fg_color = ERROR;
         v.error_fg_color = ERROR;
         v.window_corner_radius = corner;
         v.menu_corner_radius = corner;
-        v.window_fill = SURFACE;
+        v.window_fill = PANEL;
         v.window_stroke = Stroke::new(1.0_f32, LINE);
-        v.panel_fill = BODY;
-        v.selection.bg_fill = Color32::from_rgba_unmultiplied(0xEF, 0xB5, 0x20, 72);
+        v.panel_fill = GROUND;
+        v.selection.bg_fill = Color32::from_rgba_unmultiplied(0xFF, 0xC2, 0x0E, 72);
         v.selection.stroke = Stroke::new(1.0_f32, IVORY);
         v.text_cursor.stroke = Stroke::new(2.0_f32, AMBER);
         let w = &mut v.widgets;
-        w.noninteractive.bg_fill = SURFACE;
-        w.noninteractive.weak_bg_fill = SURFACE;
+        w.noninteractive.bg_fill = PANEL;
+        w.noninteractive.weak_bg_fill = PANEL;
         w.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
         w.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT);
         w.inactive.bg_fill = RAISED;
@@ -251,6 +250,8 @@ pub fn install(ctx: &egui::Context) {
         s.item_spacing = vec2(8.0, 6.0);
         s.button_padding = vec2(10.0, 5.0);
         s.interact_size.y = 24.0;
+        // A scroll bar beside what it scrolls, not over its right edge.
+        s.scroll.floating_allocated_width = 12.0;
     });
 }
 
@@ -261,14 +262,31 @@ const MARK_VIEW: Rect = Rect {
     max: Pos2::new(162.0, 172.0),
 };
 
+/// The needle's lean in the mark, in radians from upright: from the pivot to where it ends
+/// there.
+const LEAN: f32 = 0.367;
+/// From one end of the needle's beat to the other, in seconds.
+const BEAT: f64 = 1.0;
+
 /// Draws the mark as large as fits in `rect`, in the middle of it. Its
 /// lines thicken as it shrinks, so that they stay seen at a few points
 /// high (at 22 points or less they are twice and more as thick as drawn).
 pub fn mark(painter: &egui::Painter, rect: Rect) {
-    painter.extend(mark_shapes(rect));
+    painter.extend(mark_shapes(rect, LEAN));
 }
 
-fn mark_shapes(rect: Rect) -> Vec<Shape> {
+/// The mark with its needle at `time` (seconds, of any start) of its beat: from side to side,
+/// slower at the ends. What says that shaders are being made.
+pub fn metronome(painter: &egui::Painter, rect: Rect, time: f64) {
+    painter.extend(mark_shapes(rect, lean_at(time)));
+}
+
+/// The needle's lean at `time`.
+fn lean_at(time: f64) -> f32 {
+    LEAN * (time / BEAT * std::f64::consts::PI).sin() as f32
+}
+
+fn mark_shapes(rect: Rect, lean: f32) -> Vec<Shape> {
     let scale = (rect.width() / MARK_VIEW.width()).min(rect.height() / MARK_VIEW.height());
     let origin = rect.center() - MARK_VIEW.size() * scale / 2.0;
     let at = |x: f32, y: f32| origin + (Pos2::new(x, y) - MARK_VIEW.min) * scale;
@@ -283,6 +301,10 @@ fn mark_shapes(rect: Rect) -> Vec<Shape> {
         at(114.0, 35.0),
         at(154.0, 165.0),
     ];
+    // The needle, from its pivot, as long as the mark has it.
+    const PIVOT: (f32, f32) = (100.0, 135.0);
+    const LONG: f32 = 102.9;
+    let tip = at(PIVOT.0 + LONG * lean.sin(), PIVOT.1 - LONG * lean.cos());
     vec![
         Shape::closed_line(body, Stroke::new(width(4.0, 9.0), colour::IVORY)),
         Shape::line_segment(
@@ -290,10 +312,10 @@ fn mark_shapes(rect: Rect) -> Vec<Shape> {
             Stroke::new(width(1.5, 4.0), colour::IVORY),
         ),
         Shape::line_segment(
-            [at(100.0, 135.0), at(137.0, 39.0)],
+            [at(PIVOT.0, PIVOT.1), tip],
             Stroke::new(width(5.0, 10.0), colour::AMBER),
         ),
-        Shape::circle_filled(at(100.0, 135.0), 7.0 * scale, colour::AMBER),
+        Shape::circle_filled(at(PIVOT.0, PIVOT.1), 7.0 * scale, colour::AMBER),
     ]
 }
 
@@ -320,7 +342,7 @@ mod tests {
     #[test]
     fn the_mark_stands_in_the_middle_of_its_rect_at_its_height() {
         let rect = Rect::from_min_size(Pos2::new(10.0, 10.0), vec2(40.0, 22.0));
-        let drawn = mark_shapes(rect)
+        let drawn = mark_shapes(rect, LEAN)
             .iter()
             .map(Shape::visual_bounding_rect)
             .fold(Rect::NOTHING, |a, b| a.union(b));
@@ -331,5 +353,18 @@ mod tests {
             "{drawn:?}"
         );
         assert!(drawn.height() > 20.0, "{drawn:?}");
+    }
+
+    #[test]
+    fn the_needle_beats_from_side_to_side_and_stays_in_the_mark() {
+        assert!(lean_at(0.0).abs() < 1e-6);
+        assert!((lean_at(0.5) - LEAN).abs() < 1e-5);
+        assert!((lean_at(1.5) + LEAN).abs() < 1e-5);
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(74.0, 88.0));
+        for step in 0..40 {
+            for shape in mark_shapes(rect, lean_at(f64::from(step) * 0.05)) {
+                assert!(rect.expand(1.5).contains_rect(shape.visual_bounding_rect()));
+            }
+        }
     }
 }

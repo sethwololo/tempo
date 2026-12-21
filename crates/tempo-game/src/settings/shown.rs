@@ -1,36 +1,35 @@
 //! How an option is shown, alike in the launcher and the menu over the
-//! game: the control its choices call for ([`Control`]), the choice that
-//! stands for its default, its choices' texts as written for a player,
-//! and what each page holds.
+//! game: the control its choices call for ([`Control`]) and its choices'
+//! texts as written for a player.
 //!
 //! The texts here and in the tables of the settings are English, as the
 //! settings file's comments are. What shows them in the player's language
 //! (`tempo_theme::text`) asks for each by an id that stays when its words
 //! change: [`Setting::label_id`] and [`Setting::about_id`] from the option's
-//! key, [`Page::name_id`] and [`Page::about_id`] from the page's section,
-//! [`Section::title_id`], [`Needs::reason_id`] and [`choice_id`] from a
-//! choice's text in the file. The English is what is shown where a
-//! language's file has no text for the id (the advanced pages' options).
-//! The `_in` functions give a text through such a lookup, which is asked
-//! for the id and handed the English (`tempo_theme::text::tr_or`).
+//! key, [`Page::name_id`] from the page's section, [`Section::title_id`]
+//! and [`choice_id`] from a choice's text in the file. The English is what
+//! is shown where a language's file has no text for the id. The `_in`
+//! functions give a text through such a lookup, which is asked for the id
+//! and handed the English (`tempo_theme::text::tr_or`).
 
-use super::{Page, Section, Setting, title_default};
+use super::{Page, Section, Setting};
 
-/// The most a row of buttons holds: its choices and Default, and their
-/// texts' letters in all.
-const SEGMENTS: usize = 4;
+/// The most a row of buttons holds: its choices, and their texts' letters
+/// in all.
+const SEGMENTS: usize = 5;
 const SEGMENT_LETTERS: usize = 34;
 
 /// How an option's value is chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Control {
-    /// A row of buttons, Default first unless a choice stands for it: two
-    /// to four short choices.
+    /// Off and on: the choices' indices, in that order.
+    Switch(usize, usize),
+    /// A row of buttons: two to five short choices, all seen at once.
     Segments,
     /// A slider along a scale of numbers, the choices by their numbers'
     /// order (indices into the choices).
     Slider(Vec<usize>),
-    /// A list, Default first unless a choice stands for it.
+    /// A list; the default first where no choice stands for it.
     List,
 }
 
@@ -70,7 +69,6 @@ pub fn shown(text: &str) -> String {
         "streamline" => "Streamline".to_owned(),
         "series x" => "Series X".to_owned(),
         "series s" => "Series S".to_owned(),
-        "pc (experimental)" => "PC (experimental)".to_owned(),
         // (the movies': not the button that starts the game)
         "play" => "Play all".to_owned(),
         // The languages, each by its own name (`tempo_theme::text::Language::name`).
@@ -84,31 +82,16 @@ pub fn shown(text: &str) -> String {
         "zh-cn" => "简体中文".to_owned(),
         "ja" => "日本語".to_owned(),
         t if t.len() == 1 => t.to_uppercase(),
+        // A size: digits, x, digits.
+        t if t.split_once('x').is_some_and(|(w, h)| {
+            [w, h]
+                .iter()
+                .all(|n| n.len() > 2 && n.bytes().all(|b| b.is_ascii_digit()))
+        }) =>
+        {
+            t.replace('x', "×")
+        }
         t => capital(t),
-    }
-}
-
-/// What an option needs of another to be listed: the other option's choice is one of
-/// `any_of` (its choices' texts; `default` for none chosen).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Needs {
-    pub key: &'static str,
-    pub any_of: &'static [&'static str],
-    /// What names the reason in the languages' files (`needs.<id>`).
-    pub id: &'static str,
-    /// What to choose for it, said to the player: "Needs DLSS as the upscaler".
-    pub reason: &'static str,
-}
-
-impl Needs {
-    /// The id of the reason's text in the languages' files.
-    pub fn reason_id(&self) -> String {
-        format!("needs.{}", self.id)
-    }
-
-    /// The reason as `text` gives it.
-    pub fn reason_in(&self, text: impl Fn(&str, &'static str) -> &'static str) -> &'static str {
-        text(&self.reason_id(), self.reason)
     }
 }
 
@@ -135,28 +118,17 @@ pub fn shown_in(choice: &str, text: impl for<'a> Fn(&str, &'a str) -> &'a str) -
     text(&choice_id(choice), &shown(choice)).to_owned()
 }
 
-/// The title of a heading of `page` ([`super::laid_out`]'s) as `text` gives it; a title that
-/// is no heading's as it is.
-pub fn heading_in(
-    page: Page,
-    title: &'static str,
-    text: impl Fn(&str, &'static str) -> &'static str,
-) -> &'static str {
-    super::SECTIONS
-        .iter()
-        .find(|section| section.page == page && section.title == title)
-        .map_or(title, |section| text(&section.title_id(), title))
-}
-
 impl Section {
     /// The id of the heading's title in the languages' files.
     pub fn title_id(&self) -> String {
         format!("sections.{}", self.id)
     }
-}
 
-/// Every upscaler of the layer's (the default is the title's own, off).
-const AN_UPSCALER: &[&str] = &["dlss", "fsr", "dittosr", "xess"];
+    /// The title as `text` gives it.
+    pub fn title_in(&self, text: impl Fn(&str, &'static str) -> &'static str) -> &'static str {
+        text(&self.title_id(), self.title)
+    }
+}
 
 impl Setting {
     /// The id of its label in the languages' files.
@@ -179,90 +151,15 @@ impl Setting {
         text(&self.about_id(), self.about)
     }
 
-    /// What it needs to be listed, in the launcher and the menu alike: an option that only
-    /// does something with another one's choice is not shown without it.
-    pub fn needs(&self) -> Option<Needs> {
-        let (key, any_of, id, reason): (_, &'static [&'static str], _, _) = match self.key {
-            "ray_reconstruction" => (
-                "upscaler",
-                &["dlss"],
-                "dlss_upscaler",
-                "Needs DLSS as the upscaler",
-            ),
-            "hdr_brightness"
-            | "hdr_peak"
-            | "hdr_black_level"
-            | "hdr_paper_white"
-            | "hdr_tonemap"
-            | "hdr_contrast"
-            | "hdr_highlights"
-            | "hdr_shadows"
-            | "hdr_flare"
-            | "hdr_saturation"
-            | "hdr_highlight_saturation" => ("hdr", &["on"], "hdr_on", "Needs HDR on"),
-            "hdr_blowout" | "hdr_hue_correction" | "hdr_white_clip" => (
-                "hdr_tonemap",
-                &["RenoDRT"],
-                "renodrt_tone_mapper",
-                "Needs RenoDRT as the HDR tone mapper",
-            ),
-            "rr_model" | "rr_glass" => (
-                "ray_reconstruction",
-                &["on"],
-                "ray_reconstruction_on",
-                "Needs Ray Reconstruction on",
-            ),
-            "sr_model" => (
-                "upscaler",
-                &["dlss"],
-                "dlss_upscaler",
-                "Needs DLSS as the upscaler",
-            ),
-            "upscaler_mode" | "upscaler_sharpening" => (
-                "upscaler",
-                AN_UPSCALER,
-                "an_upscaler",
-                "Needs an upscaler chosen",
-            ),
-            "frame_generator" => (
-                "frame_generation",
-                &["2x", "3x", "4x"],
-                "frame_generation_on",
-                "Needs frame generation on",
-            ),
-            "fg_backend" => (
-                "frame_generator",
-                &["default", "dlss"],
-                "dlss_frame_generator",
-                "Needs DLSS as the frame generator",
-            ),
-            _ => return None,
-        };
-        Some(Needs {
-            key,
-            any_of,
-            id,
-            reason,
-        })
-    }
-
-    /// Whether it is listed: what it needs is chosen, and the option it needs is listed
-    /// itself. `chosen` gives an option's choice as its text, `default` for none.
-    pub fn listed(&self, chosen: &dyn Fn(&Setting) -> &'static str) -> bool {
-        let Some(needs) = self.needs() else {
-            return true;
-        };
-        let Some(other) = super::SETTINGS.iter().find(|s| s.key == needs.key) else {
-            return true;
-        };
-        needs.any_of.contains(&chosen(other)) && other.listed(chosen)
-    }
-
-    /// The control for its choices: a slider for five or more numbers (a
-    /// scale whose steps are many), buttons for up to four short choices
-    /// (all seen at once), a list for the rest (names too many or too long
-    /// for a row: sizes, upscalers, colours).
+    /// The control for its choices: a switch for off and on, a slider for
+    /// five or more numbers (a scale whose steps are many), buttons for a
+    /// few short choices, a list for the rest (names too many or too long
+    /// for a row: sizes, corners, languages).
     pub fn control(&self) -> Control {
+        let at = |text: &str| self.choices.iter().position(|c| c.text == text);
+        if let ([_, _], Some(off), Some(on)) = (self.choices, at("off"), at("on")) {
+            return Control::Switch(off, on);
+        }
         let numbers: Option<Vec<f64>> = self.choices.iter().map(|c| number(c.text)).collect();
         if let Some(numbers) = numbers
             && numbers.len() >= 5
@@ -271,51 +168,12 @@ impl Setting {
             order.sort_by(|&a, &b| numbers[a].total_cmp(&numbers[b]));
             return Control::Slider(order);
         }
-        // Default has a button of its own unless a choice stands for it.
-        let own = if self.as_default().is_some() {
-            0
-        } else {
-            "Default".len()
-        };
-        let letters = own + self.choices.iter().map(|c| c.text.len()).sum::<usize>();
+        let letters: usize = self.choices.iter().map(|c| c.text.len()).sum();
         if self.choices.len() <= SEGMENTS && letters <= SEGMENT_LETTERS {
             Control::Segments
         } else {
             Control::List
         }
-    }
-
-    /// The choice of an option given at the launch that is its default
-    /// (the one that leaves its variable out): it stands for Default in
-    /// the controls, which then have no Default of their own.
-    pub fn as_default(&self) -> Option<usize> {
-        self.choices.iter().position(|c| c.sets == Some(""))
-    }
-
-    /// `to` as it is kept: the choice that is the default kept as default.
-    pub fn kept(&self, to: Option<usize>) -> Option<usize> {
-        to.filter(|&i| Some(i) != self.as_default())
-    }
-
-    /// The choice that default gives, where one does: for an option given
-    /// at the launch, the one that leaves its variable out; else the one
-    /// whose text (or number) is the default's ([`Setting::default_text`]'s
-    /// value).
-    pub fn default_choice(&self) -> Option<usize> {
-        if let Some(i) = self.as_default() {
-            return Some(i);
-        }
-        let text = self
-            .target
-            .layer_default()
-            .or_else(|| title_default(self.key))?;
-        let first = text.split_whitespace().next().unwrap_or(text);
-        self.choices.iter().position(|c| {
-            c.text.eq_ignore_ascii_case(text)
-                || number(c.text)
-                    .zip(number(first))
-                    .is_some_and(|(a, b)| (a - b).abs() < 1e-6)
-        })
     }
 }
 
@@ -325,56 +183,16 @@ impl Page {
         format!("pages.{}.name", self.section())
     }
 
-    /// The id of the line under the page's tab in the languages' files: the page's own, or
-    /// the one the advanced pages of the title's fields share.
-    pub fn about_id(self) -> String {
-        if self.advanced() && self != Page::HdrGrading {
-            "pages.advanced.about".to_owned()
-        } else {
-            format!("pages.{}.about", self.section())
-        }
-    }
-
     /// The page's name as `text` gives it.
     pub fn name_in(self, text: impl Fn(&str, &'static str) -> &'static str) -> &'static str {
         text(&self.name_id(), self.name())
-    }
-
-    /// The line under the page's tab as `text` gives it.
-    pub fn about_in(self, text: impl Fn(&str, &'static str) -> &'static str) -> &'static str {
-        text(&self.about_id(), self.about())
-    }
-
-    /// What the page's options are, in a line under its tab.
-    pub fn about(self) -> &'static str {
-        match self {
-            Page::Display => {
-                "The game's output: its size and rate, its window and monitor, HDR, and the HUD on an ultrawide screen."
-            }
-            Page::Upscaling => {
-                "The size the game renders at, its anti-aliasing, the upscaler that brings it to the output, and frame generation."
-            }
-            Page::Effects => {
-                "The finished picture: its brightness and colour, sharpening, and the title's own screen effects."
-            }
-            Page::Controls => "The view, the prompts, the mouse, and PlayStation pads.",
-            Page::Launch => {
-                "How the game starts: tempo's language, the console it runs as, safe mode, its movies, the shaders compiled first, memory limits and the log."
-            }
-            Page::HdrGrading => {
-                "Grading of the HDR picture, for those who tune one by eye: the scene before it is tone mapped, and RenoDRT's own dials. Nothing in SDR."
-            }
-            _ => {
-                "Settings the title reads whose effect on this host is not known: each may change the picture, or nothing."
-            }
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::SETTINGS;
+    use crate::settings::{SECTIONS, SETTINGS};
 
     fn setting(key: &str) -> &'static Setting {
         SETTINGS.iter().find(|s| s.key == key).unwrap()
@@ -390,17 +208,31 @@ mod tests {
             "mouse_sensitivity",
             "vibrance",
             "lod_scale",
+            "scaling_mode",
         ] {
             assert!(
                 matches!(setting(key).control(), Control::Slider(_)),
                 "{key}"
             );
         }
-        for key in ["motion_blur", "reflex", "taa", "lighting_quality", "movies"] {
+        for key in [
+            "reflex",
+            "lighting_quality",
+            "movies",
+            "upscaler",
+            "frame_rate",
+        ] {
             assert_eq!(setting(key).control(), Control::Segments, "{key}");
         }
-        for key in ["resolution", "upscaler", "upscaler_mode", "ds_lightbar"] {
+        for key in ["resolution", "upscaler_mode", "ds_lightbar", "language"] {
             assert_eq!(setting(key).control(), Control::List, "{key}");
+        }
+        for key in ["motion_blur", "taa", "vignette", "ds_triggers", "mods"] {
+            let s = setting(key);
+            let Control::Switch(off, on) = s.control() else {
+                panic!("{key} is a switch");
+            };
+            assert_eq!((s.choices[off].text, s.choices[on].text), ("off", "on"));
         }
     }
 
@@ -422,120 +254,38 @@ mod tests {
         assert_eq!(scale.part(2.0), Some(2.0 / 3.0));
         assert_eq!(scale.part(99.0), None);
         assert!(scale.choices.iter().all(|c| scale.part(c.value).is_some()));
-        assert_eq!(scale.default_text(), "default: 2/3");
-    }
-
-    #[test]
-    fn the_default_is_a_choice_where_one_says_it() {
-        assert_eq!(setting("scaling_mode").default_choice(), Some(2));
-        assert_eq!(setting("gamma").default_choice(), Some(15));
-        assert_eq!(setting("upscaler_sharpening").default_choice(), Some(0));
-        assert_eq!(setting("upscaler").default_choice(), Some(0));
-        assert_eq!(setting("exposure").default_choice(), Some(6));
-        assert_eq!(setting("mouse_sensitivity").default_choice(), Some(4));
-        assert_eq!(setting("lighting_quality").default_choice(), None);
-    }
-
-    #[test]
-    fn what_an_option_needs_is_a_choice_of_an_option_listed_before_it() {
-        for (i, s) in SETTINGS.iter().enumerate() {
-            let Some(needs) = s.needs() else { continue };
-            let at = SETTINGS
-                .iter()
-                .position(|o| o.key == needs.key)
-                .unwrap_or_else(|| panic!("{}: no option {}", s.key, needs.key));
-            // (so that choosing in a row never moves the rows above it)
-            assert!(
-                at < i || s.page != SETTINGS[at].page,
-                "{} is listed before {}",
-                s.key,
-                needs.key
-            );
-            for text in needs.any_of {
-                assert!(
-                    *text == "default" || SETTINGS[at].choices.iter().any(|c| c.text == *text),
-                    "{}: {} is no choice of {}",
-                    s.key,
-                    text,
-                    needs.key
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn options_of_another_ones_choice_are_listed_with_it() {
-        let with = |upscaler: &'static str, rr: &'static str| {
-            move |s: &Setting| match s.key {
-                "upscaler" => upscaler,
-                "ray_reconstruction" => rr,
-                _ => "default",
-            }
-        };
-        assert!(setting("ray_reconstruction").listed(&with("dlss", "default")));
-        assert!(!setting("ray_reconstruction").listed(&with("default", "default")));
-        assert!(!setting("upscaler_mode").listed(&with("default", "default")));
-        assert!(!setting("ray_reconstruction").listed(&with("fsr", "default")));
-        assert!(!setting("rr_model").listed(&with("dlss", "default")));
-        assert!(setting("rr_model").listed(&with("dlss", "on")));
-        // Ray Reconstruction left on under another upscaler: its model goes with it.
-        assert!(!setting("rr_model").listed(&with("xess", "on")));
-        assert!(!setting("upscaler_mode").listed(&with("off", "default")));
-        assert!(setting("upscaler_mode").listed(&with("xess", "default")));
-        assert!(!setting("frame_generator").listed(&with("dlss", "default")));
-        assert!(setting("resolution").listed(&with("off", "default")));
     }
 
     #[test]
     fn an_id_is_made_of_what_stays_when_the_words_change() {
         assert_eq!(setting("hdr_peak").label_id(), "settings.hdr_peak.label");
         assert_eq!(setting("hdr_peak").about_id(), "settings.hdr_peak.about");
-        assert_eq!(
-            setting("hdr_peak").needs().unwrap().reason_id(),
-            "needs.hdr_on"
-        );
-        assert_eq!(Page::RayTracing.name_id(), "pages.ray_tracing.name");
-        assert_eq!(Page::Display.about_id(), "pages.display.about");
-        assert_eq!(Page::Water.about_id(), "pages.advanced.about");
-        assert_eq!(Page::HdrGrading.about_id(), "pages.hdr_grading.about");
+        assert_eq!(Page::Light.name_id(), "pages.light.name");
         assert_eq!(choice_id("skip intros"), "choices.skip_intros");
         assert_eq!(choice_id("the game's"), "choices.the_games");
-        assert_eq!(choice_id("pc (experimental)"), "choices.pc_experimental");
         assert_eq!(choice_id("1/1"), "choices.1_1");
-        // Two headings of one page have ids of their own.
-        for (i, a) in crate::settings::SECTIONS.iter().enumerate() {
-            for b in &crate::settings::SECTIONS[i + 1..] {
-                assert!(
-                    a.id != b.id || a.title == b.title,
-                    "{} and {}",
-                    a.title,
-                    b.title
-                );
-            }
+        // Two headings have ids of their own.
+        for (i, a) in SECTIONS.iter().enumerate() {
+            assert!(SECTIONS[i + 1..].iter().all(|b| a.id != b.id), "{}", a.id);
         }
     }
 
     #[test]
     fn a_text_is_asked_for_by_its_id_and_handed_the_english() {
         let english = |_: &str, english: &'static str| english;
-        assert_eq!(setting("hdr_peak").label_in(english), "HDR peak brightness");
+        assert_eq!(setting("hdr_peak").label_in(english), "Peak brightness");
         let ids = |id: &str, _: &'static str| -> &'static str {
             match id {
                 "settings.hdr_peak.label" => "label",
                 "pages.display.name" => "page",
                 "sections.hdr" => "heading",
-                "needs.hdr_on" => "reason",
                 _ => "?",
             }
         };
         assert_eq!(setting("hdr_peak").label_in(ids), "label");
         assert_eq!(Page::Display.name_in(ids), "page");
-        assert_eq!(heading_in(Page::Display, "HDR", ids), "heading");
-        assert_eq!(heading_in(Page::Display, "", ids), "");
-        assert_eq!(
-            setting("hdr_peak").needs().unwrap().reason_in(ids),
-            "reason"
-        );
+        let hdr = SECTIONS.iter().find(|s| s.id == "hdr").unwrap();
+        assert_eq!(hdr.title_in(ids), "heading");
         assert_eq!(shown_in("skip intros", |_, english| english), "Skip intros");
         assert_eq!(
             shown_in("skip intros", |id, _| if id == "choices.skip_intros" {
@@ -553,5 +303,6 @@ mod tests {
         assert_eq!(shown("playstation"), "PlayStation");
         assert_eq!(shown("d"), "D");
         assert_eq!(shown("skip intros"), "Skip intros");
+        assert_eq!(shown("3840x2160"), "3840×2160");
     }
 }

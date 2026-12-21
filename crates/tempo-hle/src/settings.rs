@@ -26,13 +26,12 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use tempo_game::hooks::SettingsManager;
 use tempo_game::settings::{
-    BLOCK_SIZE, Grade, Kind, Overlay, SETTINGS, Setting, Target, When, default_done, file, size,
-    size_of,
+    BLOCK_SIZE, Grade, Kind, Overlay, SETTINGS, Setting, Target, When, file, size, size_of,
 };
 
 pub use menu::{
-    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, NEXT_SUB, PREV_PAGE, PREV_SUB, RESET_ONE,
-    RESET_PAGE, RIGHT, TOGGLE, UP, click, input, wheel,
+    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RESET_ONE, RESET_PAGE, RIGHT,
+    TOGGLE, UP, click, input, wheel,
 };
 
 /// An option's value: one of its choices, or `None`, the title's own (the
@@ -71,35 +70,28 @@ impl Opt {
     /// options does not go through the title's settings manager.
     fn when(&self, live: bool) -> When {
         match self.def.when {
-            When::Now | When::Reset if !live && self.def.target.in_block() => {
-                When::Start("no hook of the condition of the settings manager's update")
-            }
+            // No hook of the condition of the settings manager's update.
+            When::Now | When::Reset if !live && self.def.target.in_block() => When::Start,
+            // None of DLSS, FSR and XeSS is there, or no hook of the title's frame reset.
             When::Reset
                 if matches!(
                     self.def.target,
                     Target::Upscaler | Target::UpscalerScale | Target::RayReconstruction
                 ) && !tempo_gpu::dlss::live() =>
             {
-                When::Start(
-                    "none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset",
-                )
+                When::Start
             }
             w => w,
         }
     }
 
+    /// A value for the log.
     fn text(&self, pick: Pick) -> String {
-        match pick {
-            Some(i) => self.def.choices[i].text.to_owned(),
-            None if self.def.target.layer_default().is_some()
-                || default_done(self.def.key).is_some() =>
-            {
-                self.def.default_text()
-            }
-            None => match self.title {
-                Some(v) => format!("default: {}", self.number(v)),
-                None => self.def.default_text(),
-            },
+        match (pick, self.def.target.layer_default(), self.title) {
+            (Some(i), ..) => self.def.choices[i].text.to_owned(),
+            (None, Some(own), _) => format!("default ({own})"),
+            (None, None, Some(v)) => format!("default ({})", self.number(v)),
+            (None, None, None) => "default".to_owned(),
         }
     }
 
@@ -283,15 +275,10 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         // (The earlier name for DLSS with Ray Reconstruction: `tempo_gpu::dlss::ask_upscaler`
         // turns it on.)
         Target::Upscaler if text.trim().eq_ignore_ascii_case("dlss-rr") => Some(3.0),
-        Target::Upscaler | Target::FrameGenerator => match text.trim() {
-            "0" if s.target == Target::Upscaler => Some(0.0),
-            "1" => Some(1.0),
-            "2" => Some(2.0),
-            t => s
-                .choices
-                .iter()
-                .find(|c| c.text.eq_ignore_ascii_case(t))
-                .map(|c| c.value),
+        // (and by a name the file knew it by: `off` for the title's own upscaler)
+        Target::Upscaler | Target::FrameGenerator => match file::pick(s, text.trim()) {
+            Some(Some(i)) => Some(s.choices[i].value),
+            _ => None,
         },
         // A strength from 0 to 1, or off.
         Target::Exposure => match text.trim() {
@@ -444,9 +431,9 @@ fn ours_status(def: &Setting) -> String {
         Target::Upscaler | Target::UpscalerScale => tempo_gpu::dlss::status(),
         Target::RayReconstruction => tempo_gpu::dlss::rr_status(),
         Target::Sharpening => tempo_gpu::sharpen::status(),
-        Target::Exposure => tempo_gpu::planes::exposure_status(),
         Target::HdrTonemap => tempo_gpu::tonemap::status(),
         Target::RrGlass
+        | Target::Exposure
         | Target::HudPlacement
         | Target::HudScale
         | Target::PerfOverlay(_)
@@ -938,11 +925,15 @@ pub unsafe fn applying(block: *mut u8) {
     let first = !s.applied;
     s.applied = true;
     let mut ours = Vec::new();
+    let mut own = Vec::new();
     for o in &mut s.opts {
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
+        if (first || o.written().is_none()) && o.title != Some(was) {
+            own.push(format!("{}={}", o.def.key, o.number(was)));
+        }
         match o.written() {
             None => o.title = Some(was),
             Some(v) => {
@@ -966,6 +957,12 @@ pub unsafe fn applying(block: *mut u8) {
                 }
             }
         }
+    }
+    if !own.is_empty() {
+        tracing::info!(
+            "settings: the title's own values, new in this apply: {}",
+            own.join(" ")
+        );
     }
     // The frames are paced by the cap the block now holds (`tempo_gpu::frame::cap`): the
     // interval the title asks after this apply is the cap's before it.

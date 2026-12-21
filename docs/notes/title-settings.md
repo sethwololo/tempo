@@ -1,0 +1,108 @@
+# The title's own graphics settings
+
+What the title sets each field of its graphics settings to while nobody chooses, in the build this
+tree runs (1.0.2.1 for the Series X). The settings' `Default` stands for these, and a page says them.
+
+## The title picks its settings by the console it finds, and two consoles differ in 22 of 72 options
+
+The layer reads the settings block as the title brings it to its first apply, before it puts any
+row of the settings file over it, and says it in the log ("the title's own values").
+Two runs from a settings file with no row chosen, one with `--console series-x` and one with
+`--console series-s`, gave the values below. They are written as the settings file writes them; a
+number that is an enumeration's is given as the choice of the option that stands for it.
+
+Where the two differ:
+
+| Option | Series X | Series S |
+|---|---|---|
+| `resolution` | 3840x2160 | 1920x1080 |
+| `directional_shadow_quality` | high | medium |
+| `local_shadow_quality` | high | low |
+| `tessellation` | high | low |
+| `bvh_quality` | high | low |
+| `decoration_resolution_shift` | full | 1/2 |
+| `grass_lod` | 1 | 0.8 |
+| `hair_gpu_memory_budget` | high | low |
+| `hair_simulation_quality` | high | low |
+| `texture_streaming_quality` | medium | low |
+| `shadow_alpha_shadow_quality` | medium | low |
+| `shadow_alpha_tinted_shadows` | on | off |
+| `shadow_grass_shadows` | medium | low |
+| `tree_quality` | medium | low |
+| `imposter_quality` | medium | low |
+| `vehicle_max_texture_quality` | ultra | medium |
+| `vehicle_hd_count` | 2 | 0 |
+| `volumetrics_lighting_quality` | medium | low |
+| `water_simulation_quality` | high | medium |
+| `water_surface_wave_sim_quality` | high | medium |
+| `weapon_max_texture_quality` | medium | low |
+| `timecycle_quality` | medium | low |
+| `manual_mip_bias` | 0 | -1.5 |
+
+The same on both:
+
+| Option | Value |
+|---|---|
+| `frame_rate` | 30 |
+| `scaling_mode` | 2/3 |
+| `taa` | on |
+| `motion_blur` | on |
+| `motion_blur_limit` | 16 |
+| `motion_blur_scale` | 1 |
+| `gamma` | 15 |
+| `global_illumination_quality` | medium |
+| `lighting_quality` | medium |
+| `mirror_quality` | high |
+| `particle_quality` | medium |
+| `reflection_quality` | low |
+| `subsurface_scatter_quality` | medium |
+| `volumetrics_quality` | the game's |
+| `water_quality` | the game's |
+| `async_compute_enabled` | on |
+| `alpha_transmission` | high |
+| `damage_models_enabled` | on |
+| `decal_quality` | high |
+| `deepsurface_quality` | high |
+| `directional_screen_space_shadow_quality` | 0 |
+| `fur_display_quality` | medium |
+| `lod_scale` | 1 |
+| `tex_lod_scale_global` | 1 |
+| `small_cull_threshold` | 1 |
+| `max_tex_upgrades_per_frame` | 5 |
+| `lens_flares_screen_res_div_exponent` | 1/4 |
+| `ped_max_texture_quality` | ultra |
+| `ped_prop_max_texture_quality` | ultra |
+| `pom_quality` | medium |
+| `rt_directional_shadows` | low |
+| `rt_local_shadows` | off |
+| `rt_lod_light_shadows` | off |
+| `rt_dynamic_shadows` | on |
+| `shadow_long_shadows` | off |
+| `shadow_particle_shadows` | on |
+| `shadow_soft_shadows` | high |
+| `ssro_sample_count` | 2 |
+| `transfer_queues_enabled` | on |
+| `tree_tessellation_enabled` | off |
+| `vehicle_lod_bias` | 0 |
+| `volumetrics_raymarch_resolution_unclamped` | off |
+| `water_lighting_quality` | high |
+| `water_reflection_res_x` | 512 |
+| `water_reflection_res_y` | 256 |
+| `water_reflection_ssr` | on |
+| `water_tessellation_quality` | low |
+| `world_height_shadow_quality` | 0 |
+| `map_msaa` | off |
+| `vrs_enabled` | off |
+
+Three of them are not what the field alone says:
+
+- `scaling_mode` is 0 in the block, which is 1/1, and the title renders at two thirds of the output
+  whatever it is ([title-render-size.md](title-render-size.md)): the option's default says 2/3.
+- `volumetrics_quality` and `water_quality` hold 4, the title's Custom: each part of the fog or of
+  the water then goes by a field of its own, so the option says "the game's".
+- `hdr_brightness`, `hdr_peak` and `hdr_black_level` are left out: the title takes them from the
+  display it is told of.
+
+Source: observed — 2026-12-21, on an RTX 4090 with a 3840x2160 display, one run as each console,
+ended 45 s after the first apply.
+Used by: `tempo_game::settings::Setting::default_value` (`settings/own.rs`).
