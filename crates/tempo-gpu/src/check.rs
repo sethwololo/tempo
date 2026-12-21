@@ -103,7 +103,8 @@ pub fn host() -> Host {
     }
 }
 
-fn default_adapter() -> Option<Adapter> {
+/// The default adapter, asked of DXGI.
+pub fn default_adapter() -> Option<Adapter> {
     // SAFETY: plain DXGI queries; the description is written by the call.
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;

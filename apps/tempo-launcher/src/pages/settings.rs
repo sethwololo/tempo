@@ -7,9 +7,14 @@
 //!
 //! An option of another one's choice comes with that choice and goes with it, set in under it.
 //! The further options of a page come when they are asked for, or changed.
+//!
+//! Two more lists stand under the pages: what this computer speaks for beside what is chosen
+//! (`tempo_game::settings::advice`), each with why and a button that takes it, and every option
+//! away from its default.
 
 use eframe::egui;
 use egui::{Align2, FontId, Rect, RichText, Stroke, pos2, vec2};
+use tempo_game::settings::advice::{Advice, advice};
 use tempo_game::settings::{Page, Placed, Setting, When, laid_out, placed};
 use tempo_theme::text::{tr, tr_or, trf};
 use tempo_theme::{colour, controls, semibold};
@@ -22,6 +27,8 @@ use crate::App;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum View {
     Page(Page),
+    /// The options this computer speaks for another choice of.
+    ThisPc,
     /// Every option away from its default, under its page's name.
     Changed,
 }
@@ -115,9 +122,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     };
     part(column, "pages", &mut |ui| pages(app, ui, &o));
     part(list, "options", &mut |ui| {
-        if let Some((s, to)) = options_shown(app, ui, &o) {
-            changes.push((s, to));
-        }
+        changes.extend(options_shown(app, ui, &o));
     });
     part(info.shrink2(vec2(22.0, 22.0)), "info", &mut |ui| {
         changes.extend(about(app, ui, &o));
@@ -128,8 +133,22 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// What this computer speaks for beside what is chosen, but of an option something holds over
+/// the file; `None` while the computer is being looked at, `Err` with why it could not be.
+fn advised(app: &App, o: &Options) -> Option<Result<Vec<Advice>, String>> {
+    let system = match app.system.as_ref()?.get()? {
+        Ok(system) => system,
+        Err(why) => return Some(Err(why.clone())),
+    };
+    let machine = system.machine(o.output);
+    let mut all = o.with_now(|now| advice(now, &machine, None));
+    all.retain(|a| o.held(a.placed.setting).is_none());
+    Some(Ok(all))
+}
+
 /// The pages, under the field that searches them all.
 fn pages(app: &mut App, ui: &mut egui::Ui, o: &Options) {
+    let advised = advised(app, o).and_then(Result::ok).map_or(0, |a| a.len());
     let inner = ui
         .max_rect()
         .with_min_x(ui.max_rect().left() + 16.0)
@@ -176,6 +195,7 @@ fn pages(app: &mut App, ui: &mut egui::Ui, o: &Options) {
                 line.center().y,
                 Stroke::new(1.0_f32, colour::LINE),
             );
+            item(ui, View::ThisPc, tr("common.for_this_pc"), advised);
             let all = counts.iter().sum();
             item(ui, View::Changed, tr("common.changed"), all);
         });
@@ -225,20 +245,21 @@ fn listed(ui: &mut egui::Ui, name: &str, shown: bool, changed: usize) -> bool {
     item.clicked()
 }
 
-/// The options the list has: those of the page shown, those found, or those changed; and the
-/// value chosen for one of them.
-fn options_shown(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    o: &Options,
-) -> Option<(&'static Setting, Pick)> {
+/// The options the list has: those of the page shown, those found, those this computer speaks
+/// for, or those changed; and the values chosen.
+fn options_shown(app: &mut App, ui: &mut egui::Ui, o: &Options) -> Vec<(&'static Setting, Pick)> {
     let running = app.game.running();
+    let advised = match app.settings.view {
+        View::ThisPc => advised(app, o),
+        _ => None,
+    };
     let page = &mut app.settings;
     let search = page.search.trim().to_lowercase();
-    let mut chosen = None;
+    let mut chosen = Vec::new();
     let list = match page.view {
         _ if !search.is_empty() => "found",
         View::Page(page) => page.section(),
+        View::ThisPc => "advised",
         View::Changed => "changed",
     };
     egui::ScrollArea::vertical()
@@ -261,7 +282,11 @@ fn options_shown(
                     });
                     ui.add_space(14.0);
                 }
-                chosen = match page.view {
+                let one = match page.view {
+                    View::ThisPc if search.is_empty() => {
+                        chosen = this_pc(page, ui, o, advised);
+                        None
+                    }
                     _ if !search.is_empty() => {
                         let found = |p: &&'static Placed| matches(p, &search);
                         let rows = o.with_now(|now| {
@@ -271,7 +296,7 @@ fn options_shown(
                         by_page(page, ui, o, rows, tr("launcher.settings.nothing_found"))
                     }
                     View::Page(shown) => of_page(page, ui, o, shown),
-                    View::Changed => {
+                    View::ThisPc | View::Changed => {
                         let rows = o.with_now(|now| now.all_changed());
                         by_page(
                             page,
@@ -282,9 +307,131 @@ fn options_shown(
                         )
                     }
                 };
+                chosen.extend(one);
             });
         });
     chosen
+}
+
+/// What this computer speaks for, each with why and a button that takes it, and one that takes
+/// them all; the values taken.
+fn this_pc(
+    page: &mut SettingsPage,
+    ui: &mut egui::Ui,
+    o: &Options,
+    advised: Option<Result<Vec<Advice>, String>>,
+) -> Vec<(&'static Setting, Pick)> {
+    let mut taken = Vec::new();
+    let said = |ui: &mut egui::Ui, text: &str, ink| {
+        let inner = egui::Margin::symmetric(PAD as i8, 0);
+        egui::Frame::new()
+            .inner_margin(inner)
+            .show(ui, |ui| prose(ui, text, 14.5, ink));
+    };
+    let all = match advised {
+        None => {
+            said(ui, tr("common.looking_at_this_pc"), colour::DIM);
+            return taken;
+        }
+        Some(Err(why)) => {
+            said(ui, &trf("common.not_checked", &[&why]), colour::ERROR);
+            return taken;
+        }
+        Some(Ok(all)) => all,
+    };
+    if all.is_empty() {
+        said(ui, tr("common.nothing_to_suggest"), colour::TEXT);
+    } else {
+        said(ui, tr("advice.about"), colour::DIM);
+        ui.add_space(GAP);
+    }
+    for (i, a) in all.iter().enumerate() {
+        // (said once where the one before has it too)
+        let why = i == 0 || all[i - 1].why != a.why;
+        if suggestion(page, ui, o, a, why) {
+            taken.push((a.placed.setting, Some(a.to)));
+        }
+    }
+    ui.add_space(GAP);
+    if all.len() > 1 {
+        ui.horizontal(|ui| {
+            ui.add_space(PAD);
+            if ui.button(tr("advice.use_all")).clicked() {
+                taken.extend(all.iter().map(|a| (a.placed.setting, Some(a.to))));
+            }
+        });
+        ui.add_space(GAP);
+    }
+    said(ui, tr("advice.in_the_game"), colour::DIM);
+    taken
+}
+
+/// One option this computer speaks for: its name and what it is at, with `why` the reason, and
+/// the button that takes the other choice. True when pressed.
+fn suggestion(
+    page: &mut SettingsPage,
+    ui: &mut egui::Ui,
+    o: &Options,
+    a: &Advice,
+    why: bool,
+) -> bool {
+    let s = a.placed.setting;
+    let text = match s.choices[a.to].text {
+        "on" => tr("advice.turn_on").to_owned(),
+        _ => trf("advice.use", &[&o.said(s, Some(a.to))]),
+    };
+    let ground = match page.at == Some(s.key) {
+        true => colour::RAISED,
+        false => egui::Color32::TRANSPARENT,
+    };
+    let frame = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(PAD as i8, 12))
+        .corner_radius(4.0)
+        .fill(ground);
+    let shown = frame.show(ui, |ui| {
+        let whole = ui.available_width();
+        let button = super::button_width(ui, &text).ceil();
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let words = whole - button - 24.0;
+            ui.allocate_ui_with_layout(
+                vec2(words, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(words);
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let now = match o.current(s) {
+                        Ok(pick) => o.said(s, pick),
+                        Err(text) => text,
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let name = RichText::new(s.label_in(tr_or));
+                        ui.label(name.font(semibold(15.0)).color(colour::IVORY));
+                        let now = RichText::new(trf("advice.now", &[&now]));
+                        ui.label(now.size(14.5).color(colour::DIM));
+                    });
+                    if !why {
+                        return;
+                    }
+                    let figures: Vec<&dyn std::fmt::Display> = a
+                        .figures
+                        .iter()
+                        .map(|f| f as &dyn std::fmt::Display)
+                        .collect();
+                    prose(ui, &trf(a.why, &figures), 14.5, colour::TEXT);
+                },
+            );
+            ui.add_space(24.0);
+            ui.button(text)
+        })
+        .inner
+    });
+    let button = shown.inner;
+    if ui.rect_contains_pointer(shown.response.rect) || button.has_focus() {
+        page.at = Some(s.key);
+    }
+    button.clicked()
 }
 
 /// Whether the option `p` is one searched for: by its name, its heading or its page's, what it

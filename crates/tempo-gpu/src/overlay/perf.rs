@@ -171,6 +171,11 @@ pub(crate) fn second(
     COPIED.store((copied_mb as f32).to_bits(), Ordering::Relaxed);
     if frame_ms > 0.0 {
         let idle = idle_ms.clamp(0.0, frame_ms);
+        PLAYED.lock().unwrap_or_else(|e| e.into_inner()).add(
+            frame_ms,
+            frame_ms - idle,
+            super::blurred(),
+        );
         GPU_MS.store(((frame_ms - idle) as f32).to_bits(), Ordering::Relaxed);
         CPU_MS.store(
             ((frame_ms - stood_ms.clamp(0.0, frame_ms)) as f32).to_bits(),
@@ -178,6 +183,65 @@ pub(crate) fn second(
         );
         IDLE_MS.store((idle as f32).to_bits(), Ordering::Relaxed);
     }
+}
+
+/// The frames of the last minute of play, a stretch at a time (a frame's time and the card's
+/// share of it, in milliseconds), without those the menu was open in: the title draws next to
+/// nothing under it.
+struct Play {
+    stretches: std::collections::VecDeque<(f64, f64)>,
+    /// The menu was open in the last one: the one after it may have some of that too.
+    held: bool,
+}
+
+static PLAYED: std::sync::Mutex<Play> = std::sync::Mutex::new(Play {
+    stretches: std::collections::VecDeque::new(),
+    held: false,
+});
+
+impl Play {
+    /// The meter counts one every five seconds: a minute of them, and half of one at the least
+    /// to go by.
+    const MOST: usize = 12;
+    const LEAST: usize = 6;
+
+    fn add(&mut self, frame_ms: f64, card_ms: f64, held: bool) {
+        if !std::mem::replace(&mut self.held, held) && !held {
+            if self.stretches.len() == Self::MOST {
+                self.stretches.pop_front();
+            }
+            self.stretches.push_back((frame_ms, card_ms));
+        }
+    }
+
+    /// The middle one's frames a second, and the card's time that one in ten went over.
+    fn figures(&self) -> Option<(f64, f64)> {
+        let n = self.stretches.len();
+        if n < Self::LEAST {
+            return None;
+        }
+        let sorted = |of: fn(&(f64, f64)) -> f64| {
+            let mut all: Vec<f64> = self.stretches.iter().map(of).collect();
+            all.sort_by(f64::total_cmp);
+            all
+        };
+        Some((
+            1000.0 / sorted(|s| s.0)[n / 2],
+            sorted(|s| s.1)[(n * 9 / 10).min(n - 1)],
+        ))
+    }
+}
+
+/// The last minute of play: its frames a second and the card's time for a frame in milliseconds.
+/// `None` before half a minute of it.
+pub fn played() -> Option<(f64, f64)> {
+    PLAYED.lock().unwrap_or_else(|e| e.into_inner()).figures()
+}
+
+/// What was played so far says nothing of what comes: an option changed.
+pub fn play_anew() {
+    let mut play = PLAYED.lock().unwrap_or_else(|e| e.into_inner());
+    play.stretches.clear();
 }
 
 /// The process's processor time over the last half second or more, as a share of all the PC's processors in percent
@@ -546,6 +610,31 @@ mod sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_minute_is_what_was_played_with_the_menu_closed() {
+        let mut play = Play {
+            stretches: std::collections::VecDeque::new(),
+            held: false,
+        };
+        for _ in 0..Play::LEAST - 1 {
+            play.add(20.0, 15.0, false);
+        }
+        assert_eq!(play.figures(), None);
+        // The menu open, and the stretch it closes in.
+        play.add(4.0, 1.0, true);
+        play.add(9.0, 6.0, false);
+        assert_eq!(play.figures(), None);
+        play.add(20.0, 15.0, false);
+        assert_eq!(play.figures(), Some((50.0, 15.0)));
+        for _ in 0..Play::MOST - 2 {
+            play.add(16.0, 10.0, false);
+        }
+        play.add(40.0, 30.0, false);
+        play.add(40.0, 30.0, false);
+        assert_eq!(play.stretches.len(), Play::MOST);
+        assert_eq!(play.figures(), Some((62.5, 30.0)));
+    }
     use crate::hostmem::Pool;
 
     #[test]

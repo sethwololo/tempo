@@ -10,6 +10,7 @@
 //! at +0x4E0 and its video part at +0x628. Offsets here are of the
 //! block, as read in the title's code.
 
+pub mod advice;
 pub mod file;
 mod layout;
 mod own;
@@ -819,7 +820,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "crowd_density",
         label: "Pedestrians",
-        about: "Fewer people in the street ease the CPU in crowded places.",
+        about: "Fewer people in the street ease the CPU in crowded places. Those already there stay until you move on.",
         target: Target::PeopleDensity,
         choices: NONE_TO_HALF_MORE,
         when: When::Now,
@@ -828,7 +829,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "traffic_density",
         label: "Traffic",
-        about: "Fewer cars ease the CPU in crowded places.",
+        about: "Fewer cars ease the CPU in crowded places. Those already there stay until you move on.",
         target: Target::TrafficDensity,
         choices: NONE_TO_HALF_MORE,
         when: When::Now,

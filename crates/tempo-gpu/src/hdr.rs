@@ -153,6 +153,11 @@ fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {
     Some(all[picked])
 }
 
+/// Whether Windows has HDR on for a display, whatever the run was asked.
+pub fn windows_hdr() -> bool {
+    output_desc().is_some_and(|d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+}
+
 /// Which of the displays to go by: the first in HDR, else the first.
 fn pick_output<T>(all: &[T], hdr: impl Fn(&T) -> bool) -> Option<usize> {
     all.iter().position(hdr).or((!all.is_empty()).then_some(0))

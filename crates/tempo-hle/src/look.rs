@@ -98,6 +98,7 @@ pub(crate) enum Key {
 }
 
 /// What a prompt says and the buttons or keys it is pressed with.
+#[derive(Clone, Copy)]
 pub(crate) struct Hint {
     pub pad: &'static [Button],
     pub keys: &'static [Key],

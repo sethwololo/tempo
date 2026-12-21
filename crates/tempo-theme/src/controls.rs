@@ -228,6 +228,8 @@ pub fn stop_at(place: Rect, stops: usize, x: f32) -> usize {
 /// What stands at a field's ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ends {
+    /// Nothing: the field is a button.
+    None,
     /// A list opens under it.
     Opens,
     /// The value before and the one after are a press away: whether there is one at each side.
@@ -251,6 +253,7 @@ pub fn field_width<'a>(
         })
         .fold(0.0, f32::max);
     let around = match ends {
+        Ends::None => 2.0 * BESIDE,
         Ends::Opens => BESIDE + ARROW,
         Ends::Steps(..) => 2.0 * ARROW,
     };
@@ -282,6 +285,15 @@ pub fn field(
     let font = FontId::proportional(size.text);
     let middle = place.center().y;
     match ends {
+        Ends::None => {
+            painter.with_clip_rect(place.shrink2(vec2(4.0, 0.0))).text(
+                place.center(),
+                Align2::CENTER_CENTER,
+                text,
+                font,
+                tone(changed),
+            );
+        }
         Ends::Opens => {
             let room = Rect::from_min_max(
                 pos2(place.left() + BESIDE, place.top()),

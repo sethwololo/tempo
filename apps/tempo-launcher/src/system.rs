@@ -13,6 +13,7 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use tempo_game::settings::advice::Machine;
 use tempo_theme::text::{tr, trf};
 
 /// `tempo check`'s lines, by their keys.
@@ -48,6 +49,30 @@ impl System {
         self.get("driver")
     }
 
+    /// The card's own memory, in MiB.
+    fn memory(&self) -> Option<u64> {
+        self.get("memory")?.trim_end_matches(" MB").parse().ok()
+    }
+
+    /// The computer, for the options it speaks for (`tempo_game::settings::advice`), its picture
+    /// `output` large.
+    pub fn machine(&self, output: (u32, u32)) -> Machine {
+        let vendor = self
+            .get("vendor")
+            .and_then(|v| u32::from_str_radix(v, 16).ok());
+        let mut upscalers = vec!["dlss", "fsr", "xess"];
+        upscalers.retain(|u| self.get(u) == Some("yes"));
+        Machine {
+            card: self.get("adapter").unwrap_or_default().to_owned(),
+            vendor: vendor.unwrap_or(0),
+            memory: self.memory().unwrap_or(0) << 20,
+            fast_cores: self.get("cores").and_then(|n| n.parse().ok()).unwrap_or(0),
+            windows_hdr: self.get("hdr") == Some("yes"),
+            output,
+            upscalers,
+        }
+    }
+
     fn nvidia(&self) -> bool {
         self.get("vendor") == Some("10DE")
     }
@@ -58,10 +83,7 @@ impl System {
             .get("adapter")
             .unwrap_or_else(|| tr("launcher.system.no_card_found"))
             .to_owned();
-        if let Some(mb) = self
-            .get("memory")
-            .and_then(|m| m.trim_end_matches(" MB").parse::<u64>().ok())
-        {
+        if let Some(mb) = self.memory() {
             line.push_str(&format!(", {:.0} GB", mb as f64 / 1024.0));
         }
         if let Some(driver) = self.get("driver") {
@@ -308,8 +330,27 @@ shader-heap    yes: 1024 MiB
 windows        26300
 processor      AMD Ryzen 7 9800X3D 8-Core Processor
 threads        16
+cores          8
+hdr            no
 software       none
 ";
+
+    #[test]
+    fn the_computer_is_read_for_what_it_speaks_for() {
+        let machine = System::parse(GOOD).machine((2560, 1440));
+        let expected = Machine {
+            card: "NVIDIA GeForce RTX 4090".to_owned(),
+            vendor: 0x10DE,
+            memory: 24138 << 20,
+            fast_cores: 8,
+            windows_hdr: false,
+            output: (2560, 1440),
+            upscalers: vec!["dlss"],
+        };
+        assert_eq!(machine, expected);
+        // (an older `tempo check` says less: what it leaves out is not known)
+        assert_eq!(System::parse("").machine((0, 0)), Machine::default());
+    }
 
     #[test]
     fn a_computer_with_all_the_layer_needs_has_no_findings() {

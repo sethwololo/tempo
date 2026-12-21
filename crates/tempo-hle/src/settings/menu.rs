@@ -9,7 +9,8 @@
 //! (`crate::modules::lifecycle::constrain`).
 //!
 //! It shows the pages of `tempo_game::settings` (which options are there goes by the others'
-//! choices, `settings::Now`) and one more, of every option away from its default. Left and
+//! choices, `settings::Now`) and two more: what this computer speaks for beside what is chosen
+//! (`settings::advice`), and every option away from its default. Left and
 //! right change the option the cursor is on; what is chosen is written to the file at once,
 //! and given to the title at once or at its next start, except that a change the title makes
 //! its renderer's resources again for waits until the player stops changing it
@@ -25,6 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use tempo_game::settings::advice::{Advice, Machine, Played, advice};
 use tempo_game::settings::{
     Console, Control, Now, Page, Placed, SETTINGS, Setting, Target, When, file, from_the_display,
     shown_in, size_of,
@@ -103,18 +105,21 @@ impl Swallow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Page(Page),
+    /// The options this computer speaks for another choice of, whatever their page.
+    ThisPc,
     /// Every option away from its default, whatever its page.
     Changed,
 }
 
 /// The tabs, in the order the shoulders turn them.
-const TABS: [Tab; Page::ALL.len() + 1] = {
-    let mut tabs = [Tab::Changed; Page::ALL.len() + 1];
+const TABS: [Tab; Page::ALL.len() + 2] = {
+    let mut tabs = [Tab::Changed; Page::ALL.len() + 2];
     let mut i = 0;
     while i < Page::ALL.len() {
         tabs[i] = Tab::Page(Page::ALL[i]);
         i += 1;
     }
+    tabs[i] = Tab::ThisPc;
     tabs
 };
 
@@ -124,6 +129,8 @@ enum Item {
     Option(&'static Placed),
     /// Shows the page's further options, or puts them away.
     More,
+    /// Takes every choice this computer speaks for.
+    All,
 }
 
 impl Item {
@@ -132,6 +139,7 @@ impl Item {
         match self {
             Item::Option(p) => p.setting.key,
             Item::More => "",
+            Item::All => "all",
         }
     }
 }
@@ -180,6 +188,9 @@ pub(super) struct Menu {
     device: Device,
     /// A PlayStation controller was connected as the menu opened.
     playstation_pad: bool,
+    /// The computer, and the last minute played, as the menu opened.
+    machine: Machine,
+    played: Option<Played>,
 }
 
 /// Where the option of `key` is in the state's options, which are in the table's order.
@@ -226,8 +237,52 @@ fn console() -> Console {
     }
 }
 
+/// The computer, for what it speaks for.
+fn machine() -> Machine {
+    use tempo_gpu::dlss::{DLSS, FSR, XESS, there};
+    static CARD: std::sync::OnceLock<Machine> = std::sync::OnceLock::new();
+    let card = CARD.get_or_init(|| {
+        let adapter = tempo_gpu::check::default_adapter();
+        let upscalers = [("dlss", DLSS), ("fsr", FSR), ("xess", XESS)];
+        Machine {
+            card: adapter.as_ref().map_or(String::new(), |a| a.name.clone()),
+            vendor: adapter.as_ref().map_or(0, |a| a.vendor),
+            memory: adapter.as_ref().map_or(0, |a| a.memory),
+            fast_cores: tempo_gpu::cpus::Topology::detect().fast_cores,
+            upscalers: upscalers
+                .into_iter()
+                .filter(|u| there(u.1))
+                .map(|u| u.0)
+                .collect(),
+            ..Machine::default()
+        }
+    });
+    Machine {
+        windows_hdr: tempo_gpu::hdr::windows_hdr(),
+        ..card.clone()
+    }
+}
+
+/// What this computer speaks for beside what is chosen, but of an option the environment holds.
+fn advised(s: &State) -> Vec<Advice> {
+    let output = place_of("resolution").and_then(|o| s.opts[o].output(chosen(s, o)));
+    let machine = Machine {
+        output: output.unwrap_or_default(),
+        ..s.menu.machine.clone()
+    };
+    let mut all = with_now(s, |now| advice(now, &machine, s.menu.played));
+    all.retain(|a| place_of(a.placed.setting.key).is_some_and(|o| s.opts[o].env.is_none()));
+    all
+}
+
 /// What the cursor can stand on in tab `tab`, from the top.
 fn items(s: &State, tab: usize) -> Vec<Item> {
+    if TABS[tab] == Tab::ThisPc {
+        let advised = advised(s);
+        let all = (advised.len() > 1).then_some(Item::All);
+        let options = advised.iter().map(|a| Item::Option(a.placed));
+        return options.chain(all).collect();
+    }
     with_now(s, |now| match TABS[tab] {
         Tab::Page(page) => {
             let rows = now.page(page, s.menu.more[page as usize]);
@@ -235,6 +290,7 @@ fn items(s: &State, tab: usize) -> Vec<Item> {
             rows.into_iter().map(Item::Option).chain(more).collect()
         }
         Tab::Changed => now.all_changed().into_iter().map(Item::Option).collect(),
+        Tab::ThisPc => unreachable!("above"),
     })
 }
 
@@ -251,7 +307,7 @@ fn under_cursor(s: &State) -> Option<usize> {
     let items = items(s, s.menu.tab);
     match items.get(cursor(s, s.menu.tab, &items))? {
         Item::Option(p) => place_of(p.setting.key),
-        Item::More => None,
+        Item::More | Item::All => None,
     }
 }
 
@@ -286,6 +342,9 @@ pub fn input(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             s.menu.swallow = None;
             s.menu.device = look::device();
             s.menu.playstation_pad = crate::modules::gameinput::playstation_pad_present();
+            s.menu.machine = machine();
+            s.menu.played =
+                tempo_gpu::overlay::perf::played().map(|(fps, card_ms)| Played { fps, card_ms });
             show(s);
             crate::modules::lifecycle::constrain(true);
         }
@@ -377,7 +436,9 @@ fn close(s: &mut State) {
 fn act_on(s: &mut State, act: u32) {
     s.menu.note = None;
     if act & RESET_PAGE != 0 {
-        ask_reset(s);
+        if TABS[s.menu.tab] != Tab::ThisPc {
+            ask_reset(s);
+        }
         return;
     }
     s.menu.reset_asked = None;
@@ -403,6 +464,12 @@ fn act_on(s: &mut State, act: u32) {
     }
     match items.get(at) {
         Some(Item::More) if act & CONFIRM != 0 => show_more(s),
+        Some(Item::All) if act & CONFIRM != 0 => take_all(s),
+        Some(Item::Option(p)) if TABS[tab] == Tab::ThisPc => {
+            if act & (RIGHT | CONFIRM) != 0 {
+                take(s, p.setting.key);
+            }
+        }
         Some(Item::Option(p)) => {
             let Some(o) = place_of(p.setting.key) else {
                 return;
@@ -436,6 +503,29 @@ fn show_more(s: &mut State) {
     if let Tab::Page(page) = TABS[s.menu.tab] {
         s.menu.more[page as usize] ^= true;
     }
+}
+
+/// The option of `key` at what this computer speaks for.
+fn take(s: &mut State, key: &str) {
+    let of = |a: &Advice| a.placed.setting.key == key;
+    let (Some(a), Some(o)) = (advised(s).into_iter().find(of), place_of(key)) else {
+        return;
+    };
+    set(s, o, Some(a.to));
+    if s.menu.note.is_none() {
+        let label = a.placed.setting.label_in(tr_or);
+        let to = pick_text(&s.opts[o], Some(a.to));
+        s.menu.note = Some(trf("advice.is_at", &[&label, &to]));
+    }
+}
+
+/// Every option at what this computer speaks for.
+fn take_all(s: &mut State) {
+    for a in advised(s) {
+        take(s, a.placed.setting.key);
+    }
+    settle(s);
+    s.menu.note = Some(tr("advice.all_taken").to_owned());
 }
 
 /// Puts the cursor on item `at` of the tab shown and scrolls the list so that it is seen, its
@@ -503,7 +593,9 @@ fn bands(tab: usize, items: &[Item]) -> Vec<Band> {
             Item::Option(p) => {
                 let (id, title) = match TABS[tab] {
                     Tab::Page(_) => (p.section.id, p.section.title_in(tr_or)),
-                    Tab::Changed => (p.section.page.section(), p.section.page.name_in(tr_or)),
+                    Tab::ThisPc | Tab::Changed => {
+                        (p.section.page.section(), p.section.page.name_in(tr_or))
+                    }
                 };
                 if id != over {
                     over = id;
@@ -515,7 +607,7 @@ fn bands(tab: usize, items: &[Item]) -> Vec<Band> {
                 }
                 put(draw::ROW, 0.0, What::Item(i));
             }
-            Item::More => put(draw::MORE, draw::OVER_MORE, What::Item(i)),
+            Item::More | Item::All => put(draw::MORE, draw::OVER_MORE, What::Item(i)),
         }
     }
     bands
@@ -616,6 +708,7 @@ fn reset_one(s: &mut State, o: usize) {
 fn tab_name(tab: usize) -> &'static str {
     match TABS[tab] {
         Tab::Page(page) => page.name_in(tr_or),
+        Tab::ThisPc => tr("common.for_this_pc"),
         Tab::Changed => tr("common.changed"),
     }
 }
@@ -646,6 +739,7 @@ fn reset_tab(s: &mut State, tab: usize) {
         let here = s.opts[o].def.place().is_some_and(|p| match TABS[tab] {
             Tab::Page(page) => p.section.page == page,
             Tab::Changed => true,
+            Tab::ThisPc => false,
         });
         if here && s.opts[o].env.is_none() && s.opts[o].wanted.is_some() {
             change(s, o, None);
@@ -670,6 +764,8 @@ fn change(s: &mut State, o: usize, to: Pick) {
     };
     let (was, def) = (opt.text(opt.wanted), opt.def);
     opt.wanted = to;
+    // (what was played before it says nothing of what comes)
+    tempo_gpu::overlay::perf::play_anew();
     let text = to.map_or("default", |i| def.choices[i].text);
     s.file.set(def.key, text, place.section.page);
     let saved = match file::write(&s.path, &s.file.text()) {
@@ -811,6 +907,11 @@ fn view(s: &State) -> View {
     let tab = s.menu.tab;
     let items = items(s, tab);
     let at = cursor(s, tab, &items);
+    let advised = if TABS[tab] == Tab::ThisPc {
+        advised(s)
+    } else {
+        Vec::new()
+    };
     let changed =
         |key: &str| place_of(key).is_some_and(|o| with_now(s, |now| now.changed(s.opts[o].def)));
     let lines = bands(tab, &items)
@@ -839,19 +940,38 @@ fn view(s: &State) -> View {
                             },
                         }
                     }
+                    Item::All => draw::What::All {
+                        item: i,
+                        text: tr("advice.use_all"),
+                    },
                     Item::Option(p) => draw::What::Option {
                         item: i,
                         label: p.setting.label_in(tr_or),
                         child: p.child && matches!(TABS[tab], Tab::Page(_)),
                         changed: changed(p.setting.key),
-                        value: place_of(p.setting.key)
-                            .map_or(Value::Fixed(String::new()), |o| value_of(s, o)),
+                        value: place_of(p.setting.key).map_or(Value::Fixed(String::new()), |o| {
+                            match advised.get(i) {
+                                Some(a) => Value::Advised {
+                                    now: pick_text(&s.opts[o], chosen(s, o)),
+                                    to: pick_text(&s.opts[o], Some(a.to)),
+                                },
+                                None => value_of(s, o),
+                            }
+                        }),
                     },
                 },
             },
         })
         .collect();
     let mut foot = under_cursor(s).map_or_else(Foot::default, |o| foot_of(s, o));
+    if let Some(a) = advised.get(at) {
+        let figures: Vec<&dyn std::fmt::Display> = a
+            .figures
+            .iter()
+            .map(|f| f as &dyn std::fmt::Display)
+            .collect();
+        foot.about = trf(a.why, &figures);
+    }
     if let Some(note) = &s.menu.note {
         foot.line.clone_from(note);
         foot.wrong = false;
@@ -860,18 +980,25 @@ fn view(s: &State) -> View {
         TABS.map(|tab| match tab {
             Tab::Page(page) => now.changed_on(page),
             Tab::Changed => now.all_changed().len(),
+            Tab::ThisPc => 0,
         })
     });
+    let counts = |t: usize| match TABS[t] {
+        Tab::ThisPc => self::advised(s).len(),
+        _ => counts[t],
+    };
     View {
-        tabs: (0..TABS.len()).map(|t| (tab_name(t), counts[t])).collect(),
+        tabs: (0..TABS.len()).map(|t| (tab_name(t), counts(t))).collect(),
         tab,
-        apart: TABS.iter().position(|&t| t == Tab::Changed),
+        apart: TABS.iter().position(|&t| t == Tab::ThisPc),
+        takes: TABS[tab] == Tab::ThisPc,
         lines,
         at,
         scroll: s.menu.cursors[tab].scroll,
-        empty: items
-            .is_empty()
-            .then(|| tr("common.every_option_is_at_its_default")),
+        empty: items.is_empty().then(|| match TABS[tab] {
+            Tab::ThisPc => tr("common.nothing_to_suggest"),
+            _ => tr("common.every_option_is_at_its_default"),
+        }),
         foot,
         device: s.menu.device,
     }
@@ -912,6 +1039,13 @@ pub fn click(fx: f32, fy: f32) -> bool {
         Hit::More => {
             settle(s);
             show_more(s);
+        }
+        Hit::All => take_all(s),
+        Hit::Take(item) => {
+            let items = items(s, s.menu.tab);
+            if let Some(Item::Option(p)) = items.get(item) {
+                take(s, p.setting.key);
+            }
         }
         Hit::Item(item) => {
             settle(s);
@@ -1066,6 +1200,53 @@ mod tests {
         let _ = std::fs::remove_file(&s.path);
     }
 
+    /// A computer that speaks for an upscaler, HDR and a higher limit.
+    fn fast() -> Machine {
+        Machine {
+            card: "NVIDIA GeForce RTX 4090".to_owned(),
+            vendor: 0x10DE,
+            memory: 24 << 30,
+            fast_cores: 8,
+            windows_hdr: true,
+            upscalers: vec!["dlss", "fsr"],
+            ..Machine::default()
+        }
+    }
+
+    #[test]
+    fn what_this_computer_speaks_for_is_taken_one_by_one_or_whole() {
+        let mut s = blank("this-pc");
+        let tab = TABS.iter().position(|&t| t == Tab::ThisPc).unwrap();
+        turn_to(&mut s, tab);
+        assert!(keys(&s).is_empty(), "nothing is known of the computer");
+        s.menu.machine = fast();
+        turn_to(&mut s, tab);
+        assert_eq!(keys(&s), ["frame_rate", "hdr", "upscaler", "all"]);
+        stand(&mut s, "upscaler");
+        // Left, and the keys that put options back, do nothing here.
+        act_on(&mut s, LEFT);
+        act_on(&mut s, RESET_ONE);
+        act_on(&mut s, RESET_PAGE);
+        act_on(&mut s, RESET_PAGE);
+        assert_eq!(wanted(&s, "upscaler"), None);
+        assert_eq!(view(&s).foot.about.matches("DLSS").count(), 1);
+        act_on(&mut s, CONFIRM);
+        assert_eq!(wanted(&s, "upscaler"), Some("dlss"));
+        assert_eq!(keys(&s), ["frame_rate", "hdr", "all"]);
+        // One held by the environment is not spoken of.
+        let hdr = place_of("hdr").unwrap();
+        s.opts[hdr].env = Some(("0".to_owned(), 0.0));
+        assert_eq!(keys(&s), ["frame_rate"]);
+        s.opts[hdr].env = None;
+        stand(&mut s, "all");
+        act_on(&mut s, CONFIRM);
+        assert_eq!(wanted(&s, "hdr"), Some("on"));
+        assert_eq!(wanted(&s, "frame_rate"), Some("60"));
+        assert!(keys(&s).is_empty());
+        assert!(s.menu.note.is_some());
+        let _ = std::fs::remove_file(&s.path);
+    }
+
     #[test]
     fn a_page_s_reset_asks_first() {
         let mut s = blank("reset");
@@ -1104,6 +1285,7 @@ mod tests {
     fn every_page_is_painted_at_the_output_s_scale_and_each_part_can_be_pressed() {
         for tab in 0..TABS.len() {
             let mut s = blank("painted");
+            s.menu.machine = fast();
             s.menu.more = [true; Page::ALL.len()];
             turn_to(&mut s, tab);
             let seen = view(&s);
@@ -1133,6 +1315,10 @@ mod tests {
         let mut s = blank("samples");
         s.menu.device = Device::Pad(look::Marks::Xbox);
         s.menu.playstation_pad = true;
+        s.menu.machine = Machine {
+            fast_cores: 6,
+            ..fast()
+        };
         for (key, text) in [
             ("resolution", "2560x1440"),
             ("upscaler", "dlss"),
@@ -1156,6 +1342,13 @@ mod tests {
             turn_to(&mut s, tab);
             write(&mut s, format!("{tab:02}"), (1920, 1080));
         }
+        turn_to(&mut s, TABS.iter().position(|&t| t == Tab::ThisPc).unwrap());
+        s.menu.device = Device::Keys;
+        let limit = place_of("frame_rate").unwrap();
+        s.opts[limit].wanted = file::pick(s.opts[limit].def, "120").unwrap();
+        write(&mut s, "this-pc".to_owned(), (1920, 1080));
+        s.menu.machine = Machine::default();
+        write(&mut s, "this-pc-none".to_owned(), (1920, 1080));
         s.menu.more = [true; Page::ALL.len()];
         page(&mut s, Page::World);
         s.menu.device = Device::Keys;
@@ -1174,9 +1367,13 @@ mod tests {
             include_str!("../picker.rs"),
             include_str!("../look.rs"),
         ];
+        // (the reasons stand there by themselves, shown from here)
+        let advice = include_str!("../../../tempo-game/src/settings/advice.rs");
+        let reasons = advice.split('"').filter(|t| t.starts_with("advice."));
         let mut lacking: Vec<String> = sources
             .iter()
             .flat_map(|s| tempo_theme::text::literals(s))
+            .chain(reasons.map(str::to_owned))
             .filter(|t| !tempo_theme::text::known(t))
             .map(|t| format!("lacks {t:?}"))
             .collect();

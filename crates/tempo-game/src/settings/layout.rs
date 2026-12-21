@@ -591,7 +591,7 @@ pub struct Now<'a> {
 
 impl Now<'_> {
     /// The choice of `s` as its text in the file, the default's where a choice stands for it.
-    fn choice(&self, s: &Setting) -> &'static str {
+    pub(super) fn choice(&self, s: &Setting) -> &'static str {
         let chosen = (self.chosen)(s);
         match s.default_choice(self.console) {
             Some(i) if chosen.eq_ignore_ascii_case("default") => s.choices[i].text,
