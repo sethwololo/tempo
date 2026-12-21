@@ -134,6 +134,92 @@ fn value_or_in(value: Option<&OsStr>, default: &str) -> Option<String> {
     (!said.is_empty() && !said.eq_ignore_ascii_case("off")).then(|| said.to_owned())
 }
 
+include!(concat!(env!("OUT_DIR"), "/names.rs"));
+
+/// Names that were switches once, without their `TEMPO_`, and what became of each: said where
+/// the environment still sets one ([`strangers`]).
+const RETIRED: &[(&str, &str)] = &[
+    (
+        "DEFAULTS_OFF",
+        "each default is its own switch's now: set that switch to off",
+    ),
+    ("ROOT_SHARE", GONE_UNMEASURED_GAIN),
+    ("OBJECT_ONCE", GONE_UNMEASURED_GAIN),
+    ("PREALLOC", GONE_UNMEASURED_GAIN),
+    ("OPT_LIST_REUSE", GONE_UNMEASURED_GAIN),
+    ("FAST_HEAP_TABLES", GONE_UNMEASURED_GAIN),
+    ("OPT_VIEW_MIRROR", GONE_UNMEASURED_GAIN),
+    ("SPIN_YIELD", GONE_UNMEASURED_GAIN),
+    ("TABLE_LOCKS", GONE_UNMEASURED_GAIN),
+];
+const GONE_UNMEASURED_GAIN: &str = "an experiment measured without a gain, taken out on 2026-12-21";
+
+/// A `TEMPO_*` variable the environment sets that no switch reads.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Stranger {
+    pub name: String,
+    /// What became of it, where it was a switch once.
+    pub retired: Option<&'static str>,
+    /// The switch whose name is one or two letters away, where there is one: a slip of the hand.
+    pub near: Option<&'static str>,
+}
+
+/// The `TEMPO_*` variables of the environment that no switch reads: a name the documents do
+/// not list (`docs/switches.md`, `docs/bandaid.md`), so a slip in a name, or a switch that is
+/// gone, does not pass for a run with the switch set. `TEMPO_TEST_*` are the tests' own.
+pub fn strangers() -> Vec<Stranger> {
+    strangers_in(std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()))
+}
+
+/// [`strangers`] of names already read.
+fn strangers_in(set: impl Iterator<Item = String>) -> Vec<Stranger> {
+    let mut found: Vec<Stranger> = set
+        .filter(|name| name.starts_with("TEMPO_") && !name.starts_with("TEMPO_TEST_"))
+        .filter(|name| NAMES.binary_search(&name.as_str()).is_err())
+        .map(|name| {
+            let retired = RETIRED
+                .iter()
+                .find(|(was, _)| name.strip_prefix("TEMPO_") == Some(was))
+                .map(|&(_, became)| became);
+            let near = match retired {
+                Some(_) => None,
+                None => NAMES
+                    .iter()
+                    .copied()
+                    .map(|known| (distance(&name, known), known))
+                    .filter(|&(d, _)| d <= 2)
+                    .min()
+                    .map(|(_, known)| known),
+            };
+            Stranger {
+                name,
+                retired,
+                near,
+            }
+        })
+        .collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found
+}
+
+/// The edits (a letter put in, taken out or changed) between two names.
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, &x) in a.iter().enumerate() {
+        let mut before = row[0];
+        row[0] = i + 1;
+        for (j, &y) in b.iter().enumerate() {
+            let here = (before + usize::from(x != y))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            before = row[j + 1];
+            row[j + 1] = here;
+        }
+    }
+    row[b.len()]
+}
+
 /// An on/off switch: off when unset if declared [`Flag::off`], on if declared
 /// [`Flag::on`]; set, an on or off word ([`on`]).
 pub struct Flag {
@@ -373,6 +459,53 @@ fn said(value: Option<&OsStr>) -> Said<'_> {
 mod tests {
     use super::{Flag, Said, held_reads, hold, said, value_on, value_or_in, word_in};
     use std::ffi::OsStr;
+
+    #[test]
+    fn a_variable_no_switch_reads_is_a_stranger_named_with_what_became_of_it_or_its_neighbour() {
+        use super::{NAMES, RETIRED, Stranger, strangers_in};
+        assert!(NAMES.len() > 300 && NAMES.is_sorted());
+        for (was, _) in RETIRED {
+            let name = format!("TEMPO_{was}");
+            assert!(
+                NAMES.binary_search(&name.as_str()).is_err(),
+                "{name} is retired and the documents still list it"
+            );
+        }
+        // (Named without their beginning: the test of the documents takes a whole quoted name
+        // for a switch the sources read.)
+        let name = |rest: &str| format!("TEMPO_{rest}");
+        let set = [
+            "PATH".to_owned(),
+            name("LOG"),
+            name("TEST_ANYTHING"),
+            name("BEHIMD"),
+            name("ROOT_SHARE"),
+            name("NOTHING_LIKE_A_SWITCH"),
+        ];
+        let found = strangers_in(set.into_iter());
+        let near = NAMES.iter().copied().find(|n| *n == name("BEHIND"));
+        assert!(near.is_some());
+        assert_eq!(
+            found,
+            [
+                Stranger {
+                    name: name("BEHIMD"),
+                    retired: None,
+                    near,
+                },
+                Stranger {
+                    name: name("NOTHING_LIKE_A_SWITCH"),
+                    retired: None,
+                    near: None,
+                },
+                Stranger {
+                    name: name("ROOT_SHARE"),
+                    retired: Some(super::GONE_UNMEASURED_GAIN),
+                    near: None,
+                },
+            ]
+        );
+    }
 
     #[test]
     fn a_value_with_a_default_is_the_default_unset_nothing_turned_off_and_else_what_is_said() {

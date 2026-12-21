@@ -396,6 +396,20 @@ fn main() -> Result<()> {
             "the process is not per-monitor DPI aware ({why}): Windows' display scaling may shrink the default output size and stretch the window"
         );
     }
+    for stranger in tempo_switch::strangers() {
+        let name = &stranger.name;
+        match (stranger.retired, stranger.near) {
+            (Some(became), _) => {
+                tracing::warn!("{name} is set, and it is no switch any more: {became}")
+            }
+            (None, Some(near)) => tracing::warn!(
+                "{name} is set, and no switch has that name: {near} is the nearest (docs/switches.md lists them)"
+            ),
+            (None, None) => tracing::warn!(
+                "{name} is set, and no switch has that name (docs/switches.md lists them)"
+            ),
+        }
+    }
     for (var, value) in from_settings {
         tracing::info!("settings.ini, read at the start: {var}={value}");
     }

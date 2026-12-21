@@ -7,6 +7,10 @@ of the code) and gets a row when it is added.
 
 "Diagnostics" marks a switch read only by a build with the `diagnostics` feature.
 
+This document and [bandaid.md](bandaid.md) are the list of the switches: `tempo` warns at its start
+of a `TEMPO_*` variable set in the environment that neither lists, with the nearest name where it
+looks like a slip, and with what became of it where it was a switch once (`tempo_switch::strangers`).
+
 ## Where things are
 
 | Switch | What it is |
