@@ -41,7 +41,9 @@ its deferred work).
 A translation is judged against a reference interpreter of GFX10 on the processor
 (`tempo-shader/src/gfx10/exec/`, from PengVIn): programs of a few instructions, made by
 `tempo-shader/src/harness/`, are run by it and by whatever else runs them (`harness::instructions::Runs`),
-and the two ends must agree. What runs them through this tree's DXIL on a card is not written yet.
+and the two ends must agree. `tempo-shader/src/emit/reference_tests.rs` runs them through this
+tree's DXIL on the card, a lane a dispatch, and holds the list of the instructions that leave
+their models there ([notes/reference-cases-on-the-card.md](notes/reference-cases-on-the-card.md)).
 
 ## Principles
 
