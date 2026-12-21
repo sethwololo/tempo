@@ -1969,18 +1969,28 @@ static FSR_RENDER_SIZE: AtomicUsize = AtomicUsize::new(0);
 
 /// The frame reset's callback that sets the sizes, as it was.
 static RESET_SIZES: AtomicUsize = AtomicUsize::new(0);
+/// The size the title lays its interface out for, in its image (width, height).
+static INTERFACE_SIZE: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 
 /// In place of `frame_reset_cb_output_render_size()`: what the settings ask
 /// of the upscaler is taken (`tempo_gpu::dlss` `resetting`), then the function
 /// itself, which asks the upscaler's pick and render size, as does every
-/// callback of the reset after it.
+/// callback of the reset after it; then the interface's size, where the output is
+/// no longer the back buffers' size (`tempo_hle::settings` `sizes_set`).
 extern "system" fn reset_sizes() {
     tempo_hle::dlss::resetting();
+    tempo_hle::settings::resetting();
     // SAFETY: what the detour stored before this could be reached: the
     // function as it was, which takes nothing and returns nothing.
     let original: extern "system" fn() =
         unsafe { std::mem::transmute(RESET_SIZES.load(Ordering::Acquire)) };
-    original()
+    original();
+    let interface = INTERFACE_SIZE
+        .each_ref()
+        .map(|at| at.load(Ordering::Relaxed) as *mut i32);
+    // SAFETY: the title's two numbers, in its mapped image ([`reset_hook`] stored them before
+    // the detour); this is its frame reset's thread, before the callbacks that read them.
+    unsafe { tempo_hle::settings::sizes_set(interface) };
 }
 
 /// In place of `frame_upscaler_fsr_render_size`: the function itself, then
@@ -2049,8 +2059,7 @@ extern "system" fn own_render_size(
     }
 }
 
-/// In place of the size the title's own upscaler gives: the title's, never below the render size
-/// (the title's own rule, on the render size above).
+/// In place of the size the title's own upscaler gives (`tempo_gpu::dlss` `own_upscaled_size`).
 extern "system" fn own_upscaled_size(
     upscaler: usize,
     width: *mut i32,
@@ -2061,7 +2070,7 @@ extern "system" fn own_upscaled_size(
     let title = title_size(&OWN_UPSCALED_SIZE, upscaler, out_width, out_height);
     let rendered = title_size(&OWN_RENDER_SIZE, upscaler, out_width, out_height);
     let rendered = tempo_hle::dlss::own_render_size(rendered, out_width, out_height);
-    let (w, h) = (title.0.max(rendered.0), title.1.max(rendered.1));
+    let (w, h) = tempo_hle::dlss::own_upscaled_size(title, rendered, out_width, out_height);
     // SAFETY: as above.
     unsafe {
         width.write(w);
@@ -2110,6 +2119,9 @@ fn own_sizes(base: usize, mode: &tempo_game::hooks::UpscalerMode) {
 fn reset_hook(base: usize, mode: &tempo_game::hooks::UpscalerMode) {
     let f = &mode.reset_sizes;
     let entry = reset_sizes as *const () as usize;
+    for (at, rva) in INTERFACE_SIZE.iter().zip(mode.interface_size) {
+        at.store(base + rva, Ordering::Relaxed);
+    }
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
     match unsafe {

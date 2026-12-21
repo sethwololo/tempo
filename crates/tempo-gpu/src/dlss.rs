@@ -438,6 +438,26 @@ fn own_sized(title: (i32, i32), width: i32, height: i32, asked: f64) -> (i32, i3
     (render_side(width, scale), render_side(height, scale))
 }
 
+/// The size the title's own upscaler gives: `title`'s, never below what it renders at (the
+/// title's own rule, on the render size `rendered`).
+///
+/// With the output changed while the title runs, all of the output's `width` x `height`: a
+/// picture below it the title scales up to the output's size after its upscaler, and that puts
+/// it at the output's size in a corner of its back buffers, which keep the size they had at the
+/// start; one at the output's size it stretches over all of them (docs/notes/title-render-size.md).
+pub fn own_upscaled_size(
+    title: (i32, i32),
+    rendered: (i32, i32),
+    width: i32,
+    height: i32,
+) -> (i32, i32) {
+    if crate::output_mode::moved_from().is_some() {
+        (width, height)
+    } else {
+        (title.0.max(rendered.0), title.1.max(rendered.1))
+    }
+}
+
 /// The sizes the title was last given, said once for each: what it renders
 /// at, what its upscaler makes of it, and the output's. `None` for an
 /// upscaled size that is the output's (DLSS and FSR).

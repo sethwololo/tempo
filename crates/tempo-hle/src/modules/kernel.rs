@@ -29,8 +29,8 @@ pub extern "system" fn GetModuleHandleA(name: *const u8) -> *mut c_void {
     find_module(&narrow(name), false).unwrap_or_else(|| host::get_module_handle_a(name))
 }
 
-/// The locale the title picks the language of its texts by, asked once at its start and made a
-/// number by `LocaleNameToLCID`: the `game_language` option's (`TEMPO_GAME_LANGUAGE`, a name as
+/// The locale the title picks the language of its texts by, asked a few times in its start and
+/// made a number by `LocaleNameToLCID`: the `game_language` option's (`TEMPO_GAME_LANGUAGE`, a name as
 /// `pt-BR`), or Windows' own. After vodka's `crates/larp-hle/src/modules/kernel.rs`
 /// (skuza-oss/vodka, GPL-3.0-or-later).
 pub extern "system" fn GetUserDefaultLocaleName(out: *mut u16, size: i32) -> i32 {
@@ -44,7 +44,8 @@ pub extern "system" fn GetUserDefaultLocaleName(out: *mut u16, size: i32) -> i32
         host::set_last_error(ERROR_INSUFFICIENT_BUFFER);
         return 0;
     }
-    tracing::info!("the title's language: {asked} (TEMPO_GAME_LANGUAGE)");
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| tracing::info!("the title's language: {asked} (TEMPO_GAME_LANGUAGE)"));
     // SAFETY: the title passes a buffer of `size` characters, room for the name.
     unsafe { std::slice::from_raw_parts_mut(out, name.len()) }.copy_from_slice(&name);
     name.len() as i32

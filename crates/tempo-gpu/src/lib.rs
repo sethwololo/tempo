@@ -183,7 +183,7 @@ pub use host::{
     on_frame_thread, on_report, on_window_input, window_input,
 };
 pub use hostmem::title_wc_heap;
-pub use output_mode::set_present_size;
+pub use output_mode::{moved_from, set_present_size};
 pub use parwaits::{
     WAIT_EXEC_XLATE, WAIT_STORAGE, extra as par_extra, thread_role, wait_by_thread,
 };

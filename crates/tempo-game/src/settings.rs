@@ -588,7 +588,9 @@ pub const SETTINGS: &[Setting] = &[
         // becomes a listed one there, while the frame resets take the
         // setting as it is). rdev_init makes the window and the back
         // buffers at the config's size, once; nothing makes the back
-        // buffers again for a changed size.
+        // buffers again for a changed size. A smaller 16:9 one the title
+        // takes while it runs (`tempo_hle::settings` `output_fits`,
+        // docs/notes/title-render-size.md); any other waits for the start.
         target: Target::OutputSize {
             width_at: 0x654,
             height_at: 0x658,

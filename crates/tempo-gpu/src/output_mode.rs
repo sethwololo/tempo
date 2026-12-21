@@ -1,19 +1,41 @@
 //! The output mode and the sizes of the display planes composited into it
 //! are independent. In particular a 1080p scene can carry a 4K UI plane.
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 type Size = (u32, u32);
-static SELECTED: OnceLock<Size> = OnceLock::new();
 
-/// Set at launch only; the title's resolution setting requires a restart.
+/// The output's size as the run started and as it is.
+#[derive(Clone, Copy)]
+struct Output {
+    first: Size,
+    now: Size,
+}
+
+static OUTPUT: Mutex<Option<Output>> = Mutex::new(None);
+
+fn output() -> Option<Output> {
+    *OUTPUT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The output's size: the title's at its first settings, then each it changes to at a frame
+/// reset.
 pub fn set_present_size(width: u32, height: u32) {
     if width != 0 && height != 0 {
-        let _ = SELECTED.set((width, height));
+        let now = (width, height);
+        let mut output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let first = output.map_or(now, |o| o.first);
+        *output = Some(Output { first, now });
     }
 }
 
+/// The size of the title's back buffers, which it makes once, at the output's size at its start;
+/// `None` while the output is still of that size.
+pub fn moved_from() -> Option<(u32, u32)> {
+    output().filter(|o| o.now != o.first).map(|o| o.first)
+}
+
 pub(crate) fn for_planes(scene: Size, overlays: impl Iterator<Item = Size>) -> Size {
-    resolve(SELECTED.get().copied(), scene, overlays)
+    resolve(output().map(|o| o.now), scene, overlays)
 }
 
 fn resolve(selected: Option<Size>, scene: Size, overlays: impl Iterator<Item = Size>) -> Size {

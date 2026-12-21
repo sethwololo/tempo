@@ -22,8 +22,9 @@ const HEIGHT: f32 = 842.0;
 const HEAD: f32 = 76.0;
 const FOOT: f32 = 128.0;
 const PROMPTS: f32 = 56.0;
-/// The pages' column.
+/// The pages' column: its least width, and the most the longest page's name makes of it.
 const PAGES: f32 = 230.0;
+const PAGES_MOST: f32 = 300.0;
 const PAGE: f32 = 40.0;
 /// Around the list.
 const AROUND: egui::Vec2 = vec2(16.0, 14.0);
@@ -226,7 +227,8 @@ fn whole(ui: &mut egui::Ui, view: &View, hits: &mut Vec<(Rect, Hit)>) {
     let head = Rect::from_min_size(all.min, vec2(all.width(), HEAD));
     let prompts = Rect::from_min_max(pos2(all.left(), all.bottom() - PROMPTS), all.max);
     let between = Rect::from_min_max(head.left_bottom(), prompts.right_top());
-    let pages = Rect::from_min_max(between.min, pos2(between.left() + PAGES, between.bottom()));
+    let pages = pages_width(painter, view);
+    let pages = Rect::from_min_max(between.min, pos2(between.left() + pages, between.bottom()));
     let foot = Rect::from_min_max(pos2(pages.right(), between.bottom() - FOOT), between.max);
     let list = Rect::from_min_max(pages.right_top(), foot.right_top()).shrink2(AROUND);
 
@@ -294,6 +296,18 @@ fn whole(ui: &mut egui::Ui, view: &View, hits: &mut Vec<(Rect, Hit)>) {
 }
 
 /// The tabs down `place`, between the buttons that turn them.
+/// The width that shows every page's name whole, each with room for its count of changes.
+fn pages_width(painter: &egui::Painter, view: &View) -> f32 {
+    /// Around the column, around a name in it, and a count of two figures with the room by it.
+    const BESIDES: f32 = 24.0 + 28.0 + 30.0;
+    let name = |&(name, _): &(&str, usize)| {
+        let laid = painter.layout_no_wrap(name.to_owned(), semibold(TEXT), colour::IVORY);
+        laid.size().x
+    };
+    let widest = view.tabs.iter().map(name).fold(0.0, f32::max);
+    (widest + BESIDES).clamp(PAGES, PAGES_MOST).ceil()
+}
+
 fn tabs(painter: &egui::Painter, place: Rect, view: &View, hits: &mut Vec<(Rect, Hit)>) {
     const TURN: f32 = 34.0;
     let turn = |hits: &mut Vec<(Rect, Hit)>, y: f32, next: bool| {
