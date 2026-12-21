@@ -507,8 +507,7 @@ impl<'a> Lower<'a> {
                     }
                     _ => {
                         let t = pick(self, z, y, x);
-                        let two = self.s.m.f32(2.0f32.to_bits());
-                        self.s.m.bin(c, Bin::Mul, t, two)
+                        self.scaled(t, 2.0)
                     }
                 };
                 float(self, r)
@@ -609,7 +608,41 @@ impl<'a> Lower<'a> {
             "v_fma_f32" | "v_fmaak_f32" | "v_fmamk_f32" => {
                 // shortcut: DXIL has no fused f32 multiply-add; FMad lets the driver fuse.
                 let (a, bb, cc) = (f(self, 0)?, f(self, 1)?, f(self, 2)?);
-                let r = self.fmad(a, bb, cc);
+                // A constant addend the console reads as zero (a zero, a denormal): the
+                // host's compiler takes `a * b + 0` for `a * b`, which a negative zero
+                // is and a positive one is not where the product is -0
+                // (docs/notes/reference-cases-on-the-card.md). The product alone, the
+                // zero of a zero factor made +0 beside a positive addend (a product
+                // that underflows keeps its sign).
+                let nothing = self
+                    .s
+                    .m
+                    .float_k(cc)
+                    .map(f32::to_bits)
+                    .filter(|k| k & 0x7F80_0000 == 0);
+                let r = match nothing {
+                    Some(k) if !self.fast_fp() => {
+                        let product = self.s.m.bin(c, Bin::Mul, a, bb);
+                        if k >> 31 != 0 {
+                            product
+                        } else {
+                            let bits = self.as_int(product);
+                            let magnitude = self.s.m.i32(0x7FFF_FFFF);
+                            let bits = self.s.m.bin(c, Bin::And, bits, magnitude);
+                            let none = self.s.m.i32(0);
+                            let zero = self.s.m.cmp(c, pred::EQ, bits, none);
+                            let least = self.s.m.f32(f32::MIN_POSITIVE.to_bits());
+                            let (ma, mb) = (self.unary(6, a), self.unary(6, bb));
+                            let za = self.s.m.cmp(c, pred::OLT, ma, least);
+                            let zb = self.s.m.cmp(c, pred::OLT, mb, least);
+                            let factor = self.s.m.bin(c, Bin::Or, za, zb);
+                            let zero = self.s.m.bin(c, Bin::And, zero, factor);
+                            let positive = self.s.m.f32(0);
+                            self.s.m.select(c, zero, positive, product)
+                        }
+                    }
+                    _ => self.fmad(a, bb, cc),
+                };
                 float(self, r)
             }
             "v_div_scale_f32" => {
@@ -967,10 +1000,12 @@ impl<'a> Lower<'a> {
                     }
                     xs.push(x);
                 }
-                let mut r = self.fmad(xs[0], xs[1], xs[2]);
                 if name == "v_fma_mix_f32" {
+                    let r = self.fmad(xs[0], xs[1], xs[2]);
                     return float(self, r);
                 }
+                // (rounded once to the half)
+                let mut r = self.fused_sum_to_narrow(xs[0], xs[1], xs[2]);
                 if v.clamp {
                     r = self.unary(7, r);
                 }
@@ -1781,18 +1816,45 @@ impl<'a> Lower<'a> {
         let i32t = self.s.t.i32;
         let f32t = self.s.t.f32;
         if name == "v_cvt_f32_f16" {
-            let f = self.half_fsrc(inst, 0)?;
+            if self.fast_fp() {
+                let f = self.half_fsrc(inst, 0)?;
+                return self.write_f(inst, f, guard);
+            }
+            // A NaN widens with its sign and payload (the host's conversion gives one NaN
+            // for all of them), and the modifiers move its sign as any other's.
+            let h = self.half_src(inst, 0)?;
+            let k = |l: &mut Self, v: u32| l.s.m.i32(v);
+            let host = self
+                .s
+                .op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[h]);
+            let host = self.as_int(host);
+            let (m, top) = (k(self, 0x7FFF), k(self, 0x7C00));
+            let magnitude = self.s.m.bin(c, Bin::And, h, m);
+            let nan = self.s.m.cmp(c, pred::IUGT, magnitude, top);
+            let (m, k16, k13) = (k(self, 0x8000), k(self, 16), k(self, 13));
+            let sign = self.s.m.bin(c, Bin::And, h, m);
+            let sign = self.s.m.bin(c, Bin::Shl, sign, k16);
+            let m = k(self, 0x3FF);
+            let payload = self.s.m.bin(c, Bin::And, h, m);
+            let payload = self.s.m.bin(c, Bin::Shl, payload, k13);
+            let exp = k(self, 0x7F80_0000);
+            let wide = self.s.m.bin(c, Bin::Or, sign, exp);
+            let wide = self.s.m.bin(c, Bin::Or, wide, payload);
+            let mut x = self.s.m.select(c, nan, wide, host);
+            if v.abs & 1 != 0 {
+                let m = k(self, 0x7FFF_FFFF);
+                x = self.s.m.bin(c, Bin::And, x, m);
+            }
+            if v.neg & 1 != 0 {
+                let m = k(self, 0x8000_0000);
+                x = self.s.m.bin(c, Bin::Xor, x, m);
+            }
+            let f = self.as_float(x);
             return self.write_f(inst, f, guard);
         }
+        // (The console scales no 16-bit result: omod is ignored there,
+        // docs/notes/reference-cases-on-the-card.md.)
         let float_result = |l: &mut Self, mut f: V| -> Result<(), Why> {
-            match v.omod {
-                0 => {}
-                k => {
-                    let factor = [1.0f32, 2.0, 4.0, 0.5][usize::from(k)];
-                    let k = l.s.m.f32(factor.to_bits());
-                    f = l.s.m.bin(l.cur, Bin::Mul, f, k);
-                }
-            }
             if v.clamp {
                 f = l.unary(7, f);
             }
@@ -1807,9 +1869,28 @@ impl<'a> Lower<'a> {
         if float2.contains(&name) {
             let (a, b) = (self.half_fsrc(inst, 0)?, self.half_fsrc(inst, 1)?);
             let r = match name {
-                "v_add_f16" => self.s.m.bin(c, Bin::Add, a, b),
-                "v_sub_f16" => self.s.m.bin(c, Bin::Sub, a, b),
-                "v_subrev_f16" => self.s.m.bin(c, Bin::Sub, b, a),
+                "v_add_f16" | "v_sub_f16" | "v_subrev_f16" => {
+                    let sum = match name {
+                        "v_add_f16" => self.s.m.bin(c, Bin::Add, a, b),
+                        "v_sub_f16" => self.s.m.bin(c, Bin::Sub, a, b),
+                        _ => self.s.m.bin(c, Bin::Sub, b, a),
+                    };
+                    // Two halves more than 13 binary places apart do not add exactly in
+                    // f32. To nearest the f32 rounding never lands on a half's boundary;
+                    // toward zero the part it drops decides the half, so it is kept.
+                    if self.mode16 == Some(3) && !self.fast_fp() {
+                        let minus = self.s.m.f32(0x8000_0000);
+                        let (x, y) = match name {
+                            "v_add_f16" => (a, b),
+                            "v_sub_f16" => (a, self.s.m.bin(c, Bin::Sub, minus, b)),
+                            _ => (b, self.s.m.bin(c, Bin::Sub, minus, a)),
+                        };
+                        let error = self.sum_error(x, y, sum);
+                        self.rounded_to_odd(sum, error)
+                    } else {
+                        sum
+                    }
+                }
                 "v_mul_f16" => self.s.m.bin(c, Bin::Mul, a, b),
                 "v_max_f16" => self.max_min(true, a, b),
                 _ => self.max_min(false, a, b),

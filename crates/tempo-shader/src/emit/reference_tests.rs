@@ -754,32 +754,48 @@ const KNOWN: &[(&str, bool, &str)] = &[
     // of `TEMPO_SHADER_OPT`): a zero times an infinity or a NaN, and the
     // sign of a zero.
     ("v_mul_legacy_f32", false, "the plain-product pass"),
-    // A literal of zero (or a denormal, which is zero): the host's compiler
-    // folds `a * 0 + b` to `b` and `a * b + 0` to `a * b`.
+    // A literal factor of zero (or a denormal, which is zero): the host's
+    // compiler folds `a * 0 + b` to `b`. No program of the title holds it.
     ("v_fmamk_f32", false, "the host folds a zero literal"),
-    ("v_fmaak_f32", false, "the host folds a zero literal"),
     // The host's own logarithm and sine: 1e-7 off next to 1, and to a
     // multiple of a half turn.
     ("v_log_f32", false, "the host's function"),
     ("v_sin_f32", false, "the host's function"),
     // A signalling NaN comes back quiet where the console gives the other
-    // operand, and a denormal is not flushed.
+    // operand, and a denormal is not flushed. No program of the title holds
+    // them.
     ("ds_min_f32", false, "NaNs and denormals"),
     ("ds_max_f32", false, "NaNs and denormals"),
-    // Any NaN widens to 0x7fffffff, not to its own payload.
-    ("v_cvt_f32_f16", false, "a NaN's payload"),
-    ("v_cubema_f32", false, "the sign of a zero"),
-    // MODE's rounding toward zero reaches the conversions to a half, not
-    // the half's own sum.
-    ("v_add_f16", true, "rounded to nearest"),
-    ("v_sub_f16", true, "rounded to nearest"),
-    // The f32 multiply-add rounds, then the narrowing does: the console
-    // rounds once.
-    ("v_fma_mixlo_f16", false, "rounded twice"),
-    ("v_fma_mixlo_f16", true, "rounded twice"),
-    ("v_fma_mixhi_f16", false, "rounded twice"),
-    ("v_fma_mixhi_f16", true, "rounded twice"),
 ];
+
+/// A number moved into VCC and then read as a lane mask is a cross-lane form
+/// the lane analysis does not look for: the program is refused by name (an
+/// assertion once, which a release build did not hold).
+#[test]
+fn a_number_read_as_a_lane_mask_in_a_compute_program_is_refused() {
+    let asm = |name: &str, dst: Option<Arg>, src: &[Arg]| {
+        assemble(name, dst, src, Mods::default()).expect(name)
+    };
+    let mut w = vec![s_mov_b32(CONSTANTS + 1, ZERO)];
+    w.extend(s_load_dwordx4(DESCRIPTOR, CONSTANTS));
+    w.push(s_mov_b32(VCC, 0));
+    w.push(s_mov_b32(VCC + 1, ZERO));
+    w.extend(asm(
+        "v_cndmask_b32",
+        Some(Arg::V(0)),
+        &[Arg::V(1), Arg::V(2)],
+    ));
+    w.extend(buffer_store_dword(0, DESCRIPTOR, 0));
+    w.push(S_ENDPGM);
+    let why = match translated(&w, false) {
+        Ok(_) => panic!("translated"),
+        Err(why) => why,
+    };
+    assert!(
+        why.contains("a cross-lane operation the lane analysis did not find"),
+        "{why}"
+    );
+}
 
 /// Every instruction with a model computes it through this translation on
 /// the card, but those of [`KNOWN`]: a change that makes another leave its
