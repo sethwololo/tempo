@@ -459,7 +459,7 @@
   "settings.first_person.label": "Vue à la première personne",
   "settings.frame_generation.about": "Place des images générées entre celles du jeu. Plus fluide, avec un peu plus de délai : mieux quand le jeu dépasse déjà 40. FSR en fait une par image ; 3x et 4x avec DLSS demandent une RTX 50.",
   "settings.frame_generation.label": "Génération d'images",
-  "settings.frame_generator.about": "Auto prend DLSS sur RTX 40 et 50 et FSR sur les autres. MVFG est celui de tempo, pour toute carte. XeSS s'installe dans la page Système, et Ditto n'est pas fourni. XeSS et Skodar (DLSS par NVIDIA Streamline) prennent effet au prochain démarrage.",
+  "settings.frame_generator.about": "Auto prend DLSS sur RTX 40 et 50 et FSR sur les autres. MVFG est celui de tempo, pour toute carte. XeSS s'installe dans la page Système. XeSS et Skodar (DLSS par NVIDIA Streamline) prennent effet au prochain démarrage.",
   "settings.frame_generator.label": "Générateur",
   "settings.frame_rate.about": "Une limite basse et stable paraît plus fluide qu'une haute qui varie. 120 demande beaucoup au processeur.",
   "settings.frame_rate.label": "Limite d'images",

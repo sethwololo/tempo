@@ -12,16 +12,6 @@
 //! headed by its type and the next in the chain. The loader picks, for each
 //! effect, the newest version the device has (FSR 4 on the AMD cards that
 //! have it, else FSR 3.1); [`prepare`] says which versions it offers.
-//!
-//! A second runtime of the same API is DittoSR ([`Library::Ditto`]): one
-//! DLL, `amd_fidelityfx_dx12.dll` of its build, from the folder
-//! `TEMPO_DITTOSR_PATH` names, else `dittosr\` beside `tempo.exe`. It answers
-//! the upscaler itself and, with `frame_gen=1` in the `dittosr.ini` beside
-//! it, frame generation with a context of its own (prepare and dispatch
-//! alone, as [`crate::fsrfg`] drives it). Without AMD's DLL beside it (as
-//! `amd_fidelityfx_dx12.orig.dll`) it is DittoSR alone. Its menu and its
-//! keys are left off in that ini (`menu_key=0`: no hook of the swap chain or
-//! the queues; `reload_key=0`, `toggle_key=0`: F9 and F10 are the layer's).
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -49,7 +39,6 @@ pub const CREATE_UPSCALE_VERSION: u64 = 0x0001_000B;
 pub const CREATE_FRAMEGENERATION: u64 = 0x0002_0001;
 pub const CONFIGURE_FRAMEGENERATION: u64 = 0x0002_0002;
 pub const DISPATCH_FRAMEGENERATION: u64 = 0x0002_0003;
-pub const DISPATCH_FRAMEGENERATION_PREPARE: u64 = 0x0002_0004;
 pub const DISPATCH_FRAMEGENERATION_PREPARE_CAMERAINFO: u64 = 0x0002_000A;
 pub const QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE: u64 = 0x0002_0007;
 pub const DISPATCH_FRAMEGENERATION_PREPARE_V2: u64 = 0x0002_000C;
@@ -315,32 +304,11 @@ pub struct Api {
     pub dispatch: Dispatch,
 }
 
-/// The FidelityFX runtimes the layer can load: AMD's, and DittoSR's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Library {
-    Amd,
-    Ditto,
-}
-
-impl Library {
-    fn index(self) -> usize {
-        self as usize
-    }
-
-    /// The upscaler's name in lines and the menu.
-    pub fn name(self) -> &'static str {
-        match self {
-            Library::Amd => "FSR",
-            Library::Ditto => "DittoSR",
-        }
-    }
-}
-
-static API: [OnceLock<Api>; 2] = [const { OnceLock::new() }; 2];
+static API: OnceLock<Api> = OnceLock::new();
 
 /// The runtime, once [`prepare`] loaded it.
-pub fn api(library: Library) -> Option<&'static Api> {
-    API[library.index()].get()
+pub fn api() -> Option<&'static Api> {
+    API.get()
 }
 
 /// A [`BackendDx12`] for the host device; `None` before the device is made.
@@ -370,8 +338,8 @@ fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
 
 /// The versions the runtime offers on the host device for an effect,
 /// newest first as the runtime lists them: (id, name).
-pub fn versions(library: Library, create_desc_type: u64) -> Vec<(u64, String)> {
-    let (Some(api), Some(host)) = (api(library), crate::host::host()) else {
+pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
+    let (Some(api), Some(host)) = (api(), crate::host::host()) else {
         return Vec::new();
     };
     let mut count = 0u64;
@@ -413,8 +381,8 @@ pub fn versions(library: Library, create_desc_type: u64) -> Vec<(u64, String)> {
 }
 
 /// The version a made context runs, as the runtime names it.
-pub fn provider(library: Library, context: &mut Context) -> Option<String> {
-    let api = api(library)?;
+pub fn provider(context: &mut Context) -> Option<String> {
+    let api = api()?;
     let mut q = ProviderVersion {
         header: Header::new(QUERY_GET_PROVIDER_VERSION),
         id: 0,
@@ -432,58 +400,25 @@ pub fn provider(library: Library, context: &mut Context) -> Option<String> {
     )
 }
 
-/// Loads a runtime once the host device is made: AMD's from
-/// `TEMPO_FSR_PATH`, DittoSR's from `TEMPO_DITTOSR_PATH` (else `dittosr\`
-/// beside `tempo.exe`). Ok: the line to print, with the versions offered on
-/// this device; Err: why it is not there. Calling again returns the first
-/// answer.
-pub fn prepare(library: Library) -> Result<String, String> {
-    static ANSWER: [OnceLock<Result<String, String>>; 2] = [const { OnceLock::new() }; 2];
-    ANSWER[library.index()]
-        .get_or_init(|| load(library))
-        .clone()
+/// Loads the runtime once the host device is made. Ok: the line to print,
+/// with the versions offered on this device; Err: why it is not there.
+/// Calling again returns the first answer.
+pub fn prepare() -> Result<String, String> {
+    static ANSWER: OnceLock<Result<String, String>> = OnceLock::new();
+    ANSWER.get_or_init(load).clone()
 }
 
-/// The DLL to load for `library`, or why there is none to look for.
-fn library_path(library: Library) -> Result<String, String> {
-    let named = |var: &str| std::env::var(var).ok().filter(|p| !p.trim().is_empty());
-    match library {
-        Library::Amd => {
-            let folder = tempo_core::vendor::FSR
-                .of_this_run()
-                .ok_or("no folder for its files")?;
-            Ok(folder
-                .join("amd_fidelityfx_loader_dx12.dll")
-                .to_string_lossy()
-                .into_owned())
-        }
-        Library::Ditto => {
-            let folder = match named("TEMPO_DITTOSR_PATH") {
-                Some(folder) => folder,
-                None => {
-                    let exe = std::env::current_exe()
-                        .map_err(|e| format!("the executable's folder is not known ({e})"))?;
-                    let beside = exe
-                        .parent()
-                        .map(|d| d.join("dittosr"))
-                        .ok_or("the executable has no folder")?;
-                    beside.display().to_string()
-                }
-            };
-            Ok(format!(
-                r"{}\amd_fidelityfx_dx12.dll",
-                folder.trim_end_matches(['\\', '/'])
-            ))
-        }
-    }
-}
-
-fn load(library: Library) -> Result<String, String> {
+fn load() -> Result<String, String> {
     use windows_sys::Win32::System::LibraryLoader::{
         LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW,
     };
     crate::host::host().ok_or("no host D3D12 device")?;
-    let path = library_path(library)?;
+    let path = tempo_core::vendor::FSR
+        .of_this_run()
+        .ok_or("no folder for its files")?
+        .join("amd_fidelityfx_loader_dx12.dll")
+        .to_string_lossy()
+        .into_owned();
     if !std::path::Path::new(&path).is_file() {
         return Err(format!("no {path}"));
     }
@@ -518,28 +453,17 @@ fn load(library: Library) -> Result<String, String> {
             dispatch: std::mem::transmute::<usize, Dispatch>(dispatch),
         }
     };
-    let _ = API[library.index()].set(api);
+    let _ = API.set(api);
     let names = |kind| {
-        let v: Vec<String> = versions(library, kind)
-            .into_iter()
-            .map(|(_, name)| name)
-            .collect();
+        let v: Vec<String> = versions(kind).into_iter().map(|(_, name)| name).collect();
         if v.is_empty() {
             "none".to_owned()
         } else {
             v.join(", ")
         }
     };
-    let upscaler = names(CREATE_UPSCALE);
-    match library {
-        Library::Amd => {
-            let framegeneration = names(CREATE_FRAMEGENERATION);
-            Ok(format!(
-                "FidelityFX loader {path}; upscaler versions {upscaler}; frame generation versions {framegeneration}"
-            ))
-        }
-        // (DittoSR lists no frame generation versions: its own context is
-        // made where its ini has `frame_gen=1`.)
-        Library::Ditto => Ok(format!("DittoSR {path}; upscaler versions {upscaler}")),
-    }
+    let (upscaler, framegeneration) = (names(CREATE_UPSCALE), names(CREATE_FRAMEGENERATION));
+    Ok(format!(
+        "FidelityFX loader {path}; upscaler versions {upscaler}; frame generation versions {framegeneration}"
+    ))
 }

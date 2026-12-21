@@ -63,7 +63,6 @@ pub fn shown(text: &str) -> String {
         "fsr" => "FSR".to_owned(),
         "dlaa" => "DLAA".to_owned(),
         "mvfg" => "MVFG".to_owned(),
-        "dittosr" => "DittoSR".to_owned(),
         "xess" => "XeSS".to_owned(),
         "playstation" => "PlayStation".to_owned(),
         "streamline" => "Streamline".to_owned(),

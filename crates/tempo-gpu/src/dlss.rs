@@ -16,9 +16,6 @@
 //! only on a Series S; `apps/tempo` detours its pick, after [`prepare`]
 //! or [`crate::fsr::prepare`] said one of the two is ready.
 //!
-//! DittoSR ([`DITTO`]) is a third answer, on the FSR path with its own
-//! FidelityFX runtime ([`crate::ffx::Library::Ditto`]).
-//!
 //! Which upscaler answers (the title's own, DLSS or FSR), and at what part
 //! of the output size the title renders for DLSS or FSR, is asked for at any
 //! time ([`ask_upscaler`], [`ask_scale`]: the layer's settings) and taken up
@@ -73,12 +70,9 @@ pub const OWN: u32 = 0;
 pub const DLSS: u32 = 1;
 pub const FSR: u32 = 2;
 pub const DLSS_RR: u32 = 3;
-/// DittoSR, on the FSR path with its own FidelityFX runtime
-/// ([`crate::ffx::Library::Ditto`]): only when asked for, `dittosr`.
-pub const DITTO: u32 = 4;
 /// Intel XeSS ([`crate::xess`]; from vodka, skuza-oss/vodka b199bad, GPL-3.0-or-later): only
 /// when asked for, `xess`.
-pub const XESS: u32 = 5;
+pub const XESS: u32 = 4;
 /// What is asked for: the upscaler (the title's own until the player picks
 /// one), and the render size as a part of the output size (an `f32`'s bits).
 static ASKED_UPSCALER: AtomicU32 = AtomicU32::new(OWN);
@@ -92,9 +86,9 @@ static TAKEN: AtomicU64 = AtomicU64::new(NOT_TAKEN);
 const NOT_TAKEN: u64 = u64::MAX;
 const UPSCALER_SHIFT: u32 = 32;
 
-/// Why DLSS, FSR, DLSS Ray Reconstruction, DittoSR and XeSS, by their number
-/// less one, cannot answer in this run.
-static MISSING: [OnceLock<String>; 5] = [const { OnceLock::new() }; 5];
+/// Why DLSS, FSR, DLSS Ray Reconstruction and XeSS, by their number less one,
+/// cannot answer in this run.
+static MISSING: [OnceLock<String>; 4] = [const { OnceLock::new() }; 4];
 
 /// The title's request for its frame reset (`g_frame_reset_request`, a
 /// byte), as an address; 0 where the reset is not hooked, and what is asked
@@ -125,9 +119,8 @@ const MAX_TILES: i32 = 256;
 fn ready(upscaler: u32) -> bool {
     match upscaler {
         DLSS => NGX.get().is_some(),
-        FSR => crate::fsr::ready(crate::ffx::Library::Amd),
+        FSR => crate::fsr::ready(),
         DLSS_RR => NGX.get().is_some_and(|ngx| ngx.rr),
-        DITTO => crate::fsr::ready(crate::ffx::Library::Ditto),
         XESS => crate::xess::ready(),
         _ => true,
     }
@@ -138,7 +131,6 @@ fn name(upscaler: u32) -> &'static str {
         DLSS => "DLSS",
         FSR => "FSR",
         DLSS_RR => "DLSS Ray Reconstruction",
-        DITTO => "DittoSR",
         XESS => "XeSS",
         _ => "the title's own",
     }
@@ -220,7 +212,7 @@ fn asked_for() -> u64 {
     u64::from(scale.load(Relaxed)) | u64::from(upscaler) << UPSCALER_SHIFT
 }
 
-/// Asks for an upscaler: [`OWN`], [`DLSS`], [`FSR`], [`DITTO`] or [`XESS`]; `None` (or any
+/// Asks for an upscaler: [`OWN`], [`DLSS`], [`FSR`] or [`XESS`]; `None` (or any
 /// other number) for the default, the title's own. [`DLSS_RR`], the earlier way to ask for Ray Reconstruction,
 /// is DLSS with it asked for ([`ask_rr`]). From any thread, taken at the title's frame reset
 /// (module comment).
@@ -230,7 +222,7 @@ pub fn ask_upscaler(which: Option<u32>) {
             ask_rr(true);
             DLSS
         }
-        Some(w) if matches!(w, OWN | DLSS | FSR | DITTO | XESS) => w,
+        Some(w) if matches!(w, OWN | DLSS | FSR | XESS) => w,
         _ => OWN,
     };
     ASKED_UPSCALER.store(which, Relaxed);
@@ -291,8 +283,7 @@ pub fn live() -> bool {
 /// empty with nothing to say. The log says why one is not there.
 pub fn status() -> String {
     let asked = ASKED_UPSCALER.load(Relaxed);
-    let missing =
-        matches!(asked, DLSS | FSR | DITTO | XESS) && (NOT_USED.get().is_some() || !ready(asked));
+    let missing = matches!(asked, DLSS | FSR | XESS) && (NOT_USED.get().is_some() || !ready(asked));
     let mut said = Vec::new();
     if missing {
         said.push(not_available(name(asked)));
@@ -303,8 +294,7 @@ pub fn status() -> String {
     }
     let which = upscaler_of(taken);
     let version = match which {
-        DITTO => crate::fsr::version(crate::ffx::Library::Ditto),
-        FSR => crate::fsr::version(crate::ffx::Library::Amd),
+        FSR => crate::fsr::version(),
         XESS => crate::xess::version(),
         _ => None,
     };
@@ -317,7 +307,7 @@ pub fn status() -> String {
             said.push(in_use(name(DLSS)));
             said.push(not_available("Ray Reconstruction"));
         }
-        DLSS | DLSS_RR | DITTO | FSR | XESS => said.push(in_use(&match version {
+        DLSS | DLSS_RR | FSR | XESS => said.push(in_use(&match version {
             Some(v) => format!("{} {v}", name(which)),
             None => name(which).to_owned(),
         })),
@@ -1183,7 +1173,7 @@ enum Backend {
     /// DLSS through NGX. `rr`: made for Ray Reconstruction; Super Resolution
     /// stands in for frames without guides or camera.
     Ngx { rr: bool },
-    /// FSR or DittoSR: a FidelityFX runtime's context ([`crate::fsr`]).
+    /// FSR: AMD's FidelityFX runtime's context ([`crate::fsr`]).
     Ffx(crate::fsr::Context),
     /// XeSS: Intel's runtime's context ([`crate::xess`]).
     Xess(crate::xess::Context),
@@ -1323,10 +1313,7 @@ pub unsafe extern "system" fn create_context(
         return FFX_UNKNOWN_DESCTYPE;
     }
     let upscaler = match upscaler_of(taken()) {
-        OWN => [DLSS, FSR, DITTO]
-            .into_iter()
-            .find(|&u| ready(u))
-            .unwrap_or(DLSS),
+        OWN => [DLSS, FSR].into_iter().find(|&u| ready(u)).unwrap_or(DLSS),
         u => u,
     };
     let (backend, code) = match upscaler {
@@ -1334,13 +1321,8 @@ pub unsafe extern "system" fn create_context(
             let (xess, code) = crate::xess::create(desc);
             (Backend::Xess(xess), code)
         }
-        FSR | DITTO => {
-            let library = if upscaler == DITTO {
-                crate::ffx::Library::Ditto
-            } else {
-                crate::ffx::Library::Amd
-            };
-            let (fsr, code) = crate::fsr::create(library, desc);
+        FSR => {
+            let (fsr, code) = crate::fsr::create(desc);
             (Backend::Ffx(fsr), code)
         }
         _ => (
@@ -2342,11 +2324,7 @@ unsafe impl Sync for Feature {}
 /// The report's line (diagnostics builds): what was counted since the last.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report(frames: f64) {
-    if NGX.get().is_none()
-        && !crate::fsr::ready(crate::ffx::Library::Amd)
-        && !crate::fsr::ready(crate::ffx::Library::Ditto)
-        && !crate::xess::ready()
-    {
+    if NGX.get().is_none() && !crate::fsr::ready() && !crate::xess::ready() {
         return;
     }
     let per = |v: &AtomicU64| v.swap(0, Relaxed) as f64 / frames;

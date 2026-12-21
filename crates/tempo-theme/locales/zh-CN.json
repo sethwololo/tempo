@@ -459,7 +459,7 @@
   "settings.first_person.label": "第一人称",
   "settings.frame_generation.about": "在游戏的帧之间插入生成的帧。更流畅，延迟略增：最适合游戏已超过 40 帧时。FSR 每帧生成一帧；DLSS 的 3x 和 4x 需要 RTX 50。",
   "settings.frame_generation.label": "帧生成",
-  "settings.frame_generator.about": "自动在 RTX 40 和 50 上使用 DLSS，其他显卡使用 FSR。MVFG 是 tempo 自带的，适用于任何显卡。XeSS 在“系统”页安装，Ditto 不包含在内。XeSS 和 Skodar（通过 NVIDIA Streamline 的 DLSS）在下次启动时生效。",
+  "settings.frame_generator.about": "自动在 RTX 40 和 50 上使用 DLSS，其他显卡使用 FSR。MVFG 是 tempo 自带的，适用于任何显卡。XeSS 在“系统”页安装。XeSS 和 Skodar（通过 NVIDIA Streamline 的 DLSS）在下次启动时生效。",
   "settings.frame_generator.label": "生成方式",
   "settings.frame_rate.about": "低而稳定的上限比忽高忽低的高上限更流畅。120 对 CPU 要求很高。",
   "settings.frame_rate.label": "帧率上限",

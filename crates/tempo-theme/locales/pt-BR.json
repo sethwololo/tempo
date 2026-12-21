@@ -459,7 +459,7 @@
   "settings.first_person.label": "Primeira pessoa",
   "settings.frame_generation.about": "Põe quadros gerados entre os do jogo. Mais fluido, com um pouco mais de atraso: use quando o jogo já passa de 40. O FSR gera um por quadro; 3x e 4x com DLSS pedem uma RTX 50.",
   "settings.frame_generation.label": "Geração de quadros",
-  "settings.frame_generator.about": "Auto usa DLSS em RTX 40 e 50 e FSR nas outras. O MVFG é do próprio tempo e serve para qualquer placa. O XeSS se instala na página Sistema, e o Ditto não vem incluído. XeSS e Skodar (DLSS pelo NVIDIA Streamline) valem no próximo início.",
+  "settings.frame_generator.about": "Auto usa DLSS em RTX 40 e 50 e FSR nas outras. O MVFG é do próprio tempo e serve para qualquer placa. O XeSS se instala na página Sistema. XeSS e Skodar (DLSS pelo NVIDIA Streamline) valem no próximo início.",
   "settings.frame_generator.label": "Gerador",
   "settings.frame_rate.about": "Um limite baixo e firme é mais fluido que um alto que oscila. 120 pesa na CPU.",
   "settings.frame_rate.label": "Limite de quadros",

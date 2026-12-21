@@ -25,14 +25,6 @@
 //! The context is not thread-safe (`frame-interpolation-api.md`, "Thread
 //! safety"): it is made, used and destroyed under [`crate::dlssfg`]'s lock
 //! of its presenting side.
-//!
-//! DittoSR's frame generation is the same three calls on its runtime
-//! ([`ffx::Library::Ditto`]), which makes a context of its own (no
-//! swap chain) and answers its preparation and generation with its warp.
-//! It takes FSR 3.1's preparation (`ffxDispatchDescFrameGenerationPrepare`),
-//! not FSR 4's second one: the first's fields are the start of the second's,
-//! so the same description is passed with the first's type, and the camera's
-//! axes after them are not read.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -215,8 +207,6 @@ fn transfer_and_luminance(
 
 /// A frame generation context of the runtime's.
 pub(crate) struct Context {
-    /// The runtime that made it.
-    library: ffx::Library,
     handle: ffx::Context,
     /// The number of the next frame given to it.
     next: AtomicU64,
@@ -233,7 +223,7 @@ unsafe impl Sync for Context {}
 
 impl Drop for Context {
     fn drop(&mut self) {
-        let Some(api) = ffx::api(self.library) else {
+        let Some(api) = ffx::api() else {
             return;
         };
         // Every list of ours that named the context has run (as for NGX's
@@ -245,8 +235,7 @@ impl Drop for Context {
         if result != OK {
             tracing::warn!(
                 result,
-                generator = self.library.name(),
-                "frame generation: the context could not be destroyed"
+                "FSR frame generation: the context could not be destroyed"
             );
         }
     }
@@ -287,21 +276,15 @@ pub(crate) struct Frame<'a> {
 }
 
 impl Context {
-    /// The runtime that made it.
-    pub(crate) fn library(&self) -> ffx::Library {
-        self.library
-    }
-
     /// A context for pictures of `size` and `format`, from inputs of
     /// `render` at most, with creation `flags` ([`flags`]).
     pub(crate) fn make(
-        library: ffx::Library,
         size: [u32; 2],
         format: DXGI_FORMAT,
         render: [u32; 2],
         flags: u32,
     ) -> Result<Context, String> {
-        let api = ffx::api(library).ok_or("no FidelityFX runtime")?;
+        let api = ffx::api().ok_or("no FidelityFX runtime")?;
         let mut backend = ffx::backend().ok_or("no host device")?;
         let mut version = CreateVersion {
             header: Header {
@@ -329,11 +312,7 @@ impl Context {
                 "the context could not be made (FidelityFX {result})"
             ));
         }
-        // (DittoSR's own context answers no version query.)
-        let provider = ffx::provider(library, &mut handle).unwrap_or_else(|| match library {
-            ffx::Library::Amd => "?".to_owned(),
-            ffx::Library::Ditto => "DittoSR".to_owned(),
-        });
+        let provider = ffx::provider(&mut handle).unwrap_or_else(|| "?".to_owned());
         let mut usage = MemoryUsage::default();
         let mut query = MemoryQuery {
             header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE),
@@ -346,7 +325,6 @@ impl Context {
             0
         };
         Ok(Context {
-            library,
             handle,
             next: AtomicU64::new(0),
             provider,
@@ -361,7 +339,7 @@ impl Context {
         list: &ID3D12GraphicsCommandList,
         f: &Frame,
     ) -> Result<(), String> {
-        let api = ffx::api(self.library).ok_or("no FidelityFX runtime")?;
+        let api = ffx::api().ok_or("no FidelityFX runtime")?;
         let frame = self.next.fetch_add(1, Relaxed);
         let rect = [0, 0, f.size[0] as i32, f.size[1] as i32];
         let mut handle = self.handle;
@@ -389,12 +367,7 @@ impl Context {
             return Err(format!("configuring returned FidelityFX {result}"));
         }
         let prepare = Prepare {
-            header: Header::new(match self.library {
-                ffx::Library::Amd => ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2,
-                // The first preparation's fields: the start of this one
-                // (module comment).
-                ffx::Library::Ditto => ffx::DISPATCH_FRAMEGENERATION_PREPARE,
-            }),
+            header: Header::new(ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2),
             frame,
             flags: NO_SWAP_CHAIN,
             list: list.as_raw(),

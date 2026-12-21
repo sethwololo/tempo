@@ -459,7 +459,7 @@
   "settings.first_person.label": "一人称視点",
   "settings.frame_generation.about": "ゲームのフレームの間に生成したフレームを挟みます。なめらかになり、遅延は少し増えます。すでに 40 を超えているときに向いています。FSR は 1 フレームに 1 枚、DLSS の 3x と 4x には RTX 50 が必要です。",
   "settings.frame_generation.label": "フレーム生成",
-  "settings.frame_generator.about": "自動は RTX 40 と 50 で DLSS、ほかでは FSR。MVFG は tempo 自前で、どのカードでも使えます。XeSS は「システム」ページで導入し、Ditto は付属しません。XeSS と Skodar (NVIDIA Streamline 経由の DLSS) は次の起動から有効です。",
+  "settings.frame_generator.about": "自動は RTX 40 と 50 で DLSS、ほかでは FSR。MVFG は tempo 自前で、どのカードでも使えます。XeSS は「システム」ページで導入します。XeSS と Skodar (NVIDIA Streamline 経由の DLSS) は次の起動から有効です。",
   "settings.frame_generator.label": "生成方式",
   "settings.frame_rate.about": "低く安定した上限のほうが、揺れる高い上限よりなめらかです。120 は CPU に重い負担です。",
   "settings.frame_rate.label": "フレームレート上限",

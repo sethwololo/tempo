@@ -157,10 +157,7 @@ const RENODRT: &[Need] = &[Need::Chosen("hdr_tonemap", &["RenoDRT"])];
 const THE_GAMES_UPSCALER: &[Need] = &[Need::Chosen("upscaler", &["the game's"])];
 /// Every upscaler of the layer's: frame generation needs one too, for the motion and the depth
 /// the title hands to it (`tempo_gpu::dlssfg`).
-const AN_UPSCALER: &[Need] = &[Need::Chosen(
-    "upscaler",
-    &["dlss", "fsr", "dittosr", "xess"],
-)];
+const AN_UPSCALER: &[Need] = &[Need::Chosen("upscaler", &["dlss", "fsr", "xess"])];
 const DLSS: &[Need] = &[Need::Chosen("upscaler", &["dlss"])];
 const RAY_RECONSTRUCTION: &[Need] = &[Need::Chosen("ray_reconstruction", ON)];
 const MOTION_BLUR: &[Need] = &[Need::Chosen("motion_blur", ON)];

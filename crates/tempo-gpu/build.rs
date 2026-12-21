@@ -178,7 +178,6 @@ const PROGRAMS: &[Program] = &[
     ("mvfg.4", "mvfg.hlsl", "main", "cs_6_0", &[("PASS", "4")]),
     ("mvfg.5", "mvfg.hlsl", "main", "cs_6_0", &[("PASS", "5")]),
     ("mvfg.6", "mvfg.hlsl", "main", "cs_6_0", &[("PASS", "6")]),
-    ("mvfg.7", "mvfg.hlsl", "main", "cs_6_0", &[("PASS", "7")]),
     ("nis.sdr", "nis/NIS_Main.hlsl", "main", "cs_6_0", NIS_SDR),
     ("nis.hdr", "nis/NIS_Main.hlsl", "main", "cs_6_0", NIS_HDR),
 ];

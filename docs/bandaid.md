@@ -62,8 +62,8 @@ Off unless their switch is set; most are also rows of the settings menu and the 
 | `TEMPO_HDR=1` | HDR10 output on an HDR display (Windows HDR on). |
 | `TEMPO_LUMASHARPEN=<0..3>` | Sharpening of the final picture. |
 | `TEMPO_VIBRANCE=<-1..1>` | Colour vibrance of the final picture. |
-| `TEMPO_UPSCALER=dlss` / `fsr` / `dlss-rr` / `dittosr` | NVIDIA DLSS, AMD FSR, DLSS Ray Reconstruction (NVIDIA RTX), or DittoSR (its files in a `dittosr` folder beside the program, or `TEMPO_DITTOSR_PATH`; not included) in place of the title's own upscaler. Also in the F10 menu. |
-| `TEMPO_FRAME_GENERATION=1` / `2` / `3` | Frame generation, 2x / 3x / 4x (needs an upscaler above). `TEMPO_FRAME_GENERATOR` picks what makes the frames: `dlss` (RTX 40 and 50), `fsr` (any card), `mvfg` (the layer's own from the title's motion vectors, any card), `ditto` (DittoSR's runtime) or `skodar` (DLSS frame generation shown and paced by NVIDIA Streamline's swap chain; RTX 40 and 50, Streamline's files in a `streamline` folder beside the program, not included; taken at the next start). Also in the F10 menu. |
+| `TEMPO_UPSCALER=dlss` / `fsr` / `dlss-rr` | NVIDIA DLSS, AMD FSR or DLSS Ray Reconstruction (NVIDIA RTX) in place of the title's own upscaler. Also in the F10 menu. |
+| `TEMPO_FRAME_GENERATION=1` / `2` / `3` | Frame generation, 2x / 3x / 4x (needs an upscaler above). `TEMPO_FRAME_GENERATOR` picks what makes the frames: `dlss` (RTX 40 and 50), `fsr` (any card), `mvfg` (the layer's own from the title's motion vectors, any card) or `skodar` (DLSS frame generation shown and paced by NVIDIA Streamline's swap chain; RTX 40 and 50, Streamline's files in a `streamline` folder beside the program, not included; taken at the next start). Also in the F10 menu. |
 | `TEMPO_EXPOSURE=<-2..2>` | Exposure of the final picture in EV steps. Also in the F10 menu. |
 | `TEMPO_PANEL_FONT=pixel` / `ui` | The performance panel's text in the overlay's own pixel font (drawn at a whole-pixel scale of the display's DPI) or in the menu's font, in place of the default Cascadia Mono (Consolas where it is missing). |
 | `TEMPO_PANEL_COLOURS=blue` / `series` | The performance panel with blue values too, or in the menu's white, blue and pink, in place of the default: white text, grey labels, the frame bars and the card's and processor's bars in tempo's blue. |
@@ -318,8 +318,7 @@ Also on by default, each with a way to turn it off:
   GPL-3.0-or-later): MVFG, its own generator from the title's motion vectors
   (ported there from a PS5 fork of the same title); Skodar, DLSS frame
   generation through Streamline after the way Darner drives it (its
-  Streamline ABI from Darner); the DittoSR runtime beside FidelityFX; the
-  interface-free colour capture; the card's maker check. The NGX and
+  Streamline ABI from Darner); the interface-free colour capture; the card's maker check. The NGX and
   Streamline frame-generation paths are CNF's, Streamline as an opt-in
   r32601366's, the pacer fixes yyc160's and Oliwier Kulczycki's, the extra
   swap chain buffers for 3x and 4x dheerajc8073's, and live exposure
