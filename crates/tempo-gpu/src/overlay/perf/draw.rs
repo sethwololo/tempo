@@ -14,69 +14,78 @@ use tempo_theme::text::{tr, trf};
 use super::super::{CORNER_INSET, Glass, corner_scale, paint_glass};
 use super::{Group, Level, Look, Reading, Vram};
 
-/// Around the content.
-const PAD: f32 = 14.0;
-/// The compact strip's height, and the baseline of its text.
-const STRIP: f32 = 38.0;
-const STRIP_BASE: f32 = 25.5;
-/// The standard level's width; the detailed one is two columns, each [`COLUMN`] wide inside,
-/// [`BETWEEN`] apart with a line between them: the frame at the left, memory at the right.
-const STANDARD_W: f32 = 320.0;
-const COLUMN: f32 = 316.0;
-const BETWEEN: f32 = 28.0;
-const DETAILED_W: f32 = 2.0 * (PAD + COLUMN) + BETWEEN;
-/// The most a level takes (the compact one's width with frame generation's rate and five
-/// digits a figure; the others' heights with every row): the picture is cut to what is drawn.
-const COMPACT_MOST: (f32, f32) = (640.0, STRIP);
-const STANDARD_MOST_H: f32 = 290.0;
-const DETAILED_MOST_H: f32 = 460.0;
+/// Around the content of the standard and the detailed level: at the sides, and above and below.
+const PAD: f32 = 15.0;
+const PAD_Y: f32 = 11.0;
+/// The two levels' width: the detailed one goes on under the standard one's.
+const WIDE: f32 = 326.0;
+/// The compact strip: around its content at the sides, its height, the baseline of its text,
+/// between two figures, and the top and the height of the line of frames under them.
+const STRIP_PAD: f32 = 13.0;
+const STRIP: f32 = 51.0;
+const STRIP_BASE: f32 = 26.0;
+const STRIP_GAP: f32 = 18.0;
+const TICKS: f32 = 37.0;
+const TICKS_H: f32 = 7.0;
+/// The most a level takes (the compact one's width with frame generation's rate; the others'
+/// heights with every row): the picture is cut to what is drawn.
+const COMPACT_MOST: (f32, f32) = (740.0, STRIP);
+const STANDARD_MOST_H: f32 = 300.0;
+const DETAILED_MOST_H: f32 = 760.0;
 /// A row of a name and its figure: its height, and its baseline below its top.
-const ROW: f32 = 24.0;
-const ROW_BASE: f32 = 17.0;
-/// The sizes of the text: a figure and a name in a row, a unit after a figure, a short name
-/// in capitals (FPS, GPU), and the rate at the head.
-const FIGURE: f32 = 16.0;
-const NAME: f32 = 16.0;
+const ROW: f32 = 26.0;
+const ROW_BASE: f32 = 18.0;
+/// A row of the card's memory by what is in it.
+const GROUP: f32 = 24.0;
+/// The sizes of the text: a figure and a name, what follows a figure, and the rate, at the head
+/// and in the strip.
+const TEXT: f32 = 15.0;
 const UNIT: f32 = 13.0;
-const CAPS: f32 = 13.5;
-const HEAD: f32 = 38.0;
+const HEAD: f32 = 40.0;
+const STRIP_HEAD: f32 = 23.0;
 /// The graph's height, and the frame time at its top: fixed, so that a bar's height reads the
 /// same from one moment to the next. Its lines stand at a frame's time at 60 and at 30 fps.
-const GRAPH_H: f32 = 64.0;
-const GRAPH_TOP_MS: f32 = 40.0;
+const GRAPH_H: f32 = 58.0;
+const GRAPH_TOP_MS: f32 = 52.0;
 const GUIDES: [(f32, &str); 2] = [(1000.0 / 60.0, "60"), (1000.0 / 30.0, "30")];
 /// A frame longer than this many medians is a hitch.
 const HITCH: f32 = 1.5;
+/// The strip's line: how far a millisecond is along it, and the least between two frames of the
+/// median time, which a high rate widens it for.
+const TICK_MS: f32 = 0.42;
+const TICK_LEAST: f32 = 4.0;
 /// Where a row's bar starts after its name, and the room its figure has at the right.
-const BAR_FROM: f32 = 50.0;
-const BAR_FIGURE: f32 = 118.0;
-const BAR_H: f32 = 6.0;
+const BAR_FROM: f32 = 54.0;
+const BAR_FIGURE: f32 = 134.0;
+const BAR_H: f32 = 5.0;
+/// The bar of the card's memory by what is in it, and between two of its parts.
+const PARTS_H: f32 = 9.0;
+const PARTS_GAP: f32 = 2.0;
 /// The corners' radius.
-const ROUND: f32 = 7.0;
-/// The overlay's size beside the corner panels' at the same scale: its text is smaller in
-/// points than theirs, and is read during play.
-const OWN: f32 = 7.0 / 6.0;
-/// The widest level, at that size.
-pub(super) const WIDEST: u32 = (DETAILED_W.max(COMPACT_MOST.0) * OWN) as u32 + 1;
+const ROUND: f32 = 4.0;
+/// The widest level.
+pub(super) const WIDEST: u32 = (WIDE.max(COMPACT_MOST.0) * super::OWN) as u32 + 1;
 
 /// The rate frame generation presents at.
 const GENERATED: Color32 = colour::OK;
 /// Under a bar and the graph, and a line across them.
-const TRACK: Color32 = Color32::from_rgba_premultiplied(22, 22, 22, 22);
-const LABEL_GROUND: Color32 = Color32::from_rgba_premultiplied(5, 5, 5, 170);
-const GUIDE: Color32 = Color32::from_rgba_premultiplied(56, 56, 56, 56);
+const TRACK: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
+const GRAPH_GROUND: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+const LABEL_GROUND: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 153);
+const RULE: Color32 = Color32::from_rgba_premultiplied(41, 41, 41, 41);
 
-/// A group's colour in the card's memory, distinct from the others' on a dark ground.
+/// A group's colour in the card's memory: always its own, whatever else is in use, and told
+/// from its neighbours' on the overlay's ground by those who tell colours apart less, too.
 fn group_colour(group: Group) -> Color32 {
     let [r, g, b] = match group {
-        Group::Streamed => [86, 156, 255],
-        Group::Textures => [255, 146, 72],
-        Group::Mirror => [96, 206, 124],
-        Group::Geometry => [184, 124, 255],
-        Group::RayTracing => [255, 98, 124],
-        Group::FrameGen => [244, 124, 206],
-        Group::Other => [150, 154, 164],
-        Group::Free => [92, 100, 118],
+        Group::Streamed => [0x33, 0x8C, 0xED],
+        Group::Textures => [0xE7, 0x66, 0x24],
+        Group::Mirror => [0x00, 0xA8, 0x88],
+        Group::Geometry => [0xD2, 0x8E, 0x05],
+        Group::RayTracing => [0xE2, 0x4D, 0x8B],
+        Group::FrameGen => [0x0A, 0xAC, 0x23],
+        Group::Other => [0x96, 0x8C, 0x84],
+        Group::Free => [0x5F, 0x59, 0x4F],
     };
     Color32::from_rgb(r, g, b)
 }
@@ -98,7 +107,7 @@ fn group_name(group: Group) -> &'static str {
 #[derive(Clone, Copy)]
 enum Face {
     Plain,
-    Semibold,
+    Bold,
     Mono,
 }
 
@@ -106,7 +115,7 @@ impl Face {
     fn font(self, size: f32) -> FontId {
         match self {
             Face::Plain => FontId::proportional(size),
-            Face::Semibold => tempo_theme::semibold(size),
+            Face::Bold => tempo_theme::bold(size),
             Face::Mono => FontId::monospace(size),
         }
     }
@@ -115,39 +124,29 @@ impl Face {
     /// Nordwand Mono 1.000): a text's baseline is that far below its top.
     fn ascent(self) -> f32 {
         match self {
-            Face::Plain | Face::Semibold => 0.93,
+            Face::Plain | Face::Bold => 0.93,
             Face::Mono => 1.0,
         }
     }
-
-    /// How high its capitals and digits stand over the baseline, as a part of its size (the
-    /// same tables: 0.66 and 0.71).
-    fn capital(self) -> f32 {
-        match self {
-            Face::Plain | Face::Semibold => 0.66,
-            Face::Mono => 0.71,
-        }
-    }
 }
+
+/// How high Nordwand Mono's digits stand over the baseline, as a part of its size.
+const DIGIT: f32 = 0.71;
 
 /// A piece of text: its font, size, colour and words.
 type Piece<'a> = (Face, f32, Color32, &'a str);
 
-/// A short name in capitals, a unit after a figure, a row's name, and a figure.
-fn caps(text: &str) -> Piece<'_> {
-    (Face::Semibold, CAPS, colour::DIM, text)
-}
-
-fn unit(text: &str) -> Piece<'_> {
-    (Face::Plain, UNIT, colour::DIM, text)
-}
-
+/// A name, a figure, and what follows a figure: its unit, or what it is a part of.
 fn name(text: &str) -> Piece<'_> {
-    (Face::Plain, NAME, colour::DIM, text)
+    (Face::Plain, TEXT, colour::TEXT, text)
 }
 
 fn value(text: &str) -> Piece<'_> {
-    (Face::Mono, FIGURE, colour::IVORY, text)
+    (Face::Mono, TEXT, colour::IVORY, text)
+}
+
+fn unit(text: &str) -> Piece<'_> {
+    (Face::Mono, UNIT, colour::TEXT, text)
 }
 
 struct Pen<'a> {
@@ -191,14 +190,6 @@ impl Pen<'_> {
         x
     }
 
-    /// A short name in capitals from `x`, before a figure `beside` points high whose baseline
-    /// is `y`: smaller than the figure, it stands at the middle of the figure's digits, not
-    /// on their baseline, where it would look dropped. Where it ends.
-    fn label(&self, x: f32, y: f32, text: &str, beside: f32) -> f32 {
-        let lift = (Face::Mono.capital() * beside - Face::Semibold.capital() * CAPS) / 2.0;
-        self.left(x, y - lift.max(0.0), &[caps(text)])
-    }
-
     /// How wide `pieces` are, one after the other.
     fn width(&self, pieces: &[Piece]) -> f32 {
         pieces
@@ -212,6 +203,18 @@ impl Pen<'_> {
             .sum()
     }
 
+    /// The title's rate, `size` points high, from `x` on the baseline `y`: where it ends. Its
+    /// font's digits are not all as wide: it has the room of as many of the widest, so that what
+    /// follows it keeps its place.
+    fn rate(&self, x: f32, y: f32, size: f32, rate: f32) -> f32 {
+        fn head(size: f32, text: &str) -> Piece<'_> {
+            (Face::Bold, size, colour::AMBER, text)
+        }
+        let text = whole(rate);
+        let end = self.left(x, y, &[head(size, &text)]);
+        end.max(x + self.width(&[head(size, &"0".repeat(text.len()))]))
+    }
+
     /// A filled box on whole pixels, a pixel at least each way.
     fn fill(&self, x0: f32, y0: f32, x1: f32, y1: f32, tint: Color32) {
         let (x0, y0) = (self.snap(x0), self.snap(y0));
@@ -223,47 +226,51 @@ impl Pen<'_> {
             .rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), 0.0, tint);
     }
 
-    /// A bar from `x0` to `x1` around `middle`: its track, and `parts` (each a share of the
-    /// width, 0 to 1, and its colour) one after the other from the left; a mark at `mark` of
-    /// the width, a little taller than the bar.
-    fn bar(
-        &self,
-        (x0, x1): (f32, f32),
-        middle: f32,
-        height: f32,
-        parts: &[(f32, Color32)],
-        mark: Option<f32>,
-    ) {
-        let (top, bottom) = (middle - height / 2.0, middle + height / 2.0);
+    /// A bar from `x0` to `x1` around `middle`, filled for `share` of its width (0 to 1).
+    fn bar(&self, (x0, x1): (f32, f32), middle: f32, share: f32, tint: Color32) {
+        let (top, bottom) = (middle - BAR_H / 2.0, middle + BAR_H / 2.0);
         self.fill(x0, top, x1, bottom, TRACK);
-        let mut from = x0;
-        for &(share, tint) in parts {
-            let share = if share.is_nan() { 0.0 } else { share };
-            let to = (from + share.clamp(0.0, 1.0) * (x1 - x0)).min(x1);
-            if self.snap(to) > self.snap(from) {
-                self.fill(from, top, to, bottom, tint);
+        if share > 0.0 {
+            self.fill(x0, top, x0 + share.min(1.0) * (x1 - x0), bottom, tint);
+        }
+    }
+
+    /// An upright line from `x0` to `x1`, which need not be on whole pixels: a column it covers
+    /// in part has that part of it. Frames a fraction of a pixel nearer than others would else
+    /// look a whole one nearer.
+    fn tick(&self, x0: f32, x1: f32, (top, bottom): (f32, f32), tint: Color32) {
+        let (from, to) = (x0 * self.scale, x1 * self.scale);
+        for column in from.floor() as i32..to.ceil() as i32 {
+            let at = column as f32;
+            let covers = to.min(at + 1.0) - from.max(at);
+            if covers > 0.0 {
+                let (left, right) = (at / self.scale, (at + 1.0) / self.scale);
+                self.fill(left, top, right, bottom, tint.gamma_multiply(covers));
             }
-            from = to;
         }
-        if let Some(mark) = mark {
-            let at = self.snap(x0 + mark.clamp(0.0, 1.0) * (x1 - x0)).min(x1) - self.pixel();
-            self.fill(
-                at,
-                top - 2.0,
-                at + 2.0 * self.pixel(),
-                bottom + 2.0,
-                colour::IVORY,
-            );
-        }
+    }
+
+    /// A line across, from `x.0` to `x.1`.
+    fn rule(&self, (x0, x1): (f32, f32), y: f32) {
+        let y = self.snap(y);
+        self.fill(x0, y, x1, y + self.pixel(), RULE);
     }
 }
 
-/// `v` with `decimals` decimals in `width` places, or a dash in them where it is not known.
-fn figure(v: f32, width: usize, decimals: usize) -> String {
+/// A whole figure, or a dash where it is not known.
+fn whole(v: f32) -> String {
     if v.is_finite() {
-        format!("{v:>width$.decimals$}")
+        format!("{v:.0}")
     } else {
-        format!("{:>width$}", "-")
+        "-".to_owned()
+    }
+}
+
+fn percent(v: f32) -> String {
+    if v.is_finite() {
+        format!("{v:.0}%")
+    } else {
+        "-".to_owned()
     }
 }
 
@@ -282,13 +289,16 @@ fn gb(bytes: u64) -> f64 {
     bytes as f64 / f64::from(1u32 << 30)
 }
 
-/// A size as the groups' rows give it: GB with a decimal from 1 GB on, else MB; the figure
-/// and its unit.
-fn size(bytes: u64) -> (String, &'static str) {
-    if bytes >= 1 << 30 {
-        (format!("{:.1}", gb(bytes)), " GB")
+fn over(used: u64, budget: u64) -> bool {
+    used > budget && budget > 0
+}
+
+/// The ink of a figure, or of a bar, of what is in use: orange past its budget.
+fn use_ink(used: u64, budget: u64) -> Color32 {
+    if over(used, budget) {
+        colour::ERROR
     } else {
-        (format!("{}", bytes >> 20), " MB")
+        colour::IVORY
     }
 }
 
@@ -301,22 +311,22 @@ fn scale_for(look: Look, output: (u32, u32), most: (f32, f32)) -> f32 {
     let fit = ((output.0 as f32 - inset) / most.0).min((output.1 as f32 - inset) / most.1);
     // (in eighths, as the corner's own scale, so that edges fall the same each time)
     let fit = (fit * 8.0).floor() / 8.0;
-    (corner * OWN * look.scale).min(fit).max(0.25)
+    (corner * super::OWN * look.scale).min(fit).max(0.25)
 }
 
 /// The overlay for `reading`, as `look` says, on an output of `output` pixels.
 pub(super) fn paint(reading: &Reading, look: Look, output: (u32, u32)) -> Glass {
     let most = match look.level {
         Level::Compact => COMPACT_MOST,
-        Level::Standard => (STANDARD_W, STANDARD_MOST_H),
-        Level::Detailed => (DETAILED_W, DETAILED_MOST_H),
+        Level::Standard => (WIDE, STANDARD_MOST_H),
+        Level::Detailed => (WIDE, DETAILED_MOST_H),
     };
     let scale = scale_for(look, output, most);
     let pixels = |points: f32| (points * scale).ceil() as u32;
     let ground = Color32::from_rgba_unmultiplied(
-        colour::BLACK.r(),
-        colour::BLACK.g(),
-        colour::BLACK.b(),
+        colour::GROUND.r(),
+        colour::GROUND.g(),
+        colour::GROUND.b(),
         (look.opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
     );
     let mut glass = paint_glass(
@@ -330,8 +340,8 @@ pub(super) fn paint(reading: &Reading, look: Look, output: (u32, u32)) -> Glass 
             let pen = Pen { painter, scale };
             let took = match look.level {
                 Level::Compact => compact(&pen, reading),
-                Level::Standard => standard(&pen, reading),
-                Level::Detailed => detailed(&pen, reading),
+                Level::Standard => column(&pen, reading, false),
+                Level::Detailed => column(&pen, reading, true),
             };
             painter.set(
                 under,
@@ -372,436 +382,314 @@ fn round(glass: &mut Glass, radius: f32) {
     }
 }
 
-/// The compact level: one strip. The size it takes.
+/// The compact level: one strip of figures, and under them the last frames, as a line of ticks
+/// ([`ticks`]). The size it takes.
 fn compact(pen: &Pen, r: &Reading) -> egui::Vec2 {
     let y = STRIP_BASE;
-    fn value(text: &str) -> Piece<'_> {
-        (Face::Mono, FIGURE + 1.0, colour::IVORY, text)
-    }
-    let between = |x: f32| {
-        pen.fill(x + 11.0, 11.0, x + 11.0 + pen.pixel(), STRIP - 11.0, GUIDE);
-        x + 22.0
-    };
     let (rate, ms) = r.rate.unwrap_or((f32::NAN, f32::NAN));
-    let rate = figure(rate, 3, 0);
-    let mut x = pen.left(
-        PAD,
-        y,
-        &[(Face::Mono, 21.0, colour::AMBER, &rate), caps(" FPS")],
-    );
+    let mut x = pen.rate(STRIP_PAD, y, STRIP_HEAD, rate);
     if let Some(shown) = r.shown {
-        let shown = format!(" ({shown:.0})");
-        x = pen.left(x, y, &[(Face::Mono, FIGURE + 1.0, GENERATED, &shown)]);
+        let shown = trf("overlay.perf.on_screen", &[&whole(shown)]);
+        x = pen.left(
+            x + STRIP_GAP / 2.0,
+            y,
+            &[(Face::Plain, TEXT, GENERATED, &shown)],
+        );
     }
-    x = between(x);
-    x = pen.left(x, y, &[value(&figure(ms, 5, 1)), unit(" ms")]);
-    x = between(x);
-    let percent = |v: f32| format!("{}%", figure(v, 3, 0));
-    let big = FIGURE + 1.0;
-    x = pen.label(x, y, "GPU ", big);
-    x = pen.left(x, y, &[value(&percent(r.busy))]);
-    x = between(x);
-    x = pen.label(x, y, "CPU ", big);
-    x = pen.left(x, y, &[value(&percent(r.cpu_share))]);
+    // A figure has the room of as many characters as it is likely to have, so that what follows
+    // it stays where it is while it changes.
+    let digit = pen.width(&[value("0")]);
+    let mut put = |label: &str, figure: &str, room: usize, ink: Color32| {
+        x += STRIP_GAP;
+        if !label.is_empty() {
+            x = pen.left(x, y, &[(Face::Plain, TEXT - 1.0, colour::TEXT, label)]) + 7.0;
+        }
+        let end = pen.left(x, y, &[(Face::Mono, TEXT, ink, figure)]);
+        x = end.max(x + room as f32 * digit);
+    };
+    put("", &format!("{} ms", time(ms)), 7, colour::IVORY);
+    put("GPU", &percent(r.busy), 4, colour::IVORY);
+    put("CPU", &percent(r.cpu_share), 3, colour::IVORY);
     if let Some(v) = &r.vram {
-        x = between(x);
-        let used = format!("{:.1}/{:.1}", gb(v.used), gb(v.budget));
-        let tint = if v.used > v.budget {
-            colour::ORANGE
-        } else {
-            colour::IVORY
-        };
-        x = pen.label(x, y, "VRAM ", big);
-        x = pen.left(x, y, &[(Face::Mono, big, tint, &used), unit(" GB")]);
+        let used = format!("{:.1}/{:.1} GB", gb(v.used), gb(v.budget));
+        put("VRAM", &used, 12, use_ink(v.used, v.budget));
     }
-    vec2(x + PAD, STRIP)
+    put("RAM", &format!("{:.1} GB", gb(r.ram)), 7, colour::IVORY);
+    ticks(pen, r, (STRIP_PAD, x));
+    vec2(x + STRIP_PAD, STRIP)
+}
+
+/// The last frames along the strip, the newest at the right: a tick each, as far from the one
+/// before as the frame took, and a hitch's gap crossed by a line. At an even pace they are as
+/// even as a beat.
+fn ticks(pen: &Pen, r: &Reading, (x0, x1): (f32, f32)) {
+    let each = if r.median > 0.0 {
+        TICK_MS.max(TICK_LEAST / r.median)
+    } else {
+        TICK_MS
+    };
+    let high = (TICKS, TICKS + TICKS_H);
+    let mut x = x1 - 2.0;
+    for &ms in r.times.iter().rev() {
+        if x < x0 {
+            break;
+        }
+        pen.tick(x, x + 2.0, high, colour::AMBER);
+        let before = x - ms * each;
+        if ms > HITCH * r.median {
+            let top = pen.snap(TICKS + TICKS_H / 2.0 - 1.0);
+            let from = (before + 3.0).max(x0);
+            if x - 1.0 > from {
+                pen.fill(from, top, x - 1.0, top + 2.0, colour::ERROR);
+            }
+        }
+        x = before;
+    }
 }
 
 /// A row of a name and, at the right, its figure.
-fn row(pen: &Pen, (x0, x1): (f32, f32), y: f32, label: &str, figure: &[Piece]) {
+fn row(pen: &Pen, (x0, x1): (f32, f32), y: f32, label: &str, figure: &[Piece]) -> f32 {
     pen.left(x0, y + ROW_BASE, &[name(label)]);
     pen.right(x1, y + ROW_BASE, figure);
+    y + ROW
 }
 
-/// A row of a short name, a bar and a figure with its unit, the three on one middle line.
+/// A row of a short name, a bar filled for `share` of it and a figure, the three on one middle
+/// line.
 fn bar_row(
     pen: &Pen,
     (x0, x1): (f32, f32),
     y: f32,
     label: &str,
-    (parts, mark): (&[(f32, Color32)], Option<f32>),
+    (share, ink): (f32, Color32),
     figure: &[Piece],
-) {
-    pen.label(x0, y + ROW_BASE, label, FIGURE);
-    let middle = y + ROW_BASE - Face::Mono.capital() * FIGURE / 2.0;
-    pen.bar((x0 + BAR_FROM, x1 - BAR_FIGURE), middle, BAR_H, parts, mark);
-    pen.right(x1, y + ROW_BASE, figure);
+) -> f32 {
+    let middle = y + ROW_BASE - DIGIT * TEXT / 2.0;
+    pen.bar((x0 + BAR_FROM, x1 - BAR_FIGURE), middle, share, ink);
+    row(pen, (x0, x1), y, label, figure)
 }
 
-fn percent(v: f32) -> String {
-    if v.is_finite() {
-        format!("{v:.0}%")
-    } else {
-        "-".to_owned()
-    }
-}
-
-/// The frame, from `x.0` to `x.1` under `y`: the title's rate, large, with the rate frame
-/// generation presents at after it and a frame's time at the right; the lows; the graph; the
-/// card's and the processor's time a frame; and, `detailed`, the rest of what is known of
-/// the frame. Where it ends.
-fn frames(pen: &Pen, r: &Reading, (x0, x1): (f32, f32), mut y: f32, detailed: bool) -> f32 {
+/// The standard level, and `detailed` the detailed one, which goes on where it ends: the title's
+/// rate, large, with the rate frame generation presents at (or a frame's time) at the right; the
+/// graph; the lows; the card's and the processor's time a frame and how busy each is; and
+/// memory. The size it takes.
+fn column(pen: &Pen, r: &Reading, detailed: bool) -> egui::Vec2 {
+    let x = (PAD, WIDE - PAD);
     let (rate, ms) = r.rate.unwrap_or((f32::NAN, f32::NAN));
-    let base = y + 28.0;
-    let rate = if rate.is_finite() {
-        format!("{rate:.0}")
-    } else {
-        "-".to_owned()
-    };
-    let after = pen.left(
-        x0,
-        base,
-        &[
-            (Face::Mono, HEAD, colour::AMBER, &rate),
-            (Face::Semibold, CAPS + 1.0, colour::DIM, " FPS"),
-        ],
-    );
-    if let Some(shown) = r.shown {
-        let shown = format!("  ({shown:.0})");
-        pen.left(
-            after,
-            base,
-            &[(Face::Mono, FIGURE + 2.0, GENERATED, &shown)],
-        );
-    }
-    pen.right(
-        x1,
-        base,
-        &[
-            (Face::Mono, FIGURE + 2.0, colour::IVORY, &time(ms)),
-            unit(" ms"),
-        ],
-    );
-    y = base + 12.0;
-
-    // A row of a name and, at the right, a frame time as the rate it makes and itself.
-    let rate_and_time = |y: f32, label: &str, ms: Option<f32>, tint: Color32| {
-        pen.left(x0, y + ROW_BASE, &[name(label)]);
-        match ms {
-            Some(ms) => {
-                let (rate, ms) = (format!("{:.0}", 1000.0 / ms.max(0.001)), time(ms));
-                let ms = format!("{ms:>7}");
-                pen.right(
-                    x1,
-                    y + ROW_BASE,
-                    &[
-                        (Face::Mono, FIGURE, tint, &rate),
-                        unit(" fps"),
-                        (Face::Mono, FIGURE, tint, &ms),
-                        unit(" ms"),
-                    ],
-                );
-            }
-            None => {
-                pen.right(x1, y + ROW_BASE, &[(Face::Mono, FIGURE, colour::DIM, "-")]);
-            }
+    let base = PAD_Y + 33.0;
+    let after = pen.rate(x.0, base, HEAD, rate);
+    pen.left(after + 7.0, base, &[name("fps")]);
+    match r.shown {
+        Some(shown) => {
+            let shown = trf("overlay.perf.on_screen", &[&whole(shown)]);
+            pen.right(x.1, base, &[(Face::Plain, TEXT, GENERATED, &shown)]);
         }
+        None => {
+            pen.right(x.1, base, &[value(&time(ms)), unit(" ms")]);
+        }
+    }
+    let mut y = base + 11.0;
+    graph(pen, r, x, y);
+    y += GRAPH_H + 3.0;
+
+    // The slowest hundredth and thousandth of the frames as the rate they make, which is what
+    // the rate at the head is read against; the longest one as its time.
+    let low = |i: usize| match r.lows {
+        Some(l) => whole(1000.0 / l[i].max(0.001)),
+        None => "-".to_owned(),
     };
-    rate_and_time(
-        y,
-        tr("overlay.perf.1_low"),
-        r.lows.map(|l| l[0]),
-        colour::IVORY,
-    );
-    y += ROW;
+    let two = |pen: &Pen, y: f32, label: &str, figure: &str, of: &str| {
+        row(pen, x, y, label, &[value(figure), unit(of)])
+    };
+    y = two(pen, y, tr("overlay.perf.1_low"), &low(0), " fps");
     if detailed {
-        rate_and_time(
-            y,
-            tr("overlay.perf.0_1_low"),
-            r.lows.map(|l| l[1]),
-            colour::IVORY,
-        );
-        y += ROW;
-        rate_and_time(
-            y,
-            tr("overlay.perf.longest_frame"),
-            r.lows.map(|l| l[2]),
-            colour::TEXT,
-        );
-        y += ROW;
+        y = two(pen, y, tr("overlay.perf.0_1_low"), &low(1), " fps");
+        let longest = r.lows.map_or("-".to_owned(), |l| time(l[2]));
+        y = two(pen, y, tr("overlay.perf.longest_frame"), &longest, " ms");
+        pen.rule(x, y + 4.0);
+        y += 8.0;
     }
 
-    y += 6.0;
-    graph(pen, r, (x0, x1), y);
-    y += GRAPH_H + 8.0;
-
-    // The card's and the processor's time a frame, each bar its part of the frame's: the
-    // fuller one is what the frame waits on.
-    for (label, part) in [("GPU", r.gpu), ("CPU", r.cpu)] {
-        bar_row(
+    // A figure's percent has the room of three digits, so that the time before it keeps its
+    // place.
+    for (label, part, busy) in [("GPU", r.gpu, r.busy), ("CPU", r.cpu, r.cpu_share)] {
+        y = bar_row(
             pen,
-            (x0, x1),
+            x,
             y,
             label,
-            (&[(part / ms, colour::AMBER)], None),
-            &[value(&time(part)), unit(" ms")],
+            (busy / 100.0, colour::IVORY),
+            &[
+                value(&time(part)),
+                value(" ms"),
+                unit(&format!("{:>5}", percent(busy))),
+            ],
         );
-        y += ROW;
     }
-    if detailed {
-        row(
-            pen,
-            (x0, x1),
-            y,
-            tr("overlay.perf.gpu_load"),
-            &[value(&percent(r.busy))],
-        );
-        y += ROW;
-        let idle = time(r.idle);
-        let idle = [value(&idle), unit(" ms")];
-        row(pen, (x0, x1), y, tr("overlay.perf.gpu_idle"), &idle);
-        y += ROW;
-        let load = percent(r.cpu_share);
-        row(
-            pen,
-            (x0, x1),
-            y,
-            tr("overlay.perf.cpu_load"),
-            &[value(&load)],
-        );
-        y += ROW;
-        let copied = if r.copied.is_finite() {
-            format!("{:.0}", r.copied)
-        } else {
-            "-".to_owned()
-        };
-        let copied = [value(&copied), unit(" MB")];
-        row(
-            pen,
-            (x0, x1),
-            y,
-            tr("overlay.perf.copied_per_frame"),
-            &copied,
-        );
-        y += ROW;
-    }
-    y
-}
-
-/// The shaders being compiled, if any, from `x.0` to `x.1` under `y`: how many, and
-/// `detailed`, how many now and how many wait. Where it ends.
-fn compiling(pen: &Pen, r: &Reading, (x0, x1): (f32, f32), mut y: f32, detailed: bool) -> f32 {
-    if r.making + r.queued == 0 {
-        return y;
-    }
-    let count = if detailed {
-        trf("overlay.perf.now_queued", &[&r.making, &r.queued])
-    } else {
-        (r.making + r.queued).to_string()
-    };
-    let label = [(
-        Face::Plain,
-        NAME,
-        colour::ORANGE,
-        tr("overlay.perf.compiling_shaders"),
-    )];
-    let face = if detailed { Face::Plain } else { Face::Mono };
-    let count = [(face, FIGURE, colour::ORANGE, count.as_str())];
-    pen.left(x0, y + ROW_BASE, &label);
-    // Where a language's words leave the count no room beside them, it goes under.
-    if pen.width(&label) + pen.width(&count) + 10.0 > x1 - x0 {
-        y += ROW - 3.0;
-    }
-    pen.right(x1, y + ROW_BASE, &count);
-    y + ROW
-}
-
-/// The card's memory in use over its budget: orange past it.
-fn over(used: u64, budget: u64) -> Color32 {
-    if used > budget {
-        colour::ORANGE
-    } else {
-        colour::IVORY
-    }
-}
-
-/// The standard level: one column. The size it takes.
-fn standard(pen: &Pen, r: &Reading) -> egui::Vec2 {
-    let x = (PAD, STANDARD_W - PAD);
-    let mut y = frames(pen, r, x, PAD, false);
-    if let Some(v) = &r.vram {
-        // In use of the budget, with a mark at what the layer aims to keep under.
-        let whole = v.budget.max(v.used).max(1) as f32;
-        let used = format!("{:.1}/{:.1}", gb(v.used), gb(v.budget));
-        let fill = if v.used > v.budget {
-            colour::ORANGE
-        } else {
-            colour::SAND
-        };
-        bar_row(
+    if let Some(v) = r.vram.as_ref().filter(|_| !detailed) {
+        let ink = use_ink(v.used, v.budget);
+        let share = v.used as f32 / v.budget.max(v.used).max(1) as f32;
+        y = bar_row(
             pen,
             x,
             y,
             "VRAM",
-            (
-                &[(v.used as f32 / whole, fill)],
-                Some(v.target as f32 / whole),
-            ),
-            &[
-                (Face::Mono, FIGURE, over(v.used, v.budget), &used),
-                unit(" GB"),
-            ],
+            (share, ink),
+            &memory_used(v.used, v.budget).pieces(ink),
         );
-        y += ROW;
     }
-    y = compiling(pen, r, x, y, false);
-    vec2(STANDARD_W, y + PAD - 4.0)
+    let share = r.ram as f32 / r.ram_of.max(r.ram).max(1) as f32;
+    let ram = memory_used(r.ram, r.ram_of);
+    y = bar_row(
+        pen,
+        x,
+        y,
+        "RAM",
+        (share, colour::IVORY),
+        &ram.pieces(colour::IVORY),
+    );
+    if detailed {
+        y = two(pen, y, tr("overlay.perf.gpu_idle"), &time(r.idle), " ms");
+        y = two(
+            pen,
+            y,
+            tr("overlay.perf.copied_per_frame"),
+            &whole(r.copied),
+            " MB",
+        );
+        y = row(
+            pen,
+            x,
+            y,
+            tr("overlay.perf.pipelines"),
+            &[value(&r.pipelines.to_string())],
+        );
+    }
+    if r.making + r.queued > 0 {
+        let count = (r.making + r.queued).to_string();
+        y = row(
+            pen,
+            x,
+            y,
+            tr("overlay.perf.compiling_shaders"),
+            &[value(&count)],
+        );
+    }
+    if let Some(v) = r.vram.as_ref().filter(|_| detailed) {
+        pen.rule(x, y + 4.0);
+        y = memory(pen, v, x, y + 8.0);
+    }
+    vec2(WIDE, y + PAD_Y - 3.0)
 }
 
-/// The detailed level: the frame in a column at the left, memory and what is being made in
-/// one at the right, a line between them. The size it takes.
-fn detailed(pen: &Pen, r: &Reading) -> egui::Vec2 {
-    let left = (PAD, PAD + COLUMN);
-    let right = (left.1 + BETWEEN, left.1 + BETWEEN + COLUMN);
-    let a = frames(pen, r, left, PAD, true);
-    let mut b = PAD;
-    if let Some(v) = &r.vram {
-        b = memory(pen, v, right, b);
-        if let Some((used, budget)) = v.shared {
-            let (figure, of) = size(used);
-            let shared = [(Face::Mono, FIGURE, over(used, budget), &*figure), unit(of)];
-            row(
-                pen,
-                right,
-                b,
-                tr("overlay.perf.shared_memory_in_use"),
-                &shared,
-            );
-            b += ROW;
-        }
+/// What is in use, and of how much (nothing where that is not known): the figure, and what
+/// follows it.
+struct Used(String, String);
+
+fn memory_used(used: u64, of: u64) -> Used {
+    let of = match of {
+        0 => " GB".to_owned(),
+        // (as the PC's memory is)
+        of if of % (1 << 30) == 0 => format!(" /{} GB", of >> 30),
+        of => format!(" /{:.1} GB", gb(of)),
+    };
+    Used(format!("{:.1}", gb(used)), of)
+}
+
+impl Used {
+    fn pieces(&self, ink: Color32) -> [Piece<'_>; 2] {
+        [(Face::Mono, TEXT, ink, &self.0), unit(&self.1)]
     }
-    let ram = format!("{:.1}", gb(r.ram));
-    row(pen, right, b, "RAM", &[value(&ram), unit(" GB")]);
-    b += ROW;
-    row(
-        pen,
-        right,
-        b,
-        tr("overlay.perf.pipelines"),
-        &[value(&r.pipelines.to_string())],
-    );
-    b += ROW;
-    b = compiling(pen, r, right, b, true);
-    let bottom = a.max(b);
-    let line = left.1 + BETWEEN / 2.0;
-    pen.fill(line, PAD, line + pen.pixel(), bottom - 4.0, GUIDE);
-    vec2(DETAILED_W, bottom + PAD - 4.0)
 }
 
 /// The last frames' times from `x.0` to `x.1` under `top`, the newest at the right: a bar
-/// each, as high as its time on the graph's fixed scale, a hitch and a frame past the
-/// scale's top in colours of their own; lines at [`GUIDES`].
+/// each, as high as its time on the graph's fixed scale, a hitch in orange; lines at
+/// [`GUIDES`].
 fn graph(pen: &Pen, r: &Reading, (x0, x1): (f32, f32), top: f32) {
     let bottom = top + GRAPH_H;
-    pen.fill(x0, top, x1, bottom, TRACK);
+    pen.fill(x0, top, x1, bottom, GRAPH_GROUND);
     let (x0, x1) = (pen.snap(x0), pen.snap(x1));
-    // A bar is two points wide, on whole pixels, and the frames shown are those there is
-    // room for.
-    let wide = (2.0 * pen.scale).round().max(1.0) / pen.scale;
-    let room = ((x1 - x0) / wide + 0.01).floor() as usize;
+    // A bar and the gap after it, on whole pixels; the frames shown are those there is room for.
+    let pitch = (3.0 * pen.scale).round().max(2.0) / pen.scale;
+    let bar = pitch - pen.snap(1.0).max(pen.pixel());
+    let room = ((x1 - x0) / pitch + 0.01).floor() as usize;
     let shown = &r.times[r.times.len().saturating_sub(room)..];
-    let mut x = x1 - shown.len() as f32 * wide;
+    let mut x = x1 - shown.len() as f32 * pitch;
     for &ms in shown {
-        let tint = if ms > GRAPH_TOP_MS {
+        let tint = if ms > HITCH * r.median {
             colour::ERROR
-        } else if ms > HITCH * r.median {
-            colour::ORANGE
         } else {
-            colour::SAND
+            colour::DIM
         };
         let high = (ms / GRAPH_TOP_MS).clamp(0.0, 1.0) * GRAPH_H;
-        pen.fill(x, bottom - high, x + wide, bottom, tint);
-        x += wide;
+        pen.fill(x, bottom - high, x + bar, bottom, tint);
+        x += pitch;
     }
     for (ms, label) in GUIDES {
         let at = pen.snap(bottom - ms / GRAPH_TOP_MS * GRAPH_H);
-        pen.fill(x0, at, x1, at + pen.pixel(), GUIDE);
+        pen.fill(x0, at, x1, at + pen.pixel(), LABEL_GROUND);
         // The line's rate above its left end, on a ground of its own: the bars reach it.
-        let label =
-            pen.painter
-                .layout_no_wrap(label.to_owned(), FontId::monospace(11.5), colour::TEXT);
+        let ink = colour::IVORY;
+        let label = pen
+            .painter
+            .layout_no_wrap(label.to_owned(), FontId::monospace(11.5), ink);
         let size = label.size();
-        let (left, top) = (x0 + pen.pixel(), at - size.y);
-        pen.fill(left, top, left + size.x + 4.0, at, LABEL_GROUND);
-        pen.painter
-            .galley(pos2(left + 2.0, top), label, colour::TEXT);
+        let top = at - size.y;
+        pen.fill(x0, top, x0 + size.x + 4.0, at, LABEL_GROUND);
+        pen.painter.galley(pos2(x0 + 2.0, top), label, ink);
     }
 }
 
-/// The card's memory at the detailed level, from `x.0` to `x.1` under `y`: what is in use,
-/// large, on the baseline the frame's rate has in its column; a bar of the groups one after
-/// the other, largest first, on a scale whose whole is the largest of what is in use, the
-/// limit and the budget, with a mark at the limit; the limit the layer keeps under and the
-/// budget Windows gives, each named; and a row for each group. Where it ends.
-fn memory(pen: &Pen, v: &Vram, (x0, x1): (f32, f32), mut y: f32) -> f32 {
-    let base = y + 28.0;
-    let used = format!("{:.1}", gb(v.used));
-    pen.label(x0, base, "VRAM", HEAD - 12.0);
-    pen.right(
-        x1,
-        base,
-        &[
-            (Face::Mono, HEAD - 12.0, over(v.used, v.budget), &used),
-            (Face::Semibold, CAPS + 1.0, colour::DIM, " GB"),
-        ],
-    );
-    y = base + 18.0;
+/// The card's memory at the detailed level, from `x.0` to `x.1` under `y`: what is in use of the
+/// budget Windows gives; a bar of what it is, whose whole is that budget (or what is in use,
+/// past it); a row for each of its parts, in an order that is always the same; the limit the
+/// layer keeps under; and the PC's memory the card uses besides. Where it ends.
+fn memory(pen: &Pen, v: &Vram, x: (f32, f32), mut y: f32) -> f32 {
+    let (x0, x1) = x;
+    let used = memory_used(v.used, v.budget);
+    y = row(pen, x, y, "VRAM", &used.pieces(use_ink(v.used, v.budget)));
+    y += 1.0;
     let held: u64 = v.groups.iter().map(|g| g.1).sum();
     let whole = v.budget.max(v.used).max(held).max(1) as f32;
-    let parts: Vec<(f32, Color32)> = v
-        .groups
-        .iter()
-        .map(|&(g, bytes)| (bytes as f32 / whole, group_colour(g)))
-        .collect();
-    pen.bar((x0, x1), y, 8.0, &parts, Some(v.target as f32 / whole));
-    y += 10.0;
-    // The bar's two measures, each by its sign on the bar: the mark, and the bar's whole.
-    for (label, bytes, limit) in [
-        (tr("overlay.perf.tempos_limit"), v.target, true),
-        (tr("overlay.perf.windows_budget"), v.budget, false),
-    ] {
-        let base = y + ROW_BASE;
-        if limit {
-            pen.fill(x0 + 3.0, base - 11.0, x0 + 5.0, base + 1.0, colour::IVORY);
-        } else {
-            pen.fill(x0, base - 8.0, x0 + 9.0, base - 2.0, GUIDE);
-        }
-        pen.left(x0 + 16.0, base, &[name(label)]);
-        let figure = format!("{:.1}", gb(bytes));
-        pen.right(x1, base, &[value(&figure), unit(" GB")]);
-        y += ROW;
-    }
-    y += 2.0;
+    let mut from = x0;
+    let gap = pen.snap(PARTS_GAP).max(pen.pixel());
     for &(group, bytes) in &v.groups {
-        let base = y + 15.0;
-        pen.fill(x0, base - 9.0, x0 + 9.0, base, group_colour(group));
+        let to = from + bytes as f32 / whole * (x1 - x0);
+        if to - from > gap {
+            pen.fill(from, y, to - gap, y + PARTS_H, group_colour(group));
+        }
+        from = to;
+    }
+    if x1 - from > gap {
+        pen.fill(from, y, x1, y + PARTS_H, TRACK);
+    }
+    y += PARTS_H + 5.0;
+    for &(group, bytes) in &v.groups {
+        let base = y + 16.0;
+        pen.fill(x0, base - 10.0, x0 + 10.0, base, group_colour(group));
         pen.left(
-            x0 + 16.0,
+            x0 + 19.0,
             base,
-            &[(Face::Plain, 15.0, colour::TEXT, group_name(group))],
+            &[(Face::Plain, TEXT - 1.0, colour::TEXT, group_name(group))],
         );
-        let (figure, unit) = size(bytes);
+        let figure = format!("{:.1}", gb(bytes));
         pen.right(
             x1,
             base,
-            &[
-                (Face::Mono, 15.0, colour::IVORY, &figure),
-                (Face::Plain, UNIT, colour::DIM, unit),
-            ],
+            &[(Face::Mono, TEXT - 1.0, colour::IVORY, &figure)],
         );
-        y += 21.0;
+        y += GROUP;
     }
-    y + 3.0
+    let gb_row = |y: f32, label: &str, bytes: u64, ink: Color32| {
+        let used = memory_used(bytes, 0);
+        row(pen, x, y, label, &used.pieces(ink))
+    };
+    y = gb_row(y, tr("overlay.perf.tempos_limit"), v.target, colour::IVORY);
+    if let Some((used, budget)) = v.shared {
+        let ink = use_ink(used, budget);
+        y = gb_row(y, tr("overlay.perf.shared"), used, ink);
+    }
+    y
 }
 
 #[cfg(test)]
@@ -831,6 +719,7 @@ mod tests {
             idle: 0.9,
             cpu_share: 23.0,
             ram: 11 << 30,
+            ram_of: 32 << 30,
             vram: Some(Vram {
                 used: 10_300 << 20,
                 target: 12_400 << 20,
@@ -838,13 +727,13 @@ mod tests {
                 shared: Some((700 << 20, 16 << 30)),
                 groups: vec![
                     (Group::Streamed, 4_200 << 20),
-                    (Group::Mirror, 2_100 << 20),
                     (Group::Textures, 1_300 << 20),
+                    (Group::Mirror, 2_100 << 20),
                     (Group::Geometry, 900 << 20),
-                    (Group::Free, 700 << 20),
                     (Group::RayTracing, 600 << 20),
-                    (Group::Other, 300 << 20),
                     (Group::FrameGen, 200 << 20),
+                    (Group::Other, 300 << 20),
+                    (Group::Free, 700 << 20),
                 ],
             }),
             pipelines: 18_422,
@@ -887,15 +776,55 @@ mod tests {
             "{compact:?}"
         );
         assert!(
-            standard.0 <= STANDARD_W + 1.0 && standard.1 < STANDARD_MOST_H,
+            standard.0 <= WIDE + 1.0 && standard.1 < STANDARD_MOST_H,
             "{standard:?}"
         );
+        // One column, as wide as the standard level's, further down.
         assert!(
-            detailed.0 <= DETAILED_W + 1.0 && detailed.1 < DETAILED_MOST_H,
+            detailed.0 == standard.0 && detailed.1 < DETAILED_MOST_H,
             "{detailed:?}"
         );
-        assert!(detailed.1 > standard.1 && standard.1 > compact.1);
-        assert!(detailed.0 > 2.0 * standard.0, "two columns: {detailed:?}");
+        assert!(detailed.1 > 2.0 * standard.1 && standard.1 > compact.1);
+    }
+
+    #[test]
+    fn the_strip_is_as_wide_for_a_reading_as_for_the_next() {
+        let wide =
+            |reading: &Reading| paint(reading, look(Level::Compact, 0.75), (2560, 1440)).width;
+        let before = wide(&sample());
+        let after = wide(&Reading {
+            rate: Some((61.2, 16.3)),
+            busy: 100.0,
+            cpu_share: 9.0,
+            ram: 9_800 << 20,
+            ..sample()
+        });
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn the_strip_has_a_tick_a_frame_and_a_line_across_a_hitch() {
+        let count = |reading: &Reading, tint: Color32| {
+            let glass = paint(reading, look(Level::Compact, 1.0), (2560, 1440));
+            let scale = scale_for(look(Level::Compact, 1.0), (2560, 1440), COMPACT_MOST);
+            let row = ((TICKS + TICKS_H / 2.0) * scale) as u32;
+            let at = |x: u32| glass.pixels[(row * glass.width + x) as usize];
+            (0..glass.width)
+                .filter(|&x| at(x)[..3] == tint.to_array()[..3])
+                .count()
+        };
+        let even = Reading {
+            times: vec![16.7; 200],
+            median: 16.7,
+            ..sample()
+        };
+        let mut late = even.clone();
+        late.times[190] = 60.0;
+        assert_eq!(count(&even, colour::ERROR), 0);
+        assert!(count(&even, colour::AMBER) > 40);
+        assert!(count(&late, colour::ERROR) > 10);
+        // A hitch takes the room of the frames there was no time for.
+        assert!(count(&late, colour::AMBER) < count(&even, colour::AMBER));
     }
 
     #[test]
@@ -908,7 +837,9 @@ mod tests {
             // Between the edge and the content, the ground alone: premultiplied.
             let [r, g, b, a] = at(3, glass.height / 2);
             assert!((127..=128).contains(&a), "{level:?}: {a}");
-            assert!(r <= 4 && g <= 4 && b <= 4, "{level:?}: {r} {g} {b}");
+            for (got, whole) in [r, g, b].into_iter().zip(colour::GROUND.to_array()) {
+                assert!(got.abs_diff(whole / 2) <= 1, "{level:?}: {r} {g} {b}");
+            }
             // No pixel's colour is over its alpha.
             assert!(
                 glass

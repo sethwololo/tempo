@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::{Page, SETTINGS, Setting, When};
+use super::{Page, SECTIONS, SETTINGS, Setting, When, laid_out};
 
 pub struct File {
     lines: Vec<String>,
@@ -28,11 +28,6 @@ fn entry(line: &str) -> Option<(&str, &str)> {
     let (key, value) = t.split_once('=')?;
     let value = value.split([';', '#']).next().unwrap_or("");
     Some((key.trim(), value.trim()))
-}
-
-/// The section a page's options are in.
-pub fn section(page: Page) -> &'static str {
-    page.section()
 }
 
 impl File {
@@ -76,7 +71,7 @@ impl File {
             self.lines[i] = line;
             return;
         }
-        let header = format!("[{}]", section(page));
+        let header = format!("[{}]", page.section());
         match self.lines.iter().position(|l| l.trim() == header) {
             Some(start) => {
                 // After the section's last entry, or its header.
@@ -129,19 +124,32 @@ impl File {
     }
 }
 
+/// A choice's earlier name in the file: the option's key, the name, the choice's text now.
+const RENAMED: &[(&str, &str, &str)] = &[
+    ("upscaler", "off", "the game's"),
+    // DLSS with Ray Reconstruction, which is a row of its own ([`names_ray_reconstruction`]).
+    ("upscaler", "dlss-rr", "dlss"),
+    ("upscaler", "3", "dlss"),
+    ("taa", "1", "on"),
+    ("rt_local_shadows", "low", "off"),
+    ("rt_reflection_rays", "quarter", "1 in 4 pixels"),
+    ("rt_reflection_rays", "full", "1 a pixel"),
+    ("vehicle_camera", "title's", "the game's"),
+    ("ds_triggers", "auto", "on"),
+    ("console", "pc (experimental)", "series x"),
+    ("console", "devkit (experimental)", "series x"),
+];
+
 /// The choice of `s` whose text is `value` (any case) or whose number it
 /// is; `Some(None)` for `default`, `None` if it is neither.
 pub fn pick(s: &Setting, value: &str) -> Option<Option<usize>> {
     if value.eq_ignore_ascii_case("default") {
         return Some(None);
     }
-    // An earlier file's name for DLSS with Ray Reconstruction, which is now a row of its own
-    // ([`names_ray_reconstruction`]).
-    let value = if names_ray_reconstruction(s, value) {
-        "dlss"
-    } else {
-        value
-    };
+    let value = RENAMED
+        .iter()
+        .find(|(key, was, _)| *key == s.key && was.eq_ignore_ascii_case(value.trim()))
+        .map_or(value, |(_, _, now)| now);
     if let Some(i) = s
         .choices
         .iter()
@@ -198,55 +206,85 @@ pub fn values(setting: &Setting) -> String {
     out
 }
 
-/// When a change takes effect, as the file's comments and the menu say it.
-pub fn when(when: When) -> String {
-    match when {
-        When::Now => "Takes effect at once.".into(),
-        When::Reset => {
-            "Takes effect at once: the title makes its renderer's resources again.".into()
-        }
-        When::Start(why) => format!("Takes effect at the next start ({why})."),
-    }
-}
-
-/// The file as it is written when there is none: every option at its
-/// default, which leaves the title's own values.
+/// The file as it is written when there is none: every option a page shows, at its default.
 pub fn default_text() -> String {
     let mut out = String::from(
-        "; The compatibility layer's settings for this title: the title's graphics settings, which the
-; console build has no menu for, and the layer's own options.
+        "; tempo's settings for this game. The launcher and the menu over the game (F10) show the same
+; options and write each change here at once, keeping these comments.
 ;
-; `default` leaves the title's own value (the layer's, for one of the layer's options): with every key at
-; default this file changes nothing. The menu over the game (F10) shows the same options and writes
-; each change here at once, keeping these comments. An environment variable that sets the same thing
-; (each option's comment names it) wins over this file. Unknown keys and values not listed are
-; reported in the log and ignored.
+; `default` leaves the game's own value, or tempo's for one of its options: with every key at
+; default this file changes nothing. A variable of the environment that sets the same thing (each
+; option names its own) wins over this file. Unknown keys and values not listed are reported in
+; the log and ignored.
 ",
     );
     for page in Page::ALL {
-        out.push('\n');
-        if page.advanced() {
-            out.push_str(&format!(
-                "; {}: settings the title reads whose effect on this host is not known. Quality levels:\n\
-                 ; low, medium, high, ultra.\n",
-                page.name()
-            ));
-        } else {
-            out.push_str(&format!("; {}.\n", page.name()));
-        }
-        out.push_str(&format!("[{}]\n", section(page)));
-        for s in SETTINGS.iter().filter(|s| s.page == page) {
-            out.push('\n');
-            out.push_str(&format!("; {}. {}\n", s.label, s.about));
-            let mut tail = format!("Values: {}. {}", values(s), when(s.when));
-            if let Some(var) = s.env {
-                tail.push_str(&format!(" {var} wins over it."));
+        out.push_str(&format!("\n; {}\n[{}]\n", page.name(), page.section()));
+        for section in SECTIONS.iter().filter(|s| s.page == page) {
+            for placed in laid_out(page).filter(|p| p.section.id == section.id) {
+                let s = placed.setting;
+                out.push_str(&format!(
+                    "\n; {}, {}. {}\n",
+                    section.title, s.label, s.about
+                ));
+                let when = match s.when {
+                    When::Now | When::Reset => "Takes effect at once.",
+                    When::Start => "Takes effect at the next start.",
+                };
+                let mut tail = format!("Values: {}. {when}", values(s));
+                if let Some(var) = s.env {
+                    tail.push_str(&format!(" {var} wins over it."));
+                }
+                out.push_str(&format!("; {tail}\n{} = default\n", s.key));
             }
-            out.push_str(&format!("; {tail}\n"));
-            out.push_str(&format!("{} = default\n", s.key));
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picked(key: &str, value: &str) -> Option<&'static str> {
+        let s = SETTINGS.iter().find(|s| s.key == key).unwrap();
+        Some(match pick(s, value)? {
+            Some(i) => s.choices[i].text,
+            None => "default",
+        })
+    }
+
+    #[test]
+    fn an_earlier_file_s_names_are_read() {
+        assert_eq!(picked("upscaler", "off"), Some("the game's"));
+        assert_eq!(picked("upscaler", "dlss-rr"), Some("dlss"));
+        assert_eq!(picked("taa", "1"), Some("on"));
+        assert_eq!(picked("taa", "0"), Some("off"));
+        assert_eq!(
+            picked("rt_reflection_rays", "Quarter"),
+            Some("1 in 4 pixels")
+        );
+        assert_eq!(picked("rt_local_shadows", "low"), Some("off"));
+        assert_eq!(picked("decoration_resolution_shift", "1"), Some("1/2"));
+        assert_eq!(picked("upscaler", "sometimes"), None);
+        for (key, was, now) in RENAMED {
+            assert_eq!(picked(key, was), Some(*now), "{key} = {was}");
+        }
+    }
+
+    #[test]
+    fn the_file_as_first_written_has_each_shown_option_once_at_default() {
+        let file = File::parse(&default_text());
+        assert_eq!(file.strays().count(), 0);
+        let written: Vec<&str> = file.entries().map(|e| e.key).collect();
+        let shown: Vec<&str> = super::super::placed()
+            .iter()
+            .map(|p| p.setting.key)
+            .collect();
+        assert_eq!(written, shown);
+        assert!(file.entries().all(|e| e.value == "default"));
+        assert!(file.launch_vars().is_empty());
+    }
 }
 
 #[cfg(test)]

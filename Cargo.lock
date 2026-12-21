@@ -3341,6 +3341,7 @@ dependencies = [
  "blake3",
  "eframe",
  "egui_flex",
+ "egui_software_backend",
  "embed-resource",
  "rfd",
  "serde_json",

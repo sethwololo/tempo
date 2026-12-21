@@ -270,27 +270,12 @@ fn gain() -> f32 {
     }
 }
 
-/// For the settings menu: how the tone mapper stands; empty for the title's
-/// own.
+/// For the settings menu: how the tone mapper stands; empty with nothing to say.
 pub fn status() -> String {
-    if !wanted() {
-        return String::new();
-    }
-    if !crate::hdr::hdr_active() {
-        return "Only on an HDR10 output.".to_owned();
-    }
-    if BAKES.load(Relaxed) == 0 {
-        return "Waits for the title's HDR picture.".to_owned();
-    }
-    let graded = if graded(active(), &dials()) {
-        ", graded"
+    if wanted() && !crate::hdr::hdr_active() {
+        crate::hdr::status()
     } else {
-        ""
-    };
-    if active() {
-        format!("RenoDRT{graded}, highlights up to {:.0} nits.", peak_nits())
-    } else {
-        format!("The game's{graded}.")
+        String::new()
     }
 }
 

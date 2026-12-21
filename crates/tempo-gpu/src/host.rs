@@ -879,15 +879,40 @@ pub(crate) fn long_ago(moment: u64, ms: u64, frames: u64) -> bool {
     (now >> 32).saturating_sub(moment >> 32) >= frames && tenths * 100 >= ms
 }
 
-/// Available physical RAM on the host in bytes, from `GlobalMemoryStatusEx`.
-pub(crate) fn available_physical_ram() -> Option<u64> {
+/// The memory modules' size in bytes, from `GetPhysicallyInstalledSystemMemory`; where the
+/// firmware does not say, the part of it the system has for programs.
+pub(crate) fn installed_ram() -> u64 {
+    static INSTALLED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *INSTALLED.get_or_init(|| {
+        let mut kib = 0u64;
+        // SAFETY: a plain query that fills in one number.
+        let ok = unsafe {
+            windows_sys::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory(
+                &mut kib,
+            )
+        } != 0;
+        if ok {
+            kib << 10
+        } else {
+            memory_status().map_or(0, |m| m.ullTotalPhys)
+        }
+    })
+}
+
+/// What `GlobalMemoryStatusEx` says of the PC's memory.
+fn memory_status() -> Option<windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     // SAFETY: plain data the call fills in.
     let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
     // SAFETY: a sized structure.
     let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
-    ok.then_some(m.ullAvailPhys)
+    ok.then_some(m)
+}
+
+/// Available physical RAM on the host in bytes.
+pub(crate) fn available_physical_ram() -> Option<u64> {
+    memory_status().map(|m| m.ullAvailPhys)
 }
 
 /// Effective idle timeout (in milliseconds) for system-RAM caches (loose

@@ -1,9 +1,10 @@
 //! The launcher's pages, and the pieces of the look they share: cards,
-//! captions, tabs, the switch, a toolbar's chips and rows across the whole width.
+//! headings, tabs, the switch, links, a toolbar's chips and rows across the whole width.
 
 pub mod components;
 pub mod logs;
 pub mod mods;
+pub mod options;
 pub mod play;
 pub mod profiles;
 pub mod settings;
@@ -13,31 +14,17 @@ pub mod updates;
 
 use eframe::egui;
 use egui::{RichText, Stroke};
-use tempo_game::settings::{Setting, shown_in};
-use tempo_theme::colour;
-use tempo_theme::text::{tr, tr_or, trf};
+use tempo_theme::{colour, controls};
 
-/// A choice's text as the controls show it, in the language in use: a name as it is written,
-/// a word in the language.
-pub fn choice(text: &str) -> String {
-    shown_in(text, tr_or)
-}
-
-/// What an option's default is, as said under its name: `Default: <value>`, or `Default` alone
-/// for a field of the game's whose own value is not known.
-pub fn default_said(s: &Setting) -> String {
-    match s.default_value() {
-        Some(value) => trf("common.default_value", &[&choice(value)]),
-        None => tr("common.default").to_owned(),
-    }
-}
+/// Between the window's sides and a page's content.
+pub const SIDE: f32 = 28.0;
 
 /// A card: a surface with a line around it, its content `add`s.
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
-        .fill(colour::SURFACE)
+        .fill(colour::PANEL)
         .stroke(Stroke::new(1.0_f32, colour::LINE))
-        .corner_radius(tempo_theme::RADIUS)
+        .corner_radius(4.0)
         .inner_margin(egui::Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -46,13 +33,12 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
 }
 
-/// A card's caption: small capitals, spaced.
-pub fn caption(ui: &mut egui::Ui, text: &str, tone: egui::Color32) {
+/// A card's heading.
+pub fn caption(ui: &mut egui::Ui, text: &str) {
     ui.label(
-        RichText::new(text.to_uppercase())
-            .font(tempo_theme::semibold(11.5))
-            .extra_letter_spacing(1.2)
-            .color(tone),
+        RichText::new(text)
+            .font(tempo_theme::semibold(16.0))
+            .color(colour::IVORY),
     );
 }
 
@@ -65,79 +51,121 @@ pub fn title(ui: &mut egui::Ui, text: &str, about: &str) {
     ui.add_space(12.0);
 }
 
-/// Tabs, as the game's menu has them: the one shown on ivory, the others
-/// outlined. `shown` is the index of the one shown. Those the width has no room for start
-/// another row.
+/// A page's name in a row of them, `height` high: the one shown in ivory on an amber line, the
+/// others dim until the pointer is on them. True when it was pressed.
+pub fn tab(ui: &mut egui::Ui, label: &str, shown: bool, height: f32) -> bool {
+    // (as wide at either weight, so that choosing one moves none)
+    let size = 15.0;
+    let plain = egui::FontId::proportional(size);
+    let strong = tempo_theme::semibold(size);
+    let width = text_width(ui, label, plain.clone()).max(text_width(ui, label, strong.clone()));
+    let (place, tab) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    tab.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            ui.is_enabled(),
+            shown,
+            label,
+        )
+    });
+    let (font, ink) = match shown {
+        true => (strong, colour::IVORY),
+        false if tab.hovered() || tab.has_focus() => (plain, colour::IVORY),
+        false => (plain, colour::DIM),
+    };
+    let painter = ui.painter();
+    painter.text(
+        place.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        font,
+        ink,
+    );
+    if shown {
+        let line = place.with_min_y(place.bottom() - 2.0);
+        painter.rect_filled(line, 0.0, colour::AMBER);
+    }
+    if tab.has_focus() {
+        let around = place.shrink2(egui::vec2(-6.0, 6.0));
+        let line = Stroke::new(2.0_f32, colour::IVORY);
+        painter.rect_stroke(around, 4.0, line, egui::StrokeKind::Inside);
+    }
+    if tab.hovered() && !shown {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    tab.clicked()
+}
+
+/// Tabs over a line. `shown` is the index of the one shown. Those the width has no room for
+/// start another row.
 pub fn tabs(ui: &mut egui::Ui, shown: &mut usize, labels: &[&str]) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+    let row = ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(24.0, 0.0);
         for (i, label) in labels.iter().enumerate() {
-            let on = *shown == i;
-            let text = RichText::new(*label).font(tempo_theme::semibold(14.0));
-            let button = if on {
-                egui::Button::new(text.color(colour::BLACK))
-                    .fill(colour::IVORY)
-                    .stroke(Stroke::new(1.0_f32, colour::IVORY))
-            } else {
-                egui::Button::new(text.color(colour::TEXT))
-                    .fill(egui::Color32::TRANSPARENT)
-                    .stroke(Stroke::new(1.0_f32, colour::LINE_STRONG))
-            };
-            if ui.add(button.min_size(egui::vec2(0.0, 30.0))).clicked() {
+            if tab(ui, label, *shown == i, 38.0) {
                 *shown = i;
             }
         }
     });
+    let under = row.response.rect;
+    ui.painter().hline(
+        under.left()..=under.left() + ui.available_width(),
+        under.bottom(),
+        Stroke::new(1.0_f32, colour::LINE),
+    );
 }
 
-/// The switch, the one control for what is on or off: a rail with a knob, amber when on, and
-/// "On" or "Off" written beside it. True when it was pressed (`on` is then the new state).
-pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> bool {
-    const SIZE: egui::Vec2 = egui::vec2(38.0, 20.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let (rect, rail) = ui.allocate_exact_size(SIZE, egui::Sense::click());
-        let said = if *on {
-            tr("common.on")
-        } else {
-            tr("common.off")
-        };
-        rail.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, said)
-        });
-        if ui.is_rect_visible(rect) {
-            let at = ui.ctx().animate_bool_responsive(rail.id, *on);
-            let (fill, knob) = if *on {
-                (colour::AMBER, colour::BLACK)
-            } else {
-                (colour::LINE_STRONG, colour::TEXT)
-            };
-            let radius = rect.height() / 2.0;
-            ui.painter().rect_filled(rect, radius, fill);
-            let x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), at);
-            ui.painter()
-                .circle_filled(egui::pos2(x, rect.center().y), radius - 3.5, knob);
-        }
-        let tone = if *on { colour::AMBER } else { colour::DIM };
-        let word = ui.add(
-            egui::Label::new(
-                RichText::new(said)
-                    .font(tempo_theme::semibold(13.5))
-                    .color(tone),
-            )
-            .selectable(false)
-            .sense(egui::Sense::click()),
-        );
-        if rail.hovered() || word.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        let pressed = rail.clicked() || word.clicked();
-        if pressed {
-            *on = !*on;
-        }
-        pressed
-    })
-    .inner
+/// The switch, the one control for what is on or off: ivory where it is on by default, amber
+/// where the player has turned it (`default` is how it stands by itself). True when it was
+/// pressed (`on` is then the new state).
+pub fn switch(ui: &mut egui::Ui, on: &mut bool, default: bool, label: &str) -> bool {
+    let (rect, rail) = ui.allocate_exact_size(controls::SWITCH, egui::Sense::click());
+    rail.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
+    });
+    controls::switch(ui.painter(), rect.right_center(), *on, *on != default);
+    if rail.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if rail.has_focus() {
+        let line = Stroke::new(2.0_f32, colour::IVORY);
+        ui.painter()
+            .rect_stroke(rect.expand(2.0), 13.0, line, egui::StrokeKind::Outside);
+    }
+    if rail.clicked() {
+        *on = !*on;
+    }
+    rail.clicked()
+}
+
+/// Words that do something or lead somewhere: underlined, the line brighter under the pointer.
+pub fn link(ui: &mut egui::Ui, text: &str, size: f32) -> egui::Response {
+    let room = ui.available_width().max(1.0);
+    let words = controls::cut(
+        ui.painter(),
+        text,
+        egui::FontId::proportional(size),
+        colour::IVORY,
+        room,
+    );
+    let (place, link) =
+        ui.allocate_exact_size(words.size() + egui::vec2(0.0, 3.0), egui::Sense::click());
+    link.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, ui.is_enabled(), text));
+    let line = if link.hovered() || link.has_focus() {
+        colour::IVORY
+    } else {
+        colour::LINE_STRONG
+    };
+    ui.painter().galley(place.min, words, colour::IVORY);
+    ui.painter().hline(
+        place.x_range(),
+        place.bottom() - 1.0,
+        Stroke::new(if link.has_focus() { 2.0_f32 } else { 1.0 }, line),
+    );
+    if link.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    link
 }
 
 /// A chip of a toolbar that shows or hides something of a view (a kind of log line, its
@@ -175,21 +203,6 @@ pub fn text_width(ui: &egui::Ui, text: &str, font: egui::FontId) -> f32 {
         .x
 }
 
-/// How many rows things of these widths take, `gap` apart, in a wrapped row `room` wide: one
-/// that does not fit in what is left of a row starts the next.
-pub fn rows(widths: &[f32], gap: f32, room: f32) -> usize {
-    let mut rows = 1;
-    let mut used = 0.0;
-    for width in widths {
-        if used > 0.0 && used + gap + width > room {
-            rows += 1;
-            used = 0.0;
-        }
-        used += if used > 0.0 { gap + width } else { *width };
-    }
-    rows
-}
-
 /// In a wrapped row, the gap that puts what comes next, `need` wide in all, at the row's right
 /// end: on this row where it has the room, else on the next (and from the left there, where even
 /// a whole row is too narrow for it).
@@ -204,9 +217,16 @@ pub fn trailing(ui: &mut egui::Ui, need: f32) {
     }
 }
 
-/// A line of text in the dim colour that wraps at the width there is.
+/// Text to be read, `size` points in `ink`, that wraps at the width there is.
+pub fn prose(ui: &mut egui::Ui, text: &str, size: f32, ink: egui::Color32) {
+    let text = RichText::new(text).size(size).color(ink);
+    let text = text.line_height(Some((size * 1.4).round()));
+    ui.add(egui::Label::new(text).wrap());
+}
+
+/// Text in the dim colour that wraps at the width there is.
 pub fn dim(ui: &mut egui::Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).color(colour::DIM)).wrap());
+    prose(ui, text, 14.5, colour::DIM);
 }
 
 /// A row `height` points high across the whole width, every other one
@@ -216,7 +236,7 @@ pub fn row<R>(ui: &mut egui::Ui, n: usize, height: f32, add: impl FnOnce(&mut eg
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     if n % 2 == 1 {
         ui.painter()
-            .rect_filled(rect, tempo_theme::RADIUS, colour::SURFACE);
+            .rect_filled(rect, tempo_theme::RADIUS, colour::PANEL);
     }
     let inner = rect.shrink2(egui::vec2(10.0, 0.0));
     let mut cells = ui.new_child(
@@ -239,20 +259,4 @@ pub fn cell<R>(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) ->
         },
     )
     .inner
-}
-
-#[cfg(test)]
-mod tests {
-    use super::rows;
-
-    #[test]
-    fn a_wrapped_row_starts_another_where_the_next_thing_does_not_fit() {
-        // Three buttons and the gaps between them: 100 + 8 + 100 + 8 + 100.
-        assert_eq!(rows(&[100.0, 100.0, 100.0], 8.0, 316.0), 1);
-        assert_eq!(rows(&[100.0, 100.0, 100.0], 8.0, 315.0), 2);
-        assert_eq!(rows(&[100.0, 100.0, 100.0], 8.0, 207.0), 3);
-        // One wider than the row still takes a row of its own, and nothing takes one.
-        assert_eq!(rows(&[400.0, 100.0], 8.0, 300.0), 2);
-        assert_eq!(rows(&[], 8.0, 300.0), 1);
-    }
 }

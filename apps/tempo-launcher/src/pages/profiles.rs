@@ -12,7 +12,7 @@ use tempo_theme::colour;
 use tempo_theme::text::{tr, trf};
 
 use crate::App;
-use crate::pages::title;
+use crate::pages::{link, title};
 
 #[derive(Default)]
 pub struct ProfilesPage {
@@ -32,7 +32,7 @@ const GAP: f32 = 16.0;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let Ok(data) = app.data.clone() else { return };
-    if ui.link(format!("\u{2039} {}", tr("common.play"))).clicked() {
+    if link(ui, tr("common.play"), 14.5).clicked() {
         app.page = crate::Page::Play;
     }
     ui.add_space(6.0);
@@ -199,7 +199,7 @@ fn profile(
             }
         }
     });
-    (colour::SURFACE, edge)
+    (colour::PANEL, edge)
 }
 
 /// The content of the card that makes a profile: a name (the next free
@@ -232,7 +232,7 @@ fn new_profile(
     let make = egui::Button::new(
         RichText::new(tr("launcher.profiles.create"))
             .font(tempo_theme::semibold(14.0))
-            .color(colour::BLACK),
+            .color(colour::GROUND),
     )
     .fill(colour::AMBER);
     if ui.add(make).clicked() || entered {
@@ -251,7 +251,7 @@ fn new_profile(
         }
     }
     if let Some(why) = &page.refused {
-        ui.colored_label(colour::ORANGE, why);
+        ui.colored_label(colour::ERROR, why);
     }
     (egui::Color32::TRANSPARENT, colour::LINE_STRONG)
 }
@@ -260,7 +260,7 @@ fn new_profile(
 fn initial(ui: &mut egui::Ui, name: &str, selected: bool) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
     let (fill, text) = if selected {
-        (colour::AMBER, colour::BLACK)
+        (colour::AMBER, colour::GROUND)
     } else {
         (colour::RAISED, colour::IVORY)
     };

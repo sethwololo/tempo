@@ -86,6 +86,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
 
+use tempo_theme::text::{tr, trf};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_NONE,
     D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC,
@@ -399,70 +400,46 @@ const SKODAR_BUFFERS: u32 = 3;
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
+    use crate::dlss::{in_use, not_available};
     if crate::xefg::presents() {
-        let cap_note = match crate::xefg::capped() {
-            Some((asked, most)) => format!(
-                " ({asked}x asked; Intel's runtime gives {most}x on this card: 3x and 4x are for Intel Arc)"
-            ),
-            None => String::new(),
-        };
-        return match crate::xefg::status() {
-            Some((version, shown)) => format!(
-                "Intel XeSS {version} {shown}x generates (chosen at the start){cap_note}; these entries count in a run without it."
-            ),
-            None => format!(
-                "Intel XeSS frame generation is on (chosen at the start){cap_note}, waiting for the upscaler's frames; these entries count in a run without it."
-            ),
-        };
+        let mut said = vec![tr("status.xess_until_the_game_closes").to_owned()];
+        if let Some((version, shown)) = crate::xefg::status() {
+            said.insert(0, in_use(&format!("XeSS {version} {shown}x")));
+        }
+        if let Some((_, most)) = crate::xefg::capped() {
+            said.push(trf("status.its_most", &[&most]));
+        }
+        return said.join(" ");
     }
     let asked = asked();
-    if asked == 0 {
+    // (without the layer's upscaler, whose dispatch gives the inputs, the option is not listed:
+    // as the title was last told, without fixing what it is told first)
+    if asked == 0 || !crate::dlss::on() {
         return String::new();
     }
-    let (generator, most) = match offered() {
-        Ok(found) => found,
-        Err(why) => return format!("Not there: {why}."),
+    let Ok((generator, most)) = offered() else {
+        return not_available(match ASKED_GENERATOR.load(Relaxed) {
+            0 => tr("settings.frame_generation.label"),
+            _ => chosen().name(),
+        });
     };
-    // The layer's upscaler, whose dispatch gives the inputs: as the title
-    // was last told, without fixing what it is told first.
-    if !crate::dlss::on() {
-        return "Needs the layer's upscaler (DLSS or FSR) on.".to_owned();
-    }
     let count = asked.min(most);
-    let mut said = if (running(), generated_each()) != (Some(generator), count) {
-        format!("{}: taken at the title's next present.", generator.name())
-    } else {
-        match generator {
-            Generator::Dlss if crate::streamline::active() => {
-                format!(
-                    "DLSS generates {count} to each frame ({}x); Streamline shows and paces them.",
-                    count + 1
-                )
-            }
-            Generator::Dlss => format!("DLSS generates {count} to each frame ({}x).", count + 1),
-            Generator::Fsr => format!(
-                "FSR generates {count} to each frame ({}x), by {}.",
-                count + 1,
-                fsr_version()
+    let mut said = Vec::new();
+    if (running(), generated_each()) == (Some(generator), count) {
+        let (name, each) = match generator {
+            Generator::Fsr => (format!("FSR {}", fsr_version()), count),
+            Generator::Skodar => (
+                generator.name().to_owned(),
+                count.min(crate::skodar::generating().max(1)),
             ),
-            Generator::Mvfg => format!("MVFG generates {count} to each frame ({}x).", count + 1),
-            Generator::Ditto => {
-                format!("DittoSR generates {count} to each frame ({}x).", count + 1)
-            }
-            Generator::Skodar => {
-                let each = count.min(crate::skodar::generating().max(1));
-                format!(
-                    "Skodar (DLSS through Streamline) generates {each} to each frame ({}x); the driver showed {} for the last.",
-                    each + 1,
-                    crate::skodar::shown_each()
-                )
-            }
-        }
-    };
-    if asked > most {
-        said.push_str(&format!(" Its most is {}x.", most + 1));
+            _ => (generator.name().to_owned(), count),
+        };
+        said.push(in_use(&format!("{name} {}x", each + 1)));
     }
-    said
+    if asked > most {
+        said.push(trf("status.its_most", &[&(most + 1)]));
+    }
+    said.join(" ")
 }
 
 /// The version of FSR frame generation that runs: the one AMD's runtime

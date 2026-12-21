@@ -1474,9 +1474,9 @@ fn progress() {
             // What was finished when the batch began, and since when the queue is empty.
             let mut batch_from = FINISHED.load(Ordering::Relaxed);
             let mut empty_since: Option<Instant> = None;
-            let mut shown: Option<(u64, u64, Option<usize>)> = None;
-            // The easter egg's loop runs from the thread's start.
-            let egg = tempo_theme::easter_egg::on().then(Instant::now);
+            let mut shown = false;
+            // The metronome beats from the thread's start.
+            let from = Instant::now();
             let mut tick = Duration::from_millis(250);
             loop {
                 std::thread::sleep(tick);
@@ -1500,7 +1500,7 @@ fn progress() {
                     }
                     if !HOLD.load(Ordering::Relaxed) {
                         batch_from = FINISHED.load(Ordering::Relaxed);
-                        if shown.take().is_some() {
+                        if std::mem::take(&mut shown) {
                             crate::overlay::progress::hide();
                         }
                         continue;
@@ -1509,16 +1509,10 @@ fn progress() {
                     empty_since = None;
                 }
                 if hold || of >= SHOWN_FROM {
-                    // The loop's frame for now, and the wait for the next.
-                    let frame = egg.map(|from| {
-                        let (n, next) = tempo_theme::easter_egg::clip().at(from.elapsed());
-                        tick = tick.min(next);
-                        n
-                    });
-                    if shown != Some((made, of, frame)) {
-                        shown = Some((made, of, frame));
-                        crate::overlay::progress::show(made, of, frame);
-                    }
+                    let (beside, next) = crate::overlay::progress::moving(from.elapsed());
+                    tick = tick.min(next);
+                    shown = true;
+                    crate::overlay::progress::show(made, of, beside);
                 }
             }
         });

@@ -12,11 +12,10 @@ use eframe::egui;
 use egui::RichText;
 use egui_flex::{Flex, FlexAlign, item};
 use tempo_core::mods::{self, Mod, Package};
-use tempo_game::settings::{SETTINGS, Setting, file};
 use tempo_theme::colour;
-use tempo_theme::text::{key, tr, trf};
+use tempo_theme::text::{tr, trf};
 
-use super::settings::{current, on_off, switched, write};
+use super::options::{Options, option};
 use super::{caption, card, dim, row, switch, title};
 use crate::App;
 
@@ -67,10 +66,32 @@ impl ModsPage {
     }
 }
 
-/// The settings row that says whether mods are loaded, and the row of safe mode.
-fn rows() -> Option<(&'static Setting, &'static Setting)> {
-    let of = |key| SETTINGS.iter().find(|s| s.key == key);
-    Some((of("mods")?, of("safe_mode")?))
+/// How the mods stand, in a few words: how many are on, or that none are loaded.
+pub fn standing(app: &mut App) -> String {
+    let Ok(data) = &app.data else {
+        return String::new();
+    };
+    let folder = mods::folder(data);
+    let on = match app.mods.listing(&folder).found {
+        Ok((packages, loose)) => {
+            packages.iter().filter(|p| p.on).count() + loose.iter().filter(|m| m.on).count()
+        }
+        Err(_) => 0,
+    };
+    let loaded = Options::read(app).is_none_or(|o| !o.safe_mode() && loads(&o));
+    match on {
+        0 => tr("launcher.mods.none").to_owned(),
+        _ if !loaded => tr("launcher.mods.not_loaded").to_owned(),
+        on => trf("launcher.mods.mods_on", &[&on]),
+    }
+}
+
+/// Whether the settings' row of mods is on.
+fn loads(o: &Options) -> bool {
+    let s = option("mods");
+    let default = s.default_choice(o.console);
+    let now = o.current(s).ok().flatten().or(default);
+    now.is_none_or(|i| s.choices[i].text == "on")
 }
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
@@ -97,37 +118,30 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
 /// Whether mods are loaded at all: the settings' row as a switch, what safe mode does to it,
 /// and what a mod is to this computer.
 fn loading(app: &mut App, ui: &mut egui::Ui) {
-    caption(ui, tr("launcher.mods.at_the_games_start"), colour::DIM);
+    caption(ui, tr("launcher.mods.at_the_games_start"));
     ui.add_space(8.0);
-    let row = rows().zip(app.title_folder());
-    match row {
-        Some(((s, safe), title)) => {
-            let path = title.join("settings.ini");
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|_| file::default_text());
-            let mut parsed = file::File::parse(&text);
-            let now = current(&parsed, s).ok().flatten();
-            let mut asked = None;
-            ui.horizontal_wrapped(|ui| {
-                if let Some((off, on)) = on_off(s) {
-                    asked = switched(ui, s, now, off, on);
-                }
-                ui.add_space(8.0);
-                ui.label(RichText::new(tr("launcher.mods.load_mods")).color(colour::TEXT));
-                ui.add_space(8.0);
-                ui.label(RichText::new(super::default_said(s)).color(colour::DIM));
-            });
-            if let Some(to) = asked {
-                let text = to.map_or("default", |i| s.choices[i].text);
-                parsed.set(s.key, text, s.page);
-                if let Err(e) = write(&path, &parsed.text()) {
-                    app.note = Some(format!("{}: {e}", path.display()));
-                }
-            }
-            let safe_on =
-                matches!(current(&parsed, safe), Ok(Some(i)) if safe.choices[i].text == "on");
-            if safe_on {
+    match Options::read(app) {
+        Some(mut o) => {
+            let s = option("mods");
+            let mut on = loads(&o);
+            let mut pressed = false;
+            ui.horizontal(|ui| {
+                let label = tr("launcher.mods.load_mods");
+                pressed = switch(ui, &mut on, true, label);
                 ui.add_space(4.0);
-                ui.colored_label(colour::AMBER, tr("launcher.mods.safe_mode_is_on_no_mod"));
+                ui.label(RichText::new(label).color(colour::TEXT));
+            });
+            if pressed {
+                let to = s
+                    .choices
+                    .iter()
+                    .position(|c| c.text == if on { "on" } else { "off" });
+                let ctx = ui.ctx().clone();
+                o.set(app, &ctx, [(s, to)]);
+            }
+            if o.safe_mode() {
+                ui.add_space(4.0);
+                ui.colored_label(colour::ERROR, tr("launcher.mods.safe_mode_is_on_no_mod"));
             }
         }
         None => dim(ui, tr("common.choose_the_game_on_the_play")),
@@ -138,7 +152,7 @@ fn loading(app: &mut App, ui: &mut egui::Ui) {
 
 /// The folder: where it is, and the buttons that open it and copy its path.
 fn place(app: &mut App, ui: &mut egui::Ui, folder: &Path) {
-    caption(ui, tr("launcher.mods.mods_folder"), colour::DIM);
+    caption(ui, tr("launcher.mods.mods_folder"));
     ui.add_space(8.0);
     let shown = folder.display().to_string();
     ui.add(egui::Label::new(RichText::new(&shown).monospace().color(colour::TEXT)).wrap());
@@ -240,7 +254,7 @@ fn arrow(ui: &mut egui::Ui, up: bool, enabled: bool) -> egui::Response {
     };
     if enabled && response.hovered() {
         ui.painter()
-            .rect_filled(rect, tempo_theme::RADIUS, colour::SURFACE);
+            .rect_filled(rect, tempo_theme::RADIUS, colour::PANEL);
     }
     let to = egui::vec2(0.0, if up { -1.0 } else { 1.0 });
     head(ui, rect.center(), to, 5.0, tone);
@@ -274,9 +288,8 @@ const FOLD: f32 = 16.0;
 /// Draws one row of the list; what was done to it.
 fn line(ui: &mut egui::Ui, n: usize, r: &Row, running: bool) -> Option<Did> {
     // The name takes the room the rest leaves, and the rest keeps its width from one row to
-    // the next (the switch's is its rail and the longer of its two words).
-    let word = |text| super::text_width(ui, tr(text), tempo_theme::semibold(13.5));
-    let w_switch = 38.0 + 8.0 + word(key("common.on")).max(word(key("common.off"))).ceil() + 2.0;
+    // the next.
+    let w_switch = tempo_theme::controls::SWITCH.x + 4.0;
     let w_part = (ui.available_width() * 0.32).floor();
     let mut asked = None;
     row(ui, n, if r.child { 34.0 } else { 40.0 }, |ui| {
@@ -350,7 +363,8 @@ fn line(ui: &mut egui::Ui, n: usize, r: &Row, running: bool) -> Option<Did> {
                 });
                 flex.add_ui(item().basis(w_switch).enabled(!running), |ui| {
                     let Some(mut to) = r.switch else { return };
-                    if switch(ui, &mut to) {
+                    // (a mod put in the folder is on)
+                    if switch(ui, &mut to, true, r.name) {
                         asked = Some(Did::Switch(to));
                     }
                 });
@@ -398,7 +412,7 @@ fn files(
     folder: &Path,
     found: &Result<(Vec<Package>, Vec<Mod>), String>,
 ) {
-    caption(ui, tr("launcher.mods.in_the_folder"), colour::DIM);
+    caption(ui, tr("launcher.mods.in_the_folder"));
     ui.add_space(8.0);
     let (packages, loose) = match found {
         Ok(found) => found,
@@ -412,7 +426,7 @@ fn files(
     }
     let running = app.game.running();
     if running && !(packages.is_empty() && loose.is_empty()) {
-        ui.colored_label(colour::AMBER, tr("launcher.mods.the_game_is_running_a_mod"));
+        dim(ui, tr("launcher.mods.the_game_is_running_a_mod"));
         ui.add_space(6.0);
     }
     let with_hosts = hosts(packages, loose);
@@ -421,7 +435,7 @@ fn files(
             "launcher.mods.more_than_one_of_the_mods",
             &[&with_hosts.join(", ")],
         );
-        ui.add(egui::Label::new(RichText::new(said).color(colour::AMBER)).wrap());
+        ui.add(egui::Label::new(RichText::new(said).color(colour::ERROR)).wrap());
         ui.add_space(6.0);
     }
     let (mut asked, mut fold, mut n) = (None, None, 0);
@@ -513,10 +527,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_rows_the_page_reads_are_in_the_settings() {
-        let (mods, safe) = rows().expect("the mods and safe_mode rows");
-        assert!(on_off(mods).is_some(), "mods is shown as the switch");
-        assert!(safe.choices.iter().any(|c| c.text == "on"));
+    fn the_row_the_page_reads_is_on_or_off_in_the_settings() {
+        let s = option("mods");
+        assert!(
+            ["on", "off"]
+                .iter()
+                .all(|t| s.choices.iter().any(|c| c.text == *t))
+        );
     }
 
     fn file(name: &str, on: bool) -> Mod {

@@ -577,30 +577,15 @@ pub(crate) fn record(
     PASSES.fetch_add(1, Relaxed);
 }
 
-/// For the settings menu: which sharpener runs, or why none.
+/// For the settings menu: a sharpener given up; empty with nothing to say.
 pub fn status() -> String {
-    if strength() <= 0.0 {
-        return "Off.".to_owned();
-    }
-    if let Some(why) = GIVEN_UP.get() {
-        return format!("NVIDIA Image Scaling failed: {why}.");
-    }
-    match crate::dlss::upscaler() {
-        crate::dlss::DLSS if LAST_DLSS.load(Relaxed) != 0 => {
-            let mode = if HDR.load(Relaxed) {
-                "linear HDR"
-            } else {
-                "SDR"
-            };
-            format!("NVIDIA Image Scaling on DLSS's picture ({mode}).")
-        }
-        crate::dlss::DLSS => "NVIDIA Image Scaling on DLSS's picture.".to_owned(),
-        crate::dlss::FSR => "FSR's own sharpening (RCAS).".to_owned(),
-        _ => "The title's own upscaler is not sharpened.".to_owned(),
+    if strength() > 0.0 && GIVEN_UP.get().is_some() {
+        crate::dlss::not_available("NVIDIA Image Scaling")
+    } else {
+        String::new()
     }
 }
 
-/// The report's line (diagnostics builds), once DLSS has evaluated.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report(frames: f64) {
     if LAST_DLSS.load(Relaxed) == 0 {

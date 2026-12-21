@@ -1,7 +1,7 @@
 //! What the launcher remembers between its runs: `<data>/launcher.ini`,
 //! `key = value` lines, written whole at each change. Unknown keys and
 //! values it cannot read are dropped. What the run itself takes (its console, safe mode, its
-//! memory limits) is kept in the title's settings file, as rows of its Launch page.
+//! memory limits) is kept in the title's settings file, as options of it.
 
 use std::path::{Path, PathBuf};
 
@@ -65,8 +65,10 @@ impl Choices {
             let Some(def) = SETTINGS.iter().find(|s| s.key == key) else {
                 continue;
             };
-            if crate::pages::settings::current(&parsed, def) == Ok(None) {
-                parsed.set(def.key, value, def.page);
+            if let Some(place) = def.place()
+                && crate::pages::options::current(&parsed, def) == Ok(None)
+            {
+                parsed.set(def.key, value, place.section.page);
             }
         }
         if let Some(folder) = path.parent() {
@@ -136,16 +138,14 @@ impl Choices {
     }
 }
 
-/// A line an earlier launcher kept of what is now a row of the title's settings file (the Launch
-/// page): the row's value for it, `None` where the line says the row's default or cannot be read.
+/// A line an earlier launcher kept of what is now a row of the title's settings file: the row's
+/// value for it, `None` where the line says the row's default or cannot be read.
 /// The console was written as `tempo run --console` takes it, the limits as numbers of MB: one
 /// within a twentieth of a choice of the row is that choice, another stays as its number, which
 /// the run takes as it is.
 fn earlier(key: &str, value: &str) -> Option<String> {
     let text = match (key, value) {
         ("console", "series-s") => "series s",
-        ("console", "pc") => "pc (experimental)",
-        ("console", "devkit") => "devkit (experimental)",
         ("safe_mode", "on") => "on",
         ("stream_budget" | "card_budget", mb) => {
             let mb: f64 = mb.parse().ok()?;
@@ -212,12 +212,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.ini");
         std::fs::write(&path, "[launch]\nsafe_mode = off\n").unwrap();
-        let mut c = Choices::parse("console = devkit\nsafe_mode = on\ncard_budget = 8000\n");
+        let mut c = Choices::parse("console = series-s\nsafe_mode = on\ncard_budget = 8000\n");
         assert!(c.move_launch_options(&path).unwrap());
         assert!(c.at_launch.is_empty());
         let moved = file::File::parse(&std::fs::read_to_string(&path).unwrap());
         let vars = moved.launch_vars();
-        assert!(vars.contains(&("TEMPO_CONSOLE", "devkit".to_owned())));
+        assert!(vars.contains(&("TEMPO_CONSOLE", "series-s".to_owned())));
         assert!(vars.contains(&("TEMPO_CARD_BUDGET", "8192".to_owned())));
         // The file's own value stays.
         assert!(!vars.iter().any(|(var, _)| *var == "TEMPO_SAFE_MODE"));

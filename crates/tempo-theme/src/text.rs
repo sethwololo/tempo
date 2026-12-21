@@ -18,12 +18,10 @@
 //! `menu.`, `picker.`, `overlay.`, and `common.` for one shown in more than
 //! one of them. The settings' own (`tempo_game::settings`) are made from
 //! what the tables there already name: `settings.<key>.label` and `.about`,
-//! `pages.<section>.name` and `.about`, `sections.<id>`, `needs.<id>` and
-//! `choices.<the choice's text in the file>`. Those tables keep their
-//! English, which the settings file's comments use, so [`tr_or`] is given
-//! it: it is what the advanced pages' options show in every language (they
-//! have no ids in the files), and a test holds `en.json` to it for the
-//! others.
+//! `pages.<section>.name`, `sections.<id>` and `choices.<the choice's text
+//! in the file>`. Those tables keep their English, which the settings file's
+//! comments use, so [`tr_or`] is given it, and a test of the launcher's holds
+//! `en.json` to it.
 //!
 //! The language is the `language` option of the settings (`TEMPO_LANGUAGE`
 //! for a run), and Windows' own display language where that is left at
@@ -420,7 +418,7 @@ mod tests {
     fn every_id_is_shown_by_some_code() {
         // The settings' ids are made from their tables (`tempo_game::settings::shown`); the
         // launcher's tests hold those to the tables. Every other is written in a source.
-        const MADE: [&str; 5] = ["settings.", "pages.", "sections.", "needs.", "choices."];
+        const MADE: [&str; 4] = ["settings.", "pages.", "sections.", "choices."];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut all = String::new();
         sources(&root.join("apps"), &mut all);

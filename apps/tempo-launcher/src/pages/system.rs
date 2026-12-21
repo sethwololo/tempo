@@ -144,7 +144,7 @@ pub fn has_problems(app: &App) -> bool {
 /// or lessens it.
 pub fn computer(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, problems: bool) {
     use crate::system::Weight;
-    caption(ui, tr("launcher.system.this_computer"), colour::DIM);
+    caption(ui, tr("launcher.system.this_computer"));
     ui.add_space(8.0);
     let Some(answer) = app.system.as_ref() else {
         return;
@@ -268,15 +268,16 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(16.0);
     card(ui, |ui| {
-        caption(ui, tr("launcher.system.desktop_shortcut"), colour::DIM);
+        caption(ui, tr("launcher.system.desktop_shortcut"));
         ui.add_space(8.0);
         shortcut(app, ui);
     });
     ui.add_space(16.0);
     card(ui, |ui| {
-        caption(ui, tr("launcher.system.easter_egg"), colour::DIM);
+        caption(ui, tr("launcher.system.easter_egg"));
         ui.add_space(8.0);
-        switch(ui, &mut app.choices.easter_egg);
+        let label = tr("launcher.system.easter_egg");
+        switch(ui, &mut app.choices.easter_egg, false, label);
         ui.add_space(4.0);
         dim(ui, tr("launcher.system.a_short_loop_beside_the_shaders"));
     });
@@ -316,20 +317,18 @@ fn replacement_shaders(app: &mut App, ui: &mut egui::Ui) {
     let Some(folder) = found.folder.clone() else {
         return;
     };
-    caption(ui, tr("launcher.system.replacement_shaders"), colour::DIM);
+    caption(ui, tr("launcher.system.replacement_shaders"));
     ui.add_space(4.0);
     dim(ui, tr("launcher.system.shaders_of_our_own_in_place"));
     ui.add_space(10.0);
     let mut on = replacements::enabled(&folder);
     ui.horizontal_wrapped(|ui| {
-        if switch(ui, &mut on) {
+        let label = tr("launcher.system.replacement_shaders");
+        if switch(ui, &mut on, false, label) {
             found.failed = replacements::set_enabled(&folder, on)
                 .err()
                 .map(|e| format!("{}: {e}", folder.join(replacements::ENABLE).display()));
         }
-        ui.add_space(8.0);
-        let default = trf("common.default_value", &[&tr("common.off")]);
-        ui.label(RichText::new(default).color(colour::DIM));
         ui.add_space(8.0);
         let held = trf(
             "launcher.system.replacements_in_the_folder",

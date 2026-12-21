@@ -8,31 +8,38 @@
 //! told it is constrained, as a console's own interface over it tells it
 //! (`crate::modules::lifecycle::constrain`).
 //!
-//! Painted with egui on the processor (`tempo_gpu::overlay::paint`) in the
-//! launcher's look: its tabs (Advanced's pages in a row under them), each
-//! option's row with its default under its name and the control its values
-//! call for (`tempo_game::settings::Control`), and the prompts of the
-//! device in use (`crate::look`); shown by `tempo_gpu::overlay` over the
-//! game's picture, blurred.
+//! It shows the pages of `tempo_game::settings` (which options are there goes by the others'
+//! choices, `settings::Now`) and one more, of every option away from its default. Left and
+//! right change the option the cursor is on; what is chosen is written to the file at once,
+//! and given to the title at once or at its next start, except that a change the title makes
+//! its renderer's resources again for waits until the player stops changing it
+//! ([`SETTLES`]).
+//!
+//! This file is what the menu does; `draw` paints it, with egui on the processor
+//! (`tempo_gpu::overlay::paint`), in the launcher's look, for `tempo_gpu::overlay` to show
+//! over the game's picture, blurred.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+mod draw;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use tempo_game::settings::{
-    Control, Page, Setting, Target, When, file, heading_in, laid_out, shown_in,
+    Console, Control, Now, Page, Placed, SETTINGS, Setting, Target, When, file, from_the_display,
+    shown_in, size_of,
 };
-use tempo_gpu::overlay::{self, Picture};
-use tempo_theme::colour;
-use tempo_theme::text::{key, tr, tr_or, trf};
+use tempo_gpu::overlay;
+use tempo_theme::text::{tr, tr_or, trf};
 
-use super::{Opt, Pick, QUEUED, State, state};
-use crate::look::{self, Button, Device, Hint, Key, Marks};
+use super::{Opt, Pick, QUEUED, State, state, wider_than_16_9};
+use crate::look::{self, Device};
+use draw::{Foot, Hit, Line, Value, View};
 
 /// The menu's actions, as bits of what is held.
 pub const UP: u32 = 1;
 pub const DOWN: u32 = 2;
+/// The value before and the one after of the option the cursor is on.
 pub const LEFT: u32 = 4;
 pub const RIGHT: u32 = 8;
 pub const CONFIRM: u32 = 0x10;
@@ -43,9 +50,6 @@ pub const NEXT_PAGE: u32 = 0x80;
 pub const RESET_PAGE: u32 = 0x400;
 /// The option the cursor is on back to its default.
 pub const RESET_ONE: u32 = 0x800;
-/// Advanced's pages, before and after the one shown (a pad's triggers).
-pub const PREV_SUB: u32 = 0x4000;
-pub const NEXT_SUB: u32 = 0x8000;
 /// How long after the first press of [`RESET_PAGE`] the second one resets.
 const RESET_WITHIN: Duration = Duration::from_secs(3);
 /// Not the menu's: F7 (`TEMPO_FIRST_PERSON_KEY`) switches the `first_person` option, menu open or not.
@@ -56,6 +60,9 @@ const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
 const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(90);
+/// How long a change that costs the title a frame reset waits for another of the same option:
+/// going past three values on the way to a fourth resets it once.
+const SETTLES: Duration = Duration::from_millis(500);
 /// The longest the input held as the menu closes is kept from the title (larpcity 2cf1ff7,
 /// #1254): long enough for a slow close, short enough that a stuck key cannot lock it out.
 pub(crate) const SWALLOW_MAX: Duration = Duration::from_secs(2);
@@ -92,44 +99,73 @@ impl Swallow {
     }
 }
 
-/// Options shown at once, as the last picture had room for ([`rows_for`]);
-/// the list scrolls past them.
-static ROWS: AtomicUsize = AtomicUsize::new(10);
-/// The most rows a picture shows.
-const MOST_ROWS: usize = 30;
-
-fn visible() -> usize {
-    ROWS.load(Ordering::Relaxed).max(1)
+/// What the menu's list shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Page(Page),
+    /// Every option away from its default, whatever its page.
+    Changed,
 }
 
-/// How many of the options whose headings are `headings`, from the first, fit in the room of
-/// `rows` rows. A heading stands over the first option shown and over each one whose heading
-/// is not that of the one before, and takes half a row ([`HEADING`]).
-fn fits(headings: impl Iterator<Item = &'static str>, rows: usize) -> usize {
-    let (mut room, mut over, mut n) = (2 * rows, "", 0);
-    for heading in headings {
-        let costs = if heading == over { 2 } else { 3 };
-        if costs > room {
-            break;
-        }
-        (room, over, n) = (room - costs, heading, n + 1);
+/// The tabs, in the order the shoulders turn them.
+const TABS: [Tab; Page::ALL.len() + 1] = {
+    let mut tabs = [Tab::Changed; Page::ALL.len() + 1];
+    let mut i = 0;
+    while i < Page::ALL.len() {
+        tabs[i] = Tab::Page(Page::ALL[i]);
+        i += 1;
     }
-    n
+    tabs
+};
+
+/// What the cursor can stand on.
+#[derive(Clone, Copy)]
+enum Item {
+    Option(&'static Placed),
+    /// Shows the page's further options, or puts them away.
+    More,
+}
+
+impl Item {
+    /// What stays of it as the list around it changes: the option's key.
+    fn key(self) -> &'static str {
+        match self {
+            Item::Option(p) => p.setting.key,
+            Item::More => "",
+        }
+    }
+}
+
+/// Where the cursor is in a tab's list.
+#[derive(Clone, Copy, Default)]
+struct Cursor {
+    /// The item it is on, and its place in the list for when that is gone.
+    key: Option<&'static str>,
+    at: usize,
+    /// How far the list is scrolled, in points.
+    scroll: f32,
+}
+
+/// A change waiting for the player to be done with it ([`SETTLES`]).
+#[derive(Clone, Copy)]
+struct Waiting {
+    /// By its place in the state's options.
+    option: usize,
+    to: Pick,
+    until: Instant,
 }
 
 #[derive(Default)]
 pub(super) struct Menu {
     open: bool,
-    page: usize,
-    /// Per page: the option the cursor is on and the first one shown.
-    cursor: [usize; PAGES.len()],
-    top: [usize; PAGES.len()],
-    /// The page whose reset was asked for, and when: a second press of
+    tab: usize,
+    cursors: [Cursor; TABS.len()],
+    /// Whether each page shows its further options.
+    more: [bool; Page::ALL.len()],
+    waiting: Option<Waiting>,
+    /// The tab whose reset was asked for, and when: a second press of
     /// [`RESET_PAGE`] within [`RESET_WITHIN`] resets it.
     reset_asked: Option<(usize, Instant)>,
-    /// While a value is being chosen: its index in the option's picks
-    /// (0 the default).
-    edit: Option<usize>,
     /// What was held at the last poll: the actions, the pad's buttons, the keys.
     held: u32,
     last_pad_buttons: u32,
@@ -138,101 +174,85 @@ pub(super) struct Menu {
     repeat: Option<(u32, Instant)>,
     /// Closed, and the title gets nothing while what closed it is held (bounded).
     swallow: Option<Swallow>,
-    /// A line for the next panel (a refused change).
+    /// A line for the next panel, in the place of when a change takes effect.
     note: Option<String>,
     /// The device the menu was drawn for.
     device: Device,
-    /// The advanced page shown last: the one Advanced's tab opens.
-    advanced: Option<usize>,
+    /// A PlayStation controller was connected as the menu opened.
+    playstation_pad: bool,
 }
 
-const PAGES: [Page; Page::ALL.len()] = Page::ALL;
+/// Where the option of `key` is in the state's options, which are in the table's order.
+fn place_of(key: &str) -> Option<usize> {
+    SETTINGS.iter().position(|s| s.key == key)
+}
 
-/// The page the tab before (`forward` false) or after the one shown opens,
-/// past pages with no option for the menu: Advanced's tab opens the
-/// advanced page shown last.
-fn turn_tab(s: &State, page: usize, forward: bool) -> usize {
-    let (tabs, _) = tabs_of(s, page);
-    let Some(at) = tabs.iter().position(|t| t.2) else {
-        return page;
-    };
-    let n = tabs.len();
-    let to = tabs[if forward {
-        (at + 1) % n
-    } else {
-        (at + n - 1) % n
-    }]
-    .1;
-    match s.menu.advanced {
-        Some(last) if PAGES[to].advanced() && !on_page(s, last).is_empty() => last,
-        _ => to,
+/// The choice of option `o` as the menu shows it: the environment's where it holds the
+/// option, the one waiting, the file's.
+fn chosen(s: &State, o: usize) -> Pick {
+    let opt = &s.opts[o];
+    match (&opt.env, s.menu.waiting) {
+        (Some((_, value)), _) => opt.def.choices.iter().position(|c| c.value == *value),
+        (None, Some(w)) if w.option == o => w.to,
+        _ => opt.wanted,
     }
 }
 
-/// The advanced page before or after the one shown; `page` where it is not
-/// an advanced one.
-fn turn_sub(s: &State, page: usize, forward: bool) -> usize {
-    if !PAGES[page].advanced() {
-        return page;
+/// How things stand, for what is listed and what counts as changed.
+fn with_now<R>(s: &State, f: impl FnOnce(&Now) -> R) -> R {
+    let of = |def: &Setting| {
+        place_of(def.key)
+            .and_then(|o| chosen(s, o))
+            .map_or("default", |i| def.choices[i].text)
+    };
+    let wide = |o: usize| match (&s.opts[o].env, chosen(s, o).or(s.opts[o].running)) {
+        (Some((_, value)), _) => wider_than_16_9(size_of(*value)),
+        (None, Some(i)) => wider_than_16_9(size_of(s.opts[o].def.choices[i].value)),
+        (None, None) => false,
+    };
+    f(&Now {
+        chosen: &of,
+        console: console(),
+        ultrawide: place_of("resolution").is_some_and(wide),
+        playstation_pad: s.menu.playstation_pad,
+    })
+}
+
+/// The console this run is, which the title's own values go by.
+fn console() -> Console {
+    match std::env::var("TEMPO_CONSOLE") {
+        Ok(v) if v.trim().eq_ignore_ascii_case("series-s") => Console::SeriesS,
+        _ => Console::SeriesX,
     }
-    let (_, subtabs) = tabs_of(s, page);
-    let Some(at) = subtabs.iter().position(|t| t.2) else {
-        return page;
-    };
-    let n = subtabs.len();
-    subtabs[if forward {
-        (at + 1) % n
-    } else {
-        (at + n - 1) % n
-    }]
-    .1
 }
 
-/// The options of page `page`, by index into the state's; those given at the launch among
-/// them, changed for the next start.
-///
-/// An option of another one's choice is listed only with it (`Setting::listed`): by what is
-/// asked for here, or by the environment's value where that holds the option.
-fn on_page(s: &State, page: usize) -> Vec<usize> {
-    let chosen = |def: &tempo_game::settings::Setting| {
-        let Some(o) = s.opts.iter().find(|o| o.def.key == def.key) else {
-            return "default";
-        };
-        let pick = match &o.env {
-            Some((_, value)) => def.choices.iter().position(|c| c.value == *value),
-            None => o.wanted,
-        };
-        pick.map_or("default", |i| def.choices[i].text)
-    };
-    // In the order of the page's headings, as the launcher lists them.
-    let order = laid_out(PAGES[page]);
-    let place = |i: usize| {
-        order
-            .iter()
-            .position(|(_, def)| def.key == s.opts[i].def.key)
-    };
-    let mut list: Vec<usize> = (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == PAGES[page] && s.opts[i].def.listed(&chosen))
-        .collect();
-    list.sort_by_key(|&i| place(i));
-    list
+/// What the cursor can stand on in tab `tab`, from the top.
+fn items(s: &State, tab: usize) -> Vec<Item> {
+    with_now(s, |now| match TABS[tab] {
+        Tab::Page(page) => {
+            let rows = now.page(page, s.menu.more[page as usize]);
+            let more = (now.further(page) > 0).then_some(Item::More);
+            rows.into_iter().map(Item::Option).chain(more).collect()
+        }
+        Tab::Changed => now.all_changed().into_iter().map(Item::Option).collect(),
+    })
 }
 
-/// The heading each option of `list` (a page's, [`on_page`]) stands under, empty on a page
-/// without headings.
-fn headings(s: &State, page: usize, list: &[usize]) -> Vec<&'static str> {
-    let order = laid_out(PAGES[page]);
-    let of = |i: usize| order.iter().find(|(_, def)| def.key == s.opts[i].def.key);
-    list.iter().map(|&i| of(i).map_or("", |h| h.0)).collect()
+/// Where the cursor is in `items`: on the item it was on, or where that was.
+fn cursor(s: &State, tab: usize, items: &[Item]) -> usize {
+    let c = &s.menu.cursors[tab];
+    c.key
+        .and_then(|key| items.iter().position(|i| i.key() == key))
+        .unwrap_or(c.at.min(items.len().saturating_sub(1)))
 }
 
-/// Where `pick` stands in an option's picks: the default first.
-fn index(pick: Pick) -> usize {
-    pick.map_or(0, |i| i + 1)
-}
-
-fn pick(index: usize) -> Pick {
-    index.checked_sub(1)
+/// The option the cursor is on, by its place in the state's options.
+fn under_cursor(s: &State) -> Option<usize> {
+    let items = items(s, s.menu.tab);
+    match items.get(cursor(s, s.menu.tab, &items))? {
+        Item::Option(p) => place_of(p.setting.key),
+        Item::More => None,
+    }
 }
 
 /// The menu's share of a poll of the input: `held`, the actions held now,
@@ -249,13 +269,10 @@ pub fn input(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     s.menu.last_vks.clear();
     s.menu.last_vks.extend_from_slice(raw_vks);
     if pressed & FIRST_PERSON != 0
-        && let Some(o) = s
-            .opts
-            .iter()
-            .position(|o| o.def.target == Target::FirstPerson)
+        && let Some(o) = place_of("first_person")
     {
-        // Its choices are off, on.
-        change(s, o, Some(usize::from(!crate::firstperson::on())));
+        let to = usize::from(!crate::firstperson::on());
+        change(s, o, s.opts[o].def.kept(Some(to), console()));
         if s.menu.open {
             show(s);
         }
@@ -268,6 +285,7 @@ pub fn input(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             s.menu.open = true;
             s.menu.swallow = None;
             s.menu.device = look::device();
+            s.menu.playstation_pad = crate::modules::gameinput::playstation_pad_present();
             show(s);
             crate::modules::lifecycle::constrain(true);
         }
@@ -282,13 +300,17 @@ pub fn input(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             Instant::now(),
         );
     }
+    let now = Instant::now();
+    if s.menu.waiting.is_some_and(|w| now >= w.until) {
+        settle(s);
+        show(s);
+    }
     // The prompts follow the device in use.
     let device = look::device();
     if device != s.menu.device {
         s.menu.device = device;
         show(s);
     }
-    let now = Instant::now();
     let mut act = pressed;
     match s.menu.repeat {
         _ if pressed & DIRECTIONS != 0 => {
@@ -337,10 +359,11 @@ fn post_close_step(
 }
 
 fn close(s: &mut State) {
+    settle(s);
     s.menu.open = false;
-    s.menu.edit = None;
     s.menu.repeat = None;
     s.menu.note = None;
+    s.menu.reset_asked = None;
     s.menu.swallow = Some(Swallow::start(
         s.menu.held,
         s.menu.last_pad_buttons,
@@ -352,176 +375,303 @@ fn close(s: &mut State) {
 }
 
 fn act_on(s: &mut State, act: u32) {
-    let page = s.menu.page;
-    let list = on_page(s, page);
-    let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
-    let Some(&o) = list.get(at) else { return };
     s.menu.note = None;
-    if act & RESET_PAGE != 0 && s.menu.edit.is_none() {
-        let now = Instant::now();
-        match s.menu.reset_asked.take() {
-            Some((asked, when)) if asked == page && now.duration_since(when) < RESET_WITHIN => {
-                reset_page(s, page)
-            }
-            _ => {
-                s.menu.reset_asked = Some((page, now));
-                s.menu.note = Some(trf(
-                    "menu.press_it_again_to_set_every",
-                    &[&PAGES[page].name_in(tr_or)],
-                ));
-            }
-        }
+    if act & RESET_PAGE != 0 {
+        ask_reset(s);
         return;
     }
     s.menu.reset_asked = None;
-    if act & RESET_ONE != 0 && s.menu.edit.is_none() {
-        let opt = &s.opts[o];
-        s.menu.note = Some(
-            match (opt.def.env.filter(|_| opt.env.is_some()), opt.wanted) {
-                (Some(var), _) => trf("menu.fixed_by_in_the_environment_not", &[&var]),
-                (None, None) => trf(
-                    "menu.is_at_its_default_already",
-                    &[&opt.def.label_in(tr_or)],
-                ),
-                (None, Some(_)) => {
-                    let label = opt.def.label_in(tr_or);
-                    change(s, o, None);
-                    trf("menu.is_back_to_its_default", &[&label])
-                }
-            },
-        );
-        return;
-    }
-    if let Some(e) = s.menu.edit {
-        let def = s.opts[o].def;
-        let stops = stops(def);
-        let at = stops.iter().position(|&p| p == e).unwrap_or(0);
-        let last = stops.len() - 1;
-        // A slider stops at its ends; buttons and lists go round.
-        let ends = matches!(def.control(), Control::Slider(_));
-        if act & (UP | LEFT) != 0 {
-            let to = match at {
-                0 if ends => 0,
-                0 => last,
-                n => n - 1,
-            };
-            s.menu.edit = Some(stops[to]);
-        } else if act & (DOWN | RIGHT) != 0 {
-            let to = match at {
-                n if n == last && ends => last,
-                n if n == last => 0,
-                n => n + 1,
-            };
-            s.menu.edit = Some(stops[to]);
-        } else if act & CONFIRM != 0 {
-            s.menu.edit = None;
-            // The default's own value chosen at default stays default.
-            let to =
-                pick(e).filter(|&i| s.opts[o].wanted.is_some() || Some(i) != def.default_choice());
-            change(s, o, to);
-        } else if act & BACK != 0 {
-            s.menu.edit = None;
-        }
-        return;
-    }
-    if act & UP != 0 {
-        s.menu.cursor[page] = (at + list.len() - 1) % list.len();
-    } else if act & DOWN != 0 {
-        s.menu.cursor[page] = (at + 1) % list.len();
-    } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = turn_tab(s, page, false);
-    } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = turn_tab(s, page, true);
-    } else if act & PREV_SUB != 0 {
-        s.menu.page = turn_sub(s, page, false);
-    } else if act & NEXT_SUB != 0 {
-        s.menu.page = turn_sub(s, page, true);
-    } else if act & CONFIRM != 0 {
-        match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
-            Some(var) => s.menu.note = Some(trf("menu.fixed_by_in_the_environment_not", &[&var])),
-            None => s.menu.edit = Some(edit_start(&s.opts[o])),
-        }
-    } else if act & BACK != 0 {
+    if act & BACK != 0 {
         close(s);
         return;
     }
-    // The cursor's row stays in view; Advanced's tab remembers its page.
-    let page = s.menu.page;
-    if PAGES[page].advanced() {
-        s.menu.advanced = Some(page);
+    if act & (PREV_PAGE | NEXT_PAGE) != 0 {
+        let n = TABS.len();
+        let by = if act & NEXT_PAGE != 0 { 1 } else { n - 1 };
+        turn_to(s, (s.menu.tab + by) % n);
+        return;
     }
-    let at = s.menu.cursor[page];
-    let headings = headings(s, page, &on_page(s, page));
-    let top = &mut s.menu.top[page];
-    *top = (*top).min(at);
-    while at >= *top + fits(headings[*top..].iter().copied(), visible()) {
-        *top += 1;
+    let tab = s.menu.tab;
+    let items = items(s, tab);
+    let at = cursor(s, tab, &items);
+    if act & (UP | DOWN) != 0 && !items.is_empty() {
+        let n = items.len();
+        let by = if act & DOWN != 0 { 1 } else { n - 1 };
+        settle(s);
+        stand_on(s, &items, (at + by) % n);
+        return;
     }
-}
-
-/// The picks an option's value steps through while it is chosen, in the
-/// order its control shows them (0 the default): a slider's by its
-/// numbers, with no default of its own (Delete or X puts it back).
-fn stops(def: &Setting) -> Vec<usize> {
-    match def.control() {
-        Control::Slider(order) => order.iter().map(|&i| i + 1).collect(),
-        _ => (0..=def.choices.len()).collect(),
-    }
-}
-
-/// Where choosing a value of `opt` starts: its value, or on a slider at
-/// default the default's number (else its middle).
-fn edit_start(opt: &Opt) -> usize {
-    let stops = stops(opt.def);
-    let at = index(opt.wanted);
-    if stops.contains(&at) {
-        return at;
-    }
-    opt.def
-        .default_choice()
-        .map(|i| i + 1)
-        .filter(|e| stops.contains(e))
-        .unwrap_or(stops[stops.len() / 2])
-}
-
-/// Every option of page `page` back to its default (one not fixed by the
-/// environment), each as a change of its own ([`change`]).
-fn reset_page(s: &mut State, page: usize) {
-    // (those not listed now too: one left on under another option's choice goes back with it)
-    let list: Vec<usize> = (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == PAGES[page])
-        .collect();
-    let mut reset = 0;
-    for o in list {
-        if s.opts[o].env.is_some() || s.opts[o].wanted.is_none() {
-            continue;
+    match items.get(at) {
+        Some(Item::More) if act & CONFIRM != 0 => show_more(s),
+        Some(Item::Option(p)) => {
+            let Some(o) = place_of(p.setting.key) else {
+                return;
+            };
+            if act & RESET_ONE != 0 {
+                reset_one(s, o);
+            } else if act & (LEFT | RIGHT | CONFIRM) != 0 {
+                // Left and right stop at the ends; A goes round.
+                step(s, o, act & LEFT == 0, act & CONFIRM != 0);
+            }
         }
-        change(s, o, None);
-        reset += 1;
+        _ => {}
+    }
+    // The option may stand elsewhere now, those around it having come or gone.
+    let items = self::items(s, tab);
+    let at = cursor(s, tab, &items);
+    stand_on(s, &items, at);
+}
+
+/// Shows tab `to`, the cursor where it was left there.
+fn turn_to(s: &mut State, to: usize) {
+    settle(s);
+    s.menu.tab = to;
+    let items = items(s, to);
+    let at = cursor(s, to, &items);
+    stand_on(s, &items, at);
+}
+
+/// Shows the page's further options, or puts them away.
+fn show_more(s: &mut State) {
+    if let Tab::Page(page) = TABS[s.menu.tab] {
+        s.menu.more[page as usize] ^= true;
+    }
+}
+
+/// Puts the cursor on item `at` of the tab shown and scrolls the list so that it is seen, its
+/// heading too where it is the first under one.
+fn stand_on(s: &mut State, items: &[Item], at: usize) {
+    let tab = s.menu.tab;
+    let bands = bands(tab, items);
+    let whole = bands.last().map_or(0.0, |b| b.top + b.height);
+    let seen = bands
+        .iter()
+        .position(|b| b.what == What::Item(at))
+        .map(|i| {
+            let over = i.checked_sub(1).map(|h| &bands[h]);
+            let top = match over {
+                Some(h) if matches!(h.what, What::Heading(_)) => h.top,
+                _ => bands[i].top,
+            };
+            (top, bands[i].top + bands[i].height)
+        });
+    let room = draw::list_room();
+    let c = &mut s.menu.cursors[tab];
+    c.key = items.get(at).map(|i| i.key());
+    c.at = at;
+    if let Some((top, bottom)) = seen {
+        c.scroll = c.scroll.min(top).max(bottom - room);
+    }
+    c.scroll = c.scroll.clamp(0.0, (whole - room).max(0.0));
+}
+
+/// A band of the list, from its top, in points.
+struct Band {
+    top: f32,
+    height: f32,
+    what: What,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum What {
+    Heading(&'static str),
+    /// Room in place of a heading that says what the option under it says.
+    Gap,
+    /// By its place among the items.
+    Item(usize),
+}
+
+/// The bands of tab `tab`'s list. The options stand under their headings, or under their
+/// pages' names in the list of those changed; a heading named as its first option is left out.
+fn bands(tab: usize, items: &[Item]) -> Vec<Band> {
+    let mut bands: Vec<Band> = Vec::with_capacity(items.len() + 8);
+    let mut y = 0.0;
+    let mut put = |height: f32, before: f32, what| {
+        if y > 0.0 {
+            y += before;
+        }
+        bands.push(Band {
+            top: y,
+            height,
+            what,
+        });
+        y += height;
+    };
+    let mut over = "";
+    for (i, item) in items.iter().enumerate() {
+        match item {
+            Item::Option(p) => {
+                let (id, title) = match TABS[tab] {
+                    Tab::Page(_) => (p.section.id, p.section.title_in(tr_or)),
+                    Tab::Changed => (p.section.page.section(), p.section.page.name_in(tr_or)),
+                };
+                if id != over {
+                    over = id;
+                    if title != p.setting.label_in(tr_or) {
+                        put(draw::HEADING, draw::OVER_HEADING, What::Heading(title));
+                    } else if i > 0 {
+                        put(draw::GAP, 0.0, What::Gap);
+                    }
+                }
+                put(draw::ROW, 0.0, What::Item(i));
+            }
+            Item::More => put(draw::MORE, draw::OVER_MORE, What::Item(i)),
+        }
+    }
+    bands
+}
+
+/// The choices of option `o` as its control goes through them, a slider's by their numbers;
+/// first none of them, for one whose default is the display's and is no choice.
+fn stops(def: &Setting) -> Vec<Pick> {
+    let order: Vec<Pick> = match def.control() {
+        Control::Slider(order) => order.into_iter().map(Some).collect(),
+        Control::Switch(off, on) => vec![Some(off), Some(on)],
+        Control::Segments | Control::List => (0..def.choices.len()).map(Some).collect(),
+    };
+    if from_the_display(def) && !matches!(def.control(), Control::Slider(_)) {
+        std::iter::once(None).chain(order).collect()
+    } else {
+        order
+    }
+}
+
+/// Which of `stops` option `o` stands at with `pick`: its default's for none, and for a number
+/// the title took from the display the nearest one.
+fn stop_of(opt: &Opt, stops: &[Pick], pick: Pick) -> Option<usize> {
+    let pick = pick.or(opt.def.default_choice(console()));
+    if let Some(at) = stops.iter().position(|&p| p == pick) {
+        return Some(at);
+    }
+    let title = opt.title?;
+    let far = |p: &Pick| p.map_or(f64::MAX, |i| (opt.def.choices[i].value - title).abs());
+    (0..stops.len()).min_by(|&a, &b| far(&stops[a]).total_cmp(&far(&stops[b])))
+}
+
+/// The next value of option `o`, or the one before; past an end, the other one where it goes
+/// `round` (a switch always does).
+fn step(s: &mut State, o: usize, forward: bool, round: bool) {
+    let def = s.opts[o].def;
+    let stops = stops(def);
+    let n = stops.len();
+    let Some(at) = stop_of(&s.opts[o], &stops, chosen(s, o)) else {
+        return;
+    };
+    let round = round || n == 2;
+    let to = match (forward, at) {
+        (true, at) if at + 1 < n => at + 1,
+        (true, _) if round => 0,
+        (false, at) if at > 0 => at - 1,
+        (false, _) if round => n - 1,
+        _ => return,
+    };
+    set(s, o, stops[to]);
+}
+
+/// Option `o` is to be at `to`: refused where the environment holds it, after a moment where
+/// the title resets its frame for it, else at once.
+fn set(s: &mut State, o: usize, to: Pick) {
+    let opt = &s.opts[o];
+    if let Some(var) = opt.def.env.filter(|_| opt.env.is_some()) {
+        s.menu.note = Some(trf("menu.fixed_by_in_the_environment_not", &[&var]));
+        return;
+    }
+    let to = opt.def.kept(to, console());
+    if s.menu.waiting.is_some_and(|w| w.option != o) {
+        settle(s);
+    }
+    if s.opts[o].when(s.live) == When::Reset {
+        s.menu.waiting = Some(Waiting {
+            option: o,
+            to,
+            until: Instant::now() + SETTLES,
+        });
+    } else {
+        change(s, o, to);
+    }
+}
+
+/// Makes the change that waits, if one does.
+fn settle(s: &mut State) {
+    if let Some(w) = s.menu.waiting.take() {
+        change(s, w.option, w.to);
+    }
+}
+
+/// Option `o` back to its default, and what that did as the menu's note.
+fn reset_one(s: &mut State, o: usize) {
+    let def = s.opts[o].def;
+    let label = def.label_in(tr_or);
+    let was = chosen(s, o);
+    set(s, o, None);
+    if s.menu.note.is_none() {
+        s.menu.note = Some(match was {
+            Some(_) => trf("menu.is_back_to_its_default", &[&label]),
+            None => trf("menu.is_at_its_default_already", &[&label]),
+        });
+    }
+}
+
+/// The name of tab `tab`.
+fn tab_name(tab: usize) -> &'static str {
+    match TABS[tab] {
+        Tab::Page(page) => page.name_in(tr_or),
+        Tab::Changed => tr("common.changed"),
+    }
+}
+
+/// The first press asks whether to put the tab's options back to their defaults, the second
+/// one does.
+fn ask_reset(s: &mut State) {
+    settle(s);
+    let (tab, now) = (s.menu.tab, Instant::now());
+    match s.menu.reset_asked.take() {
+        Some((asked, when)) if asked == tab && now.duration_since(when) < RESET_WITHIN => {
+            reset_tab(s, tab);
+        }
+        _ => {
+            s.menu.reset_asked = Some((tab, now));
+            s.menu.note = Some(trf("menu.press_it_again_to_set_every", &[&tab_name(tab)]));
+        }
+    }
+}
+
+/// Every option of tab `tab` back to its default (one not fixed by the
+/// environment), each as a change of its own ([`change`]).
+fn reset_tab(s: &mut State, tab: usize) {
+    let mut reset = 0;
+    for o in 0..s.opts.len() {
+        // (those not listed now too: one left on under another option's choice goes back with
+        // it)
+        let here = s.opts[o].def.place().is_some_and(|p| match TABS[tab] {
+            Tab::Page(page) => p.section.page == page,
+            Tab::Changed => true,
+        });
+        if here && s.opts[o].env.is_none() && s.opts[o].wanted.is_some() {
+            change(s, o, None);
+            reset += 1;
+        }
     }
     s.menu.note = Some(match reset {
-        0 => trf(
-            "menu.every_option_was_at_its_default",
-            &[&PAGES[page].name_in(tr_or)],
-        ),
-        n => trf(
-            "menu.options_set_to_their_default",
-            &[&PAGES[page].name_in(tr_or), &n],
-        ),
+        0 => trf("menu.every_option_was_at_its_default", &[&tab_name(tab)]),
+        n => trf("menu.options_set_to_their_default", &[&tab_name(tab), &n]),
     });
+    let items = items(s, tab);
+    let at = cursor(s, tab, &items);
+    stand_on(s, &items, at);
 }
 
 /// The file's value of option `o` becomes `to`: written to the file at
 /// once, and given to the title at once or at the next start.
 fn change(s: &mut State, o: usize, to: Pick) {
     let opt = &mut s.opts[o];
-    if opt.wanted == to {
+    let Some(place) = opt.def.place().filter(|_| opt.wanted != to) else {
         return;
-    }
+    };
     let (was, def) = (opt.text(opt.wanted), opt.def);
     opt.wanted = to;
     let text = to.map_or("default", |i| def.choices[i].text);
-    s.file.set(def.key, text, def.page);
+    s.file.set(def.key, text, place.section.page);
     let saved = match file::write(&s.path, &s.file.text()) {
         Ok(()) => format!("written to {}", s.path.display()),
         Err(e) => format!("not written to {} ({e})", s.path.display()),
@@ -536,20 +686,18 @@ fn change(s: &mut State, o: usize, to: Pick) {
             } else {
                 "at the title's frame reset, which the layer asks for"
             }
-            .to_owned()
         }
         w @ (When::Now | When::Reset) => {
             opt.queued = Some(to);
-            QUEUED.store(true, std::sync::atomic::Ordering::Release);
+            QUEUED.store(true, Ordering::Release);
             super::ours(def, to.map(|i| def.choices[i].value));
             if w == When::Now {
                 "at once"
             } else {
                 "at once, by the title's frame reset"
             }
-            .to_owned()
         }
-        When::Start(why) => format!("at the next start ({why})"),
+        When::Start => "at the next start",
     };
     println!(
         "settings       menu: {} {} -> {}, {when}; {saved}",
@@ -559,272 +707,164 @@ fn change(s: &mut State, o: usize, to: Pick) {
     );
 }
 
-/// What a click on the menu's picture does, by where it lands.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Hit {
-    /// A tab: the page it opens.
-    Page(usize),
-    /// An option's row, by its place in the page's list.
-    Row(usize),
-    /// One of a row's buttons (by the row's place): the pick it sets (0
-    /// the default).
-    Pick(usize, usize),
-    /// A slider's rail (by the row's place), from one x to the other.
-    Track(usize, f32, f32),
-    /// A prompt: the actions it stands for.
-    Act(u32),
-}
-
-/// What the picture last painted has to click, in points (the same at
-/// every scale): filled as it is painted, the last one on top.
-static HITS: Mutex<Vec<(Rect, Hit)>> = Mutex::new(Vec::new());
-
-/// An option's value as its row shows it (`tempo_game::settings::Control`).
-#[derive(Clone)]
-enum Value {
-    /// Buttons, Default first: each one's text and pick; the one the value
-    /// is, and the one a value being chosen stands on.
-    Segments {
-        items: Vec<(String, usize)>,
-        lit: usize,
-        aimed: Option<usize>,
-    },
-    /// A slider: how many stops, the one the value (or the one being
-    /// chosen) stands at (none for a default that is not one of them),
-    /// whether it is a value of the file's, its text.
-    Slider {
-        stops: usize,
-        at: Option<usize>,
-        chosen: bool,
-        text: String,
-        choosing: bool,
-    },
-    /// A list, its value in a box; arrows at its ends while one is chosen.
-    Text { text: String, choosing: bool },
-    /// Fixed by the environment: its value.
-    Fixed(String),
-}
-
-/// An option's row as the menu shows it.
-#[derive(Clone)]
-struct Line {
-    /// Its place in the page's list.
-    at: usize,
-    /// The heading it stands under, empty on a page without headings.
-    heading: &'static str,
-    label: &'static str,
-    /// What the default is, under the label.
-    default: String,
-    value: Value,
-    selected: bool,
-}
-
-/// What the menu shows, taken from the state: painted for each size of the
-/// output on the present's side.
-#[derive(Clone)]
-struct View {
-    /// The tabs: each one's name, the page it opens, whether it is shown.
-    tabs: Vec<(&'static str, usize, bool)>,
-    /// Advanced's pages, under the tabs, when one of them is shown.
-    subtabs: Vec<(&'static str, usize, bool)>,
-    page_about: &'static str,
-    /// The rows from the first shown, [`MOST_ROWS`] at most: the picture
-    /// shows as many as it has room for.
-    lines: Vec<Line>,
-    /// "3 / 12": the cursor's option and how many.
-    position: String,
-    about: String,
-    effect: (String, Color32),
-    /// This run's value, a refused change or a missing hook.
-    state: (String, Color32),
-    editing: bool,
-    device: Device,
-}
-
-fn when_tone(when: When) -> Color32 {
-    match when {
-        When::Now | When::Reset => colour::OK,
-        When::Start(_) => colour::SAND,
-    }
-}
-
-/// The tabs, as the launcher's: the main pages that have options, then
-/// Advanced (its first page that has options), whose pages are a row of
-/// their own while one of them is shown.
-#[expect(clippy::type_complexity)]
-fn tabs_of(
-    s: &State,
-    page: usize,
-) -> (
-    Vec<(&'static str, usize, bool)>,
-    Vec<(&'static str, usize, bool)>,
-) {
-    let with = |advanced: bool| -> Vec<(&'static str, usize, bool)> {
-        (0..PAGES.len())
-            .filter(|&p| PAGES[p].advanced() == advanced && !on_page(s, p).is_empty())
-            .map(|p| (PAGES[p].name_in(tr_or), p, p == page))
-            .collect()
-    };
-    let mut tabs = with(false);
-    let advanced = with(true);
-    let in_advanced = PAGES[page].advanced();
-    if let Some(&(_, first, _)) = advanced.first() {
-        tabs.push((tr("common.advanced"), first, in_advanced));
-    }
-    (tabs, if in_advanced { advanced } else { Vec::new() })
-}
-
-/// A pick's text as the controls show it: a choice's name, or what the
-/// default is.
-fn pick_text(opt: &Opt, pick: Pick) -> String {
-    match pick {
-        Some(i) => choice(opt.def.choices[i].text),
-        None => default_said(opt),
-    }
-}
-
 /// A choice's text as the controls show it, in the language in use: a name as it is written,
 /// a word in the language.
 fn choice(text: &str) -> String {
     shown_in(text, tr_or)
 }
 
-/// What `opt`'s default is, as its row says it: `Default: <value>`, the value this run has for
-/// it where the title's own is read, or `Default` alone where none is known.
-fn default_said(opt: &Opt) -> String {
-    match opt.text(None).strip_prefix("default: ") {
-        Some(value) => trf("common.default_value", &[&choice(value)]),
-        None => tr("common.default").to_owned(),
+/// What option `opt` is at with `pick`, as its control shows it.
+fn pick_text(opt: &Opt, pick: Pick) -> String {
+    let def = opt.def;
+    match (pick.or(def.default_choice(console())), opt.title) {
+        (Some(i), _) => choice(def.choices[i].text),
+        // (the display's own size, whichever the title's is)
+        (None, _) if matches!(def.target, Target::OutputSize { .. }) => {
+            choice(def.default_value(console()).unwrap_or_default())
+        }
+        (None, Some(title)) => opt.number(title),
+        (None, None) => tr("choices.auto").to_owned(),
     }
 }
 
-/// When a change takes effect, as the menu says it (the file's comments say why:
-/// `file::when`).
-fn when_said(when: When) -> &'static str {
-    match when {
-        When::Now => tr("menu.takes_effect_at_once"),
-        When::Reset => tr("menu.takes_effect_at_once_the_game"),
-        When::Start(_) => tr("menu.takes_effect_at_the_next_start"),
-    }
-}
-
-/// The value of `opt` as its row shows it, `edit` the pick being chosen.
-fn value_of(opt: &Opt, edit: Option<usize>) -> Value {
+/// The value of option `o` as its row shows it.
+fn value_of(s: &State, o: usize) -> Value {
+    let opt = &s.opts[o];
     if let Some((text, _)) = &opt.env {
         return Value::Fixed(text.clone());
     }
     let def = opt.def;
-    let now = index(opt.wanted);
-    let choosing = edit.is_some();
-    let showing = edit.unwrap_or(now);
+    let stops = stops(def);
+    let now = chosen(s, o);
+    let at = stop_of(opt, &stops, now);
+    let texts = || stops.iter().map(|&p| pick_text(opt, p)).collect::<Vec<_>>();
     match def.control() {
-        Control::Segments => Value::Segments {
-            items: std::iter::once((tr("common.default").to_owned(), 0))
-                .chain(
-                    def.choices
-                        .iter()
-                        .enumerate()
-                        .map(|(i, c)| (choice(c.text), i + 1)),
-                )
-                .collect(),
-            lit: now,
-            aimed: edit,
+        Control::Switch(..) => Value::Switch(at == Some(1)),
+        Control::Slider(_) => Value::Slider {
+            stops: stops.len(),
+            at,
+            default: def
+                .default_choice(console())
+                .and_then(|d| stops.iter().position(|&p| p == Some(d))),
+            text: pick_text(opt, now),
         },
-        Control::Slider(order) => {
-            let stops: Vec<usize> = order.iter().map(|&i| i + 1).collect();
-            let at = stops.iter().position(|&p| p == showing).or_else(|| {
-                def.default_choice()
-                    .and_then(|d| stops.iter().position(|&p| p == d + 1))
-            });
-            Value::Slider {
-                stops: stops.len(),
-                at,
-                chosen: showing != 0,
-                text: pick_text(opt, pick(showing)),
-                choosing,
-            }
-        }
-        Control::List => Value::Text {
-            text: pick_text(opt, pick(showing)),
-            choosing,
+        Control::Segments => Value::Words {
+            row: true,
+            texts: texts(),
+            at,
+        },
+        Control::List => Value::Words {
+            row: false,
+            texts: texts(),
+            at,
         },
     }
 }
 
+/// What the foot says of option `o`: what it does, and its default, when a change takes
+/// effect and how it stands in this run.
+fn foot_of(s: &State, o: usize) -> Foot {
+    let opt = &s.opts[o];
+    let about = opt.def.about_in(tr_or).to_owned();
+    let hooked = s.manager.is_some() || !opt.def.target.in_block();
+    let (line, wrong) = match (&opt.env, opt.def.env) {
+        (Some((text, _)), Some(var)) => (
+            trf(
+                "menu.fixed_by_in_the_environment_the",
+                &[&format!("{var}={text}")],
+            ),
+            true,
+        ),
+        _ if !hooked => (tr("menu.no_hooks_for_this_build_the").to_owned(), true),
+        _ => {
+            let when = opt.when(s.live);
+            let mut said = vec![
+                trf("menu.its_default", &[&pick_text(opt, None)]),
+                match when {
+                    When::Now | When::Reset => tr("menu.takes_effect_at_once"),
+                    When::Start => tr("menu.takes_effect_at_the_next_start"),
+                }
+                .to_owned(),
+            ];
+            said.push(if when == When::Start && opt.wanted != opt.running {
+                trf("menu.this_run", &[&pick_text(opt, opt.running)])
+            } else {
+                super::ours_status(opt.def)
+            });
+            said.retain(|line| !line.is_empty());
+            (said.join(" "), false)
+        }
+    };
+    Foot { about, line, wrong }
+}
+
 /// The view of the menu as it stands.
 fn view(s: &State) -> View {
-    let page = s.menu.page;
-    let list = on_page(s, page);
-    let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
-    let top = s.menu.top[page];
-    let headings = headings(s, page, &list);
-    let lines = list
-        .iter()
-        .enumerate()
-        .skip(top)
-        .take(MOST_ROWS)
-        .map(|(n, &o)| {
-            let opt = &s.opts[o];
-            let selected = n == at;
-            Line {
-                at: n,
-                heading: heading_in(PAGES[page], headings[n], tr_or),
-                label: opt.def.label_in(tr_or),
-                default: default_said(opt),
-                value: value_of(opt, s.menu.edit.filter(|_| selected)),
-                selected,
-            }
+    let tab = s.menu.tab;
+    let items = items(s, tab);
+    let at = cursor(s, tab, &items);
+    let changed =
+        |key: &str| place_of(key).is_some_and(|o| with_now(s, |now| now.changed(s.opts[o].def)));
+    let lines = bands(tab, &items)
+        .into_iter()
+        .map(|b| Line {
+            top: b.top,
+            height: b.height,
+            what: match b.what {
+                What::Heading(title) => draw::What::Heading(title),
+                What::Gap => draw::What::Gap,
+                What::Item(i) => match items[i] {
+                    Item::More => {
+                        let Tab::Page(page) = TABS[tab] else {
+                            unreachable!("only a page has further options")
+                        };
+                        draw::What::More {
+                            item: i,
+                            open: s.menu.more[page as usize],
+                            text: if s.menu.more[page as usize] {
+                                tr("common.fewer_options").to_owned()
+                            } else {
+                                trf(
+                                    "common.more_options",
+                                    &[&with_now(s, |now| now.further(page))],
+                                )
+                            },
+                        }
+                    }
+                    Item::Option(p) => draw::What::Option {
+                        item: i,
+                        label: p.setting.label_in(tr_or),
+                        child: p.child && matches!(TABS[tab], Tab::Page(_)),
+                        changed: changed(p.setting.key),
+                        value: place_of(p.setting.key)
+                            .map_or(Value::Fixed(String::new()), |o| value_of(s, o)),
+                    },
+                },
+            },
         })
         .collect();
-    let selected = list.get(at).map(|&o| &s.opts[o]);
-    let about = selected.map_or_else(String::new, |o| o.def.about_in(tr_or).to_owned());
-    let (effect, state) = match selected {
-        Some(o) => match (&o.env, o.def.env) {
-            (Some((text, _)), Some(var)) => (
-                (
-                    trf(
-                        "menu.fixed_by_in_the_environment_the",
-                        &[&format!("{var}={text}")],
-                    ),
-                    colour::ORANGE,
-                ),
-                String::new(),
-            ),
-            _ => {
-                let when = o.when(s.live);
-                let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
-                    trf("menu.this_run", &[&pick_text(o, o.running)])
-                } else {
-                    super::ours_status(o.def)
-                };
-                ((when_said(when).to_owned(), when_tone(when)), running)
-            }
-        },
-        None => ((String::new(), colour::DIM), String::new()),
-    };
-    let state = if s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
-        (
-            tr("menu.no_hooks_for_this_build_the").to_owned(),
-            colour::ORANGE,
-        )
-    } else {
-        (s.menu.note.clone().unwrap_or(state), colour::SAND)
-    };
-    let (tabs, subtabs) = tabs_of(s, page);
+    let mut foot = under_cursor(s).map_or_else(Foot::default, |o| foot_of(s, o));
+    if let Some(note) = &s.menu.note {
+        foot.line.clone_from(note);
+        foot.wrong = false;
+    }
+    let counts = with_now(s, |now| {
+        TABS.map(|tab| match tab {
+            Tab::Page(page) => now.changed_on(page),
+            Tab::Changed => now.all_changed().len(),
+        })
+    });
     View {
-        tabs,
-        subtabs,
-        page_about: PAGES[page].about_in(tr_or),
+        tabs: (0..TABS.len()).map(|t| (tab_name(t), counts[t])).collect(),
+        tab,
+        apart: TABS.iter().position(|&t| t == Tab::Changed),
         lines,
-        position: if list.is_empty() {
-            String::new()
-        } else {
-            format!("{} / {}", at + 1, list.len())
-        },
-        about,
-        effect,
-        state,
-        editing: s.menu.edit.is_some(),
+        at,
+        scroll: s.menu.cursors[tab].scroll,
+        empty: items
+            .is_empty()
+            .then(|| tr("common.every_option_is_at_its_default")),
+        foot,
         device: s.menu.device,
     }
 }
@@ -832,7 +872,9 @@ fn view(s: &State) -> View {
 /// The menu as it stands, shown from the next present.
 fn show(s: &State) {
     let view = view(s);
-    overlay::show(Arc::new(move |width, height| paint(&view, width, height)));
+    overlay::show(Arc::new(move |width, height| {
+        draw::paint(&view, width, height)
+    }));
 }
 
 /// A click on the output at `fx`, `fy` (fractions of its width and
@@ -846,74 +888,58 @@ pub fn click(fx: f32, fy: f32) -> bool {
     if !s.menu.open {
         return false;
     }
-    let Some(at) = overlay::menu_point(fx, fy) else {
+    let Some((at, hit)) = overlay::menu_point(fx, fy).and_then(|p| Some((p, draw::hit(p)?))) else {
         return true;
     };
-    let hit = HITS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .rev()
-        .find(|(r, _)| r.contains(at))
-        .map(|&(_, h)| h);
-    let Some(hit) = hit else { return true };
-    let page = s.menu.page;
+    s.menu.note = None;
+    // The option an item is, the cursor moved onto it.
+    let onto = |s: &mut State, item: usize| {
+        let items = items(s, s.menu.tab);
+        stand_on(s, &items, item);
+        under_cursor(s)
+    };
     match hit {
-        Hit::Page(p) => {
-            s.menu.page = p;
-            if PAGES[p].advanced() {
-                s.menu.advanced = Some(p);
-            }
-            s.menu.edit = None;
-            s.menu.note = None;
-        }
-        Hit::Row(n) if s.menu.cursor[page] == n && s.menu.edit.is_none() => act_on(s, CONFIRM),
-        Hit::Row(n) => {
-            s.menu.cursor[page] = n;
-            s.menu.edit = None;
-            s.menu.note = None;
-        }
-        Hit::Pick(n, e) => {
-            s.menu.cursor[page] = n;
-            set_from_click(s, e);
-        }
-        Hit::Track(n, x0, x1) => {
-            s.menu.cursor[page] = n;
-            let list = on_page(s, page);
-            if let Some(&o) = list.get(n) {
-                let stops = stops(s.opts[o].def);
-                let t = ((at.x - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0);
-                let k = (t * (stops.len() - 1) as f32).round() as usize;
-                set_from_click(s, stops[k]);
-            }
-        }
         Hit::Act(act) => act_on(s, act),
+        Hit::Tab(tab) => turn_to(s, tab),
+        Hit::More => {
+            settle(s);
+            show_more(s);
+        }
+        Hit::Item(item) => {
+            settle(s);
+            onto(s, item);
+        }
+        Hit::Stop(item, stop) => {
+            if let Some(o) = onto(s, item) {
+                let stops = stops(s.opts[o].def);
+                set(s, o, stops.get(stop).copied().flatten());
+            }
+        }
+        Hit::Rail(item, place, n) => {
+            if let Some(o) = onto(s, item) {
+                let stops = stops(s.opts[o].def);
+                let stop = tempo_theme::controls::stop_at(place, n, at.x);
+                set(s, o, stops.get(stop).copied().flatten());
+            }
+        }
+        Hit::Step(item, forward) => {
+            if let Some(o) = onto(s, item) {
+                step(s, o, forward, false);
+            }
+        }
     }
     if s.menu.open {
+        // (the list may be shorter or longer now)
+        let items = items(s, s.menu.tab);
+        let at = cursor(s, s.menu.tab, &items);
+        stand_on(s, &items, at);
         show(s);
     }
     true
 }
 
-/// A click on a value of the cursor's option: it is set, as if chosen and
-/// confirmed.
-fn set_from_click(s: &mut State, e: usize) {
-    let page = s.menu.page;
-    let list = on_page(s, page);
-    let Some(&o) = list.get(s.menu.cursor[page]) else {
-        return;
-    };
-    if s.opts[o].env.is_some() {
-        s.menu.edit = None;
-        act_on(s, CONFIRM);
-        return;
-    }
-    s.menu.edit = Some(e);
-    act_on(s, CONFIRM);
-}
-
 /// The mouse's wheel turned over the output (`delta` up is positive): the
-/// cursor moves, or the value being chosen. True if the menu is open.
+/// cursor moves. True if the menu is open.
 pub fn wheel(delta: i32) -> bool {
     let mut guard = state();
     let Some(s) = guard.as_mut() else {
@@ -929,569 +955,214 @@ pub fn wheel(delta: i32) -> bool {
     true
 }
 
-/// The menu's width, in points.
-const WIDTH: f32 = 1040.0;
-/// Around the content, in points.
-const PAD: f32 = 28.0;
-/// The title and the line under it.
-const HEAD_H: f32 = 58.0;
-/// The row of Advanced's pages (kept when not shown, so the menu does not
-/// change height) and the page's line.
-const SUBTABS_H: f32 = 40.0;
-const PAGE_ABOUT_H: f32 = 26.0;
-/// An option's row, in points.
-const ROW: f32 = 52.0;
-/// A heading over the options of one kind: half a row ([`fits`] counts it so).
-const HEADING: f32 = ROW / 2.0;
-/// Text's sizes, in points.
-const LABEL: f32 = 18.0;
-const SMALL: f32 = 15.0;
-/// The lines of the description (three at most, [`ABOUT_ROWS`]) and of when a change takes
-/// effect.
-const ABOUT_H: f32 = 62.0;
-const ABOUT_ROWS: usize = 3;
-const EFFECT_H: f32 = 24.0;
-const STATE_H: f32 = 24.0;
-const HINTS_H: f32 = 32.0;
-
-/// The menu's height around its rows, in points.
-const FRAME_H: f32 = 2.0 * PAD
-    + HEAD_H
-    + look::TAB
-    + 10.0
-    + SUBTABS_H
-    + PAGE_ABOUT_H
-    + 14.0
-    + ABOUT_H
-    + EFFECT_H
-    + STATE_H
-    + 10.0
-    + HINTS_H;
-
-/// The menu's share of the output's height.
-const TALL: f32 = 0.78;
-
-/// The menu's height with `rows` rows, in points.
-fn height(rows: usize) -> f32 {
-    FRAME_H + rows as f32 * ROW
-}
-
-/// The rows the menu has room for on an output `points` high: about
-/// [`TALL`] of it.
-fn rows_for(points: f32) -> usize {
-    (((points * TALL - FRAME_H) / ROW).floor().max(4.0) as usize).min(MOST_ROWS)
-}
-
-/// The picture of `view` for an output `width` x `height`: in points of one
-/// pixel each for each 1080 rows of the output.
-fn paint(view: &View, width: u32, height: u32) -> Picture {
-    let scale = overlay::dialog_scale(height);
-    let rows = rows_for(height as f32 / scale);
-    ROWS.store(rows, Ordering::Relaxed);
-    let (w, h) = (
-        ((WIDTH * scale) as u32).min(width).max(1),
-        ((self::height(rows) * scale) as u32).min(height).max(1),
-    );
-    let [r, g, b, _] = colour::BODY.to_array();
-    let mut hits = Vec::new();
-    let picture = overlay::paint(w, h, scale, [r, g, b], |ui| hits = ui_of(ui, view, rows));
-    *HITS.lock().unwrap_or_else(|e| e.into_inner()) = hits;
-    picture
-}
-
-/// The prompts for browsing the options and for choosing a value, with the
-/// actions a click on each stands for.
-const BROWSE: [(Hint, u32); 5] = [
-    (
-        Hint {
-            pad: &[Button::UpDown],
-            keys: &[Key::Up, Key::Down],
-            what: key("common.move"),
-        },
-        0,
-    ),
-    (
-        Hint {
-            pad: &[Button::A],
-            keys: &[Key::Named("Enter")],
-            what: key("menu.change"),
-        },
-        CONFIRM,
-    ),
-    (
-        Hint {
-            pad: &[Button::X],
-            keys: &[Key::Named("Del")],
-            what: key("menu.default"),
-        },
-        RESET_ONE,
-    ),
-    (
-        Hint {
-            pad: &[Button::Y],
-            keys: &[Key::Named("R")],
-            what: key("menu.reset_page"),
-        },
-        RESET_PAGE,
-    ),
-    (
-        Hint {
-            pad: &[Button::B],
-            keys: &[Key::Named("Esc")],
-            what: key("menu.close"),
-        },
-        BACK,
-    ),
-];
-const CHOOSE: [(Hint, u32); 3] = [
-    (
-        Hint {
-            pad: &[Button::LeftRight],
-            keys: &[Key::Left, Key::Right],
-            what: key("common.choose"),
-        },
-        0,
-    ),
-    (
-        Hint {
-            pad: &[Button::A],
-            keys: &[Key::Named("Enter")],
-            what: key("menu.set"),
-        },
-        CONFIRM,
-    ),
-    (
-        Hint {
-            pad: &[Button::B],
-            keys: &[Key::Named("Esc")],
-            what: key("menu.cancel"),
-        },
-        BACK,
-    ),
-];
-
-/// A shoulder's prompt (the pad's) or its key's, its left side's middle
-/// at `at`; where it ends.
-fn shoulder(painter: &egui::Painter, at: Pos2, device: Device, right: bool) -> f32 {
-    match device {
-        Device::Pad(marks) => look::button(
-            painter,
-            at,
-            if right {
-                Button::RightShoulder
-            } else {
-                Button::LeftShoulder
-            },
-            marks,
-        ),
-        Device::Keys => look::key(painter, at, Key::Named(if right { "E" } else { "Q" })),
-    }
-}
-
-/// The width of a shoulder's prompt, painted nowhere.
-fn shoulder_width(painter: &egui::Painter, device: Device, right: bool) -> f32 {
-    let away = painter.with_clip_rect(Rect::NOTHING);
-    shoulder(&away, pos2(0.0, 0.0), device, right)
-}
-
-/// A trigger's prompt (the pad's) or its key's, its left side's middle at
-/// `at`; where it ends.
-fn trigger(painter: &egui::Painter, at: Pos2, device: Device, right: bool) -> f32 {
-    match device {
-        Device::Pad(marks) => look::button(
-            painter,
-            at,
-            if right {
-                Button::RightTrigger
-            } else {
-                Button::LeftTrigger
-            },
-            marks,
-        ),
-        Device::Keys => look::key(painter, at, Key::Named(if right { "C" } else { "Z" })),
-    }
-}
-
-fn ui_of(ui: &mut egui::Ui, view: &View, rows: usize) -> Vec<(Rect, Hit)> {
-    let whole = ui.max_rect();
-    let painter = ui.painter();
-    let mut hits = Vec::new();
-    let radius = tempo_theme::RADIUS as f32;
-    // The line around, rounded as the overlay's copy cuts the corners.
-    painter.rect_stroke(
-        whole,
-        overlay::RADIUS as f32,
-        Stroke::new(1.0_f32, colour::LINE),
-        egui::StrokeKind::Inside,
-    );
-    let inner = whole.shrink(PAD);
-    // The title, how the menu opens on this device, and where the cursor is.
-    painter.text(
-        inner.left_top(),
-        Align2::LEFT_TOP,
-        tr("common.settings"),
-        tempo_theme::bold(26.0),
-        colour::IVORY,
-    );
-    let opens = match view.device {
-        Device::Keys => tr("menu.f10_opens_and_closes_it_a"),
-        Device::Pad(Marks::Xbox) => tr("menu.view_and_menu_together_open_and"),
-        Device::Pad(Marks::PlayStation) => tr("menu.create_and_options_together_open_and"),
-    };
-    painter.text(
-        inner.left_top() + vec2(0.0, 36.0),
-        Align2::LEFT_TOP,
-        opens,
-        FontId::proportional(14.0),
-        colour::DIM,
-    );
-    painter.text(
-        inner.right_top() + vec2(0.0, 8.0),
-        Align2::RIGHT_TOP,
-        &view.position,
-        FontId::monospace(SMALL),
-        colour::DIM,
-    );
-    // The tabs, the shoulders that turn them at their ends.
-    let mut y = inner.top() + HEAD_H;
-    let middle = y + look::TAB / 2.0;
-    let left = shoulder(painter, pos2(inner.left(), middle), view.device, false);
-    let right_w = shoulder_width(painter, view.device, true);
-    let right_at = inner.right() - right_w;
-    shoulder(painter, pos2(right_at, middle), view.device, true);
-    hits.push((
-        Rect::from_min_max(pos2(inner.left(), y), pos2(left, y + look::TAB)),
-        Hit::Act(PREV_PAGE),
-    ));
-    hits.push((
-        Rect::from_min_max(pos2(right_at, y), pos2(inner.right(), y + look::TAB)),
-        Hit::Act(NEXT_PAGE),
-    ));
-    let names: Vec<(&str, bool)> = view.tabs.iter().map(|&(n, _, s)| (n, s)).collect();
-    let row = Rect::from_min_max(pos2(left + 12.0, y), pos2(right_at - 12.0, y + look::TAB));
-    for (tab, &(_, page, _)) in look::tabs(painter, row, &names).into_iter().zip(&view.tabs) {
-        hits.push((tab, Hit::Page(page)));
-    }
-    y += look::TAB + 10.0;
-    // Advanced's pages, as buttons, the triggers that turn them at the
-    // row's ends.
-    if !view.subtabs.is_empty() {
-        let middle = y + look::SEGMENT / 2.0;
-        let left = trigger(painter, pos2(inner.left(), middle), view.device, false);
-        let away = painter.with_clip_rect(Rect::NOTHING);
-        let right_w = trigger(&away, pos2(0.0, 0.0), view.device, true);
-        let right_at = inner.right() - right_w;
-        trigger(painter, pos2(right_at, middle), view.device, true);
-        hits.push((
-            Rect::from_min_max(pos2(inner.left(), y), pos2(left, y + look::SEGMENT)),
-            Hit::Act(PREV_SUB),
-        ));
-        hits.push((
-            Rect::from_min_max(pos2(right_at, y), pos2(inner.right(), y + look::SEGMENT)),
-            Hit::Act(NEXT_SUB),
-        ));
-        let mut x = left + 12.0;
-        for &(name, page, shown) in &view.subtabs {
-            let end = look::segment(
-                painter,
-                pos2(x, y + look::SEGMENT / 2.0),
-                name,
-                shown,
-                false,
-            );
-            hits.push((
-                Rect::from_min_max(pos2(x, y), pos2(end, y + look::SEGMENT)),
-                Hit::Page(page),
-            ));
-            x = end + 6.0;
-        }
-    }
-    let subtab_line = if view.subtabs.is_empty() {
-        y
-    } else {
-        y + SUBTABS_H
-    };
-    painter.text(
-        pos2(inner.left(), subtab_line),
-        Align2::LEFT_TOP,
-        view.page_about,
-        FontId::proportional(SMALL),
-        colour::DIM,
-    );
-    y += SUBTABS_H + PAGE_ABOUT_H;
-    // The options: the label, its default under it, the value's control.
-    let value_x = inner.left() + inner.width() * 0.44;
-    let shown = fits(view.lines.iter().map(|line| line.heading), rows);
-    let (mut over, mut under) = ("", 0);
-    for line in view.lines.iter().take(shown) {
-        // The stripes start anew under a heading.
-        if line.heading != over {
-            painter.text(
-                pos2(inner.left() + 16.0, y + HEADING / 2.0 - 1.0),
-                Align2::LEFT_CENTER,
-                line.heading.to_uppercase(),
-                tempo_theme::semibold(12.0),
-                colour::SAND,
-            );
-            y += HEADING;
-            (over, under) = (line.heading, 0);
-        }
-        under += 1;
-        let row = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), ROW - 4.0));
-        hits.push((row, Hit::Row(line.at)));
-        if line.selected {
-            look::selected(painter, row, view.device);
-        } else if under % 2 == 0 {
-            painter.rect_filled(row, radius, colour::SURFACE);
-        }
-        let cy = row.center().y;
-        painter.text(
-            pos2(row.left() + 16.0, cy - 9.0),
-            Align2::LEFT_CENTER,
-            line.label,
-            FontId::proportional(LABEL),
-            if line.selected {
-                colour::IVORY
-            } else {
-                colour::TEXT
-            },
-        );
-        painter.text(
-            pos2(row.left() + 16.0, cy + 12.0),
-            Align2::LEFT_CENTER,
-            &line.default,
-            FontId::proportional(13.0),
-            colour::DIM,
-        );
-        let end = row.right() - 16.0;
-        value(painter, &mut hits, line, pos2(value_x, cy), end);
-        y += ROW;
-    }
-    y = inner.top()
-        + HEAD_H
-        + look::TAB
-        + 10.0
-        + SUBTABS_H
-        + PAGE_ABOUT_H
-        + rows as f32 * ROW
-        + 4.0;
-    painter.hline(
-        inner.left()..=inner.right(),
-        y,
-        Stroke::new(1.0_f32, colour::LINE),
-    );
-    y += 10.0;
-    // The option's description, when its change takes effect, and how it
-    // stands in this run.
-    // A description longer than its lines ends in an ellipsis, not cut through a line.
-    let text = |y: f32, h: f32, text: &str, tone: Color32| {
-        let mut job = egui::text::LayoutJob::simple(
-            text.to_owned(),
-            FontId::proportional(SMALL),
-            tone,
-            inner.width(),
-        );
-        job.wrap.max_rows = ABOUT_ROWS;
-        job.wrap.overflow_character = Some('\u{2026}');
-        let galley = painter.layout_job(job);
-        let clip = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), h));
-        painter
-            .with_clip_rect(clip)
-            .galley(clip.min, galley, Color32::WHITE);
-    };
-    text(y, ABOUT_H, &view.about, colour::TEXT);
-    y += ABOUT_H;
-    text(y, EFFECT_H, &view.effect.0, view.effect.1);
-    y += EFFECT_H;
-    text(y, STATE_H, &view.state.0, view.state.1);
-    // What the buttons or keys do, each one a click presses.
-    let prompts: &[(Hint, u32)] = if view.editing { &CHOOSE } else { &BROWSE };
-    let hints: Vec<Hint> = prompts
-        .iter()
-        .map(|(h, _)| Hint {
-            pad: h.pad,
-            keys: h.keys,
-            what: h.what,
-        })
-        .collect();
-    let extents = look::hints(
-        painter,
-        inner.left(),
-        inner.bottom() - HINTS_H / 2.0,
-        &hints,
-        view.device,
-    );
-    for (extent, &(_, act)) in extents.into_iter().zip(prompts) {
-        if act != 0 {
-            hits.push((extent, Hit::Act(act)));
-        }
-    }
-    ui.allocate_rect(whole, egui::Sense::hover());
-    hits
-}
-
-/// A row's value from `at` (its left side's middle) to `end`.
-fn value(painter: &egui::Painter, hits: &mut Vec<(Rect, Hit)>, line: &Line, at: Pos2, end: f32) {
-    let radius = tempo_theme::RADIUS as f32;
-    match &line.value {
-        Value::Segments { items, lit, aimed } => {
-            let mut x = at.x;
-            for (text, pick) in items {
-                let right = look::segment(
-                    painter,
-                    pos2(x, at.y),
-                    text,
-                    lit == pick,
-                    *aimed == Some(*pick),
-                );
-                hits.push((
-                    Rect::from_min_max(
-                        pos2(x, at.y - look::SEGMENT / 2.0),
-                        pos2(right, at.y + look::SEGMENT / 2.0),
-                    ),
-                    Hit::Pick(line.at, *pick),
-                ));
-                x = right + 6.0;
-            }
-        }
-        Value::Slider {
-            stops,
-            at: stop,
-            chosen,
-            text,
-            choosing,
-        } => {
-            // The rail ends before the value's text, however long it is.
-            let text_w = painter
-                .layout_no_wrap(text.clone(), FontId::monospace(16.0), colour::TEXT)
-                .size()
-                .x;
-            let x1 = (end - 190.0).min(end - text_w - 20.0);
-            let rail = Rect::from_min_max(pos2(at.x + 8.0, at.y - 2.0), pos2(x1, at.y + 2.0));
-            painter.rect_filled(rail, 2.0, colour::LINE_STRONG);
-            let lit = if *chosen || *choosing {
-                colour::AMBER
-            } else {
-                colour::DIM
-            };
-            let steps = stops.saturating_sub(1).max(1) as f32;
-            for k in 0..*stops {
-                let x = rail.left() + rail.width() * k as f32 / steps;
-                painter.circle_filled(pos2(x, at.y), 2.0, colour::LINE_STRONG);
-            }
-            if let Some(k) = stop {
-                let x = rail.left() + rail.width() * *k as f32 / steps;
-                painter.rect_filled(
-                    Rect::from_min_max(rail.min, pos2(x, rail.bottom())),
-                    2.0,
-                    lit,
-                );
-                painter.circle_filled(pos2(x, at.y), 8.0, lit);
-                if *choosing {
-                    painter.circle_stroke(pos2(x, at.y), 11.0, Stroke::new(2.0_f32, colour::AMBER));
-                }
-            }
-            hits.push((
-                Rect::from_min_max(
-                    pos2(rail.left() - 10.0, at.y - 14.0),
-                    pos2(x1 + 10.0, at.y + 14.0),
-                ),
-                Hit::Track(line.at, rail.left(), rail.right()),
-            ));
-            painter.text(
-                pos2(end, at.y),
-                Align2::RIGHT_CENTER,
-                text,
-                FontId::monospace(16.0),
-                if *chosen || *choosing {
-                    colour::AMBER
-                } else {
-                    colour::TEXT
-                },
-            );
-        }
-        Value::Text { text, choosing } => {
-            let field = Rect::from_min_max(pos2(at.x, at.y - 15.0), pos2(end, at.y + 15.0));
-            painter.rect_filled(field, radius, colour::BLACK);
-            painter.rect_stroke(
-                field,
-                radius,
-                if *choosing {
-                    Stroke::new(2.0_f32, colour::AMBER)
-                } else {
-                    Stroke::new(1.0_f32, colour::LINE_STRONG)
-                },
-                egui::StrokeKind::Inside,
-            );
-            let inset = if *choosing { 32.0 } else { 12.0 };
-            painter
-                .with_clip_rect(field.shrink2(vec2(inset, 0.0)))
-                .text(
-                    pos2(field.left() + inset, at.y),
-                    Align2::LEFT_CENTER,
-                    text,
-                    FontId::proportional(16.0),
-                    if *choosing {
-                        colour::AMBER
-                    } else {
-                        colour::TEXT
-                    },
-                );
-            if *choosing {
-                for (x, d, act) in [
-                    (field.left() + 16.0, vec2(-1.0, 0.0), LEFT),
-                    (field.right() - 16.0, vec2(1.0, 0.0), RIGHT),
-                ] {
-                    look::arrow(painter, pos2(x, at.y), d, 6.0, colour::AMBER);
-                    hits.push((
-                        Rect::from_center_size(pos2(x, at.y), vec2(30.0, 30.0)),
-                        Hit::Act(act),
-                    ));
-                }
-            } else {
-                painter.text(
-                    pos2(field.right() - 12.0, at.y),
-                    Align2::RIGHT_CENTER,
-                    "\u{2195}",
-                    FontId::proportional(14.0),
-                    colour::DIM,
-                );
-            }
-        }
-        Value::Fixed(text) => {
-            painter.text(
-                at,
-                Align2::LEFT_CENTER,
-                text,
-                FontId::monospace(16.0),
-                colour::ORANGE,
-            );
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A state with nothing chosen, that writes its file in the tests' folder.
+    fn blank(name: &str) -> State {
+        let path =
+            std::env::temp_dir().join(format!("tempo-menu-{name}-{}.ini", std::process::id()));
+        State {
+            path,
+            file: file::File::parse(&file::default_text()),
+            opts: SETTINGS
+                .iter()
+                .map(|def| Opt {
+                    def,
+                    wanted: None,
+                    running: None,
+                    queued: None,
+                    title: None,
+                    env: None,
+                })
+                .collect(),
+            menu: Menu {
+                open: true,
+                ..Menu::default()
+            },
+            manager: None,
+            live: true,
+            applied: false,
+        }
+    }
+
+    fn keys(s: &State) -> Vec<&'static str> {
+        items(s, s.menu.tab).iter().map(|i| i.key()).collect()
+    }
+
+    fn page(s: &mut State, page: Page) {
+        turn_to(s, TABS.iter().position(|&t| t == Tab::Page(page)).unwrap());
+    }
+
+    fn stand(s: &mut State, key: &str) {
+        let items = items(s, s.menu.tab);
+        let at = items.iter().position(|i| i.key() == key).unwrap();
+        stand_on(s, &items, at);
+    }
+
+    fn wanted(s: &State, key: &str) -> Option<&'static str> {
+        let o = place_of(key).unwrap();
+        chosen(s, o).map(|i| s.opts[o].def.choices[i].text)
+    }
+
     #[test]
-    fn a_heading_takes_half_a_row_of_the_room() {
-        let page = ["Screen", "Screen", "Screen", "HDR", "HDR", "Ultrawide"];
-        let from = |top: usize, rows| fits(page[top..].iter().copied(), rows);
-        // Four rows: a heading and three options, and half a row left for no other.
-        assert_eq!(from(0, 4), 3);
-        // Five: the second heading and one option under it.
-        assert_eq!(from(0, 5), 4);
-        assert_eq!(from(3, 4), 3);
-        // A page without headings shows a row for each.
-        assert_eq!(fits([""; 9].into_iter(), 4), 4);
-        assert_eq!(fits(["Screen"].into_iter(), 4), 1);
+    fn left_and_right_change_the_option_and_stop_at_the_ends() {
+        let mut s = blank("steps");
+        page(&mut s, Page::Picture);
+        stand(&mut s, "exposure");
+        act_on(&mut s, RIGHT);
+        assert_eq!(wanted(&s, "exposure"), Some("+0.25"));
+        act_on(&mut s, LEFT);
+        assert_eq!(
+            wanted(&s, "exposure"),
+            None,
+            "its default is kept as default"
+        );
+        for _ in 0..20 {
+            act_on(&mut s, LEFT);
+        }
+        assert_eq!(wanted(&s, "exposure"), Some("-2.0"));
+        // A goes round.
+        stand(&mut s, "depth_of_field");
+        act_on(&mut s, CONFIRM);
+        assert_eq!(wanted(&s, "depth_of_field"), Some("off"));
+        act_on(&mut s, CONFIRM);
+        assert_eq!(wanted(&s, "depth_of_field"), None);
+        act_on(&mut s, RESET_ONE);
+        assert!(s.menu.note.is_some());
+        let _ = std::fs::remove_file(&s.path);
+    }
+
+    #[test]
+    fn the_options_of_an_upscaler_come_with_it_and_the_cursor_stays_on_its_row() {
+        let mut s = blank("upscaler");
+        // (the pipeline's own state says whether a reset is there; the choice shows either way)
+        page(&mut s, Page::Upscaling);
+        assert!(keys(&s).contains(&"scaling_mode"));
+        assert!(!keys(&s).contains(&"upscaler_mode"));
+        stand(&mut s, "upscaler");
+        act_on(&mut s, RIGHT);
+        assert_eq!(wanted(&s, "upscaler"), Some("dlss"));
+        assert!(keys(&s).contains(&"upscaler_mode"));
+        assert!(!keys(&s).contains(&"scaling_mode"));
+        assert_eq!(s.menu.cursors[s.menu.tab].key, Some("upscaler"));
+        settle(&mut s);
+        assert_eq!(wanted(&s, "upscaler"), Some("dlss"));
+        // The list of what was changed has it, and putting it back takes it away.
+        turn_to(&mut s, TABS.len() - 1);
+        assert_eq!(keys(&s), ["upscaler"]);
+        act_on(&mut s, RESET_ONE);
+        settle(&mut s);
+        assert!(keys(&s).is_empty());
+        let _ = std::fs::remove_file(&s.path);
+    }
+
+    #[test]
+    fn a_page_s_reset_asks_first() {
+        let mut s = blank("reset");
+        page(&mut s, Page::Controls);
+        stand(&mut s, "mouse_invert");
+        act_on(&mut s, CONFIRM);
+        assert_eq!(wanted(&s, "mouse_invert"), Some("on"));
+        act_on(&mut s, RESET_PAGE);
+        assert_eq!(wanted(&s, "mouse_invert"), Some("on"));
+        act_on(&mut s, RESET_PAGE);
+        assert_eq!(wanted(&s, "mouse_invert"), None);
+        let _ = std::fs::remove_file(&s.path);
+    }
+
+    #[test]
+    fn the_further_options_open_and_the_list_scrolls_with_the_cursor() {
+        let mut s = blank("more");
+        page(&mut s, Page::World);
+        let few = keys(&s).len();
+        assert_eq!(keys(&s).last(), Some(&""));
+        stand(&mut s, "");
+        act_on(&mut s, CONFIRM);
+        assert!(keys(&s).len() > few);
+        stand(&mut s, "");
+        let room = draw::list_room();
+        let bands = bands(s.menu.tab, &items(&s, s.menu.tab));
+        let whole = bands.last().map_or(0.0, |b| b.top + b.height);
+        let scroll = s.menu.cursors[s.menu.tab].scroll;
+        assert!((scroll - (whole - room).max(0.0)).abs() < 0.5, "{scroll}");
+        act_on(&mut s, DOWN);
+        assert_eq!(s.menu.cursors[s.menu.tab].scroll, 0.0, "round to the top");
+        assert!(bands.windows(2).all(|w| w[0].top + w[0].height <= w[1].top));
+    }
+
+    #[test]
+    fn every_page_is_painted_at_the_output_s_scale_and_each_part_can_be_pressed() {
+        for tab in 0..TABS.len() {
+            let mut s = blank("painted");
+            s.menu.more = [true; Page::ALL.len()];
+            turn_to(&mut s, tab);
+            let seen = view(&s);
+            let one = draw::paint(&seen, 1920, 1080);
+            let two = draw::paint(&seen, 3840, 2160);
+            assert_eq!((two.width, two.height), (2 * one.width, 2 * one.height));
+            let small = draw::paint(&seen, 640, 480);
+            assert!(small.width <= 640 && small.height <= 480);
+            draw::paint(&seen, 1920, 1080);
+            draw::check_hits(&seen);
+        }
+    }
+
+    /// Every page in the language of `TEMPO_LANGUAGE`, with a few options changed, written to
+    /// `target/menu-samples` to be looked at: `cargo test -p tempo-hle menu_samples -- --ignored`.
+    #[test]
+    #[ignore = "writes pictures to look at"]
+    fn menu_samples() {
+        if let Some(language) = std::env::var(tempo_theme::text::VARIABLE)
+            .ok()
+            .and_then(|code| tempo_theme::text::Language::from_code(&code))
+        {
+            tempo_theme::text::set(language);
+        }
+        let to = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/menu-samples");
+        std::fs::create_dir_all(&to).expect("the folder");
+        let mut s = blank("samples");
+        s.menu.device = Device::Pad(look::Marks::Xbox);
+        s.menu.playstation_pad = true;
+        for (key, text) in [
+            ("resolution", "2560x1440"),
+            ("upscaler", "dlss"),
+            ("ray_reconstruction", "on"),
+            ("frame_generation", "2x"),
+            ("exposure", "+0.25"),
+            ("motion_blur", "off"),
+        ] {
+            let o = place_of(key).unwrap_or_else(|| panic!("{key}"));
+            s.opts[o].wanted = file::pick(s.opts[o].def, text).expect(text);
+        }
+        let write = |s: &mut State, name: String, (w, h): (u32, u32)| {
+            draw::paint(&view(s), w, h);
+            turn_to(s, s.menu.tab);
+            let picture = draw::paint(&view(s), w, h);
+            let mut ppm = format!("P6 {} {} 255\n", picture.width, picture.height).into_bytes();
+            ppm.extend(picture.pixels.iter().flatten());
+            std::fs::write(to.join(name + ".ppm"), ppm).expect("the picture");
+        };
+        for tab in 0..TABS.len() {
+            turn_to(&mut s, tab);
+            write(&mut s, format!("{tab:02}"), (1920, 1080));
+        }
+        s.menu.more = [true; Page::ALL.len()];
+        page(&mut s, Page::World);
+        s.menu.device = Device::Keys;
+        stand(&mut s, "");
+        write(&mut s, "more".to_owned(), (1920, 1080));
+        page(&mut s, Page::Upscaling);
+        write(&mut s, "at-720".to_owned(), (1280, 720));
+        write(&mut s, "at-1440".to_owned(), (2560, 1440));
     }
 
     #[test]
     fn every_id_shown_over_the_game_is_a_text_s() {
         let sources = [
             include_str!("menu.rs"),
+            include_str!("menu/draw.rs"),
             include_str!("../picker.rs"),
             include_str!("../look.rs"),
         ];
@@ -1508,117 +1179,6 @@ mod tests {
             "the files of tempo_theme::text:\n{}",
             lacking.join("\n")
         );
-    }
-
-    fn view(device: Device, editing: bool) -> View {
-        let line = |at, label, value, selected| Line {
-            at,
-            heading: if at == 0 { "Screen" } else { "HDR" },
-            label,
-            default: "Default: 60".to_owned(),
-            value,
-            selected,
-        };
-        View {
-            tabs: vec![
-                ("Display", 0, true),
-                ("Upscaling", 1, false),
-                ("Advanced", 5, false),
-            ],
-            subtabs: Vec::new(),
-            page_about: "The output: its size, rate, window, HDR and HUD.",
-            lines: vec![
-                line(
-                    0,
-                    "Frame-rate cap",
-                    Value::Slider {
-                        stops: 6,
-                        at: Some(2),
-                        chosen: true,
-                        text: "60".to_owned(),
-                        choosing: editing,
-                    },
-                    true,
-                ),
-                line(
-                    1,
-                    "HDR",
-                    Value::Segments {
-                        items: vec![
-                            ("Default".to_owned(), 0),
-                            ("Off".to_owned(), 1),
-                            ("On".to_owned(), 2),
-                        ],
-                        lit: 0,
-                        aimed: None,
-                    },
-                    false,
-                ),
-                line(
-                    2,
-                    "Upscaler",
-                    Value::Text {
-                        text: "DLSS".to_owned(),
-                        choosing: false,
-                    },
-                    false,
-                ),
-                line(3, "Resolution", Value::Fixed("2560x1440".to_owned()), false),
-            ],
-            position: "1 / 12".to_owned(),
-            about: "The most frames a second the title is let make.".to_owned(),
-            effect: ("Takes effect at once.".to_owned(), colour::OK),
-            state: (String::new(), colour::SAND),
-            editing,
-            device,
-        }
-    }
-
-    #[test]
-    fn the_menu_is_painted_at_the_output_s_scale_and_fits_it() {
-        for device in [
-            Device::Keys,
-            Device::Pad(Marks::Xbox),
-            Device::Pad(Marks::PlayStation),
-        ] {
-            for editing in [false, true] {
-                let v = view(device, editing);
-                let one = paint(&v, 1920, 1080);
-                let two = paint(&v, 3840, 2160);
-                assert_eq!((two.width, two.height), (2 * one.width, 2 * one.height));
-                assert!(one.height <= 1080);
-                // The cursor's row is raised, its value amber, its tab ivory.
-                for c in [colour::RAISED, colour::AMBER, colour::IVORY] {
-                    let [r, g, b, _] = c.to_array();
-                    assert!(one.pixels.contains(&[r, g, b]), "{c:?}");
-                }
-                let small = paint(&v, 640, 480);
-                assert!(small.width <= 640 && small.height <= 480);
-            }
-        }
-    }
-
-    #[test]
-    fn every_tab_row_and_prompt_can_be_clicked() {
-        paint(&view(Device::Keys, false), 1920, 1080);
-        let hits = HITS.lock().unwrap().clone();
-        let has = |h: Hit| hits.iter().any(|&(_, x)| x == h);
-        for page in [0, 1, 5] {
-            assert!(has(Hit::Page(page)), "tab {page}");
-        }
-        for row in 0..4 {
-            assert!(has(Hit::Row(row)), "row {row}");
-        }
-        for act in [PREV_PAGE, NEXT_PAGE, CONFIRM, RESET_ONE, RESET_PAGE, BACK] {
-            assert!(has(Hit::Act(act)), "{act:#x}");
-        }
-        assert!(has(Hit::Pick(1, 2)));
-        assert!(hits.iter().any(|&(_, x)| matches!(x, Hit::Track(0, ..))));
-        // Every hit is inside the picture.
-        let whole = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, height(rows_for(1080.0))));
-        for (r, h) in &hits {
-            assert!(whole.contains_rect(*r), "{h:?} at {r:?}");
-        }
     }
 }
 

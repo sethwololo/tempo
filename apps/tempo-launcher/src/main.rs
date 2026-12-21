@@ -13,8 +13,11 @@ mod choices;
 mod clip;
 mod components;
 mod jobs;
+mod pads;
 mod pages;
 mod precompiled;
+#[cfg(test)]
+mod samples;
 mod shortcut;
 mod system;
 mod update;
@@ -59,10 +62,9 @@ fn main() -> eframe::Result {
                 eframe::icon_data::from_png_bytes(tempo_theme::ICON_PNG)
                     .expect("the launcher's icon is a PNG"),
             ))
-            .with_inner_size([1040.0, 680.0])
-            .with_min_inner_size([760.0, 480.0])
-            // Wider, the cards and rows only stretch: past this the window
-            // does not grow.
+            .with_inner_size([1120.0, 720.0])
+            .with_min_inner_size([980.0, 600.0])
+            // Wider, the rows only stretch: past this the window does not grow.
             .with_max_inner_size([1360.0, 8192.0]),
         ..Default::default()
     };
@@ -164,7 +166,7 @@ impl Page {
 }
 
 /// The launcher's version, as the bar and the System page show it.
-pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct App {
     /// The data directory, or why there is none.
@@ -182,9 +184,9 @@ pub struct App {
     profiles: Vec<Profile>,
     play: pages::play::Play,
     profiles_page: pages::profiles::ProfilesPage,
-    /// The Settings page's tab, and the tab of its Advanced tab.
-    settings_tab: usize,
-    settings_advanced: usize,
+    settings: pages::settings::SettingsPage,
+    /// What this computer has that some options go by.
+    around: pages::options::Around,
     logs: pages::logs::LogsPage,
     mods: pages::mods::ModsPage,
     /// The System page's tab, and what its tabs keep.
@@ -199,7 +201,7 @@ pub struct App {
     system: Option<std::sync::Arc<std::sync::OnceLock<Result<system::System, String>>>>,
     /// The window was asked to close while the game runs.
     closing: bool,
-    /// The last thing that went wrong outside a page, shown under the pages.
+    /// The last thing that went wrong outside a page, shown under every page until put away.
     note: Option<String>,
 }
 
@@ -207,11 +209,22 @@ impl App {
     fn new() -> App {
         let config = tempo_core::Config::load().map_err(|e| format!("{e:#}"));
         let cache = config.as_ref().ok().map(|cfg| cfg.cache_dir.clone());
-        let data = config.map(|cfg| cfg.data_dir);
-        let choices = data.as_deref().map(Choices::load).unwrap_or_default();
         let tempo = std::env::current_exe()
             .map(|exe| exe.with_file_name("tempo.exe"))
             .unwrap_or_else(|_| PathBuf::from("tempo.exe"));
+        let mut app = App::at(config.map(|cfg| cfg.data_dir), cache, tempo);
+        // What an update renamed away, this launcher's earlier program among it.
+        if let Some(install) = app.tempo.parent() {
+            update::clear_old(install.to_owned());
+        }
+        app.move_launch_options();
+        app.read_language();
+        app
+    }
+
+    /// The launcher of the program `tempo`, with what is kept in `data`.
+    fn at(data: Result<PathBuf, String>, cache: Option<PathBuf>, tempo: PathBuf) -> App {
+        let choices = data.as_deref().map(Choices::load).unwrap_or_default();
         let mut app = App {
             data,
             tempo,
@@ -223,8 +236,8 @@ impl App {
             profiles: Vec::new(),
             play: Default::default(),
             profiles_page: Default::default(),
-            settings_tab: 0,
-            settings_advanced: 0,
+            settings: Default::default(),
+            around: Default::default(),
             logs: Default::default(),
             mods: Default::default(),
             system_tab: pages::system::Tab::Shaders,
@@ -237,13 +250,7 @@ impl App {
             closing: false,
             note: None,
         };
-        // What an update renamed away, this launcher's earlier program among it.
-        if let Some(install) = app.tempo.parent() {
-            update::clear_old(install.to_owned());
-        }
         app.reload_profiles();
-        app.move_launch_options();
-        app.read_language();
         app
     }
 
@@ -353,120 +360,100 @@ impl App {
         }
     }
 
-    /// The bar across the top: the mark, the name, the version and how the run
-    /// stands on the left, the pages on the right, the one shown in ivory.
+    /// The bar across the top: the mark and the name, the pages, the one shown on an amber line,
+    /// and at the right the version and what goes on whatever page is shown.
     fn bar(&mut self, ui: &mut egui::Ui) {
         use tempo_theme::colour;
+        let whole = ui.max_rect();
+        let window = whole.expand2(egui::vec2(pages::SIDE, 0.0));
+        ui.painter().with_clip_rect(window).hline(
+            window.x_range(),
+            window.bottom() - 0.5,
+            egui::Stroke::new(1.0_f32, colour::LINE),
+        );
         ui.horizontal_centered(|ui| {
-            let (mark, _) = ui.allocate_exact_size(egui::vec2(22.0, 26.0), egui::Sense::hover());
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let (mark, _) = ui.allocate_exact_size(egui::vec2(23.0, 27.0), egui::Sense::hover());
             tempo_theme::mark(ui.painter(), mark);
-            ui.add_space(4.0);
+            ui.add_space(10.0);
             ui.label(
                 egui::RichText::new("tempo")
-                    .font(tempo_theme::bold(19.0))
+                    .font(tempo_theme::bold(21.0))
                     .color(colour::IVORY),
             );
-            ui.label(egui::RichText::new(VERSION).size(12.5).color(colour::DIM));
-            ui.add_space(10.0);
-            let tone = if self.game.running() {
-                colour::AMBER
-            } else {
-                colour::DIM
-            };
-            // The pages' names keep their room at the right: what stands before them is cut
-            // short where a narrow window, or a language's longer words, leave it less.
-            let pages: f32 = Page::BAR
-                .iter()
-                .map(|p| pages::text_width(ui, p.label(), tempo_theme::semibold(15.0)) + 22.0)
-                .sum();
-            let cut = |ui: &mut egui::Ui, label: egui::Label| {
-                let room = ui.available_width() - pages;
-                (room > 30.0).then(|| {
-                    ui.scope(|ui| {
-                        ui.set_max_width(room);
-                        ui.add(label.truncate())
-                    })
-                    .inner
-                })
-            };
-            let notice = pages::updates::notice(self);
-            let stands = status(&self.game.state);
-            // Where there is no room for both, that nothing runs gives its place to the notice.
-            let both = |(said, _): &(String, egui::Color32)| {
-                let body = egui::TextStyle::Body.resolve(ui.style());
-                let gap = ui.spacing().item_spacing.x;
-                pages::text_width(ui, &stands, body.clone())
-                    + pages::text_width(ui, said, body)
-                    + 6.0
-                    + 2.0 * gap
-            };
-            let idle = matches!(self.game.state, State::Idle);
-            let room = ui.available_width() - pages;
-            if !(idle && notice.as_ref().is_some_and(|n| both(n) > room)) {
-                cut(
-                    ui,
-                    egui::Label::new(egui::RichText::new(stands).color(tone)),
-                );
-            }
-            // The precompile holds Play back: said on every page.
-            if self.precompile.running() && !self.game.running() {
-                let shown = match pages::shaders::progress_now(self) {
-                    Some((made, of)) => trf(
-                        "launcher.main.precompiling_shaders_percent",
-                        &[&(made * 100 / of.max(1))],
-                    ),
-                    None => tr("launcher.main.precompiling_shaders").to_owned(),
-                };
-                ui.add_space(6.0);
-                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.0, colour::AMBER);
-                let link = egui::Label::new(egui::RichText::new(shown).color(colour::AMBER))
-                    .sense(egui::Sense::click());
-                if let Some(link) = cut(ui, link) {
-                    if link.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if link.clicked() {
-                        self.open_system(pages::system::Tab::Shaders);
-                    }
-                }
-            }
-            // A newer version, or the one an update has just put in: its tab says the rest.
-            if let Some((said, tone)) = notice {
-                ui.add_space(6.0);
-                let link = egui::Label::new(egui::RichText::new(said).color(tone))
-                    .sense(egui::Sense::click());
-                if let Some(link) = cut(ui, link) {
-                    if link.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if link.clicked() {
-                        self.open_system(pages::system::Tab::Updates);
-                    }
+            ui.add_space(40.0);
+            ui.spacing_mut().item_spacing.x = 26.0;
+            for page in Page::BAR {
+                // The profiles are Play's.
+                let shown =
+                    self.page == page || (page == Page::Play && self.page == Page::Profiles);
+                if pages::tab(ui, page.label(), shown, whole.height()) {
+                    self.page = page;
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 22.0;
-                for page in Page::BAR.into_iter().rev() {
-                    // The profiles are Play's.
-                    let shown =
-                        self.page == page || (page == Page::Play && self.page == Page::Profiles);
-                    let text = egui::RichText::new(page.label());
-                    let text = if shown {
-                        text.font(tempo_theme::semibold(15.0)).color(colour::IVORY)
-                    } else {
-                        text.size(15.0).color(colour::DIM)
-                    };
-                    let tab = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
-                    if tab.hovered() && self.page != page {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if tab.clicked() {
-                        self.page = page;
-                    }
-                }
+                ui.spacing_mut().item_spacing.x = 18.0;
+                let version = egui::RichText::new(VERSION).monospace().size(13.0);
+                ui.label(version.color(colour::DIM));
+                self.goes_on(ui);
             });
         });
+    }
+
+    /// What goes on, at the bar's right: a newer version or the one just put in, the shaders
+    /// being compiled, and how long the game has run.
+    fn goes_on(&mut self, ui: &mut egui::Ui) {
+        // Where the pages' names leave no room for a whole word it is not said: each page
+        // says its own.
+        let fits = |ui: &egui::Ui, said: &str| {
+            let wide = pages::text_width(ui, said, egui::FontId::proportional(14.0));
+            wide + 26.0 < ui.available_width()
+        };
+        if let Some(said) = pages::updates::notice(self)
+            && fits(ui, &said)
+            && pages::link(ui, &said, 14.0).clicked()
+        {
+            self.open_system(pages::system::Tab::Updates);
+        }
+        if self.precompile.running() {
+            let said = match pages::shaders::progress_now(self) {
+                Some((made, of)) => trf(
+                    "launcher.main.compiling_shaders_percent",
+                    &[&(made * 100 / of.max(1))],
+                ),
+                None => tr("launcher.play.compiling_shaders").to_owned(),
+            };
+            if fits(ui, &said) && pages::link(ui, &said, 14.0).clicked() {
+                self.open_system(pages::system::Tab::Shaders);
+            }
+        }
+        if let State::Running { since } = self.game.state {
+            let said = trf("launcher.main.running", &[&clock(since.elapsed())]);
+            if fits(ui, &said) {
+                ui.label(egui::RichText::new(said).size(14.0));
+            }
+        }
+    }
+
+    /// The last thing that went wrong outside a page, along the foot until it is put away.
+    fn noted(&mut self, ui: &mut egui::Ui) {
+        let Some(note) = self.note.clone() else {
+            return;
+        };
+        let frame = egui::Frame::new()
+            .fill(tempo_theme::colour::PANEL)
+            .inner_margin(egui::Margin::symmetric(pages::SIDE as i8, 12));
+        let put_away = egui::Panel::bottom("note")
+            .resizable(false)
+            .frame(frame)
+            .show_inside(ui, |ui| {
+                let error = tempo_theme::colour::ERROR;
+                ui.add(egui::Label::new(egui::RichText::new(note).color(error)).wrap());
+                pages::link(ui, tr("launcher.main.put_away"), 14.0).clicked()
+            });
+        if put_away.inner {
+            self.note = None;
+        }
     }
 
     /// Asks before the window closes while the game runs: its output goes
@@ -543,6 +530,13 @@ fn open_folder(path: &std::path::Path) {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.whole(ui);
+    }
+}
+
+impl App {
+    /// The whole window.
+    fn whole(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if self.system.is_none() && self.tempo.is_file() {
             self.system = Some(system::check(&self.tempo, &ctx));
@@ -557,16 +551,23 @@ impl eframe::App for App {
         let before = self.choices.clone();
         egui::Panel::top("pages")
             .resizable(false)
-            .exact_size(56.0)
+            .show_separator_line(false)
+            .exact_size(58.0)
             .frame(
                 egui::Frame::new()
-                    .fill(tempo_theme::colour::BLACK)
-                    .inner_margin(egui::Margin::symmetric(22, 0)),
+                    .fill(tempo_theme::colour::GROUND)
+                    .inner_margin(egui::Margin::symmetric(pages::SIDE as i8, 0)),
             )
             .show_inside(ui, |ui| self.bar(ui));
+        self.noted(ui);
+        // Play and Settings lay the whole body out themselves.
+        let around = match self.page {
+            Page::Play | Page::Settings if self.data.is_ok() => egui::Margin::ZERO,
+            _ => egui::Margin::symmetric(pages::SIDE as i8, 24),
+        };
         let body = egui::Frame::new()
-            .fill(tempo_theme::colour::BODY)
-            .inner_margin(egui::Margin::same(22));
+            .fill(tempo_theme::colour::GROUND)
+            .inner_margin(around);
         egui::CentralPanel::default()
             .frame(body)
             .show_inside(ui, |ui| {
@@ -584,10 +585,6 @@ impl eframe::App for App {
                     Page::Mods => pages::mods::ui(self, ui),
                     Page::System => pages::system::ui(self, ui),
                     Page::Logs => pages::logs::ui(self, ui),
-                }
-                if let Some(note) = &self.note {
-                    ui.add_space(12.0);
-                    ui.colored_label(ui.visuals().warn_fg_color, note);
                 }
             });
         if self.choices != before {
@@ -639,12 +636,11 @@ mod tests {
         );
     }
 
-    /// Whether a value's text is words to translate: it holds a word of three letters or more
+    /// Whether a value's text is words to translate: it holds a word of two letters or more
     /// that is not all capitals (an acronym), and is not a name written alike in every
     /// language.
     fn words(text: &str) -> bool {
-        const NAMES: [&str; 12] = [
-            "tempo",
+        const NAMES: [&str; 11] = [
             "DualSense",
             "Series X",
             "Series S",
@@ -659,29 +655,26 @@ mod tests {
         ];
         let word = text
             .split(|c: char| !c.is_ascii_alphabetic())
-            .any(|run| run.len() >= 3 && run.chars().any(|c| c.is_ascii_lowercase()));
+            .any(|run| run.len() >= 2 && run.chars().any(|c| c.is_ascii_lowercase()));
         word && !NAMES.contains(&text) && text::Language::ALL.iter().all(|l| l.name() != text)
     }
 
-    /// The settings' texts that are shown in the player's language, each with its id: the
-    /// pages' names and the lines under them, the headings and, for the options of the pages
-    /// that are not advanced (those keep their texts in English), their names, what they do,
-    /// what they need and their choices that are words.
+    /// The texts of the settings, each with its id: the pages' names, the headings and, for the
+    /// options a page has, their names, what they do, and their choices and defaults that are
+    /// words.
     fn settings_texts() -> Vec<(String, String)> {
-        use tempo_game::settings::{Page, SECTIONS, SETTINGS, choice_id, shown};
+        use tempo_game::settings::{Console, Page, SECTIONS, choice_id, placed, shown};
         let mut texts = Vec::new();
-        for page in Page::ALL {
-            texts.push((page.name_id(), page.name().to_owned()));
-            texts.push((page.about_id(), page.about().to_owned()));
-        }
+        texts.extend(Page::ALL.iter().map(|p| (p.name_id(), p.name().to_owned())));
         for section in SECTIONS.iter().filter(|s| words(s.title)) {
             texts.push((section.title_id(), section.title.to_owned()));
         }
-        for s in SETTINGS.iter().filter(|s| !s.page.advanced()) {
+        for s in placed().iter().map(|p| p.setting) {
             texts.push((s.label_id(), s.label.to_owned()));
             texts.push((s.about_id(), s.about.to_owned()));
-            texts.extend(s.needs().map(|n| (n.reason_id(), n.reason.to_owned())));
-            let values = s.choices.iter().map(|c| c.text).chain(s.default_value());
+            let defaults = [Console::SeriesX, Console::SeriesS].map(|c| s.default_value(c));
+            let values = s.choices.iter().map(|c| c.text);
+            let values = values.chain(defaults.into_iter().flatten());
             let values = values.filter(|v| words(&shown(v)));
             texts.extend(values.map(|v| (choice_id(v), shown(v))));
         }
@@ -701,10 +694,12 @@ mod tests {
                 None => wrong.push(format!("lacks {id} ({english:?})")),
             }
         }
-        // And the ids of the settings' kinds are all of some text of theirs.
-        const MADE: [&str; 5] = ["settings.", "pages.", "sections.", "needs.", "choices."];
+        // And the ids of the settings' kinds are all of some text of theirs, or of one shown in
+        // a value's place.
+        const MADE: [&str; 4] = ["settings.", "pages.", "sections.", "choices."];
+        const IN_PLACE: [&str; 1] = ["choices.auto"];
         for id in text::ids().filter(|id| MADE.iter().any(|made| id.starts_with(made))) {
-            if !texts.iter().any(|(made, _)| made == id) {
+            if !texts.iter().any(|(made, _)| made == id) && !IN_PLACE.contains(&id) {
                 wrong.push(format!("{id} is no text of the settings"));
             }
         }

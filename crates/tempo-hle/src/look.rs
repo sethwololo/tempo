@@ -78,8 +78,6 @@ pub(crate) enum Button {
     Y,
     LeftShoulder,
     RightShoulder,
-    LeftTrigger,
-    RightTrigger,
     View,
     Menu,
     /// The d-pad, its up and down arms lit.
@@ -109,6 +107,8 @@ pub(crate) struct Hint {
 
 /// A prompt's mark's height, in points.
 pub(crate) const MARK: f32 = 24.0;
+/// Between the marks of one prompt.
+const BETWEEN: f32 = 6.0;
 /// The mark's lines.
 const INK: Color32 = colour::IVORY;
 const EDGE: Color32 = colour::TEXT;
@@ -156,16 +156,16 @@ pub(crate) fn marks(
     match device {
         Device::Pad(marks) => {
             for &b in hint.pad {
-                x = button(painter, pos2(x, middle), b, marks) + 4.0;
+                x = button(painter, pos2(x, middle), b, marks) + BETWEEN;
             }
         }
         Device::Keys => {
             for &k in hint.keys {
-                x = key(painter, pos2(x, middle), k) + 4.0;
+                x = key(painter, pos2(x, middle), k) + BETWEEN;
             }
         }
     }
-    x - 4.0
+    x - BETWEEN
 }
 
 /// A key cap whose left side's middle is `at`: a rounded square, wider for
@@ -267,43 +267,6 @@ pub(crate) fn button(painter: &egui::Painter, at: Pos2, button: Button, marks: M
             painter.galley(bar.center() - text.size() / 2.0, text, INK);
             bar.right()
         }
-        Button::LeftTrigger | Button::RightTrigger => {
-            let name = match (button, marks) {
-                (Button::LeftTrigger, Marks::Xbox) => "LT",
-                (Button::RightTrigger, Marks::Xbox) => "RT",
-                (Button::LeftTrigger, Marks::PlayStation) => "L2",
-                _ => "R2",
-            };
-            let text = painter.layout_no_wrap(name.to_owned(), tempo_theme::bold(12.0), INK);
-            let body = Rect::from_min_size(
-                pos2(at.x, at.y - MARK / 2.0),
-                vec2(text.size().x + 14.0, MARK),
-            );
-            // A trigger: taller than a shoulder, swept on its outer top
-            // corner.
-            let outer = if button == Button::LeftTrigger {
-                egui::CornerRadius {
-                    nw: 11,
-                    ne: 4,
-                    sw: 4,
-                    se: 4,
-                }
-            } else {
-                egui::CornerRadius {
-                    nw: 4,
-                    ne: 11,
-                    sw: 4,
-                    se: 4,
-                }
-            };
-            painter.rect_stroke(body, outer, round, egui::StrokeKind::Inside);
-            painter.galley(
-                body.center() - text.size() / 2.0 + vec2(0.0, 1.0),
-                text,
-                INK,
-            );
-            body.right()
-        }
         Button::View | Button::Menu => match marks {
             Marks::Xbox => {
                 let c = pos2(at.x + r, at.y);
@@ -314,7 +277,7 @@ pub(crate) fn button(painter: &egui::Painter, at: Pos2, button: Button, marks: M
                     let back = Rect::from_center_size(c + vec2(1.5, -1.5), vec2(7.0, 6.0));
                     let front = Rect::from_center_size(c + vec2(-1.5, 1.5), vec2(7.0, 6.0));
                     painter.rect_stroke(back, 1.0, line, egui::StrokeKind::Middle);
-                    painter.rect_filled(front, 1.0, colour::BODY);
+                    painter.rect_filled(front, 1.0, colour::GROUND);
                     painter.rect_stroke(front, 1.0, line, egui::StrokeKind::Middle);
                 } else {
                     // Three lines.
@@ -420,112 +383,13 @@ pub(crate) fn arrow(painter: &egui::Painter, c: Pos2, d: egui::Vec2, size: f32, 
     ));
 }
 
-/// The row the cursor is on, as the device has it: raised, with an amber
-/// edge on its left for the keyboard, an amber line around it for a pad
-/// (whose player looks from further off).
-pub(crate) fn selected(painter: &egui::Painter, row: Rect, device: Device) {
-    let radius = tempo_theme::RADIUS as f32;
-    painter.rect_filled(row, radius, colour::RAISED);
-    match device {
-        Device::Pad(_) => {
-            painter.rect_stroke(
-                row,
-                radius + 1.0,
-                Stroke::new(2.0_f32, colour::AMBER),
-                egui::StrokeKind::Inside,
-            );
-        }
-        Device::Keys => {
-            painter.rect_filled(
-                Rect::from_min_size(row.min, vec2(3.0, row.height())),
-                egui::CornerRadius {
-                    nw: tempo_theme::RADIUS,
-                    sw: tempo_theme::RADIUS,
-                    ne: 0,
-                    se: 0,
-                },
-                colour::AMBER,
-            );
-        }
-    }
-}
-
-/// Tabs across `row`, as the launcher's, each as wide as the others: the
-/// one shown on ivory, the others outlined. Each one's extent.
-pub(crate) fn tabs(painter: &egui::Painter, row: Rect, names: &[(&str, bool)]) -> Vec<Rect> {
-    const GAP: f32 = 6.0;
-    let radius = tempo_theme::RADIUS as f32;
-    let n = names.len().max(1) as f32;
-    let width = (row.width() - GAP * (n - 1.0)) / n;
-    names
-        .iter()
-        .enumerate()
-        .map(|(i, &(name, shown))| {
-            let tab = Rect::from_min_size(
-                pos2(row.left() + i as f32 * (width + GAP), row.top()),
-                vec2(width, row.height()),
-            );
-            if shown {
-                painter.rect_filled(tab, radius, colour::IVORY);
-            } else {
-                painter.rect_stroke(
-                    tab,
-                    radius,
-                    Stroke::new(1.0_f32, colour::LINE_STRONG),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            painter.text(
-                tab.center(),
-                Align2::CENTER_CENTER,
-                name,
-                tempo_theme::semibold(15.0),
-                if shown { colour::BLACK } else { colour::TEXT },
-            );
-            tab
-        })
-        .collect()
-}
-
-/// A tab's height, in points.
-pub(crate) const TAB: f32 = 30.0;
-
-/// A button of a row of them, as the launcher's: lit in amber when it is
-/// the one chosen, outlined in amber (`aimed`) when a pad or the keys are
-/// on it, else outlined. Its left side's middle at `at`; where it ends.
-pub(crate) fn segment(
-    painter: &egui::Painter,
-    at: Pos2,
-    label: &str,
-    lit: bool,
-    aimed: bool,
-) -> f32 {
-    let radius = tempo_theme::RADIUS as f32;
-    let text = painter.layout_no_wrap(
-        label.to_owned(),
-        FontId::proportional(15.0),
-        if lit || aimed {
-            colour::AMBER
-        } else {
-            colour::TEXT
-        },
+/// The row the cursor is on: raised, with an amber line around it.
+pub(crate) fn selected(painter: &egui::Painter, row: Rect) {
+    painter.rect(
+        row,
+        tempo_theme::RADIUS as f32 + 1.0,
+        colour::RAISED,
+        Stroke::new(2.0_f32, colour::AMBER),
+        egui::StrokeKind::Inside,
     );
-    let button = Rect::from_min_size(
-        pos2(at.x, at.y - SEGMENT / 2.0),
-        vec2(text.size().x + 18.0, SEGMENT),
-    );
-    if lit {
-        painter.rect_filled(button, radius, colour::RAISED);
-    }
-    let edge = match (lit, aimed) {
-        (_, true) => Stroke::new(2.0_f32, colour::AMBER),
-        (true, false) => Stroke::new(1.0_f32, colour::AMBER),
-        (false, false) => Stroke::new(1.0_f32, colour::LINE_STRONG),
-    };
-    painter.rect_stroke(button, radius, edge, egui::StrokeKind::Inside);
-    painter.galley(button.center() - text.size() / 2.0, text, Color32::WHITE);
-    button.right()
 }
-
-/// A segment's height, in points.
-pub(crate) const SEGMENT: f32 = 28.0;
