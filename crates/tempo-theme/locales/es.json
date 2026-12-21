@@ -497,7 +497,7 @@
   "settings.frame_rate.label": "Límite de fotogramas",
   "settings.fur_display_quality.about": "En animales y ropa.",
   "settings.fur_display_quality.label": "Pelaje",
-  "settings.game_language.about": "El idioma de los textos y subtítulos del juego.",
+  "settings.game_language.about": "El idioma en que un perfil nuevo empieza el juego. Un perfil que ya ha jugado conserva el suyo.",
   "settings.game_language.label": "Idioma del juego",
   "settings.gamma.about": "El brillo de los tonos medios. 15 es el centro.",
   "settings.gamma.label": "Gamma",

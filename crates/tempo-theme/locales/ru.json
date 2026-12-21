@@ -497,7 +497,7 @@
   "settings.frame_rate.label": "Предел кадров",
   "settings.fur_display_quality.about": "На животных и одежде.",
   "settings.fur_display_quality.label": "Мех",
-  "settings.game_language.about": "Язык текстов и субтитров игры.",
+  "settings.game_language.about": "Язык, на котором новый профиль начинает игру. Профиль, который уже играл, сохраняет свой.",
   "settings.game_language.label": "Язык игры",
   "settings.gamma.about": "Яркость полутонов. 15 — середина.",
   "settings.gamma.label": "Гамма",

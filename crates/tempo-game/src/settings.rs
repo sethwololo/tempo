@@ -1367,7 +1367,7 @@ pub const SETTINGS: &[Setting] = &[
     launch(
         "game_language",
         "Game language",
-        "The language of the game's texts and subtitles.",
+        "The language a new profile starts the game in. A profile that has played keeps its own.",
         "TEMPO_GAME_LANGUAGE",
         "windows",
         // (the languages the title's own manifest lists, one of each)

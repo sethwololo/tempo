@@ -497,7 +497,7 @@
   "settings.frame_rate.label": "Limite di fotogrammi",
   "settings.fur_display_quality.about": "Su animali e vestiti.",
   "settings.fur_display_quality.label": "Pelo",
-  "settings.game_language.about": "La lingua dei testi e dei sottotitoli del gioco.",
+  "settings.game_language.about": "La lingua in cui un nuovo profilo inizia il gioco. Un profilo che ha già giocato mantiene la sua.",
   "settings.game_language.label": "Lingua del gioco",
   "settings.gamma.about": "La luminosità dei mezzitoni. 15 è il centro.",
   "settings.gamma.label": "Gamma",

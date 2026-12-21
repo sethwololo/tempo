@@ -497,7 +497,7 @@
   "settings.frame_rate.label": "Frame rate limit",
   "settings.fur_display_quality.about": "On animals and clothes.",
   "settings.fur_display_quality.label": "Fur",
-  "settings.game_language.about": "The language of the game's texts and subtitles.",
+  "settings.game_language.about": "The language a new profile starts the game in. A profile that has played keeps its own.",
   "settings.game_language.label": "Game language",
   "settings.gamma.about": "The brightness of the mid tones. 15 is the middle.",
   "settings.gamma.label": "Gamma",

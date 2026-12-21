@@ -497,7 +497,7 @@
   "settings.frame_rate.label": "フレームレート上限",
   "settings.fur_display_quality.about": "動物や服の毛。",
   "settings.fur_display_quality.label": "毛皮",
-  "settings.game_language.about": "ゲームの文字と字幕の言語。",
+  "settings.game_language.about": "新しいプロファイルがゲームを始めるときの言語。すでに遊んだプロファイルは元の言語のままです。",
   "settings.game_language.label": "ゲームの言語",
   "settings.gamma.about": "中間調の明るさ。15 が中央です。",
   "settings.gamma.label": "ガンマ",

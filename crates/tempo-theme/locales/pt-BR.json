@@ -497,7 +497,7 @@
   "settings.frame_rate.label": "Limite de quadros",
   "settings.fur_display_quality.about": "Em animais e roupas.",
   "settings.fur_display_quality.label": "Pelo",
-  "settings.game_language.about": "O idioma dos textos e das legendas do jogo.",
+  "settings.game_language.about": "O idioma em que um perfil novo começa o jogo. Um perfil que já jogou mantém o seu.",
   "settings.game_language.label": "Idioma do jogo",
   "settings.gamma.about": "O brilho dos meios-tons. 15 é o meio.",
   "settings.gamma.label": "Gama",
