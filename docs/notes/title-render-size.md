@@ -56,3 +56,31 @@ Nothing was seen in the picture.
 Source: measured — 2026-12-21, GeForce RTX 4090, VIrage 0.7.3's jason-house zone, one run of each
 part; the changes made in the F10 menu, two and three a run.
 Used by: `tempo_gpu::dlss::own_render_size`.
+
+## A change of the output's size while the title runs
+
+The title makes its back buffers once, at the output's size at its start. Its settings manager takes
+another output at any time and the frame reset makes everything else again at it: the render size,
+the upscaler's, the effects'. What is drawn into the back buffers after that, seen at a start of
+3840x2160 with the output made 2560x1440 and then 1920x1080:
+
+- A picture whose upscaler gives the output's own size (DLSS, or the title's at a scale of 1/1) is
+  stretched over the whole back buffer, and is right.
+- One its upscaler gives below the output's size, as it does at two thirds, the title scales up to
+  the output's size itself, and that goes in the top left corner of the back buffer, the output's
+  size of it, with the picture's last columns and lines repeated over the rest. So after such a
+  change the layer has the title's upscaler give the whole output (rendering at the same part of
+  it), and it is right too.
+- The interface is laid out for a size of its own (`<exe>+0x92D7924`, width and height), which the
+  reset's callback sets with the others: the interface plane's where the title has that plane on,
+  else the output's. Laid out for the smaller output but drawn into the back buffers of the start,
+  its texts were the right size and its panels and prompts too large (2 times at 1920x1080). The
+  layer puts the back buffers' size there again.
+
+The change takes about two seconds, in which the picture stands. A size larger than the start's has
+no back buffer to go in, and one wider than 16:9 is patched into the title before it starts; both
+wait for the next start.
+
+Source: observed — 2026-12-21, GeForce RTX 4090, five runs, the changes made in the F10 menu; the
+callback (`+0x26192A0`, `+0x1DE4030`) disassembled.
+Used by: `tempo_gpu::dlss::own_upscaled_size`, `tempo_hle::settings` (`output_fits`, `sizes_set`).

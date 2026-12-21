@@ -66,9 +66,16 @@ impl Opt {
             .or_else(|| self.running.map(|i| self.def.choices[i].value))
     }
 
-    /// When a change takes effect in this run. One of the layer's own
+    /// When a change to `to` takes effect in this run. One of the layer's own
     /// options does not go through the title's settings manager.
-    fn when(&self, live: bool) -> When {
+    fn when(&self, to: Pick, live: bool) -> When {
+        if matches!(self.def.target, Target::OutputSize { .. }) {
+            // The table has it at the start, which is when the launcher gives it.
+            return match self.output(to) {
+                Some(to) if live && tempo_gpu::dlss::live() && output_fits(to) => When::Reset,
+                _ => When::Start,
+            };
+        }
         match self.def.when {
             // No hook of the condition of the settings manager's update.
             When::Now | When::Reset if !live && self.def.target.in_block() => When::Start,
@@ -83,6 +90,12 @@ impl Opt {
             }
             w => w,
         }
+    }
+
+    /// The output size of `to`, the display's own for the default.
+    fn output(&self, to: Pick) -> Option<(u32, u32)> {
+        let choice = to.or_else(|| fitting_choice(self.def, desktop_size()?))?;
+        Some(size_of(self.def.choices[choice].value))
     }
 
     /// A value for the log.
@@ -551,6 +564,14 @@ pub fn load(path: PathBuf) {
     let mut auto_output = None;
     for o in &mut opts {
         o.running = o.wanted;
+        // The launcher gives the file's own output size in the variable: the option stays the
+        // menu's to change.
+        if matches!(o.def.target, Target::OutputSize { .. })
+            && let (Some(i), Some((_, v))) = (o.wanted, &o.env)
+            && o.def.choices[i].value == *v
+        {
+            o.env = None;
+        }
         // No resolution in the file or the environment: the largest listed size
         // that fits the main display, not the title's own (4K as a Series X,
         // which a smaller screen shows shrunk, its HUD made for a television).
@@ -837,6 +858,52 @@ pub fn ui_plane_room() {
 /// The output size of this run's first apply (`(0, 0)` before it).
 static RUN_OUTPUT: Mutex<(u32, u32)> = Mutex::new((0, 0));
 
+/// Whether the title can change to an output of `to` while it runs: it makes its back buffers
+/// once, at the first apply's size, so any 16:9 size that fits in them. An output wider than
+/// 16:9 is patched into the title before it starts, and keeps to the next start.
+fn output_fits(to: (u32, u32)) -> bool {
+    let run = *RUN_OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+    !wider_than_16_9(run) && !wider_than_16_9(to) && to.0 <= run.0 && to.1 <= run.1
+}
+
+/// The output size given to the title's settings manager, for the frame reset it asks for.
+static GIVEN_OUTPUT: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+
+/// The title's frame reset is about to set its sizes: the picture is of the output size given
+/// to it, from here on.
+pub fn resetting() {
+    let given = GIVEN_OUTPUT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some((w, h)) = given {
+        tempo_gpu::set_present_size(w, h);
+        println!("resolution     the window's picture from here on: {w}x{h}");
+    }
+}
+
+/// The title's frame reset has set its sizes, `interface` the one it lays its interface out for.
+/// Without a plane of its own ([`ui_layout`]) that is the output's, but the interface is drawn
+/// into the back buffers, which keep the size of the start: laid out for a smaller output its
+/// texts were right and its panels and prompts too large (docs/notes/title-render-size.md).
+///
+/// # Safety
+/// `interface` must be the title's width and height, on the thread of its frame reset.
+pub unsafe fn sizes_set(interface: [*mut i32; 2]) {
+    let Some(start) = tempo_gpu::moved_from() else {
+        return;
+    };
+    // SAFETY: the caller's.
+    unsafe {
+        let now = (*interface[0], *interface[1]);
+        // (a plane of its own is as large as the back buffers were at 4K, and stays)
+        if now.0 < start.0 as i32 {
+            *interface[0] = start.0 as i32;
+            *interface[1] = start.1 as i32;
+        }
+    }
+}
+
 /// Retail b99f876b: the UI plane (the video settings' `uiOverlay` +0x638 and
 /// `uiResolution` +0x63C, +0x640), as larp-dilih's `ui_layout` sets it. With it
 /// on, the title draws its interface into a plane of its own at that size and
@@ -1105,6 +1172,9 @@ pub unsafe fn asking(manager: usize) {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
             given.push(format!("{}={}", o.def.key, o.number(v)));
+            if matches!(o.def.target, Target::OutputSize { .. }) {
+                *GIVEN_OUTPUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(size_of(v));
+            }
         }
     }
     if fields_drawn {

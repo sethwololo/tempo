@@ -580,7 +580,7 @@ fn set(s: &mut State, o: usize, to: Pick) {
     if s.menu.waiting.is_some_and(|w| w.option != o) {
         settle(s);
     }
-    if s.opts[o].when(s.live) == When::Reset {
+    if s.opts[o].when(to, s.live) == When::Reset {
         s.menu.waiting = Some(Waiting {
             option: o,
             to,
@@ -677,7 +677,7 @@ fn change(s: &mut State, o: usize, to: Pick) {
         Err(e) => format!("not written to {} ({e})", s.path.display()),
     };
     let opt = &mut s.opts[o];
-    let when = match opt.when(s.live) {
+    let when = match opt.when(to, s.live) {
         w @ (When::Now | When::Reset) if !def.target.in_block() => {
             opt.running = to;
             super::ours(def, to.map(|i| def.choices[i].value));
@@ -688,7 +688,15 @@ fn change(s: &mut State, o: usize, to: Pick) {
             }
         }
         w @ (When::Now | When::Reset) => {
-            opt.queued = Some(to);
+            // (an output left at its default is the display's own size, not the title's)
+            let given = match def.target {
+                Target::OutputSize { .. } => opt.output(to).and_then(|(w, h)| {
+                    let size = tempo_game::settings::size(w, h);
+                    def.choices.iter().position(|c| c.value == size)
+                }),
+                _ => to,
+            };
+            opt.queued = Some(given);
             QUEUED.store(true, Ordering::Release);
             super::ours(def, to.map(|i| def.choices[i].value));
             if w == When::Now {
@@ -777,7 +785,7 @@ fn foot_of(s: &State, o: usize) -> Foot {
         ),
         _ if !hooked => (tr("menu.no_hooks_for_this_build_the").to_owned(), true),
         _ => {
-            let when = opt.when(s.live);
+            let when = opt.when(opt.wanted, s.live);
             let mut said = vec![
                 trf("menu.its_default", &[&pick_text(opt, None)]),
                 match when {

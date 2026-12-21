@@ -401,6 +401,10 @@ pub struct UpscalerMode {
     /// Offset in the image of `g_frame_reset_request`, the byte the
     /// title's settings set to 1 to have the frame reset run.
     pub reset_request: usize,
+    /// Offsets in the image of the width and the height the title lays its
+    /// interface out for, set by `reset_sizes`: its interface plane's size,
+    /// or the output's where it has no such plane.
+    pub interface_size: [usize; 2],
 }
 
 /// The textures the card writes and the title's CPU reads by address
@@ -1952,6 +1956,7 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[],
         },
         reset_request: 0x75D_E420,
+        interface_size: [0x92D_7924, 0x92D_7928],
     }),
     // sub rsp, 28h; mov dl, 1.
     bvh_alloc: Some(Function {
