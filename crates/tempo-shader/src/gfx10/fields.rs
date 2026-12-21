@@ -236,19 +236,33 @@ impl Instruction {
             }
             Encoding::Sopp => Fields::Sopp { imm: w0 as u16 },
             Encoding::Smem => {
-                let data = match name {
-                    "s_gl1_inv" | "s_dcache_inv" | "s_dcache_wb" => None,
-                    n if n.starts_with("s_dcache_discard") => None,
-                    "s_memtime" | "s_memrealtime" => Some(2),
-                    _ => Some(data_dwords(name)),
+                let sdata = (w0 >> 6 & 0x7F) as u8;
+                // s_atc_probe*: SDATA is a 7-bit immediate, not an SGPR. The
+                // buffer form's resource is 4 dwords. GLC and DLC are not operands.
+                // (as PengVIn decodes them, `crates/pengvin-shader/src/gfx10/fields.rs`)
+                let probe = matches!(name, "s_atc_probe" | "s_atc_probe_buffer");
+                let data = if probe {
+                    Some(Operand::Literal(u32::from(sdata)))
+                } else {
+                    match name {
+                        "s_gl1_inv" | "s_dcache_inv" | "s_dcache_wb" => None,
+                        n if n.starts_with("s_dcache_discard") => None,
+                        "s_memtime" | "s_memrealtime" => Some(scalar(sdata, 2)),
+                        _ => Some(scalar(sdata, data_dwords(name))),
+                    }
                 };
-                let base = 2 + 2 * u8::from(name.starts_with("s_buffer_"));
+                let base =
+                    2 + 2 * u8::from(name.starts_with("s_buffer_") || name == "s_atc_probe_buffer");
                 Fields::Smem {
-                    data: data.map(|d| scalar((w0 >> 6 & 0x7F) as u8, d)),
+                    data,
                     base: scalar(((w0 & 0x3F) << 1) as u8, base),
                     offset: (w1 << 11) as i32 >> 11,
                     soffset: scalar((w1 >> 25) as u8, 1),
-                    cache: cache(bit(w0, 16), false, bit(w0, 14)),
+                    cache: if probe {
+                        Cache::default()
+                    } else {
+                        cache(bit(w0, 16), false, bit(w0, 14))
+                    },
                 }
             }
             Encoding::Vop1 | Encoding::Vop2 | Encoding::Vopc | Encoding::Vop3 | Encoding::Vop3p => {
@@ -301,7 +315,11 @@ impl Instruction {
                             | "ds_gws_sema_release_all"
                     ) {
                     0
-                } else if pair || name.contains("cmpst") || name.contains("mskor") {
+                } else if pair
+                    || name.contains("cmpst")
+                    || name.contains("mskor")
+                    || name.contains("wrap")
+                {
                     2
                 } else {
                     1
@@ -390,7 +408,9 @@ impl Instruction {
                 let (load, atomic) = (name.contains("_load_"), name.contains("_atomic_"));
                 let addr = match self.encoding {
                     Encoding::Flat => Some(vector(w1 & 0xFF, 2)),
-                    Encoding::Global => Some(vector(w1 & 0xFF, 1 + u8::from(saddr == NULL))),
+                    // (the thread id is the address of the `addtid` forms)
+                    Encoding::Global => (!name.contains("addtid"))
+                        .then(|| vector(w1 & 0xFF, 1 + u8::from(saddr == NULL))),
                     // With an SGPR base, scratch takes no VGPR.
                     _ => (saddr == NULL).then(|| vector(w1 & 0xFF, 1)),
                 };
@@ -822,5 +842,68 @@ fn image_addr_dwords(name: &str, dim: u8, a16: bool) -> u8 {
         whole + 2 * derivs.div_ceil(2) + packed.div_ceil(2)
     } else {
         whole + 2 * derivs + packed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::decode;
+    use super::*;
+
+    /// The fields of the two-dword instruction `(w0, w1)`.
+    fn fields(w0: u32, w1: u32) -> (&'static str, Fields) {
+        let code: Vec<u8> = [w0, w1, 0xBF81_0000]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        let inst = &decode(&code).expect("decodes")[0];
+        (inst.name().expect("a name"), inst.fields(false))
+    }
+
+    #[test]
+    fn an_atc_probe_takes_a_literal_and_its_buffer_form_a_four_dword_resource() {
+        // SMEM: sdata 5 at bits 12:6, base s[8:..] (code 4), no offset register.
+        for (op, name, dwords) in [(0x26, "s_atc_probe", 2), (0x27, "s_atc_probe_buffer", 4)] {
+            let (found, f) = fields(0x3D << 26 | op << 18 | 1 << 16 | 5 << 6 | 4, 125 << 25);
+            assert_eq!(found, name);
+            let Fields::Smem {
+                data, base, cache, ..
+            } = f
+            else {
+                panic!("{name} is SMEM");
+            };
+            assert_eq!(data, Some(Operand::Literal(5)));
+            assert_eq!(base, scalar(8, dwords));
+            assert_eq!(
+                cache,
+                Cache::default(),
+                "bit 16 is no cache operand of a probe"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wrap_takes_two_data_registers() {
+        // DS: addr v1, data v2 and v3, result v4.
+        let (name, f) = fields(0x36 << 26 | 0x34 << 18, 4 << 24 | 3 << 16 | 2 << 8 | 1);
+        assert_eq!(name, "ds_wrap_rtn_b32");
+        let Fields::Ds { data, addr, .. } = f else {
+            panic!("ds_wrap_rtn_b32 is DS");
+        };
+        assert_eq!(data, vec![vector(2, 1), vector(3, 1)]);
+        assert_eq!(addr, Some(vector(1, 1)));
+    }
+
+    #[test]
+    fn an_addtid_form_of_a_global_access_takes_no_address_register() {
+        // GLOBAL (segment 2): saddr s8, the plain load reads its address from v1.
+        let word = |op: u32| 0x37 << 26 | op << 18 | 2 << 14;
+        let w1 = 4 << 24 | 8 << 16 | 1;
+        let (name, f) = fields(word(0x16), w1);
+        assert_eq!(name, "global_load_dword_addtid");
+        assert!(matches!(f, Fields::Flat { addr: None, .. }), "{f:?}");
+        let (name, f) = fields(word(0x0C), w1);
+        assert_eq!(name, "global_load_dword");
+        assert!(matches!(f, Fields::Flat { addr: Some(_), .. }), "{f:?}");
     }
 }
