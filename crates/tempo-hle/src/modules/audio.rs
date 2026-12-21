@@ -546,8 +546,7 @@ pub extern "system" fn AcpHalAllocateShapeContexts(contexts: *mut ShapeContexts)
 pub extern "system" fn AcpHalReleaseShapeContexts() -> HRESULT {
     match lock(&CONTEXTS).take() {
         Some(arrays) => {
-            *XMA.write().unwrap_or_else(|e| e.into_inner()) = Xma::EMPTY;
-            lock(&CARRIES).kept.clear();
+            XMA.write().unwrap_or_else(|e| e.into_inner()).release();
             arrays.iter().for_each(|&p| heap_free(p as *mut u8));
             S_OK
         }
@@ -812,60 +811,63 @@ struct Carries {
     kept: BTreeMap<u64, xma::Carry>,
 }
 
-static CARRIES: Mutex<Carries> = Mutex::new(Carries {
-    next: 1,
-    kept: BTreeMap::new(),
-});
+impl Carries {
+    const fn new() -> Self {
+        Carries {
+            next: 1,
+            kept: BTreeMap::new(),
+        }
+    }
+
+    /// Keeps what `decoder` carries for the context's overlap buffer: whether
+    /// it was kept (there is a buffer, in the heap, with room for the marker).
+    fn save(&mut self, context: Context, decoder: &xma::Decoder) -> bool {
+        let address = context.get(8);
+        let channels = decoder.channels();
+        if address == 0 {
+            return false;
+        }
+        let Some(out) = heap_bytes(address, CARRY_MARK_BYTES) else {
+            return false;
+        };
+        // A marker already there names a carry nobody went on from: replaced.
+        if let Some(old) = carry_mark(out, channels) {
+            self.kept.remove(&old);
+        }
+        let key = self.next;
+        self.next += 1;
+        self.kept.insert(key, decoder.carry());
+        while self.kept.len() > CARRIES_KEPT {
+            self.kept.pop_first();
+        }
+        out[..4].copy_from_slice(&CARRY_TAG);
+        out[4] = channels as u8;
+        out[5..8].fill(0);
+        out[8..16].copy_from_slice(&key.to_le_bytes());
+        true
+    }
+
+    /// A decoder that goes on from the carry the context's overlap buffer
+    /// names, if a context of the same channels kept one there; the marker is
+    /// cleared and the carry dropped, so a buffer is gone on from once.
+    fn resume(&mut self, context: Context, channels: usize, rate: u32) -> Option<xma::Decoder> {
+        let address = context.get(8);
+        if address == 0 {
+            return None;
+        }
+        let bytes = heap_bytes(address, CARRY_MARK_BYTES)?;
+        let key = carry_mark(bytes, channels)?;
+        bytes[..4].fill(0);
+        let carry = self.kept.remove(&key)?;
+        let mut decoder = xma::Decoder::new(channels, rate);
+        decoder.resume(&carry).then_some(decoder)
+    }
+}
 
 /// The key a marker names, if `bytes` hold one for `channels`.
 fn carry_mark(bytes: &[u8], channels: usize) -> Option<u64> {
     (bytes[..4] == CARRY_TAG && usize::from(bytes[4]) == channels)
         .then(|| u64::from_le_bytes(bytes[8..16].try_into().unwrap()))
-}
-
-/// Keeps what `decoder` carries for the context's overlap buffer: whether
-/// it was kept (there is a buffer, in the heap, with room for the marker).
-fn save_carry(context: Context, decoder: &xma::Decoder) -> bool {
-    let address = context.get(8);
-    let channels = decoder.channels();
-    if address == 0 {
-        return false;
-    }
-    let Some(out) = heap_bytes(address, CARRY_MARK_BYTES) else {
-        return false;
-    };
-    let mut carries = lock(&CARRIES);
-    // A marker already there names a carry nobody went on from: replaced.
-    if let Some(old) = carry_mark(out, channels) {
-        carries.kept.remove(&old);
-    }
-    let key = carries.next;
-    carries.next += 1;
-    carries.kept.insert(key, decoder.carry());
-    while carries.kept.len() > CARRIES_KEPT {
-        carries.kept.pop_first();
-    }
-    out[..4].copy_from_slice(&CARRY_TAG);
-    out[4] = channels as u8;
-    out[5..8].fill(0);
-    out[8..16].copy_from_slice(&key.to_le_bytes());
-    true
-}
-
-/// A decoder that goes on from the carry the context's overlap buffer
-/// names, if a context of the same channels kept one there; the marker is
-/// cleared and the carry dropped, so a buffer is gone on from once.
-fn resume_carry(context: Context, channels: usize, rate: u32) -> Option<xma::Decoder> {
-    let address = context.get(8);
-    if address == 0 {
-        return None;
-    }
-    let bytes = heap_bytes(address, CARRY_MARK_BYTES)?;
-    let key = carry_mark(bytes, channels)?;
-    bytes[..4].fill(0);
-    let carry = lock(&CARRIES).kept.remove(&key)?;
-    let mut decoder = xma::Decoder::new(channels, rate);
-    decoder.resume(&carry).then_some(decoder)
 }
 
 /// The context's sample rate (word 1, bits 27-28).
@@ -1019,13 +1021,27 @@ struct Xma {
     array: usize,
     /// One entry per context.
     slots: Vec<Slot>,
+    /// What ended voices left for the contexts after them. Its own lock: a
+    /// voice being enabled and one being decoded both come here.
+    carries: Mutex<Carries>,
 }
 
 impl Xma {
-    const EMPTY: Xma = Xma {
-        array: 0,
-        slots: Vec::new(),
-    };
+    const fn new() -> Xma {
+        Xma {
+            array: 0,
+            slots: Vec::new(),
+            carries: Mutex::new(Carries::new()),
+        }
+    }
+
+    /// No contexts, and every kept carry dropped. The keys go on growing, so
+    /// a marker left in a buffer names no carry kept later.
+    fn release(&mut self) {
+        self.array = 0;
+        self.slots = Vec::new();
+        lock(&self.carries).kept.clear();
+    }
 }
 
 /// `m`'s guard for a command of the title's; the wait is counted ([`count`]).
@@ -1215,7 +1231,7 @@ fn minute_line() {
 }
 
 /// Written only when the context arrays are allocated or released.
-static XMA: RwLock<Xma> = RwLock::new(Xma::EMPTY);
+static XMA: RwLock<Xma> = RwLock::new(Xma::new());
 
 fn xma() -> RwLockReadGuard<'static, Xma> {
     XMA.read().unwrap_or_else(|e| e.into_inner())
@@ -1330,7 +1346,7 @@ impl Xma {
         #[cfg(feature = "diagnostics")]
         dump_input(index, context);
         // Going on from the context before it, if that one kept its carry.
-        let decoder = resume_carry(context, context.channels(), rate(context));
+        let decoder = lock(&self.carries).resume(context, context.channels(), rate(context));
         if decoder.is_some() {
             tracing::debug!(index, "XMA voice goes on from its overlap buffer");
         }
@@ -1457,7 +1473,15 @@ impl Xma {
                     return false;
                 };
                 active += u32::from(first);
-                step(index, context, voice, &slot.ring, lead_ms, pad_end)
+                step(
+                    index,
+                    context,
+                    voice,
+                    &slot.ring,
+                    &self.carries,
+                    lead_ms,
+                    pad_end,
+                )
             });
             first = false;
         }
@@ -1479,6 +1503,7 @@ fn step(
     context: Context,
     voice: &mut Voice,
     ring: &Mutex<Taken>,
+    carries: &Mutex<Carries>,
     lead_ms: u32,
     pad_end: bool,
 ) -> bool {
@@ -1513,7 +1538,7 @@ fn step(
     if lead_ms > 0 {
         let want = lead_samples(context, lead_ms) * context.channels();
         for _ in 0..2 {
-            if voice.pcm.len() >= want || !decode(context, voice) {
+            if voice.pcm.len() >= want || !decode(context, voice, carries) {
                 break;
             }
             busy = true;
@@ -1530,7 +1555,7 @@ fn step(
     let mut empty_steps = 0u32;
     while voice.pcm.len() < SAMPLES_PER_BLOCK {
         let before = voice.pcm.len();
-        if !decode(context, voice) {
+        if !decode(context, voice, carries) {
             // `TEMPO_XMA_PAD_END`: ended and drained, the voice goes on in silence while the title
             // keeps it enabled, so it can take the samples it waits for and finish the voice.
             if pad_end && voice.ended && voice.pcm.is_empty() {
@@ -1603,13 +1628,19 @@ fn publish(context: Context, write: u32) {
 }
 
 /// Decodes the next frame of the current input into `voice.pcm`; false
-/// when there is nothing left to decode.
-fn decode(context: Context, voice: &mut Voice) -> bool {
-    decode_with(context, voice, tuning().seams)
+/// when there is nothing left to decode. What the voice leaves for the
+/// context after it is kept in `carries`.
+fn decode(context: Context, voice: &mut Voice, carries: &Mutex<Carries>) -> bool {
+    decode_with(context, voice, tuning().seams, carries)
 }
 
 /// [`decode`], across the ends of inputs as `seams` says.
-fn decode_with(context: Context, voice: &mut Voice, seams: Seams) -> bool {
+fn decode_with(
+    context: Context,
+    voice: &mut Voice,
+    seams: Seams,
+    carries: &Mutex<Carries>,
+) -> bool {
     let valid = context.field(0, 20, 2);
     if voice.ended {
         // `TEMPO_XMA_REFILL`: refilled after the tail went out; the flush reset the decoder.
@@ -1640,7 +1671,7 @@ fn decode_with(context: Context, voice: &mut Voice, seams: Seams) -> bool {
                 voice.carried = voice
                     .decoder
                     .as_ref()
-                    .is_some_and(|d| save_carry(context, d));
+                    .is_some_and(|d| lock(carries).save(context, d));
             }
             // The title learns it at once; with a hold
             // (`TEMPO_XMA_HOLD_MS`) the tail waits for a refill that would continue the stream.
@@ -2453,19 +2484,20 @@ mod tests {
     /// once and waits; past the hold its tail goes out; a refill brings it back.
     #[test]
     fn a_dry_voice_is_held_then_ends_then_resumes() {
+        let carries = Mutex::new(Carries::new());
         assert!(tuning().hold_ms > 0 && tuning().refill, "defaults");
         let mut words = [0u32; 16];
         let context = Context(words.as_mut_ptr());
         context.set(1, 3 << 27);
         let mut voice = voice(0);
-        assert!(!decode(context, &mut voice));
+        assert!(!decode(context, &mut voice, &carries));
         assert!(!voice.ended && voice.dry_since.is_some(), "held");
         assert_eq!(
             (context.field(2, 26, 5), context.field(2, 31, 1)),
             (INPUT_INVALID, 1)
         );
         voice.dry_since = Instant::now().checked_sub(Duration::from_secs(2));
-        assert!(!decode(context, &mut voice));
+        assert!(!decode(context, &mut voice, &carries));
         assert!(
             voice.ended && voice.dry_since.is_none(),
             "ended past the hold"
@@ -2473,7 +2505,7 @@ mod tests {
         // Input 0 made valid again: no heap behind it, so it is used up at once, and the
         // status is cleared first.
         context.set_field(0, 20, 1, 1);
-        assert!(decode(context, &mut voice));
+        assert!(decode(context, &mut voice, &carries));
         assert!(!voice.ended);
         assert_eq!((context.field(2, 26, 5), context.field(2, 31, 1)), (0, 0));
     }
@@ -2585,10 +2617,16 @@ mod tests {
 
     /// Decodes until there is nothing left; with `end`, past `TEMPO_XMA_HOLD_MS` too (the tail
     /// goes out unless the voice is kept dry). The samples.
-    fn decode_out(context: Context, voice: &mut Voice, seams: Seams, end: bool) -> Vec<i16> {
+    fn decode_out(
+        context: Context,
+        voice: &mut Voice,
+        seams: Seams,
+        end: bool,
+        carries: &Mutex<Carries>,
+    ) -> Vec<i16> {
         let mut steps = 0;
         loop {
-            while decode_with(context, voice, seams) {
+            while decode_with(context, voice, seams, carries) {
                 steps += 1;
                 assert!(steps < 10_000, "the input never ran out");
             }
@@ -2596,7 +2634,7 @@ mod tests {
                 break;
             }
             voice.dry_since = Instant::now().checked_sub(Duration::from_secs(2));
-            if !decode_with(context, voice, seams) && !voice.ended {
+            if !decode_with(context, voice, seams, carries) && !voice.ended {
                 break;
             }
         }
@@ -2619,10 +2657,11 @@ mod tests {
     /// One buffer of a stream decoded to its end with `seams`: the samples, the voice and the
     /// context's end words (valid bits, status).
     fn one_buffer(whole: u32, packets: usize, seams: Seams) -> (Vec<i16>, Voice, (u32, u32)) {
+        let carries = Mutex::new(Carries::new());
         let mut words = [0u32; 16];
         let context = xma_words(&mut words, [(whole, packets), (0, 0)], 1);
         let mut voice = voice(0);
-        let out = decode_out(context, &mut voice, seams, true);
+        let out = decode_out(context, &mut voice, seams, true, &carries);
         (
             out,
             voice,
@@ -2636,6 +2675,7 @@ mod tests {
     /// buffer is the same with the switches as without.
     #[test]
     fn a_frame_across_the_input_buffers_decodes_as_in_one_buffer() {
+        let carries = Mutex::new(Carries::new());
         for (name, stream) in [
             ("noise", noise_xma(0x2545_f491_4f6c_dd1d, 4)),
             ("silent", silent_xma(4)),
@@ -2656,7 +2696,7 @@ mod tests {
                 let mut words = [0u32; 16];
                 let context = xma_words(&mut words, [(first.1, 2), (second.1, 2)], 3);
                 let mut two = voice(0);
-                let split = decode_out(context, &mut two, seams, true);
+                let split = decode_out(context, &mut two, seams, true, &carries);
                 let counts = seam::get();
                 assert!(
                     counts[seam::CROSSED] > before[seam::CROSSED],
@@ -2701,6 +2741,7 @@ mod tests {
     /// (`TEMPO_XMA_KEEP_DRY`).
     #[test]
     fn a_voice_refilled_after_running_dry_goes_on_when_its_decoder_waited() {
+        let carries = Mutex::new(Carries::new());
         let stream = noise_xma(0x9e37_79b9_7f4a_7c15, 4);
         let whole = on_heap(&stream);
         let (head, tail) = stream.split_at(2 * xma::PACKET_BYTES);
@@ -2713,7 +2754,7 @@ mod tests {
                 let mut words = [0u32; 16];
                 let context = xma_words(&mut words, [(first.1, 2), (second.1, 2)], 1);
                 let mut voice = voice(0);
-                let mut out = decode_out(context, &mut voice, seams, !in_hold);
+                let mut out = decode_out(context, &mut voice, seams, !in_hold, &carries);
                 assert_eq!(context.field(2, 26, 5), INPUT_INVALID, "told at once");
                 assert_eq!(
                     voice.head.is_some(),
@@ -2723,7 +2764,7 @@ mod tests {
                 assert_eq!(voice.ended, !in_hold && !seams.keep_dry);
                 // The title fills input 1 and marks it valid.
                 context.set_field(0, 21, 1, 1);
-                out.extend(decode_out(context, &mut voice, seams, true));
+                out.extend(decode_out(context, &mut voice, seams, true, &carries));
                 let counts = seam::get();
                 if seams.carry && (in_hold || seams.keep_dry) {
                     assert_eq!(out, reference, "the stream across the refill");
@@ -2749,6 +2790,7 @@ mod tests {
     /// frame as before, the frame dropped and counted: the samples are the same as off.
     #[test]
     fn an_input_that_does_not_go_on_with_the_frame_is_read_as_before() {
+        let carries = Mutex::new(Carries::new());
         let stream = noise_xma(0x2545_f491_4f6c_dd1d, 4);
         let foreign = noise_xma(0x1234_5678_9abc_def1, 2);
         let (first, second) = (on_heap(&stream[..2 * xma::PACKET_BYTES]), on_heap(&foreign));
@@ -2759,7 +2801,7 @@ mod tests {
             let context = xma_words(&mut words, [(first.1, 2), (second.1, 2)], 3);
             let mut voice = voice(0);
             outputs.push((
-                decode_out(context, &mut voice, seams, true),
+                decode_out(context, &mut voice, seams, true, &carries),
                 voice.trace.frames,
             ));
             if seams.carry {
@@ -2778,6 +2820,7 @@ mod tests {
     /// sets another read position (a seek) is read from there, the frame let go, as off.
     #[test]
     fn a_voice_refilled_in_place_goes_on_unless_read_from_elsewhere() {
+        let carries = Mutex::new(Carries::new());
         let stream = noise_xma(0x9e37_79b9_7f4a_7c15, 4);
         let whole = on_heap(&stream);
         let (head, tail) = stream.split_at(2 * xma::PACKET_BYTES);
@@ -2791,7 +2834,7 @@ mod tests {
                 let mut words = [0u32; 16];
                 let context = xma_words(&mut words, [(first.1, 2), (0, 0)], 1);
                 let mut voice = voice(0);
-                let mut out = decode_out(context, &mut voice, seams, false);
+                let mut out = decode_out(context, &mut voice, seams, false, &carries);
                 assert_eq!(
                     voice.head.is_some(),
                     seams.carry,
@@ -2803,7 +2846,7 @@ mod tests {
                     context.set_field(2, 0, 26, at);
                 }
                 context.set_field(0, 20, 1, 1);
-                out.extend(decode_out(context, &mut voice, seams, true));
+                out.extend(decode_out(context, &mut voice, seams, true, &carries));
                 match (seams.carry, at) {
                     (true, None) => assert_eq!(out, reference, "refilled in place"),
                     (true, Some(_)) => {
@@ -2830,6 +2873,7 @@ mod tests {
     /// one buffer would, without the end tail (that went to the overlap buffer).
     #[test]
     fn the_overlap_buffer_and_the_frame_across_the_gap_go_together() {
+        let carries = Mutex::new(Carries::new());
         let stream = noise_xma(0x2545_f491_4f6c_dd1d, 4);
         let whole = on_heap(&stream);
         let (head, tail) = stream.split_at(2 * xma::PACKET_BYTES);
@@ -2840,7 +2884,7 @@ mod tests {
         let context = xma_words(&mut words, [(first.1, 2), (second.1, 2)], 1);
         context.set(8, overlap_apu);
         let mut voice = voice(0);
-        let mut out = decode_out(context, &mut voice, CARRY, true);
+        let mut out = decode_out(context, &mut voice, CARRY, true, &carries);
         assert!(
             voice.ended && voice.carried && voice.head.is_some(),
             "ended, carried, the frame kept"
@@ -2850,11 +2894,13 @@ mod tests {
         following.set(1, 3 << 27);
         following.set(8, overlap_apu);
         assert!(
-            resume_carry(following, 1, rate(following)).is_some(),
+            lock(&carries)
+                .resume(following, 1, rate(following))
+                .is_some(),
             "the next context goes on"
         );
         context.set_field(0, 21, 1, 1);
-        out.extend(decode_out(context, &mut voice, CARRY, true));
+        out.extend(decode_out(context, &mut voice, CARRY, true, &carries));
         assert_eq!(out.len() + xma::FRAME_SAMPLES / 2, reference.len());
         assert_eq!(out[..], reference[..out.len()]);
         for block in [whole.0, first.0, second.0, overlap] {
@@ -2867,6 +2913,7 @@ mod tests {
     /// a block at a time; the turn says whether there may be more.
     #[test]
     fn a_turn_writes_one_block_at_most() {
+        let carries = Mutex::new(Carries::new());
         let (mut output, mut output_apu) = (std::ptr::null_mut(), 0);
         assert_eq!(
             ApuAlloc(
@@ -2886,7 +2933,10 @@ mod tests {
         let mut voice = voice(8 * SAMPLES_PER_BLOCK);
         let ring = Mutex::new(Taken::default());
         for turn in 1..=4 {
-            assert!(step(0, context, &mut voice, &ring, 0, false), "turn {turn}");
+            assert!(
+                step(0, context, &mut voice, &ring, &carries, 0, false),
+                "turn {turn}"
+            );
             assert_eq!(
                 voice.trace.produced,
                 turn * SAMPLES_PER_BLOCK,
@@ -2899,7 +2949,7 @@ mod tests {
             "full"
         );
         assert!(
-            !step(0, context, &mut voice, &ring, 0, false),
+            !step(0, context, &mut voice, &ring, &carries, 0, false),
             "nothing to do while full"
         );
         ApuFree(output);
@@ -2911,6 +2961,7 @@ mod tests {
     /// refill still brings the stream back.
     #[test]
     fn an_ended_voice_goes_on_in_silence_only_with_pad_end() {
+        let carries = Mutex::new(Carries::new());
         let (mut output, mut output_apu) = (std::ptr::null_mut(), 0);
         assert_eq!(
             ApuAlloc(
@@ -2935,7 +2986,7 @@ mod tests {
             let ring = Mutex::new(Taken::default());
             let before = count::PADDED.load(std::sync::atomic::Ordering::Relaxed);
             let mut turns = 0;
-            while step(0, context, &mut voice, &ring, 0, pad_end) {
+            while step(0, context, &mut voice, &ring, &carries, 0, pad_end) {
                 turns += 1;
                 assert!(turns <= 4, "past a full ring");
             }
@@ -3494,6 +3545,7 @@ mod coprocessor_tests {
     /// goes on from it, once.
     #[test]
     fn consecutive_contexts_go_on_through_the_overlap_buffer() {
+        let carries = Mutex::new(Carries::new());
         let _serial = lock(&CONTEXT_TESTS);
         let (mut input, mut input_apu) = (std::ptr::null_mut(), 0);
         assert_eq!(ApuAlloc(&mut input, &mut input_apu, 0x1000, 0x800, 1), S_OK);
@@ -3537,14 +3589,14 @@ mod coprocessor_tests {
             },
         };
         for _ in 0..32 {
-            if !decode(context, &mut voice) || voice.ended {
+            if !decode(context, &mut voice, &carries) || voice.ended {
                 break;
             }
         }
         // `TEMPO_XMA_HOLD_MS`: held for a refill first, the carry already kept.
         assert!(voice.carried && voice.dry_since.is_some(), "held");
         voice.dry_since = Instant::now().checked_sub(std::time::Duration::from_secs(2));
-        decode(context, &mut voice);
+        decode(context, &mut voice, &carries);
         assert!(voice.ended);
         // Six frames, and no tail: it went to the buffer.
         assert_eq!(voice.pcm.len(), 6 * xma::FRAME_SAMPLES);
@@ -3561,14 +3613,20 @@ mod coprocessor_tests {
         let following = Context(next.as_mut_ptr());
         following.set(1, 3 << 27);
         following.set(8, overlap_apu);
-        assert!(resume_carry(following, 1, rate(following)).is_some());
         assert!(
-            resume_carry(following, 1, rate(following)).is_none(),
+            lock(&carries)
+                .resume(following, 1, rate(following))
+                .is_some()
+        );
+        assert!(
+            lock(&carries)
+                .resume(following, 1, rate(following))
+                .is_none(),
             "gone on from once"
         );
         // A context of other channels does not take it.
-        assert!(save_carry(context, voice.decoder.as_ref().unwrap()));
-        assert!(resume_carry(following, 2, 48_000).is_none());
+        assert!(lock(&carries).save(context, voice.decoder.as_ref().unwrap()));
+        assert!(lock(&carries).resume(following, 2, 48_000).is_none());
 
         // A title that copies the buffer's bytes to another buffer: the marker goes with them,
         // and the carry with it.
@@ -3578,7 +3636,9 @@ mod coprocessor_tests {
         unsafe { std::ptr::copy_nonoverlapping(overlap.cast::<u8>(), copy.cast::<u8>(), 0x100) };
         following.set(8, copy_apu);
         assert!(
-            resume_carry(following, 1, rate(following)).is_some(),
+            lock(&carries)
+                .resume(following, 1, rate(following))
+                .is_some(),
             "went on from the copy"
         );
         ApuFree(input);
@@ -3591,13 +3651,13 @@ mod coprocessor_tests {
     /// contexts drops every kept carry (larpcity 29ba7abf8).
     #[test]
     fn kept_carries_are_bounded_and_fail_closed() {
+        let carries = Mutex::new(Carries::new());
         let _serial = lock(&CONTEXT_TESTS);
         let decoder = xma::Decoder::new(1, 48_000);
         let (mut a, mut a_apu) = (std::ptr::null_mut(), 0);
         let (mut b, mut b_apu) = (std::ptr::null_mut(), 0);
         assert_eq!(ApuAlloc(&mut a, &mut a_apu, 0x100, 0x80, 2), S_OK);
         assert_eq!(ApuAlloc(&mut b, &mut b_apu, 0x100, 0x80, 2), S_OK);
-        lock(&CARRIES).kept.clear();
         let (mut wa, mut wb) = ([0u32; 16], [0u32; 16]);
         let (ca, cb) = (Context(wa.as_mut_ptr()), Context(wb.as_mut_ptr()));
         ca.set(1, 3 << 27);
@@ -3605,15 +3665,15 @@ mod coprocessor_tests {
         cb.set(1, 3 << 27);
         cb.set(8, b_apu);
 
-        assert!(save_carry(ca, &decoder));
+        assert!(lock(&carries).save(ca, &decoder));
         // Each save into `b` over a cleared marker leaves the one before behind.
         for _ in 0..CARRIES_KEPT {
             // SAFETY: the buffer just allocated.
             unsafe { b.cast::<u8>().write_bytes(0, CARRY_MARK_BYTES) };
-            assert!(save_carry(cb, &decoder));
+            assert!(lock(&carries).save(cb, &decoder));
         }
-        assert_eq!(lock(&CARRIES).kept.len(), CARRIES_KEPT);
-        assert!(resume_carry(ca, 1, 48_000).is_none(), "dropped");
+        assert_eq!(lock(&carries).kept.len(), CARRIES_KEPT);
+        assert!(lock(&carries).resume(ca, 1, 48_000).is_none(), "dropped");
         // SAFETY: the buffer just allocated.
         assert_eq!(
             unsafe { std::slice::from_raw_parts(a.cast::<u8>(), 4) },
@@ -3621,23 +3681,26 @@ mod coprocessor_tests {
             "stale marker cleared"
         );
         assert_eq!(
-            lock(&CARRIES).kept.len(),
+            lock(&carries).kept.len(),
             CARRIES_KEPT,
             "no other carry taken"
         );
-        assert!(resume_carry(cb, 1, 48_000).is_some());
-        assert!(resume_carry(cb, 1, 48_000).is_none());
+        assert!(lock(&carries).resume(cb, 1, 48_000).is_some());
+        assert!(lock(&carries).resume(cb, 1, 48_000).is_none());
 
         let mut request = ShapeContexts {
             counts: [0, 0, 0, 0, 1, 0],
             arrays: [std::ptr::null_mut(); 6],
             apu: [0; 6],
         };
+        // The contexts' own carries, which the release drops; their keys go on.
         assert_eq!(AcpHalAllocateShapeContexts(&mut request), S_OK);
-        assert!(save_carry(cb, &decoder));
+        let before = lock(&xma().carries).next;
+        assert!(lock(&xma().carries).save(cb, &decoder));
         assert_eq!(AcpHalReleaseShapeContexts(), S_OK);
-        assert!(lock(&CARRIES).kept.is_empty());
-        assert!(resume_carry(cb, 1, 48_000).is_none());
+        assert!(lock(&xma().carries).kept.is_empty());
+        assert_eq!(lock(&xma().carries).next, before + 1);
+        assert!(lock(&xma().carries).resume(cb, 1, 48_000).is_none());
         ApuFree(a);
         ApuFree(b);
     }
@@ -3647,6 +3710,7 @@ mod coprocessor_tests {
     /// Each end of the loop is cut in its own frame.
     #[test]
     fn a_loop_skips_subframes_of_its_first_frame() {
+        let carries = Mutex::new(Carries::new());
         let _serial = lock(&CONTEXT_TESTS);
         let (mut input, mut input_apu) = (std::ptr::null_mut(), 0);
         assert_eq!(ApuAlloc(&mut input, &mut input_apu, 0x1000, 0x800, 1), S_OK);
@@ -3689,7 +3753,7 @@ mod coprocessor_tests {
         };
         let mut step = |expect_next: u32| {
             let before = voice.pcm.len();
-            assert!(decode(context, &mut voice));
+            assert!(decode(context, &mut voice, &carries));
             assert_eq!(context.field(2, 0, 26), expect_next);
             voice.pcm.len() - before
         };
