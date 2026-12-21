@@ -2011,7 +2011,124 @@ extern "system" fn fsr_render_size(
         width.write(w);
         height.write(h);
     }
+    tempo_hle::dlss::sizes((w, h), None, (out_width, out_height));
     h
+}
+
+/// The two sizes of the title's own upscaler as they were: what it renders at, what it makes of it.
+static OWN_RENDER_SIZE: AtomicUsize = AtomicUsize::new(0);
+static OWN_UPSCALED_SIZE: AtomicUsize = AtomicUsize::new(0);
+
+/// Calls a size entry of the title's upscaler as it was; its two results.
+fn title_size(entry: &AtomicUsize, upscaler: usize, out_width: i32, out_height: i32) -> (i32, i32) {
+    type Original = extern "system" fn(usize, *mut i32, *mut i32, i32, i32);
+    // SAFETY: what the detour stored before the hook could be reached: the
+    // function as it was, which writes its two results and no more.
+    let original: Original = unsafe { std::mem::transmute(entry.load(Ordering::Acquire)) };
+    let (mut w, mut h) = (0, 0);
+    original(upscaler, &mut w, &mut h, out_width, out_height);
+    (w, h)
+}
+
+/// In place of the render size of the title's own upscaler, two thirds of the output whatever the
+/// settings' scaling mode: the mode the player chose (`tempo_gpu::dlss` `own_render_size`), else
+/// the title's.
+extern "system" fn own_render_size(
+    upscaler: usize,
+    width: *mut i32,
+    height: *mut i32,
+    out_width: i32,
+    out_height: i32,
+) {
+    let title = title_size(&OWN_RENDER_SIZE, upscaler, out_width, out_height);
+    let (w, h) = tempo_hle::dlss::own_render_size(title, out_width, out_height);
+    // SAFETY: the caller's two results, which the title's function writes.
+    unsafe {
+        width.write(w);
+        height.write(h);
+    }
+}
+
+/// In place of the size the title's own upscaler gives: the title's, never below the render size
+/// (the title's own rule, on the render size above).
+extern "system" fn own_upscaled_size(
+    upscaler: usize,
+    width: *mut i32,
+    height: *mut i32,
+    out_width: i32,
+    out_height: i32,
+) {
+    let title = title_size(&OWN_UPSCALED_SIZE, upscaler, out_width, out_height);
+    let rendered = title_size(&OWN_RENDER_SIZE, upscaler, out_width, out_height);
+    let rendered = tempo_hle::dlss::own_render_size(rendered, out_width, out_height);
+    let (w, h) = (title.0.max(rendered.0), title.1.max(rendered.1));
+    // SAFETY: as above.
+    unsafe {
+        width.write(w);
+        height.write(h);
+    }
+    tempo_hle::dlss::sizes(rendered, Some((w, h)), (out_width, out_height));
+}
+
+/// Detours the two sizes of the title's own upscaler in the image at `base`, for the settings'
+/// scaling mode; without them the title renders at two thirds whatever the mode. Call before the
+/// title runs.
+fn own_sizes(base: usize, mode: &tempo_game::hooks::UpscalerMode) {
+    for (name, f, hook, original) in [
+        (
+            "render",
+            &mode.own_render_size,
+            own_render_size as *const () as usize,
+            &OWN_RENDER_SIZE,
+        ),
+        (
+            "upscaled",
+            &mode.own_upscaled_size,
+            own_upscaled_size as *const () as usize,
+            &OWN_UPSCALED_SIZE,
+        ),
+    ] {
+        // SAFETY: the table is for this exact image (its hash), mapped at
+        // `base`, and no title code runs yet. The render size goes first:
+        // the other's hook calls both.
+        if let Err(e) =
+            unsafe { tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) }
+        {
+            tracing::warn!(
+                "hook: the {name} size of the title's own upscaler at title+{:#x} not placed: {e}; the render scale \
+                 (scaling_mode) changes nothing",
+                f.rva
+            );
+            return;
+        }
+    }
+}
+
+/// Detours the title's frame reset where it sets its sizes, in the image at `base`: the upscaler
+/// and the render size the settings ask for are taken there while the title runs; without it they
+/// wait for the next start. Call before the title runs.
+fn reset_hook(base: usize, mode: &tempo_game::hooks::UpscalerMode) {
+    let f = &mode.reset_sizes;
+    let entry = reset_sizes as *const () as usize;
+    // SAFETY: the table is for this exact image (its hash), mapped at
+    // `base`, and no title code runs yet.
+    match unsafe {
+        tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &RESET_SIZES)
+    } {
+        Ok(()) => {
+            tempo_hle::dlss::reset_hooked(base + mode.reset_request);
+            tracing::debug!(
+                "hook: frame_reset_cb_output_render_size at title+{:#x} (TEMPO_UPSCALER): the settings' upscaler and \
+                 render size taken at the title's frame reset",
+                f.rva
+            );
+        }
+        Err(e) => tracing::warn!(
+            "upscaler: frame_reset_cb_output_render_size at title+{:#x} not placed: {e}; a change of upscaler or its \
+             render size waits for the next start",
+            f.rva
+        ),
+    }
 }
 
 /// Detours the title's upscaler pick in the image at `base` so that the
@@ -2028,6 +2145,8 @@ static UPSCALER_OWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 pub fn upscaler_own(base: usize, mode: &tempo_game::hooks::UpscalerMode) {
     UPSCALER_CAPS.store(base + mode.caps, Ordering::Relaxed);
     UPSCALER_OWN.store(true, Ordering::Relaxed);
+    own_sizes(base, mode);
+    reset_hook(base, mode);
     let f = &mode.pick;
     let entry = upscaler_mode_picked as *const () as usize;
     // SAFETY: the table is for this exact image (its hash), mapped at
@@ -2046,6 +2165,7 @@ pub fn upscaler_own(base: usize, mode: &tempo_game::hooks::UpscalerMode) {
 
 pub fn upscaler_mode(base: usize, mode: &tempo_game::hooks::UpscalerMode) -> bool {
     UPSCALER_CAPS.store(base + mode.caps, Ordering::Relaxed);
+    own_sizes(base, mode);
     // The render size first: the path is not taken without it.
     let f = &mode.render_size;
     let entry = fsr_render_size as *const () as usize;
@@ -2084,28 +2204,9 @@ pub fn upscaler_mode(base: usize, mode: &tempo_game::hooks::UpscalerMode) -> boo
                 "hook: frame_upscaler_pick_mode at title+{:#x} (TEMPO_UPSCALER): the FidelityFX path, answered by DLSS or FSR",
                 f.rva
             );
-            // The frame reset last: a change of the settings while the
-            // title runs needs it, the start does not.
-            let f = &mode.reset_sizes;
-            let entry = reset_sizes as *const () as usize;
-            // SAFETY: as above.
-            match unsafe {
-                tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &RESET_SIZES)
-            } {
-                Ok(()) => {
-                    tempo_hle::dlss::reset_hooked(base + mode.reset_request);
-                    tracing::debug!(
-                        "hook: frame_reset_cb_output_render_size at title+{:#x} (TEMPO_UPSCALER): the settings' \
-                         upscaler and render size taken at the title's frame reset",
-                        f.rva
-                    );
-                }
-                Err(e) => tracing::warn!(
-                    "upscaler: frame_reset_cb_output_render_size at title+{:#x} not placed: {e}; a change of upscaler \
-                     or its render size waits for the next start",
-                    f.rva
-                ),
-            }
+            // Last: a change of the settings while the title runs needs it,
+            // the start does not.
+            reset_hook(base, mode);
             true
         }
         Err(e) => {

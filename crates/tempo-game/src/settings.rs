@@ -388,6 +388,13 @@ impl Setting {
             .or_else(|| title_default(self.key))
     }
 
+    /// The part of a whole the choice of `value` is by its text: `1/2` as 0.5. `None` for a
+    /// value that is no choice's.
+    pub fn part(&self, value: f64) -> Option<f64> {
+        let choice = self.choices.iter().find(|c| c.value == value)?;
+        number(choice.text)
+    }
+
     /// Whether the option is given at the launch, by its environment variable: one the layer
     /// reads once, at its start ([`When::Start`]). Its value is the file's like any other's;
     /// the launcher gives it in the variable at Play, and a change in the menu waits for the
@@ -408,8 +415,15 @@ pub fn title_default(key: &str) -> Option<&'static str> {
         "gamma" => "15",
         "motion_blur_limit" => "16",
         "motion_blur_scale" => "1",
-        _ => return None,
+        _ => return default_done(key),
     })
+}
+
+/// What the title does with one of its fields as it comes, where the value in
+/// the field does not say it: the scaling mode is 1/1 there, and the title's
+/// own upscaler renders at two thirds (docs/notes/title-render-size.md).
+pub fn default_done(key: &str) -> Option<&'static str> {
+    (key == "scaling_mode").then_some("2/3")
 }
 
 /// An option given at the launch alone has a variable to be given by.
@@ -856,7 +870,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Upscaling,
         label: "Upscaler",
-        about: "What brings the rendered picture up to the output size: NVIDIA DLSS, AMD FSR, Intel XeSS (the launcher's System page installs it) or DittoSR (not included). Off, the game's own upscaler renders at two thirds of the output size. DLSS on an AMD or Intel card gives FSR.",
+        about: "What brings the rendered picture up to the output size: NVIDIA DLSS, AMD FSR, Intel XeSS (the launcher's System page installs it) or DittoSR (not included). Off, the game's own upscaler works from the render scale below, two thirds of the output size by default. DLSS on an AMD or Intel card gives FSR.",
         target: Target::Upscaler,
         choices: &[
             c("off", 0.0),
@@ -1104,8 +1118,10 @@ pub const SETTINGS: &[Setting] = &[
         key: "scaling_mode",
         page: Page::Upscaling,
         label: "Render scale",
-        about: "The game's own render size as a share of the output's. Not used while an upscaler of the row above is chosen.",
-        // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q.
+        about: "The size the game renders at, as a share of the output's: two thirds by default, as on the console; 1/1 renders at the output's size and costs the most. Not used while an upscaler of the row above is chosen.",
+        // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q. The title's own upscaler
+        // puts two thirds over it, so the layer gives it to that too (`tempo_gpu::dlss`
+        // `ask_own_scale`; docs/notes/title-render-size.md).
         target: field(0x594, Kind::I32),
         choices: &[
             c("1/1", 0.0),

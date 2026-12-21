@@ -530,7 +530,7 @@ fn change(s: &mut State, o: usize, to: Pick) {
     let when = match opt.when(s.live) {
         w @ (When::Now | When::Reset) if !def.target.in_block() => {
             opt.running = to;
-            super::ours(def.target, to.map(|i| def.choices[i].value));
+            super::ours(def, to.map(|i| def.choices[i].value));
             if w == When::Now {
                 "at once, by the layer"
             } else {
@@ -541,6 +541,7 @@ fn change(s: &mut State, o: usize, to: Pick) {
         w @ (When::Now | When::Reset) => {
             opt.queued = Some(to);
             QUEUED.store(true, std::sync::atomic::Ordering::Release);
+            super::ours(def, to.map(|i| def.choices[i].value));
             if w == When::Now {
                 "at once"
             } else {

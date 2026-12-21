@@ -1,6 +1,7 @@
 //! NVIDIA DLSS or AMD FSR in place of the title's FidelityFX upscaler,
 //! when the player picks one: the default is the title's own, and
-//! `TEMPO_UPSCALER=off` leaves the title unhooked.
+//! `TEMPO_UPSCALER=off` keeps it for the run, at the render scale asked for
+//! ([`ask_own_scale`]).
 //!
 //! The title calls FidelityFX through four imports of
 //! `amd_fidelityfx_loader_xbox.dll`; `apps/tempo` puts [`create_context`],
@@ -57,7 +58,7 @@ use crate::object::This;
 
 /// The title's upscaler is answered by DLSS or FSR where the host has one
 /// (checked when the title loads; with neither, the title keeps its own).
-/// `TEMPO_UPSCALER=off` leaves the title's own, unhooked.
+/// `TEMPO_UPSCALER=off` leaves the title's own.
 pub fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -81,6 +82,8 @@ pub const XESS: u32 = 5;
 /// one), and the render size as a part of the output size (an `f32`'s bits).
 static ASKED_UPSCALER: AtomicU32 = AtomicU32::new(OWN);
 static ASKED_SCALE: AtomicU32 = AtomicU32::new(0x3F00_0000);
+/// The same for the title's own upscaler ([`ask_own_scale`]); 0 for the title's own size.
+static ASKED_OWN_SCALE: AtomicU32 = AtomicU32::new(0);
 
 /// What the title is answered with: the scale's bits, the upscaler above
 /// them ([`UPSCALER_SHIFT`]); nothing until the title first asks.
@@ -204,7 +207,12 @@ fn pick(asked: u32, ready: impl Fn(u32) -> bool) -> u32 {
 }
 
 fn asked_for() -> u64 {
-    u64::from(ASKED_SCALE.load(Relaxed)) | u64::from(asked_upscaler()) << UPSCALER_SHIFT
+    let upscaler = asked_upscaler();
+    let scale = match upscaler {
+        OWN => &ASKED_OWN_SCALE,
+        _ => &ASKED_SCALE,
+    };
+    u64::from(scale.load(Relaxed)) | u64::from(upscaler) << UPSCALER_SHIFT
 }
 
 /// Asks for an upscaler: [`OWN`], [`DLSS`], [`FSR`], [`DITTO`] or [`XESS`]; `None` (or any
@@ -239,6 +247,16 @@ pub fn missing(upscaler: u32, why: &str) {
 /// reset.
 pub fn ask_scale(scale: f64) {
     ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
+}
+
+/// Asks for a render size of `scale` of the output size while the title's
+/// own upscaler is the one; `None` for the title's own, two thirds. The
+/// title has a scaling mode for it among its settings, but puts its
+/// upscaler's two thirds over the size it makes of that mode, so the mode
+/// alone changes nothing (docs/notes/title-render-size.md). From any thread,
+/// taken at the title's frame reset.
+pub fn ask_own_scale(scale: Option<f64>) {
+    ASKED_OWN_SCALE.store(scale.map_or(0, |s| (s as f32).to_bits()), Relaxed);
 }
 
 /// The title's frame reset is hooked ([`resetting`] is called from it) and
@@ -379,7 +397,7 @@ pub fn resetting() {
         tracing::info!(
             upscaler = name(upscaler_of(asked)),
             scale = f32::from_bits(asked as u32),
-            "upscaler: the settings' choice taken at the title's frame reset"
+            "upscaler: the settings' choice taken at the title's frame reset (a scale of 0: the title's own, two thirds)"
         );
     }
 }
@@ -426,6 +444,45 @@ fn held_scale(width: i32, height: i32, scale: f64) -> f64 {
 fn render_side(output: i32, scale: f64) -> i32 {
     let lines = (f64::from(output) * scale / f64::from(GRID) + 0.5).floor() as i32;
     lines.min(output / GRID).max(1) * GRID
+}
+
+/// The render size of the title's own upscaler for an output of `width` x
+/// `height`: `title`'s, or the part taken ([`ask_own_scale`]) on the title's
+/// grid, as [`render_size`].
+pub fn own_render_size(title: (i32, i32), width: i32, height: i32) -> (i32, i32) {
+    let taken = taken();
+    let scale = match upscaler_of(taken) {
+        OWN => f64::from(f32::from_bits(taken as u32)),
+        _ => 0.0,
+    };
+    own_sized(title, width, height, scale)
+}
+
+/// [`own_render_size`] at the scale `asked`, 0 for the title's own.
+fn own_sized(title: (i32, i32), width: i32, height: i32, asked: f64) -> (i32, i32) {
+    if asked <= 0.0 {
+        return title;
+    }
+    let scale = held_scale(width, height, asked);
+    (render_side(width, scale), render_side(height, scale))
+}
+
+/// The sizes the title was last given, said once for each: what it renders
+/// at, what its upscaler makes of it, and the output's. `None` for an
+/// upscaled size that is the output's (DLSS and FSR).
+pub fn sizes(render: (i32, i32), upscaled: Option<(i32, i32)>, output: (i32, i32)) {
+    static SAID: Mutex<[(i32, i32); 3]> = Mutex::new([(0, 0); 3]);
+    let upscaled = upscaled.unwrap_or(output);
+    let now = [render, upscaled, output];
+    let was = std::mem::replace(&mut *SAID.lock().unwrap_or_else(|e| e.into_inner()), now);
+    if was != now {
+        tracing::info!(
+            render = format_args!("{}x{}", render.0, render.1),
+            upscaled = format_args!("{}x{}", upscaled.0, upscaled.1),
+            output = format_args!("{}x{}", output.0, output.1),
+            "render size: what the title renders at, what its upscaler makes of it, and the output"
+        );
+    }
 }
 
 // FidelityFX API constants (`ffx_api.h`, `ffx_upscale.h`).
@@ -2659,7 +2716,7 @@ mod reactive_mask_tests {
 /// sizes off the grid.
 #[cfg(test)]
 mod lit_tiles_tests {
-    use super::{GRID, MAX_TILES, held_scale, render_side};
+    use super::{GRID, MAX_TILES, held_scale, own_sized, render_side};
 
     /// The render size for an output at the scale asked for.
     fn sized(width: i32, height: i32, scale: f64) -> (i32, i32) {
@@ -2697,6 +2754,17 @@ mod lit_tiles_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_titles_own_upscaler_renders_at_the_part_asked_for() {
+        let title = (2560, 1440);
+        let at = |scale| own_sized(title, 3840, 2160, scale);
+        assert_eq!(at(0.0), title); // nothing asked: the title's own
+        assert_eq!(at(1.0), (3840, 2160));
+        assert_eq!(at(f64::from(2.0f32 / 3.0)), title);
+        assert_eq!(at(0.5), (1920, 1088)); // 1080 lines to the title's grid
+        assert_eq!(own_sized((0, 0), 5120, 1440, 1.0), (4096, 1152));
     }
 
     #[test]

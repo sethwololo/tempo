@@ -380,6 +380,18 @@ pub struct UpscalerMode {
     /// output height)`, the FidelityFX object's render size: the output
     /// size times 0.6667 when the device class is 6, times 1.0 otherwise.
     pub render_size: Function,
+    /// The same entry of the title's own upscaler (6): the output size
+    /// times the object's render ratio (`+0x90`, held between 0.2 and 1).
+    /// The class's set-up writes that ratio, 0.6667, at every reset, just
+    /// after the title made the size its settings' scaling mode asks for,
+    /// which is so never used (docs/notes/title-render-size.md).
+    pub own_render_size: Function,
+    /// The entry after it, `(upscaler, *width, *height, output width,
+    /// output height)`: the size the title's own upscaler gives, what is
+    /// drawn after it is drawn at. The output size times the larger of the
+    /// render ratio and the console's (`+0x94`): 0.6667 but on a Series S,
+    /// where it is 1.
+    pub own_upscaled_size: Function,
     /// `frame_reset_cb_output_render_size()`, the frame reset's callback
     /// that sets the output and the render size from the current settings
     /// and the upscaler's answer: the first that makes anything again
@@ -1910,6 +1922,18 @@ const HOOKS: &[Hooks] = &[Hooks {
             rva: 0x28E_F680,
             // push r14, rsi, rdi, rbx.
             entry: &[0x41, 0x56, 0x56, 0x57, 0x53],
+            rip_relative: &[],
+        },
+        // vmovss xmm0, [rcx+90h].
+        own_render_size: Function {
+            rva: 0x7E_9440,
+            entry: &[0xC5, 0xFA, 0x10, 0x81, 0x90, 0x00, 0x00, 0x00],
+            rip_relative: &[],
+        },
+        // vmovss xmm1, [rcx+94h].
+        own_upscaled_size: Function {
+            rva: 0x7E_9380,
+            entry: &[0xC5, 0xFA, 0x10, 0x89, 0x94, 0x00, 0x00, 0x00],
             rip_relative: &[],
         },
         reset_sizes: Function {
