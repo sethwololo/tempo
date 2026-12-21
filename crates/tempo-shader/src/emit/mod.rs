@@ -102,6 +102,8 @@ mod bitcode;
 #[cfg(test)]
 mod buffer_tests;
 pub(crate) mod by_hash;
+#[cfg(all(test, windows))]
+mod reference_tests;
 pub use by_hash::{code_key, rules_for};
 mod container;
 mod counted;

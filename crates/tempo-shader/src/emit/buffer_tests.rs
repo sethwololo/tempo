@@ -122,7 +122,7 @@ fn normalized_quotients_are_nearest_for_every_code() {
 }
 
 #[cfg(windows)]
-mod gpu {
+pub(super) mod gpu {
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
@@ -136,15 +136,15 @@ mod gpu {
     };
     use crate::{io, ir, resource, structure};
 
-    const S_ENDPGM: u32 = 0xBF81_0000;
+    pub(in crate::emit) const S_ENDPGM: u32 = 0xBF81_0000;
 
     /// SOP1 `s_mov_b32 sdst, src0`.
-    const fn s_mov_b32(sdst: u8, src0: u8) -> u32 {
+    pub(in crate::emit) const fn s_mov_b32(sdst: u8, src0: u8) -> u32 {
         0xBE80_0000 | (sdst as u32) << 16 | 0x03 << 8 | src0 as u32
     }
 
     /// SMEM `s_load_dwordx4 s[dst:dst+3], s[base:base+1], 0` (soffset = null).
-    const fn s_load_dwordx4(dst: u8, base: u8) -> [u32; 2] {
+    pub(in crate::emit) const fn s_load_dwordx4(dst: u8, base: u8) -> [u32; 2] {
         [
             0x3D << 26 | 0x02 << 18 | (dst as u32) << 6 | (base as u32 >> 1),
             125 << 25,
@@ -152,12 +152,16 @@ mod gpu {
     }
 
     /// VOP1 `op vdst, src0` (`src0`: 0..105 = SGPR, 256..511 = VGPR).
-    const fn vop1(op: u16, vdst: u8, src0: u16) -> u32 {
+    pub(in crate::emit) const fn vop1(op: u16, vdst: u8, src0: u16) -> u32 {
         0x7E00_0000 | (vdst as u32) << 17 | (op as u32) << 9 | (src0 as u32 & 0x1FF)
     }
 
     /// MUBUF `buffer_store_dword vdata, off, s[srsrc:srsrc+3], 0 offset:byte_off`.
-    const fn buffer_store_dword(vdata: u8, srsrc: u8, byte_off: u16) -> [u32; 2] {
+    pub(in crate::emit) const fn buffer_store_dword(
+        vdata: u8,
+        srsrc: u8,
+        byte_off: u16,
+    ) -> [u32; 2] {
         [
             0x38 << 26 | 0x1C << 18 | (byte_off as u32 & 0xFFF),
             0x80 << 24 | ((srsrc as u32 >> 2) & 0x1F) << 16 | (vdata as u32) << 8,
@@ -399,7 +403,7 @@ mod gpu {
 
     /// One GPU test at a time (several at once on WARP have hung or
     /// crashed the test process in cool_fox's runs).
-    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(in crate::emit) static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn scalar_uint_table_uav_emits_integer_load_and_full_mask_store() {
@@ -459,7 +463,7 @@ mod gpu {
         }
     }
 
-    fn device(warp: bool) -> Result<Host, String> {
+    pub(in crate::emit) fn device(warp: bool) -> Result<Host, String> {
         let err = |e: windows::core::Error| e.message().to_string();
         // SAFETY: plain D3D12/DXGI calls with valid out pointers.
         unsafe {
@@ -498,7 +502,7 @@ mod gpu {
         }
     }
 
-    fn buffer(
+    pub(in crate::emit) fn buffer(
         device: &ID3D12Device,
         bytes: u64,
         heap: D3D12_HEAP_TYPE,
@@ -535,7 +539,7 @@ mod gpu {
         r.expect("a buffer")
     }
 
-    fn transition(
+    pub(in crate::emit) fn transition(
         r: &ID3D12Resource,
         from: D3D12_RESOURCE_STATES,
         to: D3D12_RESOURCE_STATES,
@@ -576,7 +580,7 @@ mod gpu {
     /// Points the one-view table at root parameter `param`
     /// ([`one_view_table`]) at a raw view of the whole of `resource`,
     /// written at `index` in `heap`: an SRV, or a UAV with `uav`.
-    fn bind_table(
+    pub(in crate::emit) fn bind_table(
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
         heap: &ID3D12DescriptorHeap,
