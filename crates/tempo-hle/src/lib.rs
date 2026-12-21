@@ -35,6 +35,7 @@ mod look;
 pub mod modules;
 pub mod mouselook;
 pub mod picker;
+pub mod population;
 pub mod rainrange;
 mod registry;
 pub mod rtrays;

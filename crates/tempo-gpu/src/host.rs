@@ -9397,12 +9397,23 @@ fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {
     }
 }
 
-/// The flags of a present at interval 0 ([`TEARING`]).
-pub(crate) fn present_flags() -> DXGI_PRESENT {
-    if TEARING.load(Ordering::Relaxed) {
-        DXGI_PRESENT_ALLOW_TEARING
-    } else {
-        DXGI_PRESENT(0)
+/// The `vsync` option: whether a frame waits for the screen's refresh.
+static VSYNC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The next frames wait for the screen's refresh, or go to it when they are made.
+pub fn ask_vsync(on: bool) {
+    VSYNC.store(on, Ordering::Relaxed);
+}
+
+/// The interval and the flags of the next present. DLSS frame generation through Streamline
+/// spaces its frames itself and refuses an interval of 1 on some drivers: under V-sync its
+/// presents name no tearing instead.
+pub(crate) fn present_how() -> (u32, DXGI_PRESENT) {
+    match VSYNC.load(Ordering::Relaxed) {
+        true if crate::skodar::generating() > 0 => (0, DXGI_PRESENT(0)),
+        true => (1, DXGI_PRESENT(0)),
+        false if TEARING.load(Ordering::Relaxed) => (0, DXGI_PRESENT_ALLOW_TEARING),
+        false => (0, DXGI_PRESENT(0)),
     }
 }
 
@@ -10457,7 +10468,8 @@ impl Host {
                 let _zone = tempo_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
                 crate::xefg::before_present();
-                presented(p.swap_chain.Present(0, present_flags()));
+                let (interval, flags) = present_how();
+                presented(p.swap_chain.Present(interval, flags));
                 swap_present = called.elapsed();
                 crate::xefg::after_present();
                 crate::skodar::presented();

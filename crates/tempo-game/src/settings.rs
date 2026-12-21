@@ -59,7 +59,10 @@ pub enum Grade {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     /// A field of the title's settings block, at this offset.
-    Field { at: usize, kind: Kind },
+    Field {
+        at: usize,
+        kind: Kind,
+    },
     /// The render size while an upscaler of ours answers the title's, as
     /// a part of the output size (`apps/tempo` `fsr_render_size`).
     UpscalerScale,
@@ -112,15 +115,35 @@ pub enum Target {
     /// right, 2 bottom left, 3 bottom right), its size (0.75 to 2) and how opaque its ground is
     /// (0.25 to 1).
     PerfOverlay(Overlay),
+    /// Whether a frame waits for the screen's refresh (`tempo_gpu::host` `ask_vsync`): 0 off, 1 on.
+    Vsync,
+    /// How far the world is drawn, as a part of the title's own: the fields [`Target::drawn`]
+    /// names, where the player has not chosen one of them alone.
+    DrawScale,
+    /// How many people, and how many cars, driven and parked, the city holds, as a part of the
+    /// title's own (`tempo_hle::population`): 0 to 1.5.
+    PeopleDensity,
+    TrafficDensity,
+    /// How far a controller's stick reaches in play, as a part of its own push
+    /// (`tempo_hle` `gameinput::sticks`): 0.5 to 1.5.
+    StickSensitivity(Stick),
+    /// The strength of a DualSense's adaptive triggers (`tempo_hle` `gameinput::playstation`):
+    /// 0 weak, 1 medium, 2 the title's own.
+    TriggerStrength,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
-    OutputSize { width_at: usize, height_at: usize },
+    OutputSize {
+        width_at: usize,
+        height_at: usize,
+    },
     /// One of the layer's switches, read from its variable once at the
     /// start (where `Setting::env` names it; each choice's
     /// [`Choice::variable`] is what it is given). `default` says what the
     /// layer does when it is not given.
-    Launch { default: &'static str },
+    Launch {
+        default: &'static str,
+    },
 }
 
 impl Target {
@@ -160,6 +183,12 @@ impl Target {
             Target::PerfOverlay(Overlay::Corner) => Some("top left"),
             Target::PerfOverlay(Overlay::Scale) => Some("100%"),
             Target::PerfOverlay(Overlay::Opacity) => Some("75%"),
+            Target::Vsync => Some("off"),
+            Target::DrawScale
+            | Target::PeopleDensity
+            | Target::TrafficDensity
+            | Target::StickSensitivity(_) => Some("100%"),
+            Target::TriggerStrength => Some("strong"),
             Target::Launch { default } => Some(default),
         }
     }
@@ -168,7 +197,7 @@ impl Target {
     /// of the layer's own options).
     pub const fn in_block(self) -> bool {
         match self {
-            Target::Field { .. } | Target::OutputSize { .. } => true,
+            Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => true,
             Target::UpscalerScale
             | Target::Reflex
             | Target::Upscaler
@@ -186,9 +215,32 @@ impl Target {
             | Target::HudPlacement
             | Target::HudScale
             | Target::PerfOverlay(_)
+            | Target::Vsync
+            | Target::PeopleDensity
+            | Target::TrafficDensity
+            | Target::StickSensitivity(_)
+            | Target::TriggerStrength
             | Target::Launch { .. } => false,
         }
     }
+
+    /// What [`Target::DrawScale`] makes of the option of `key` whose value is the title's `own`:
+    /// objects and grass kept to that part of their distance, small things left out at a size
+    /// that much larger. `None` for an option it has no part in.
+    pub fn drawn(key: &str, own: f64, scale: f64) -> Option<f64> {
+        match key {
+            "lod_scale" | "grass_lod" => Some(own * scale),
+            "small_cull_threshold" => Some(own / scale),
+            _ => None,
+        }
+    }
+}
+
+/// A controller's stick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stick {
+    Left,
+    Right,
 }
 
 /// A size as one number, a [`Choice`]'s value for [`Target::OutputSize`]:
@@ -374,6 +426,40 @@ const QUALITY_OR_OFF: &[Choice] = &[
     c("medium", 1.0),
     c("high", 2.0),
     c("ultra", 3.0),
+];
+
+/// A part of the title's own, 50 % to 150 % of it.
+const HALF_TO_HALF_MORE: &[Choice] = &[
+    c("50%", 0.5),
+    c("60%", 0.6),
+    c("70%", 0.7),
+    c("80%", 0.8),
+    c("90%", 0.9),
+    c("100%", 1.0),
+    c("110%", 1.1),
+    c("120%", 1.2),
+    c("130%", 1.3),
+    c("140%", 1.4),
+    c("150%", 1.5),
+];
+/// The same from none at all.
+const NONE_TO_HALF_MORE: &[Choice] = &[
+    c("0%", 0.0),
+    c("10%", 0.1),
+    c("20%", 0.2),
+    c("30%", 0.3),
+    c("40%", 0.4),
+    c("50%", 0.5),
+    c("60%", 0.6),
+    c("70%", 0.7),
+    c("80%", 0.8),
+    c("90%", 0.9),
+    c("100%", 1.0),
+    c("110%", 1.1),
+    c("120%", 1.2),
+    c("130%", 1.3),
+    c("140%", 1.4),
+    c("150%", 1.5),
 ];
 
 const fn field(at: usize, kind: Kind) -> Target {
@@ -708,6 +794,70 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: None,
+    },
+    Setting {
+        key: "vsync",
+        label: "V-sync",
+        about: "Keeps the picture from tearing, for a little more input delay.",
+        target: Target::Vsync,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    // (the names of these and what they are for, from vodka's `crates/larp-game/src/settings.rs`)
+    Setting {
+        key: "draw_scale",
+        label: "View distance",
+        about: "Objects, grass and small things at once. Lower gives more frames, above all in the city.",
+        target: Target::DrawScale,
+        choices: HALF_TO_HALF_MORE,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "crowd_density",
+        label: "Pedestrians",
+        about: "Fewer people in the street ease the CPU in crowded places.",
+        target: Target::PeopleDensity,
+        choices: NONE_TO_HALF_MORE,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "traffic_density",
+        label: "Traffic",
+        about: "Fewer cars ease the CPU in crowded places.",
+        target: Target::TrafficDensity,
+        choices: NONE_TO_HALF_MORE,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "right_stick_sensitivity",
+        label: "Right stick",
+        about: "The speed of the camera.",
+        target: Target::StickSensitivity(Stick::Right),
+        choices: HALF_TO_HALF_MORE,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "left_stick_sensitivity",
+        label: "Left stick",
+        about: "How movement answers.",
+        target: Target::StickSensitivity(Stick::Left),
+        choices: HALF_TO_HALF_MORE,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "ds_trigger_strength",
+        label: "Trigger strength",
+        about: "Strong is the PS5's.",
+        target: Target::TriggerStrength,
+        choices: &[c("light", 0.0), c("medium", 1.0), c("strong", 2.0)],
+        when: When::Now,
+        env: Some("TEMPO_DS_TRIGGER_STRENGTH"),
     },
     Setting {
         key: "frame_generation",
@@ -1194,6 +1344,45 @@ pub const SETTINGS: &[Setting] = &[
         "TEMPO_NO_DOF",
         "on",
         &[v("on", 1.0, ""), v("off", 0.0, "1")],
+    ),
+    launch(
+        "heat_haze",
+        "Heat haze",
+        "The air that shimmers over hot asphalt and engines.",
+        "TEMPO_NO_HEAT_HAZE",
+        "on",
+        &[v("on", 1.0, ""), v("off", 0.0, "1")],
+    ),
+    launch(
+        "aim_vignette",
+        "Vignette when aiming and speeding",
+        "Darkens the corners while you aim or drive fast.",
+        "TEMPO_NO_AIM_VIGNETTE",
+        "on",
+        &[v("on", 1.0, ""), v("off", 0.0, "1")],
+    ),
+    launch(
+        "game_language",
+        "Game language",
+        "The language of the game's texts and subtitles.",
+        "TEMPO_GAME_LANGUAGE",
+        "windows",
+        // (the languages the title's own manifest lists, one of each)
+        &[
+            v("windows", 0.0, ""),
+            v("en", 1.0, "en-US"),
+            v("pt-br", 2.0, "pt-BR"),
+            v("es", 3.0, "es-ES"),
+            v("es-mx", 4.0, "es-MX"),
+            v("fr", 5.0, "fr-FR"),
+            v("de", 6.0, "de-DE"),
+            v("it", 7.0, "it-IT"),
+            v("pl", 8.0, "pl-PL"),
+            v("ru", 9.0, "ru-RU"),
+            v("ko", 10.0, "ko-KR"),
+            v("zh-tw", 11.0, "zh-TW"),
+            v("zh-cn", 12.0, "zh-CN"),
+        ],
     ),
     launch(
         "language",

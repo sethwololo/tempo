@@ -57,6 +57,7 @@ pub(crate) fn f10_open() -> bool {
 mod script;
 mod sdl;
 mod stats;
+pub(crate) mod sticks;
 
 /// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID.
 pub fn playstation_pad_present() -> bool {
@@ -151,10 +152,15 @@ pub fn set_dualsense_haptics_gain_db(db: f32) {
     let _ = db;
 }
 
-/// The adaptive-trigger strength live (`strong`, `medium`, `weak`, `off`;
-/// `TEMPO_DS_TRIGGER_STRENGTH` at the start). larpcity 018661f.
-pub fn set_dualsense_trigger_intensity(spec: &str) {
-    playstation::set_live_trigger_intensity(spec);
+/// The adaptive triggers' strength from now on, as the `ds_trigger_strength` option has it: 0
+/// light, 1 medium, the title's own otherwise. After larpcity 018661f.
+pub(crate) fn ask_trigger_strength(strength: Option<f64>) {
+    use ps5_trigger::Intensity;
+    playstation::ask_trigger_intensity(match strength {
+        Some(0.0) => Intensity::Light,
+        Some(1.0) => Intensity::Medium,
+        _ => Intensity::Strong,
+    });
 }
 
 /// Stops rumble and releases the DualSense adaptive triggers on every open
@@ -1098,6 +1104,7 @@ impl Hub {
         let keys = record_keys(keys);
         let (pad, keys) = menu_input(merged(&pads), perf_key(keys));
         let (pad, keys) = held_at_menu((pad, keys));
+        let pad = sticks::shaped(pad, crate::mouselook::playing_with_pad);
         let events = self.state().poll(&self.devices, pad, keys);
         stats::polled();
         self.deliver(events);

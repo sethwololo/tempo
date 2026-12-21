@@ -179,8 +179,8 @@ pub mod wcheap;
 mod writers;
 
 pub use host::{
-    alt_enter, dress_window, on_defer_workers, on_every_report, on_failure, on_frame_thread,
-    on_report, on_window_input, window_input,
+    alt_enter, ask_vsync, dress_window, on_defer_workers, on_every_report, on_failure,
+    on_frame_thread, on_report, on_window_input, window_input,
 };
 pub use hostmem::title_wc_heap;
 pub use output_mode::set_present_size;
