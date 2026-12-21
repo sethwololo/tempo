@@ -226,11 +226,17 @@ fn tier(device: &ID3D12Device) -> i32 {
     // capture: a replay builds the structures again in buffers it maps itself, and one of a
     // capture with reserved buffers stopped the card in a structure build (NVIDIA Nsight
     // Graphics 2026.4 under Proton; whether the mappings are why is not shown).
-    if tier >= D3D12_TILED_RESOURCES_TIER_1.0 && tempo_switch::flag!("TEMPO_RT_WHOLE") {
+    // With PIX's capture library in the process too: it refuses a reserved buffer of
+    // acceleration structures at its making ("PIX doesn't support reserved acceleration
+    // structure resources"), and the frame it then wrote was not one it could open
+    // (docs/notes/frame-replay.md).
+    if tier >= D3D12_TILED_RESOURCES_TIER_1.0
+        && (tempo_switch::flag!("TEMPO_RT_WHOLE") || crate::pix::capturing())
+    {
         tracing::info!(
             tier,
-            "TEMPO_RT_WHOLE: ray tracing's structure memory and positions' pool are made whole although the host \
-             device has tiled resources"
+            "TEMPO_RT_WHOLE or PIX's capture library: ray tracing's structure memory and positions' pool are made whole \
+             although the host device has tiled resources"
         );
         tier = 0;
         TIER.store(tier, Ordering::Relaxed);

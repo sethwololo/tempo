@@ -45,6 +45,11 @@ and the two ends must agree. `tempo-shader/src/emit/reference_tests.rs` runs the
 tree's DXIL on the card, a lane a dispatch, and holds the list of the instructions that leave
 their models there ([notes/reference-cases-on-the-card.md](notes/reference-cases-on-the-card.md)).
 
+A frame is kept to look at again by PIX's capture library (`TEMPO_PIX`, `tempo-gpu/src/pix.rs`):
+the layer asks it for the frame after a present, and the file replays outside the game, event by
+event, to the same picture ([notes/frame-replay.md](notes/frame-replay.md)). It replays the host's
+calls, not the title's: it shows what a frame did, and does not run a changed layer over it.
+
 ## Principles
 
 1. **One way to do each thing.** A feature a player chooses is a row of `tempo_game::settings`,

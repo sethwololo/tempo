@@ -3561,7 +3561,13 @@ fn aftermath_wanted() -> bool {
 
 pub(crate) fn names_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| dred_on() || aftermath_wanted() || tempo_switch::flag!("TEMPO_NAME_OBJECTS"))
+    *ON.get_or_init(|| {
+        dred_on()
+            || aftermath_wanted()
+            || tempo_switch::flag!("TEMPO_NAME_OBJECTS")
+            // (a captured frame is read by its objects' names)
+            || crate::pix::capturing()
+    })
 }
 
 /// Names a host object for such a report ([`names_on`]).
@@ -8507,7 +8513,14 @@ impl HostList {
     #[cfg(feature = "diagnostics")]
     fn note(&self, what: impl FnOnce() -> String, range: Option<(u64, u64)>) {
         if !dred_on() {
-            crate::capture::op(std::ptr::from_ref(self) as usize, what);
+            if crate::pix::capturing() {
+                // (a captured frame's events are read by these markers)
+                let what = what();
+                crate::capture::op(std::ptr::from_ref(self) as usize, || what.clone());
+                self.marker(what, range);
+            } else {
+                crate::capture::op(std::ptr::from_ref(self) as usize, what);
+            }
             return;
         }
         {
@@ -8537,7 +8550,9 @@ impl HostList {
     /// command of the layer's own has no marker before it.
     #[cfg(not(feature = "diagnostics"))]
     pub(crate) fn note_program(&self, what: impl FnOnce() -> String) {
-        if dred_on() {
+        // (with PIX's capture library in the process too: a captured
+        // frame's events are read by these markers, `crate::pix`)
+        if dred_on() || crate::pix::capturing() {
             self.marker(what(), None);
         }
     }
@@ -10341,6 +10356,7 @@ impl Host {
     ) -> Option<bool> {
         let _zone = tempo_tracy::zone!("present: copy and Present");
         let entered = std::time::Instant::now();
+        crate::pix::present(frame);
         let texture = &shown.texture;
         // SAFETY: a live resource.
         let desc = unsafe { texture.GetDesc() };
