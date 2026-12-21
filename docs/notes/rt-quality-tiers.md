@@ -190,6 +190,42 @@ Source: observed — 2026-12-20, the same card and scene: the picture, and the l
 from the running title. That the vectors are the cause, and the high tier's ranges as finite
 values for them (`[1, 2]` and `[0, 0.25]`): larp-frontier `crates/larp-hle/src/rtultra.rs`,
 after larp-rt-ultra 2.0.0. The same source says the reflections' teardown frees two of its
-tile arrays' shared entries twice with a full-rate trace; not seen here (no run changed the
-tier while it ran).
+tile arrays' shared entries twice with a full-rate trace; the next section shows the arrays
+shared.
 Used by: `tempo_hle::rtrays` (`make_finite`, `tearing_down`).
+
+## Leaving the ultra tier while the title runs leaves its tile arrays shared and its probes' spacing
+
+The reflections hold two pairs of tile arrays, three u64 each: buffers at `<exe>+0x876E640` and
+`<exe>+0x876E680`, their views at `<exe>+0x876E660` and `<exe>+0x876E6A0`. At a half-size trace
+the first and the second of a pair name different tiles. The reset that starts a full-size trace
+copies the second array of each pair into the first and leaves the first's own tiles where they
+are, neither freed nor used. The reset that starts a half-size trace makes the first array's
+tiles again from what it holds, and keeps a tile that fits: given the second's, the first keeps
+them. So after `global_illumination_quality` goes from `ultra` back to a lower tier while the
+title runs, both arrays name the same tiles at the half size, and cars, lorries and shaded walls
+are covered by a grid of light squares about 32 pixels apart (2560x1440 render) that stays until
+the title is closed.
+
+With the first arrays given back their own tiles at the reset's entry where they hold the
+second's, the reset keeps them (the same six pointers stay after it) and the picture has no
+squares, through two changes to `ultra` and back. The teardown frees both arrays of each pair:
+given back the first's own there too, each tile is freed once.
+
+The i32 at `<exe>+0x6B4DC88` holds 32 when the title starts; the ultra tier makes it 8, and
+back at the medium tier it stays 8. The frame then keeps the cost of four of the global
+illumination's programs that the medium tier does not run (`8cb27ccf2d50c606`,
+`4078fdca31351a73`, `17e736204a05a105`, `cb6adcc6da2613ff`), about 2.3 ms a frame of the card's
+time at 2560x1440, for as long as the title runs. Made 32 again at each reset's entry, after
+`ultra` and back the frame takes what it took before (the card's frame 16.55 ms before, 16.6 to
+16.7 after each of two returns) and none of the four runs.
+
+Source: observed — 2026-12-21, GeForce RTX 4090, 2560x1440 render and output, the save's street
+with the clock and the title stopped (a script of the VISE mod), the setting changed from the
+F10 menu's code: the four arrays read from the running title at each state (a read of the
+process this tree started) and the pictures; the reset's code read where it writes the first
+arrays (`<exe>+0x1EECDF0` to `<exe>+0x1EECE96`); the title's whole data section read at each
+state, and the card's time by program (`TEMPO_CARD_TIMES=1`, `TEMPO_CARD_MARKS=off`). That `<exe>+0x6B4DC88` is the probes' spacing
+and only ever shrinks: larp-frontier `crates/larp-hle/src/rtultra.rs`.
+Used by: `tempo_hle::rtrays` (`own_tiles`, `RtTiers::least_spacing`).
+
