@@ -155,6 +155,7 @@
   "launcher.mods.the_game_is_running_a_mod": "El juego se está ejecutando: un mod se activa o desactiva después de cerrarlo.",
   "launcher.mods.the_mods_load_from_the_top": "Los mods se cargan de arriba abajo, y las flechas mueven uno en ese orden: de un archivo que traen dos de ellos, se carga el del que está más arriba.",
   "launcher.mods.unpack_each_mods_download_here_as": "Descomprime aquí la descarga de cada mod en una carpeta propia: sus archivos quedan juntos y tiene su propio interruptor abajo. Los archivos sueltos puestos aquí como indican las instrucciones de un mod para la carpeta de mods de una capa también se cargan, y un instalador que pide la carpeta acepta esta ruta.",
+  "launcher.mods.while_this_is_off_none_loads": "Mientras esté desactivado, no se carga ninguno de los mods de abajo.",
   "launcher.play.all_settings": "Todos los ajustes",
   "launcher.play.all_settings_away_from_their_default": "Todos los ajustes, {0} cambiados",
   "launcher.play.browse": "Examinar…",

@@ -341,11 +341,11 @@ pub const SAFE_MODE: &[(&str, &str)] = &[
     ("TEMPO_UPSCALER", "off"),
     ("TEMPO_FRAME_GENERATION", "0"),
     ("TEMPO_REFLEX", "off"),
-    (NO_MODS_VAR, "1"),
+    (MODS_VAR, "0"),
 ];
 
-/// The variable of the `mods` option: set, no mod is loaded.
-pub const NO_MODS_VAR: &str = "TEMPO_NO_MODS";
+/// The variable of the `mods` option: without it no mod is loaded.
+pub const MODS_VAR: &str = "TEMPO_MODS";
 
 /// The variable of the `safe_mode` option.
 pub const SAFE_MODE_VAR: &str = "TEMPO_SAFE_MODE";
@@ -1235,9 +1235,9 @@ pub const SETTINGS: &[Setting] = &[
         "mods",
         "Mods",
         "Loads the mods that are on in the Mods page.",
-        NO_MODS_VAR,
-        "on",
-        &[v("on", 1.0, ""), v("off", 0.0, "1")],
+        MODS_VAR,
+        "off",
+        &[v("off", 0.0, ""), v("on", 1.0, "1")],
     ),
     launch(
         "movies",

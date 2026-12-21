@@ -155,6 +155,7 @@
   "launcher.mods.the_game_is_running_a_mod": "The game is running: a mod is turned on or off after it closes.",
   "launcher.mods.the_mods_load_from_the_top": "The mods load from the top down, and the arrows move one in that order: of a file two of them bring, the upper one's is loaded.",
   "launcher.mods.unpack_each_mods_download_here_as": "Unpack each mod's download here as a folder of its own: its files stay together, and it has its own switch below. Loose files put here as a mod's instructions say for a layer's mods folder load too, and an installer that asks for the folder takes this path.",
+  "launcher.mods.while_this_is_off_none_loads": "While this is off, none of the mods below is loaded.",
   "launcher.play.all_settings": "All settings",
   "launcher.play.all_settings_away_from_their_default": "All settings, {0} away from default",
   "launcher.play.browse": "Browse…",

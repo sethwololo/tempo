@@ -155,6 +155,7 @@
   "launcher.mods.the_game_is_running_a_mod": "Das Spiel läuft: Eine Mod wird erst ein- oder ausgeschaltet, nachdem es beendet ist.",
   "launcher.mods.the_mods_load_from_the_top": "Die Mods werden von oben nach unten geladen, und die Pfeile verschieben einen in dieser Reihenfolge: Von einer Datei, die zwei von ihnen mitbringen, wird die des oberen geladen.",
   "launcher.mods.unpack_each_mods_download_here_as": "Entpacke den Download jedes Mods hier in einen eigenen Ordner: Seine Dateien bleiben zusammen, und er hat unten seinen eigenen Schalter. Lose Dateien, die hier so abgelegt werden, wie die Anleitung eines Mods es für den Mods-Ordner einer Schicht sagt, werden ebenfalls geladen, und ein Installer, der nach dem Ordner fragt, nimmt diesen Pfad.",
+  "launcher.mods.while_this_is_off_none_loads": "Solange dies aus ist, wird keine der Mods unten geladen.",
   "launcher.play.all_settings": "Alle Einstellungen",
   "launcher.play.all_settings_away_from_their_default": "Alle Einstellungen, {0} geändert",
   "launcher.play.browse": "Durchsuchen…",

@@ -155,6 +155,7 @@
   "launcher.mods.the_game_is_running_a_mod": "ゲームを実行中です：MOD のオン・オフはゲームを閉じてから切り替わります。",
   "launcher.mods.the_mods_load_from_the_top": "MOD は上から順に読み込まれ、矢印でその順番を変えられます。2 つの MOD が同じファイルを含む場合は、上にある MOD のものが読み込まれます。",
   "launcher.mods.unpack_each_mods_download_here_as": "各 MOD のダウンロードを、それぞれ専用のフォルダーとしてここに展開してください。ファイルがまとまったままになり、下に専用のスイッチが付きます。MOD の説明どおりにレイヤーの MOD フォルダー向けとしてここへ置いたばらのファイルも読み込まれ、フォルダーを尋ねるインストーラーにはこのパスを指定できます。",
+  "launcher.mods.while_this_is_off_none_loads": "これがオフの間、下の Mod は読み込まれません。",
   "launcher.play.all_settings": "すべての設定",
   "launcher.play.all_settings_away_from_their_default": "すべての設定（変更済み {0}）",
   "launcher.play.browse": "参照…",
