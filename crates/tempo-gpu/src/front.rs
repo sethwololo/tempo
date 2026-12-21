@@ -260,7 +260,7 @@ fn class_sets() -> &'static (Vec<u32>, Vec<u32>) {
 // ---------------------------------------------------------------- bandaid: TEMPO_CORES=smt
 //
 // Both hardware threads of a fast core were busy most of the time in heavy scenes, so each ran at
-// about two thirds of a core. `TEMPO_CORES=smt` (off by default; it includes `spill`): from the host's description
+// about two thirds of a core. `TEMPO_CORES=smt` (the default; it includes `spill`): from the host's description
 // (CPU sets: logical processor, core, efficiency class), the fast class's cores are split into their first hardware
 // threads ("primaries") and the others ("siblings"); the slower classes stay as they are. The title's frame-critical
 // threads (its job pool placed on console processors 0-7, the threads it places on all fourteen (the render and
@@ -364,7 +364,7 @@ fn smt_sets() -> &'static Option<SmtSets> {
 pub(crate) fn smt_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let asked = std::env::var("TEMPO_CORES").is_ok_and(|v| v.trim() == "smt");
+        let asked = tempo_switch::value_or("TEMPO_CORES", "smt").as_deref() == Some("smt");
         let on = asked && smt_sets().is_some();
         if asked {
             tracing::info!(
@@ -492,7 +492,7 @@ fn smt_said() -> String {
 // ---------------------------------------------------------------- bandaid: TEMPO_XLATE_PLACE=slow-first
 //
 // In heavy scenes, while the title's workers fill the fast processors, the slow ones can stand idle about
-// half the time. `TEMPO_XLATE_PLACE=slow-first` (off by default): work nobody waits for prefers the host's lowest
+// half the time. `TEMPO_XLATE_PLACE=slow-first` (the default): work nobody waits for prefers the host's lowest
 // efficiency class (CPU sets, a preference the scheduler keeps where it can): the translating threads while no
 // execute waits for a translation (when one does, they prefer the highest class until every such wait has ended,
 // with the raise of [`boost`]), and the layer's frame threads off the chain (feed-send, land, batch, textures; they
@@ -504,7 +504,7 @@ pub(crate) fn slow_first() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         // (bandaid: `TEMPO_PLACE=demand` keeps every worker pool on the slow side by default too, [`demand_on`].)
-        let asked = std::env::var("TEMPO_XLATE_PLACE").is_ok_and(|v| v.trim() == "slow-first") || demand_asked();
+        let asked = tempo_switch::value_or("TEMPO_XLATE_PLACE", "slow-first").as_deref() == Some("slow-first") || demand_asked();
         let on = asked && !lowest_sets().is_empty() && !highest_sets().is_empty();
         if asked {
             tracing::info!(
@@ -1028,9 +1028,9 @@ pub(crate) fn critical_once() {
 //
 // In a traced heavy scene the game thread that makes tempo's pieces (the title's streaming and resource
 // thread, normal priority 8) lost its core while runnable 15-25 ms a frame, most often to a title worker of pool A
-// at priority 10 freshly woken; tempo-heap-ahead (8) likewise. `TEMPO_NO_BOOST=1` (off by default): the system's
+// at priority 10 freshly woken; tempo-heap-ahead (8) likewise. `TEMPO_NO_BOOST` (on by default, `off` turns it off): the system's
 // dynamic boosts of a woken thread are turned off for the whole process (`SetProcessPriorityBoost`), so a woken
-// thread runs at its own priority. `TEMPO_CHAIN_PRIO=above|highest` (off by default): the threads that make tempo's
+// thread runs at its own priority. `TEMPO_CHAIN_PRIO=above|highest` (`title` by default): the threads that make tempo's
 // pieces (at their first making, `crate::pieces`) and tempo-heap-ahead run at THREAD_PRIORITY_ABOVE_NORMAL (1) or
 // THREAD_PRIORITY_HIGHEST (2), never lowered (a thread already at that or more is left as it is). By role, not by
 // processor. Counted in the placement line.
@@ -1038,7 +1038,7 @@ pub(crate) fn critical_once() {
 fn no_boost_once() {
     static DONE: OnceLock<()> = OnceLock::new();
     DONE.get_or_init(|| {
-        if !tempo_switch::flag!("TEMPO_NO_BOOST") {
+        if !tempo_switch::flag!("TEMPO_NO_BOOST", on) {
             return;
         }
         #[link(name = "kernel32")]
@@ -1051,7 +1051,7 @@ fn no_boost_once() {
     });
 }
 
-/// bandaid, `TEMPO_CORES=spill` (off by default; `fast` otherwise, `tempo_hle`'s placement): the threads the title
+/// bandaid, `TEMPO_CORES=spill` (part of `smt`, the default; `fast` otherwise, `tempo_hle`'s placement): the threads the title
 /// itself runs under normal priority, and the layer's frame threads that are not the chain's (all but
 /// tempo-heap-ahead and tempo-relay), are not bound to the better cores and may run on every processor of the process;
 /// the title's other threads stay as `fast` binds them. A thread the title runs low is unbound when the threads'
@@ -1061,7 +1061,7 @@ pub(crate) fn spill_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         // (bandaid: `smt` includes `spill`.)
-        let asked = std::env::var("TEMPO_CORES").is_ok_and(|v| matches!(v.trim(), "spill" | "smt"));
+        let asked = matches!(tempo_switch::value_or("TEMPO_CORES", "smt").as_deref(), Some("spill" | "smt"));
         let on = asked && !lowest_sets().is_empty();
         if asked {
             tracing::info!(
@@ -1106,10 +1106,10 @@ fn unbind(thread: isize) -> bool {
 fn chain_mode() -> i32 {
     static MODE: OnceLock<i32> = OnceLock::new();
     *MODE.get_or_init(
-        || match std::env::var("TEMPO_CHAIN_PRIO").as_deref().map(str::trim) {
-            Ok("above") => 1,
-            Ok("highest") => 2,
-            Ok("title") => -1,
+        || match tempo_switch::value_or("TEMPO_CHAIN_PRIO", "title").as_deref() {
+            Some("above") => 1,
+            Some("highest") => 2,
+            Some("title") => -1,
             _ => 0,
         },
     )

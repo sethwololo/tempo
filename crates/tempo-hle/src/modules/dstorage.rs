@@ -1704,20 +1704,20 @@ fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
 //
 // In a heavy scene the storage threads took about 47 ms of processor a frame, 57 % of it in zlib_rs's streaming
 // inflate. A request's zlib stream is inflated whole into a buffer of known size, which is the case libdeflate's
-// whole-buffer decompressor is made for. `TEMPO_INFLATE=libdeflate` (off by default: zlib_rs, as before) inflates with
+// whole-buffer decompressor is made for. `TEMPO_INFLATE=libdeflate` (the default; `off`: zlib_rs, as before) inflates with
 // libdeflate 1.27 (`tempo_deflate`, built from its sources, its fast paths chosen at run time), one decompressor a
 // thread; `check` inflates with both, gives zlib_rs's bytes, and compares the results exactly (DEFLATE is exact: any
 // difference is an error, said). The same answers as before: the stream must end within the buffer (it may be
 // shorter); anything else is invalid data. Every 5 s a line says the MB inflated a second, the ms a second and the
 // MB/s of each path.
 
-/// `TEMPO_INFLATE`: 0 zlib_rs, 1 libdeflate, 2 check; read once.
+/// `TEMPO_INFLATE`: 0 zlib_rs (`off`), 1 libdeflate (the default), 2 check; read once.
 fn inflate_mode() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let m = match std::env::var("TEMPO_INFLATE").as_deref().map(str::trim) {
-            Ok("libdeflate") => 1,
-            Ok("check") => 2,
+        let m = match tempo_switch::value_or("TEMPO_INFLATE", "libdeflate").as_deref() {
+            Some("libdeflate") => 1,
+            Some("check") => 2,
             _ => 0,
         };
         if m != 0 {

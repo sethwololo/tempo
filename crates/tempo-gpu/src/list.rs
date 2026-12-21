@@ -614,7 +614,7 @@ fn barrier_notes(this: This, n: &crate::defer::Notes, run: &[(u32, u32)]) {
     }
 }
 
-/// bandaid (`TEMPO_REPLAY=lean`, off by default): [`replay`] with the host list and the draw state's
+/// bandaid (`TEMPO_REPLAY=lean`, the default; `off` is the earlier replay): [`replay`] with the host list and the draw state's
 /// lock taken once for a run of notes that go to the state, not once a note (47,800 notes a frame in the heavy
 /// scene), and the heaps of a note on the stack. The lock is let go before every note whose entry point takes the
 /// list or the state itself (close, indirect executions, barrier groups, clears, copies, writes). The thread has the
@@ -622,7 +622,7 @@ fn barrier_notes(this: This, n: &crate::defer::Notes, run: &[(u32, u32)]) {
 fn replay_lean_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_REPLAY").is_ok_and(|v| v.trim() == "lean");
+        let on = tempo_switch::value_or("TEMPO_REPLAY", "lean").as_deref() == Some("lean");
         if on {
             tracing::info!("deferred lists: notes replayed with the state's lock held over runs of notes (TEMPO_REPLAY=lean)");
         }

@@ -1124,7 +1124,7 @@ fn patches() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let is = tempo_switch::flag!("TEMPO_PATCH_CLZERO");
+            let is = tempo_switch::flag!("TEMPO_PATCH_CLZERO", on);
             ON.store(if is { 2 } else { 1 }, Relaxed);
             is
         }

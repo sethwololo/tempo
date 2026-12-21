@@ -53,7 +53,7 @@ mod poolheap;
 // bandaid (`TEMPO_DRIVER_CACHE_TRIM`): NVIDIA's mapped shader cache out of our working set, from larp-dilih 1.1.
 mod drivercache;
 pub mod heapfeed;
-// bandaid: the fed heap's copies read from title memory in place (`TEMPO_INPLACE`, off by default).
+// bandaid: the fed heap's copies read from title memory in place (`TEMPO_INPLACE`, on by default).
 mod bufobj;
 pub mod bvh;
 pub mod capture;

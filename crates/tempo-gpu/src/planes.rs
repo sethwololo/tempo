@@ -373,7 +373,7 @@ pub(crate) fn record(
 
 type Surface<'a> = (&'a ID3D12Resource, DXGI_FORMAT);
 
-/// `TEMPO_PLANE_COMPOSITE=1` (off by default): the present's two planes, the scene (`video`, not the
+/// `TEMPO_PLANE_COMPOSITE` (on by default, `off` turns it off): the present's two planes, the scene (`video`, not the
 /// window's whole picture) and the interface (`ui`) over it, drawn in one draw, in place of a draw of
 /// the scene and a second blending the interface over it: one full-window pass less on the card. The
 /// picture matches the two draws' to within a level of rounding. False (nothing recorded; the caller
@@ -413,7 +413,7 @@ pub(crate) fn record_composite(
 fn plane_composite() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_PLANE_COMPOSITE");
+        let on = tempo_switch::flag!("TEMPO_PLANE_COMPOSITE", on);
         if on {
             tracing::info!("present planes: the scene and interface planes drawn in one draw (TEMPO_PLANE_COMPOSITE=1)");
         }

@@ -1,5 +1,5 @@
 //! bandaid: the once-a-frame pass over the view heap's buffer views made ahead of the frame,
-//! by a thread of ours, into a host list of its own (`TEMPO_HEAP_AHEAD=1`, off by default;
+//! by a thread of ours, into a host list of its own (`TEMPO_HEAP_AHEAD`, on by default, `off` turns it off;
 //! needs submissions sent ahead, `crate::host::late`).
 //!
 //! Why: the pass (`crate::draw::State::heap_pass`: 750 slots looked at, 6,700 spans of memory
@@ -97,11 +97,11 @@ fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether the pass is made ahead of the frame (`TEMPO_HEAP_AHEAD=1`).
+/// Whether the pass is made ahead of the frame (`TEMPO_HEAP_AHEAD`, on by default).
 #[inline]
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| tempo_switch::flag!("TEMPO_HEAP_AHEAD") && started())
+    *ON.get_or_init(|| tempo_switch::flag!("TEMPO_HEAP_AHEAD", on) && started())
 }
 
 /// `TEMPO_HEAP_AHEAD=order`: the order alone is put right, with no thread of ours. The pass stays where it is made

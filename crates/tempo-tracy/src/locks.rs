@@ -380,7 +380,7 @@ static MADE_HELD: [[AtomicU64; 2]; SITES] = [const { [const { AtomicU64::new(0) 
 /// [`made_handover`]: times a thread stood aside, nanoseconds it did.
 static MADE_ASIDE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
-/// `TEMPO_MADE_YIELD=1` (off by default): the heap pass and a submission, which make slot after slot,
+/// `TEMPO_MADE_YIELD` (on by default, `off` turns it off): the heap pass and a submission, which make slot after slot,
 /// stand aside after a making while another thread is asleep for `made` ([`made_handover`]).
 #[inline]
 pub fn made_yield() -> bool {
@@ -389,7 +389,7 @@ pub fn made_yield() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let on = tempo_switch::flag!("TEMPO_MADE_YIELD");
+            let on = tempo_switch::flag!("TEMPO_MADE_YIELD", on);
             ON.store(if on { 2 } else { 1 }, Relaxed);
             on
         }
@@ -616,7 +616,7 @@ pub fn report(frames: f64) -> Option<String> {
 // In a traced heavy scene the game thread that makes tempo's pieces runs at the title's priority 7 and holds the
 // pieces' lock and a host heap's `made` lock while preempted by the title's workers at 10 (its holds of the pieces'
 // lock off-core 64 % of the time waited for, of `made` 40 %), and the present thread (15), the heap pass and the
-// recording threads wait behind it. `TEMPO_LOCK_BOOST=1` (off by default): priority inheritance for those locks. A
+// recording threads wait behind it. `TEMPO_LOCK_BOOST` (on by default, `off` turns it off): priority inheritance for those locks. A
 // holder notes its thread (a handle opened once per thread) when it takes the lock; a taker that finds the lock
 // held raises the holder to the boost level (the title's top worker level, told by `tempo_gpu`'s `front`, never
 // above it) when the holder runs lower, and the holder puts its own priority back when it lets go. The free path
@@ -665,7 +665,7 @@ pub fn boost_on() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let on = cfg!(windows) && tempo_switch::flag!("TEMPO_LOCK_BOOST");
+            let on = cfg!(windows) && tempo_switch::flag!("TEMPO_LOCK_BOOST", on);
             ON.store(if on { 2 } else { 1 }, Relaxed);
             on
         }

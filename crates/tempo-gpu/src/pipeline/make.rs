@@ -524,7 +524,7 @@ fn waits_for_all() -> bool {
 // pipelines skipped for, the frames each was missing (median and longest, over those made since the last line); the
 // first 16 pipelines skipped for are said with their programs.
 
-/// bandaid, `TEMPO_COMPILE_ASYNC=1` (off by default here; on by default in larp-dilih 1.2.3 and DelusionFix, whose
+/// bandaid, `TEMPO_COMPILE_ASYNC` (on by default, `off` turns it off; on by default in larp-dilih 1.2.3 and DelusionFix too, whose
 /// rule it is): a draw whose pipeline is not made yet is skipped while the workers make it (asked for ahead of the
 /// queue), so no title thread waits for a compile, whatever the draw writes; the culling chain, compute and bakes
 /// (`Pending::lasting`) and passes over the screen still wait. Wider than `TEMPO_PIPE_SKIP=wide`, which also waits
@@ -532,7 +532,7 @@ fn waits_for_all() -> bool {
 fn compile_async() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_COMPILE_ASYNC").is_ok_and(|v| matches!(v.trim(), "1" | "on"));
+        let on = matches!(tempo_switch::value_or("TEMPO_COMPILE_ASYNC", "1").as_deref(), Some("1" | "on"));
         if on {
             tracing::info!("pipelines: a draw whose pipeline is not made yet is skipped while the workers make it (TEMPO_COMPILE_ASYNC=1)");
         }
@@ -552,9 +552,9 @@ fn pipe_skip() -> bool {
 fn pipe_skip_mode() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let m = match std::env::var("TEMPO_PIPE_SKIP").as_deref().map(str::trim) {
-            Ok("colour") => 1,
-            Ok("wide") => 2,
+        let m = match tempo_switch::value_or("TEMPO_PIPE_SKIP", "wide").as_deref() {
+            Some("colour") => 1,
+            Some("wide") => 2,
             _ => 0,
         };
         match m {
@@ -1218,7 +1218,7 @@ fn first_draw() -> bool {
     })
 }
 
-/// bandaid, `TEMPO_WARM=used` (off by default; larp-dilih's default rule, `warm --used`): the start makes every
+/// bandaid, `TEMPO_WARM=used` (the default, larp-dilih's default rule, `warm --used`; `all` or `off` makes every one): the start makes every
 /// compute pipeline and only the graphics pipelines (and quad mask variants) a draw of an earlier run asked for
 /// (the `TEMPO_PIPE_PRELOAD` file); the others, listed or created by the title, are made at their first draw. With
 /// every listed one queued, a start made some 102,000 pipelines (most read back from their blobs) over its first
@@ -1227,7 +1227,7 @@ fn first_draw() -> bool {
 fn warm_used() -> Option<&'static HashSet<String>> {
     static USED: OnceLock<Option<HashSet<String>>> = OnceLock::new();
     USED.get_or_init(|| {
-        if std::env::var("TEMPO_WARM").map(|v| v.trim().to_owned()).as_deref() != Ok("used") {
+        if tempo_switch::value_or("TEMPO_WARM", "used").as_deref() != Some("used") {
             return None;
         }
         if super::created::preload_file().is_none() {
@@ -1807,13 +1807,13 @@ fn hand_priority(p: &Pending, level: i32) {
     }
 }
 
-/// bandaid, `TEMPO_MESH_WARM=1` (off by default): see [`warm_mesh`]. In a heavy scene a frame of 2.9 s
+/// bandaid, `TEMPO_MESH_WARM` (on by default, `off` turns it off): see [`warm_mesh`]. In a heavy scene a frame of 2.9 s
 /// and one of 0.8 s were a translating thread inside `DispatchMesh`, in the driver, for a mesh pipeline the title
 /// had made in play: the driver compiles a mesh pipeline at its first draw, not at its creation.
 fn mesh_warm() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_MESH_WARM");
+        let on = tempo_switch::flag!("TEMPO_MESH_WARM", on);
         if on {
             tracing::info!("pipelines: mesh pipelines made in play are drawn with once on the worker that made them (TEMPO_MESH_WARM=1)");
         }

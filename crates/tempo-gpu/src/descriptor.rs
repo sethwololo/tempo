@@ -992,7 +992,7 @@ fn ownerless_cap() -> usize {
         std::env::var("TEMPO_OWNERLESS_VIEWS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(if tempo_switch::flag!("TEMPO_VIEW_LEAKS") {
+            .unwrap_or(if tempo_switch::flag!("TEMPO_VIEW_LEAKS", on) {
                 1 << 20
             } else {
                 0

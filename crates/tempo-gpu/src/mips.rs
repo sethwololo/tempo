@@ -2022,7 +2022,7 @@ pub(crate) fn submission() {
     with_mips(|m| m.store.trim());
 }
 
-/// bandaid, `TEMPO_TEX_AHEAD=1` (off by default): a mip handle's texture is
+/// bandaid, `TEMPO_TEX_AHEAD` (on by default, `off` turns it off): a mip handle's texture is
 /// made where its read lands and is detiled ([`landed`], on the storage
 /// worker that served the read), before its upload is queued, in place of
 /// at the first submission that drains the upload (`Host::mips_send`, under
@@ -2032,7 +2032,7 @@ pub(crate) fn submission() {
 pub(crate) fn tex_ahead() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_TEX_AHEAD");
+        let on = tempo_switch::flag!("TEMPO_TEX_AHEAD", on);
         if on {
             tracing::info!("mip handles: textures are made where their reads land, ahead of the submission (TEMPO_TEX_AHEAD=1)");
         }

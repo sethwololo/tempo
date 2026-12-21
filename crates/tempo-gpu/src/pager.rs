@@ -475,7 +475,7 @@ struct State {
     kept: u32,
 }
 
-/// bandaid, `TEMPO_ARENA_KEEP=<MB>` (off by default): up to that many MB of
+/// bandaid, `TEMPO_ARENA_KEEP=<MB>` (256 by default; `off` or `0` keeps none): up to that many MB of
 /// the arena's pages given back stay committed, in place of a decommit
 /// (`VirtualFree`) at each block or small page given back and a commit of
 /// fresh pages, zero-filled by the system at their first touch, at the next
@@ -488,7 +488,7 @@ struct State {
 fn keep_pages() -> u32 {
     static PAGES: OnceLock<u32> = OnceLock::new();
     *PAGES.get_or_init(|| {
-        let mb: u64 = std::env::var("TEMPO_ARENA_KEEP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let mb: u64 = tempo_switch::value_or("TEMPO_ARENA_KEEP", "256").and_then(|v| v.parse().ok()).unwrap_or(0);
         let pages = (mb.min(1 << 20) << 20) / PAGE as u64;
         if pages > 0 {
             tracing::info!(

@@ -149,7 +149,7 @@ struct State {
     running: bool,
 }
 
-/// bandaid, `TEMPO_AUDIO_HELPER=fast` (off by default): the layer's audio helper threads (`TEMPO_APU_AHEAD`'s Opus
+/// bandaid, `TEMPO_AUDIO_HELPER=fast` (the default): the layer's audio helper threads (`TEMPO_APU_AHEAD`'s Opus
 /// decodes, `TEMPO_DSP_AHEAD`'s reverb) run as Windows' multimedia scheduler's "Pro Audio" task (above normal,
 /// not the slow class preferred) instead of below normal on the slow class, and the Opus helper lets each
 /// connection's lock go after every command. The title's mixer waits on them; at below normal on a busy
@@ -157,7 +157,7 @@ struct State {
 pub(crate) fn helper_fast() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_AUDIO_HELPER").is_ok_and(|v| v.trim() == "fast");
+        let on = tempo_switch::value_or("TEMPO_AUDIO_HELPER", "fast").as_deref() == Some("fast");
         if on {
             tracing::info!(
                 "audio: the layer's audio helper threads run as \"Pro Audio\" (multimedia scheduler), on any processor, \
@@ -203,7 +203,7 @@ enum Cmd {
     Process(Process),
 }
 
-/// bandaid, `TEMPO_OPUS` (off by default: opus-pure, as before): `lib` decodes with the reference
+/// bandaid, `TEMPO_OPUS` (`lib` by default; `off`: opus-pure, as before): `lib` decodes with the reference
 /// library (libopus 1.5.2, `tempo_opus`, built from its sources with its own x86 fast paths chosen at run time);
 /// `check` decodes every packet with both, gives the title opus-pure's samples, and counts the packets whose
 /// samples differ by more than a small tolerance (two float decoders need not agree bit for bit), by packet size,
@@ -214,13 +214,13 @@ enum Dec {
     Check(OpusDecoder, tempo_opus::Decoder, Vec<f32>),
 }
 
-/// `TEMPO_OPUS`: 0 opus-pure, 1 lib, 2 check; read once.
+/// `TEMPO_OPUS`: 0 opus-pure (`off`), 1 lib (the default), 2 check; read once.
 fn opus_mode() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| {
-        let m = match std::env::var("TEMPO_OPUS").as_deref().map(str::trim) {
-            Ok("lib") => 1,
-            Ok("check") => 2,
+        let m = match tempo_switch::value_or("TEMPO_OPUS", "lib").as_deref() {
+            Some("lib") => 1,
+            Some("check") => 2,
             _ => 0,
         };
         if m != 0 {
@@ -891,7 +891,7 @@ pub extern "system" fn XApuGetResultCount(handle: *mut Connection, total: *mut u
     (state.results.len() + state.pending.len() + usize::from(state.running)) as u32
 }
 
-/// bandaid (`TEMPO_APU_AHEAD=1`, off by default): the title's audio commands (the Opus decodes, about
+/// bandaid (`TEMPO_APU_AHEAD`, on by default, `off` turns it off): the title's audio commands (the Opus decodes, about
 /// 7.6 ms a frame inside `XApuEnqueueCommand` on the title's busiest worker) are run after the enqueue by a thread of
 /// ours at below-normal priority that prefers the slow class (`tempo_gpu::background_thread`), in queue order per
 /// connection; the dequeue that finds its result not run yet runs it on the title's thread as before (counted). The
@@ -904,7 +904,7 @@ mod ahead {
     pub(super) fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| {
-            let on = tempo_switch::flag!("TEMPO_APU_AHEAD");
+            let on = tempo_switch::flag!("TEMPO_APU_AHEAD", on);
             if on {
                 tracing::info!(
                     "audio decoder: commands run after the enqueue on a thread of the layer's, below normal priority, the \

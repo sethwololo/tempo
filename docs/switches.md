@@ -85,7 +85,7 @@ start.
 | `TEMPO_XESS_JITTER=negate` | XeSS is given the title's jitter with its sign turned, to look for a sign slip (`crate::xess`). |
 | `TEMPO_PERF_OVERLAY` | The performance overlay's level at the start, over the settings' row: `off`, `compact`, `standard` or `detailed` (`0` and `1`, the earlier values, are off and standard). F9 goes through the levels. |
 | `TEMPO_D3D12_ADAPTER` | The host card: its index, or a part of its name in any case, in place of the default adapter. |
-| `TEMPO_CORES` | Thread placement: `fast` (default; the title's threads on the host's better cores), `title` (the title's masks passed on), `free` (nothing bound). |
+| `TEMPO_CORES` | Thread placement: `smt` (the default: `fast`, with the frame-critical threads on the first hardware thread of the fast cores and the threads the title runs low free of the binding, `docs/bandaid.md`), `fast` (the title's threads on the host's better cores), `title` (the title's masks passed on), `free` (nothing bound). |
 | `TEMPO_SUBRENDER_WORKERS` | Recording threads, 6 to 8 (5 leaves the title's count). |
 | `TEMPO_ALIAS_SHARE=1` or `0` | The title's alias pool shares host memory between its resources, or not, whatever the card's budget. |
 | `TEMPO_RT_POSITIONS_MB` | The ray-tracing positions pool, in MiB (1 to 4095). |
@@ -384,5 +384,4 @@ reflections) as that variant.
 | Switch | What it is |
 |---|---|
 | `TEMPO_RELAUNCHED_FROM` | In a relaunched `tempo`: an inherited handle of the process it replaces. |
-| `TEMPO_DEFAULTS_OFF` | The default switches turned off at the start (set empty or `off`), by name: a `tempo` the title relaunches leaves them off too. |
 | `TEMPO_EASTER_EGG=1` | Set by the launcher when its Easter egg toggle is on: a short loop beside the pipelines' progress over the game (`tempo_theme::easter_egg`). |

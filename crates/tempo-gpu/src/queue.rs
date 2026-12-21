@@ -227,7 +227,7 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 // ---------------------------------------------------------------- bandaid: TEMPO_EXEC_BATCH
 //
-// `TEMPO_EXEC_BATCH=<n>` (off by default; `1` means 4): from the frame's n-th ExecuteCommandLists on, a graphics
+// `TEMPO_EXEC_BATCH=<n>` (`1` by default, which means 4; `off` or `0` batches nothing): from the frame's n-th ExecuteCommandLists on, a graphics
 // or compute execute whose lists need no cut (no wait inside, `crate::list::cut_list`), asked for no heap pass
 // list (`crate::heapahead::wants`), on a queue that holds nothing, takes its lists from the title's lists as a
 // submission sent ahead does (`crate::list::detach`) and returns: the lists wait in a batch with those of the
@@ -285,8 +285,8 @@ const BATCH_AFTER: std::time::Duration = std::time::Duration::from_micros(500);
 fn batch_from() -> u64 {
     static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        let n = match std::env::var("TEMPO_EXEC_BATCH").ok().map(|v| v.trim().to_owned()).as_deref() {
-            None | Some("" | "0") => 0,
+        let n = match tempo_switch::value_or("TEMPO_EXEC_BATCH", "1").as_deref() {
+            None | Some("0") => 0,
             Some("1") => 4,
             Some(n) => n.parse::<u64>().unwrap_or(0).clamp(2, 64),
         };
@@ -1684,9 +1684,11 @@ mod tests {
 
         let (q, gate, signalled) = (make_queue(), make_fence(0), make_fence(0));
         assert_eq!(refs(gate), 1);
-        assert_eq!(wait(q, gate, 1), S_OK);
+        // (The calls as done, by the title's thread or the line's: `wait` and `signal` hand them to
+        // the line behind the title where it runs, `crate::behind`.)
+        line_wait(q, gate, 1);
         assert_eq!(refs(gate), 2, "held wait must retain its fence");
-        assert_eq!(signal(q, signalled, 3), S_OK);
+        line_signal(q, signalled, 3);
         assert_eq!(refs(signalled), 2, "held signal must retain its fence");
 
         // Title releases its own reference while the wait is still queued:
@@ -1710,7 +1712,7 @@ mod tests {
 
         // Releasing a queue that still holds a pending wait drops its fence reference.
         let (q, gate) = (make_queue(), make_fence(0));
-        assert_eq!(wait(q, gate, 1), S_OK);
+        line_wait(q, gate, 1);
         assert_eq!(refs(gate), 2);
         assert_eq!(release_com(q), 0);
         assert_eq!(

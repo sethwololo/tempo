@@ -1,5 +1,5 @@
-//! `TEMPO_BUFFER_AHEAD=report|1` (off by default; unset, each hook is one
-//! cached load and today's code runs; nothing enters the shader-cache key).
+//! `TEMPO_BUFFER_AHEAD=report|1` (`1` by default; `off`, each hook is one
+//! cached load and the earlier code runs; nothing enters the shader-cache key).
 //!
 //! A buffer's host copy is made at its first fetch (`crate::shadow::find` /
 //! `found`): flight Z13 measured that fetch up to 199 ms inside a draw's
@@ -48,12 +48,12 @@ use std::time::{Duration, Instant};
 
 use crate::shadow::Shadow;
 
-/// 0 off (unset, `0`/`off`, the default), 1 report, 2 on (`1`) (read once). (On by default in larp-dilih
-/// 1.2.3, where this comes from; off here until measured.)
+/// 0 off (`0`/`off`), 1 report, 2 on (`1`, the default) (read once). (On by default in larp-dilih
+/// 1.2.3 too, where this comes from.)
 fn mode() -> u8 {
     static M: OnceLock<u8> = OnceLock::new();
     *M.get_or_init(|| {
-        let v = std::env::var("TEMPO_BUFFER_AHEAD").unwrap_or_default();
+        let v = tempo_switch::value_or("TEMPO_BUFFER_AHEAD", "1").unwrap_or_default();
         let m = match v.trim() {
             "0" | "off" => 0,
             "report" => 1,

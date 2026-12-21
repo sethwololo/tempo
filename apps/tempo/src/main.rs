@@ -266,108 +266,25 @@ fn pgo_writer() {
         });
 }
 
-/// bandaid's switches, which a plain `tempo run <exe> --execute` starts with: its code's defaults with its
-/// launch script's additions, the set measured at 45-60 fps in the city (`docs/bandaid.md`, "Default
-/// switches").
-/// Each is set only if the environment does not name it already, so a value set by the user wins; a
-/// value set to the empty string or to `off` turns the default off (the variable is then removed, as if
-/// it had never been set, and named in [`DEFAULTS_OFF`]).
-const DEFAULT_SWITCHES: &[(&str, &str)] = &[
-    ("TEMPO_DEFER", "1"),
-    ("TEMPO_DEFER_WORKERS", "8"),
-    ("TEMPO_INSN_RECORD", "1"),
-    ("TEMPO_D3D12_BACKGROUND", "0"),
-    ("TEMPO_PATCH_CLZERO", "1"),
-    ("TEMPO_FEED_COPY", "unlocked"),
-    ("TEMPO_HEAP_LOOKS", "lean"),
-    ("TEMPO_HEAP_AHEAD", "1"),
-    ("TEMPO_FEED_SEND", "prepared"),
-    ("TEMPO_TRIM", "1"),
-    ("TEMPO_QOS", "high"),
-    ("TEMPO_REPLAY", "lean"),
-    ("TEMPO_EXEC_BATCH", "1"),
-    ("TEMPO_OPUS", "lib"),
-    ("TEMPO_INFLATE", "libdeflate"),
-    ("TEMPO_PIECES", "fast"),
-    ("TEMPO_PIECES_TAKE", "apart"),
-    ("TEMPO_TEX_AHEAD", "1"),
-    ("TEMPO_CHAIN_PRIO", "title"),
-    ("TEMPO_LOCK_BOOST", "1"),
-    ("TEMPO_CORES", "smt"),
-    ("TEMPO_XLATE_PLACE", "slow-first"),
-    ("TEMPO_NO_BOOST", "1"),
-    ("TEMPO_ARENA_KEEP", "256"),
-    ("TEMPO_HOST_DEDUPE", "1"),
-    ("TEMPO_EXEC_HELP", "1"),
-    ("TEMPO_BEHIND", "1"),
-    ("TEMPO_COPY_FAST", "1"),
-    ("TEMPO_VIEW_LEAKS", "1"),
-    ("TEMPO_VIEW_FINISH_GUARD", "1"),
-    ("TEMPO_APU_AHEAD", "1"),
-    ("TEMPO_DSP_AHEAD", "1"),
-    ("TEMPO_MADE_YIELD", "1"),
-    ("TEMPO_CARD_MARKS", "lists"),
-    ("TEMPO_MESH_WARM", "1"),
-    ("TEMPO_PIPE_SKIP", "wide"),
-    ("TEMPO_COMPILE_ASYNC", "1"),
-    ("TEMPO_INPLACE", "1"),
-    ("TEMPO_CONTROLS", "mnk"),
-    ("TEMPO_MOUSE_THREAD", "1"),
-    ("TEMPO_AUDIO_HELPER", "fast"),
-    ("TEMPO_WARM", "used"),
-    ("TEMPO_BACKBUFFER_BUDGET", "fit"),
-    ("TEMPO_DRIVER_CACHE_TRIM", "1"),
-    ("TEMPO_COPY_SLABS", "1"),
-    ("TEMPO_ONE_MAKER", "1"),
-    ("TEMPO_BUFFER_AHEAD", "1"),
-    ("TEMPO_PLANE_COMPOSITE", "1"),
-    ("TEMPO_HEAP_COPY_COMPACT", "1"),
-];
-
 /// The file of pipeline keys `TEMPO_PIPE_PRELOAD` names by default: next to the executable when it lies
 /// there, else in the cache folder.
 const PIPE_PRELOAD_FILE: &str = "used-pipelines.txt";
 
-/// The defaults ([`DEFAULT_SWITCHES`], `TEMPO_PIPE_PRELOAD`) turned off at the start, by name, comma
-/// separated: a `tempo` the title relaunches inherits this process's environment, which no longer names
-/// them, and leaves them off too.
-const DEFAULTS_OFF: &str = "TEMPO_DEFAULTS_OFF";
-
-/// Sets [`DEFAULT_SWITCHES`] and `TEMPO_PIPE_PRELOAD` ([`PIPE_PRELOAD_FILE`]) in this process's
-/// environment, as described there.
+/// The two switches whose default is not one value for every run, set in this process's environment
+/// where it does not name them (a value the user set wins; `off` or an empty one leaves the feature
+/// off, and a `tempo` the title relaunches inherits either): `TEMPO_PIPE_PRELOAD`, the file of
+/// [`PIPE_PRELOAD_FILE`], and for `tempo precompile` `TEMPO_WARM=all`, since it makes every listed
+/// pipeline, not only those earlier runs drew with.
+///
+/// Every other default is its reader's own (`tempo_switch::flag!(.., on)`, `tempo_switch::value_or`):
+/// until 2026-12-21 a table here set 49 of bandaid's switches at each start (`docs/bandaid.md`,
+/// "Default switches"), and the code's own defaults were paths no run took.
 fn default_switches() {
-    let inherited = std::env::var(DEFAULTS_OFF).unwrap_or_default();
-    let mut off: Vec<&str> = inherited
-        .split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .collect();
-    let mut wanted = |name: &'static str| {
-        if off.contains(&name) {
-            return false;
-        }
-        match std::env::var_os(name) {
-            None => true,
-            Some(v) if v.is_empty() || v.eq_ignore_ascii_case("off") => {
-                // SAFETY: see below; the same single-threaded start.
-                unsafe { std::env::remove_var(name) };
-                off.push(name);
-                false
-            }
-            Some(_) => false,
-        }
-    };
-    // `tempo precompile` makes every listed pipeline: not only those earlier runs drew with.
-    let precompile = std::env::args().nth(1).as_deref() == Some("precompile");
-    for &(name, value) in DEFAULT_SWITCHES {
-        if precompile && name == "TEMPO_WARM" {
-            continue;
-        }
-        if wanted(name) {
-            // SAFETY: called first thing in `main`, before any thread of this process is started and
-            // before anything reads the environment; nothing else reads or writes it concurrently.
-            unsafe { std::env::set_var(name, value) };
-        }
+    let unset = |name: &str| std::env::var_os(name).is_none();
+    if std::env::args().nth(1).as_deref() == Some("precompile") && unset("TEMPO_WARM") {
+        // SAFETY: called first thing in `main`, before any thread of this process is started and
+        // before anything reads the environment; nothing else reads or writes it concurrently.
+        unsafe { std::env::set_var("TEMPO_WARM", "all") };
     }
     // The file next to the executable when there is one, else the cache folder's (`TEMPO_CACHE_DIR`, else
     // `%LOCALAPPDATA%/tempo/cache`, as the other caches): game-derived data, kept outside the source tree.
@@ -381,15 +298,11 @@ fn default_switches() {
             .ok()?;
         Some(cache.join(PIPE_PRELOAD_FILE))
     });
-    if wanted("TEMPO_PIPE_PRELOAD")
+    if unset("TEMPO_PIPE_PRELOAD")
         && let Some(file) = preload
     {
         // SAFETY: as above.
         unsafe { std::env::set_var("TEMPO_PIPE_PRELOAD", file) };
-    }
-    if !off.is_empty() {
-        // SAFETY: as above.
-        unsafe { std::env::set_var(DEFAULTS_OFF, off.join(",")) };
     }
 }
 

@@ -115,6 +115,25 @@ pub fn word_in<'a>(name: &str, value: Option<&OsStr>, words: &[&'a str]) -> Opti
     found
 }
 
+/// What a word or number switch whose default is one of its own values holds: `default` where
+/// the environment does not name `name`, nothing where it is set empty or to `off` in any case
+/// (the default turned off: the reader's older way), else its value without the surrounding
+/// whitespace. Each call reads the variable again, so a caller that needs a fixed answer caches
+/// it.
+pub fn value_or(name: &str, default: &str) -> Option<String> {
+    value_or_in(std::env::var_os(name).as_deref(), default)
+}
+
+/// [`value_or`] of a value already read.
+fn value_or_in(value: Option<&OsStr>, default: &str) -> Option<String> {
+    let Some(raw) = value else {
+        return Some(default.to_owned());
+    };
+    let lossy = raw.to_string_lossy();
+    let said = lossy.trim();
+    (!said.is_empty() && !said.eq_ignore_ascii_case("off")).then(|| said.to_owned())
+}
+
 /// An on/off switch: off when unset if declared [`Flag::off`], on if declared
 /// [`Flag::on`]; set, an on or off word ([`on`]).
 pub struct Flag {
@@ -352,8 +371,21 @@ fn said(value: Option<&OsStr>) -> Said<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Flag, Said, held_reads, hold, said, value_on, word_in};
+    use super::{Flag, Said, held_reads, hold, said, value_on, value_or_in, word_in};
     use std::ffi::OsStr;
+
+    #[test]
+    fn a_value_with_a_default_is_the_default_unset_nothing_turned_off_and_else_what_is_said() {
+        let of = |v: Option<&str>| value_or_in(v.map(OsStr::new), "lean");
+        assert_eq!(of(None).as_deref(), Some("lean"));
+        assert_eq!(of(Some("")), None);
+        assert_eq!(of(Some(" ")), None);
+        assert_eq!(of(Some("off")), None);
+        assert_eq!(of(Some(" OFF ")), None);
+        // `0` is a value of its own: a reader that counts takes it as a number.
+        assert_eq!(of(Some("0")).as_deref(), Some("0"));
+        assert_eq!(of(Some(" fast ")).as_deref(), Some("fast"));
+    }
 
     /// One test holds a switch: the hold is the process's.
     #[test]

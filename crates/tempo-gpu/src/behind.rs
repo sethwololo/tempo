@@ -264,12 +264,12 @@ pub(crate) fn on_line() -> bool {
     OURS.get()
 }
 
-/// Whether the title's queue calls go through the line (`TEMPO_BEHIND=1`).
+/// Whether the title's queue calls go through the line (`TEMPO_BEHIND`, on by default).
 #[inline]
 pub(crate) fn on() -> bool {
     // (Once: the first asker starts the line's thread.)
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| tempo_switch::flag!("TEMPO_BEHIND") && started())
+    *ON.get_or_init(|| tempo_switch::flag!("TEMPO_BEHIND", on) && started())
 }
 
 /// Starts the line's thread and its watchdog: whether there is a line.

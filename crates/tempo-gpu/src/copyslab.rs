@@ -1,8 +1,8 @@
 //! Host copies of small title buffers cut from standing heaps
 //! (`TEMPO_COPY_SLABS=report|verify|1`), and one maker per new copy
-//! (`TEMPO_ONE_MAKER=report|1`). Both off by default; unset, each hook is one
-//! cached load and today's code runs. (Ported from larp-dilih 1.2.3, where both are on by default;
-//! here they stay off until measured.)
+//! (`TEMPO_ONE_MAKER=report|1`). Both `1` by default; `off`, each hook is one
+//! cached load and the earlier code runs. (Ported from larp-dilih 1.2.3, where both are on by default
+//! too.)
 //!
 //! Why (RESEARCH-SUBMIT-STALL-6DEC.md 0, 4; RESEARCH-CNF-ARCHITECTURE-6DEC.md
 //! 2 rule 7, problem 2.3): the 100-420 ms frames are a recording thread
@@ -114,14 +114,14 @@ fn pieces_per_heap(i: usize) -> u64 {
 
 // ------------------------------------------------------------ switches
 
-/// `TEMPO_COPY_SLABS`: 0 off (unset or `0`, the default), 1 report, 2 verify, 3 live (`1`).
+/// `TEMPO_COPY_SLABS`: 0 off (`off` or `0`), 1 report, 2 verify, 3 live (`1`, the default).
 pub(crate) fn mode() -> u8 {
     static M: OnceLock<u8> = OnceLock::new();
     *M.get_or_init(|| {
-        let m = match std::env::var("TEMPO_COPY_SLABS").as_deref().map(str::trim) {
-            Ok("report") => 1,
-            Ok("verify") => 2,
-            Ok("1" | "on") => 3,
+        let m = match tempo_switch::value_or("TEMPO_COPY_SLABS", "1").as_deref() {
+            Some("report") => 1,
+            Some("verify") => 2,
+            Some("1" | "on") => 3,
             _ => 0,
         };
         if m != 0 {
@@ -160,13 +160,13 @@ fn bound() -> u64 {
     })
 }
 
-/// `TEMPO_ONE_MAKER`: 0 off (unset or `0`, the default), 1 report, 2 live (`1`).
+/// `TEMPO_ONE_MAKER`: 0 off (`off` or `0`), 1 report, 2 live (`1`, the default).
 pub(crate) fn one_maker_mode() -> u8 {
     static M: OnceLock<u8> = OnceLock::new();
     *M.get_or_init(|| {
-        let m = match std::env::var("TEMPO_ONE_MAKER").as_deref().map(str::trim) {
-            Ok("report") => 1,
-            Ok("1" | "on") => 2,
+        let m = match tempo_switch::value_or("TEMPO_ONE_MAKER", "1").as_deref() {
+            Some("report") => 1,
+            Some("1" | "on") => 2,
             _ => 0,
         };
         if m != 0 {

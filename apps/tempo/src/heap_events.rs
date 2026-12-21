@@ -1443,11 +1443,11 @@ unsafe fn map_holds(v: &ViewItems, image: usize, key: u32) -> bool {
 /// How often the finish job was spared an object its map does not hold.
 static UNHELD: AtomicU64 = AtomicU64::new(0);
 
-/// bandaid (`TEMPO_VIEW_FINISH_GUARD=1`, off by default): [`without_unheld`] on.
+/// bandaid (`TEMPO_VIEW_FINISH_GUARD`, on by default, `off` turns it off): [`without_unheld`] on.
 fn finish_guard() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_VIEW_FINISH_GUARD");
+        let on = tempo_switch::flag!("TEMPO_VIEW_FINISH_GUARD", on);
         if on {
             tracing::info!(
                 "view finish: objects the frame's instance map lacks are left out of the finish job's list (larp-homie \
