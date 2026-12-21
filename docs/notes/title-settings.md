@@ -106,3 +106,13 @@ Three of them are not what the field alone says:
 Source: observed — 2026-12-21, on an RTX 4090 with a 3840x2160 display, one run as each console,
 ended 45 s after the first apply.
 Used by: `tempo_game::settings::Setting::default_value` (`settings/own.rs`).
+
+## The language is the player's, from the first start
+
+The title asks the system for the language of its texts, and keeps the one it had when the player's
+profile first played: with `TEMPO_GAME_LANGUAGE=fr-FR`, a profile made for the run saw its first
+screens in French ("Sous-titres", "Continuer"), and one that had played in English stayed in English.
+So the `game_language` option is a new profile's.
+
+Source: observed — 2026-12-21, one run each.
+Used by: the description of the `game_language` option.

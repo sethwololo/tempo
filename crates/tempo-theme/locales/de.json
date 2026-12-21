@@ -497,7 +497,7 @@
   "settings.frame_rate.label": "Bildratenlimit",
   "settings.fur_display_quality.about": "An Tieren und Kleidung.",
   "settings.fur_display_quality.label": "Fell",
-  "settings.game_language.about": "Die Sprache der Texte und Untertitel im Spiel.",
+  "settings.game_language.about": "Die Sprache, in der ein neues Profil das Spiel beginnt. Ein Profil, das schon gespielt hat, behält seine.",
   "settings.game_language.label": "Sprache des Spiels",
   "settings.gamma.about": "Die Helligkeit der Mitteltöne. 15 ist die Mitte.",
   "settings.gamma.label": "Gamma",

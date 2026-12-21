@@ -497,7 +497,7 @@
   "settings.frame_rate.label": "Limite d'images",
   "settings.fur_display_quality.about": "Sur les animaux et les vêtements.",
   "settings.fur_display_quality.label": "Pelage",
-  "settings.game_language.about": "La langue des textes et des sous-titres du jeu.",
+  "settings.game_language.about": "La langue dans laquelle un nouveau profil commence le jeu. Un profil qui a déjà joué garde la sienne.",
   "settings.game_language.label": "Langue du jeu",
   "settings.gamma.about": "La luminosité des tons moyens. 15 est le milieu.",
   "settings.gamma.label": "Gamma",

@@ -497,7 +497,7 @@
   "settings.frame_rate.label": "帧率上限",
   "settings.fur_display_quality.about": "动物和衣物上的毛。",
   "settings.fur_display_quality.label": "毛皮",
-  "settings.game_language.about": "游戏文字和字幕的语言。",
+  "settings.game_language.about": "新档案开始游戏时使用的语言。已玩过的档案保留原有语言。",
   "settings.game_language.label": "游戏语言",
   "settings.gamma.about": "中间调的亮度。15 为中点。",
   "settings.gamma.label": "伽马",
