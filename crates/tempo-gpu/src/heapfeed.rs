@@ -2561,7 +2561,7 @@ fn send_lean() -> bool {
 pub(crate) fn queued() -> bool {
     // The direct path: nothing is ever queued; a submission waits for the announcements writing now.
     if DIRECT.load(Ordering::Acquire) != 0 {
-        return writing_now();
+        return TURNS.writing_now();
     }
     // (`TEMPO_FEED_PATH=tickets`: copies may wait in the threads' lanes; every submission looks.)
     tickets_on() || shards() != 0 || QUEUED.load(Ordering::Acquire)
@@ -3126,7 +3126,7 @@ fn prepared_line(frames: f64) {
 pub(crate) fn send(host: &crate::host::Host, number: u64) {
     // The direct path: the bytes are in the card buffer already; the announcements still writing finish.
     if DIRECT.load(Ordering::Acquire) != 0 {
-        settle_direct();
+        TURNS.settle();
         return;
     }
     // bandaid (`TEMPO_FEED_SEND=ahead`): the tail, behind what the feed's own thread sent.
@@ -3921,7 +3921,7 @@ fn shards_line(frames: f64) {
 //
 // What must hold is that a submission's lists run behind every announcement that began before it. An announcement
 // counts itself writing ([`Writing`]) from before its first byte until its last is out of the processor's
-// write-combining buffers; a submission ([`settle_direct`]) waits until none that was writing when it came still
+// write-combining buffers; a submission ([`Turns::settle`]) waits until none that was writing when it came still
 // is. Announcements that begin while it waits are not waited for (they came after it): the counts are kept for two
 // turns, a settle moves the announcements to the other turn and waits for its own to empty.
 //
@@ -4007,20 +4007,34 @@ const WRITERS: usize = 16;
 #[repr(align(128))]
 struct Writers([std::sync::atomic::AtomicUsize; 2]);
 
-static WRITERS_NOW: [Writers; WRITERS] =
-    [const { Writers([const { std::sync::atomic::AtomicUsize::new(0) }; 2]) }; WRITERS];
+/// The announcements writing the card buffer now, by the turn they began in, and the settles that wait for
+/// them. The direct path has one ([`TURNS`]); a test makes its own.
+///
+/// In this order in memory: the groups' counts first, a line each, so what a settle writes after them is on
+/// lines no announcement's count is on.
+#[repr(C)]
+struct Turns {
+    writers: [Writers; WRITERS],
+    /// The turn announcements begin in (its low bit): moved to the other one by each settle.
+    turn: std::sync::atomic::AtomicUsize,
+    /// One settle at a time: the turn it left is empty before the next one moves the announcements back to it.
+    settling: Mutex<()>,
+    /// Settles asleep until the announcements of their turn have written, and what wakes them.
+    asleep: std::sync::atomic::AtomicUsize,
+    written: (Mutex<()>, std::sync::Condvar),
+    /// Since the last line ([`direct_line`]): settles that found announcements writing, those of them that
+    /// slept, and the nanoseconds they waited.
+    counts: [AtomicU64; 3],
+}
 
-/// The turn announcements begin in (its low bit): moved to the other one by each settle.
-static TURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const D_WAITED: usize = 0;
+const D_SLEPT: usize = 1;
+const D_WAITED_NS: usize = 2;
 
-/// One settle at a time: the turn it left is empty before the next one moves the announcements back to it.
-static SETTLING: Mutex<()> = Mutex::new(());
+/// The direct path's turns.
+static TURNS: Turns = Turns::new();
 
-/// Settles asleep until the announcements of their turn have written, and what wakes them.
-static SETTLES_ASLEEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-static WRITTEN: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
-
-/// This thread's group among [`WRITERS_NOW`].
+/// This thread's group among a [`Turns`]' writers.
 fn writers_here() -> usize {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     thread_local! {
@@ -4038,44 +4052,108 @@ fn writers_here() -> usize {
 
 /// An announcement writing the card buffer: counted in its turn from before its first byte until its bytes are
 /// out of the processor's write-combining buffers.
-struct Writing {
+struct Writing<'a> {
+    turns: &'a Turns,
     group: usize,
     turn: usize,
 }
 
-impl Writing {
-    /// Counted in the turn that is still the turn once it is counted: a settle that moved the turn before sees
-    /// the count, one that moves it after has this announcement in the turn it waits for.
-    fn begin() -> Writing {
+impl Turns {
+    const fn new() -> Turns {
+        Turns {
+            writers: [const { Writers([const { std::sync::atomic::AtomicUsize::new(0) }; 2]) };
+                WRITERS],
+            turn: std::sync::atomic::AtomicUsize::new(0),
+            settling: Mutex::new(()),
+            asleep: std::sync::atomic::AtomicUsize::new(0),
+            written: (Mutex::new(()), std::sync::Condvar::new()),
+            counts: [const { AtomicU64::new(0) }; 3],
+        }
+    }
+
+    /// An announcement begins writing. Counted in the turn that is still the turn once it is counted: a settle
+    /// that moved the turn before sees the count, one that moves it after has this announcement in the turn it
+    /// waits for.
+    fn begin(&self) -> Writing<'_> {
         let group = writers_here();
         loop {
-            let turn = TURN.load(Ordering::Acquire) & 1;
-            WRITERS_NOW[group].0[turn].fetch_add(1, Ordering::SeqCst);
-            if TURN.load(Ordering::SeqCst) & 1 == turn {
-                return Writing { group, turn };
+            let turn = self.turn.load(Ordering::Acquire) & 1;
+            self.writers[group].0[turn].fetch_add(1, Ordering::SeqCst);
+            if self.turn.load(Ordering::SeqCst) & 1 == turn {
+                return Writing {
+                    turns: self,
+                    group,
+                    turn,
+                };
             }
             // A settle moved the turn meanwhile: counted out of the one it left (once: no `Writing` was made
             // of it), and in again.
-            Writing::left(group, turn);
+            self.left(group, turn);
         }
     }
 
     /// One announcement of `group` counted out of `turn`; the settles asleep are woken by the last one.
-    fn left(group: usize, turn: usize) {
-        let before = WRITERS_NOW[group].0[turn].fetch_sub(1, Ordering::SeqCst);
-        if before == 1 && SETTLES_ASLEEP.load(Ordering::SeqCst) != 0 {
-            let _held = WRITTEN.0.lock().unwrap_or_else(|e| e.into_inner());
-            WRITTEN.1.notify_all();
+    fn left(&self, group: usize, turn: usize) {
+        let before = self.writers[group].0[turn].fetch_sub(1, Ordering::SeqCst);
+        if before == 1 && self.asleep.load(Ordering::SeqCst) != 0 {
+            let _held = self.written.0.lock().unwrap_or_else(|e| e.into_inner());
+            self.written.1.notify_all();
         }
+    }
+
+    /// Whether an announcement of turn `turn` is writing.
+    fn writing_in(&self, turn: usize) -> bool {
+        self.writers
+            .iter()
+            .any(|w| w.0[turn].load(Ordering::SeqCst) != 0)
+    }
+
+    /// Whether any announcement is writing the card buffer ([`queued`]).
+    fn writing_now(&self) -> bool {
+        self.writers
+            .iter()
+            .any(|w| w.0[0].load(Ordering::Acquire) != 0 || w.0[1].load(Ordering::Acquire) != 0)
+    }
+
+    /// Ahead of a host submission's lists, on the direct path ([`send`]): every announcement that was writing
+    /// when this was called has written. Those that begin meanwhile go to the other turn and are not waited
+    /// for. A short spin, then asleep until the last one counts out (never a yield: the title's threads
+    /// announce at any priority, and a yield gives the processor to none below the caller's).
+    fn settle(&self) {
+        let _one = self.settling.lock().unwrap_or_else(|e| e.into_inner());
+        let turn = self.turn.fetch_xor(1, Ordering::SeqCst) & 1;
+        if !self.writing_in(turn) {
+            return;
+        }
+        let since = std::time::Instant::now();
+        for _ in 0..64 {
+            std::hint::spin_loop();
+            if !self.writing_in(turn) {
+                self.counts[D_WAITED].fetch_add(1, Ordering::Relaxed);
+                self.counts[D_WAITED_NS]
+                    .fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                return;
+            }
+        }
+        self.asleep.fetch_add(1, Ordering::SeqCst);
+        let mut held = self.written.0.lock().unwrap_or_else(|e| e.into_inner());
+        while self.writing_in(turn) {
+            held = self.written.1.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+        drop(held);
+        self.asleep.fetch_sub(1, Ordering::SeqCst);
+        self.counts[D_WAITED].fetch_add(1, Ordering::Relaxed);
+        self.counts[D_SLEPT].fetch_add(1, Ordering::Relaxed);
+        self.counts[D_WAITED_NS].fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
     }
 }
 
-impl Drop for Writing {
+impl Drop for Writing<'_> {
     fn drop(&mut self) {
         // The bytes are out of this processor's write-combining buffers before the announcement counts out: a
         // settle that finds no announcement writing finds their bytes in the card's memory.
         written_out();
-        Writing::left(self.group, self.turn);
+        self.turns.left(self.group, self.turn);
     }
 }
 
@@ -4087,59 +4165,6 @@ fn written_out() {
         std::arch::x86_64::_mm_sfence()
     };
 }
-
-/// Whether an announcement of turn `turn` is writing.
-fn writing_in(turn: usize) -> bool {
-    WRITERS_NOW
-        .iter()
-        .any(|w| w.0[turn].load(Ordering::SeqCst) != 0)
-}
-
-/// Whether any announcement is writing the card buffer ([`queued`]).
-fn writing_now() -> bool {
-    WRITERS_NOW
-        .iter()
-        .any(|w| w.0[0].load(Ordering::Acquire) != 0 || w.0[1].load(Ordering::Acquire) != 0)
-}
-
-/// Ahead of a host submission's lists, on the direct path ([`send`]): every announcement that was writing when
-/// this was called has written. Those that begin meanwhile go to the other turn and are not waited for. A short
-/// spin, then asleep until the last one counts out (never a yield: the title's threads announce at any priority,
-/// and a yield gives the processor to none below the caller's).
-fn settle_direct() {
-    let _one = SETTLING.lock().unwrap_or_else(|e| e.into_inner());
-    let turn = TURN.fetch_xor(1, Ordering::SeqCst) & 1;
-    if !writing_in(turn) {
-        return;
-    }
-    let since = std::time::Instant::now();
-    for _ in 0..64 {
-        std::hint::spin_loop();
-        if !writing_in(turn) {
-            DIRECT_COUNTS[D_WAITED].fetch_add(1, Ordering::Relaxed);
-            DIRECT_COUNTS[D_WAITED_NS]
-                .fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
-            return;
-        }
-    }
-    SETTLES_ASLEEP.fetch_add(1, Ordering::SeqCst);
-    let mut held = WRITTEN.0.lock().unwrap_or_else(|e| e.into_inner());
-    while writing_in(turn) {
-        held = WRITTEN.1.wait(held).unwrap_or_else(|e| e.into_inner());
-    }
-    drop(held);
-    SETTLES_ASLEEP.fetch_sub(1, Ordering::SeqCst);
-    DIRECT_COUNTS[D_WAITED].fetch_add(1, Ordering::Relaxed);
-    DIRECT_COUNTS[D_SLEPT].fetch_add(1, Ordering::Relaxed);
-    DIRECT_COUNTS[D_WAITED_NS].fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
-}
-
-/// The direct path's counts since the last line ([`direct_line`]): settles that found announcements writing,
-/// those of them that slept, and the nanoseconds they waited.
-static DIRECT_COUNTS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
-const D_WAITED: usize = 0;
-const D_SLEPT: usize = 1;
-const D_WAITED_NS: usize = 2;
 
 thread_local! {
     /// This thread's counts of the direct path's announcements not yet added to [`COUNTS`], and how many
@@ -4174,7 +4199,7 @@ fn written_direct(from: usize, to: usize, start: usize, mapped: usize, event: Ev
     let mut kept = 0usize;
     let mut pieces = 0u64;
     cards_here(|own| {
-        let writing = Writing::begin();
+        let writing = TURNS.begin();
         each_outside(from, to, own, |a, b| {
             // The card buffer's bytes of `[a, b)`: inside the mapping, which is of the whole heap.
             take(a, (mapped + (a - start)) as *mut u8, b - a);
@@ -4202,7 +4227,7 @@ fn direct_line(frames: f64) {
     if DIRECT.load(Ordering::Relaxed) == 0 {
         return;
     }
-    let c: [u64; 3] = std::array::from_fn(|i| DIRECT_COUNTS[i].swap(0, Ordering::Relaxed));
+    let c: [u64; 3] = std::array::from_fn(|i| TURNS.counts[i].swap(0, Ordering::Relaxed));
     tracing::debug!(
         "the fed graphics heap, written where the card reads it, a frame: {:.2} submissions waited for announcements \
          still writing ({:.2} of them asleep), {:.4} ms",
@@ -4215,9 +4240,6 @@ fn direct_line(frames: f64) {
 #[cfg(test)]
 mod direct_tests {
     use super::*;
-
-    /// The turns and the counts are the process's: the tests that write them run one at a time.
-    static ONE: Mutex<()> = Mutex::new(());
 
     #[test]
     fn the_parts_outside_the_card_s_own_ranges_are_walked_in_order() {
@@ -4242,60 +4264,63 @@ mod direct_tests {
 
     #[test]
     fn announcements_racing_settles_leave_no_count_behind() {
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         // Announcements begin and end while settles move the turn under them: every one counts out of the turn
         // it counted into, whichever turn it met first, so when all have ended none is writing and a settle
         // does not wait.
-        let stop = std::sync::Arc::new(AtomicBool::new(false));
-        let writers: Vec<_> = (0..4)
-            .map(|_| {
-                let stop = stop.clone();
-                std::thread::spawn(move || {
+        let turns = Turns::new();
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
                     while !stop.load(Ordering::Relaxed) {
-                        drop(Writing::begin());
+                        drop(turns.begin());
                     }
-                })
-            })
-            .collect();
-        for _ in 0..20_000 {
-            settle_direct();
-        }
-        stop.store(true, Ordering::Relaxed);
-        for w in writers {
-            w.join().unwrap();
-        }
-        assert!(!writing_now(), "a count was left behind");
-        settle_direct();
+                });
+            }
+            for _ in 0..20_000 {
+                turns.settle();
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert!(!turns.writing_now(), "a count was left behind");
+        turns.settle();
     }
 
     #[test]
     fn a_settle_waits_for_the_announcements_writing_and_not_for_later_ones() {
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let first = Writing::begin();
-        let settled = std::sync::Arc::new(AtomicBool::new(false));
-        let settler = {
-            let settled = settled.clone();
-            std::thread::spawn(move || {
-                settle_direct();
+        let turns = Turns::new();
+        let first = turns.begin();
+        let settled = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let settler = scope.spawn(|| {
+                turns.settle();
                 settled.store(true, Ordering::Release);
-            })
-        };
-        // The settle has moved the turn once an announcement begins in the other one.
-        while TURN.load(Ordering::Acquire) & 1 == first.turn {
-            std::thread::yield_now();
-        }
-        let later = Writing::begin();
-        assert_ne!(later.turn, first.turn);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        assert!(
-            !settled.load(Ordering::Acquire),
-            "the settle did not wait for the announcement writing"
-        );
-        drop(first);
-        settler.join().unwrap();
-        assert!(settled.load(Ordering::Acquire));
-        assert!(writing_now(), "the later announcement is still writing");
-        drop(later);
-        assert!(!writing_now());
+            });
+            // The settle has moved the turn once an announcement begins in the other one.
+            while turns.turn.load(Ordering::Acquire) & 1 == first.turn {
+                std::thread::yield_now();
+            }
+            let later = turns.begin();
+            assert_ne!(later.turn, first.turn);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert!(
+                !settled.load(Ordering::Acquire),
+                "the settle did not wait for the announcement writing"
+            );
+            drop(first);
+            settler.join().unwrap();
+            assert!(settled.load(Ordering::Acquire));
+            assert!(
+                turns.writing_now(),
+                "the later announcement is still writing"
+            );
+            assert_eq!(
+                [D_WAITED, D_SLEPT].map(|i| turns.counts[i].load(Ordering::Relaxed)),
+                [1, 1],
+                "one settle waited, asleep"
+            );
+            drop(later);
+            assert!(!turns.writing_now());
+        });
     }
 }
