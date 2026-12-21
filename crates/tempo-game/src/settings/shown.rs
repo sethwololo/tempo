@@ -415,7 +415,19 @@ mod tests {
     }
 
     #[test]
+    fn the_render_scale_reads_as_a_part() {
+        let scale = setting("scaling_mode");
+        assert_eq!(scale.part(0.0), Some(1.0));
+        assert_eq!(scale.part(1.0), Some(0.5));
+        assert_eq!(scale.part(2.0), Some(2.0 / 3.0));
+        assert_eq!(scale.part(99.0), None);
+        assert!(scale.choices.iter().all(|c| scale.part(c.value).is_some()));
+        assert_eq!(scale.default_text(), "default: 2/3");
+    }
+
+    #[test]
     fn the_default_is_a_choice_where_one_says_it() {
+        assert_eq!(setting("scaling_mode").default_choice(), Some(2));
         assert_eq!(setting("gamma").default_choice(), Some(15));
         assert_eq!(setting("upscaler_sharpening").default_choice(), Some(0));
         assert_eq!(setting("upscaler").default_choice(), Some(0));

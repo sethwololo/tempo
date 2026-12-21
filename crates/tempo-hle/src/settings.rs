@@ -26,7 +26,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use tempo_game::hooks::SettingsManager;
 use tempo_game::settings::{
-    BLOCK_SIZE, Grade, Kind, Overlay, SETTINGS, Setting, Target, When, file, size, size_of,
+    BLOCK_SIZE, Grade, Kind, Overlay, SETTINGS, Setting, Target, When, default_done, file, size,
+    size_of,
 };
 
 pub use menu::{
@@ -90,7 +91,11 @@ impl Opt {
     fn text(&self, pick: Pick) -> String {
         match pick {
             Some(i) => self.def.choices[i].text.to_owned(),
-            None if self.def.target.layer_default().is_some() => self.def.default_text(),
+            None if self.def.target.layer_default().is_some()
+                || default_done(self.def.key).is_some() =>
+            {
+                self.def.default_text()
+            }
             None => match self.title {
                 Some(v) => format!("default: {}", self.number(v)),
                 None => self.def.default_text(),
@@ -368,10 +373,15 @@ fn env(s: &Setting) -> Option<(String, f64)> {
 }
 
 /// Gives the layer the value of one of its own options that takes effect
-/// while the title runs (`None`: its default); nothing for the others.
-fn ours(target: Target, value: Option<f64>) {
+/// while the title runs, or of a field of the title's the layer has a part
+/// in (`None`: the default); nothing for the others.
+fn ours(def: &Setting, value: Option<f64>) {
     use tempo_gpu::reflex::{self, Mode};
-    match target {
+    match def.target {
+        // The title's own upscaler renders at two thirds whatever this field says.
+        Target::Field { .. } if def.key == "scaling_mode" => {
+            tempo_gpu::dlss::ask_own_scale(value.and_then(|v| def.part(v)));
+        }
         Target::Reflex => reflex::set(match value {
             Some(0.0) => Mode::Off,
             Some(2.0) => Mode::Boost,
@@ -553,7 +563,7 @@ pub fn load(path: PathBuf) {
             o.running = Some(i);
             auto_output = Some(i);
         }
-        ours(o.def.target, o.written());
+        ours(o.def, o.written());
     }
     let set: Vec<String> = opts
         .iter()
