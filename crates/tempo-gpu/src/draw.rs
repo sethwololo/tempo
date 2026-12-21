@@ -321,12 +321,6 @@ impl crate::host::Reuse for Views {
     }
 }
 
-/// bandaid, `TEMPO_FAST_HEAP_TABLES=1` (off by default; Kirk Sweeney, larp-homie 28df1ee + 8a34675, as larp-dilih 1.1
-/// carries it): `heap_buffers` and `view_shifts` answer the same list and heaps as last time with no look at the heap.
-fn fast_heap_tables() -> bool {
-    tempo_switch::flag!("TEMPO_FAST_HEAP_TABLES")
-}
-
 /// What one title list has set, and what its host list was last given.
 #[derive(Default)]
 pub(crate) struct State {
@@ -406,8 +400,7 @@ pub(crate) struct State {
     /// The host list ([`HostList::id`]) and the view heap's table (its GPU
     /// address) that [`State::heap_buffers`] and [`State::view_shifts`] last
     /// asked the list about: a bind of the same takes no lock of the list's.
-    /// (bandaid: with the title heaps bound then, for `TEMPO_FAST_HEAP_TABLES=1`.)
-    heap_tables: [(u64, [usize; 2], u64); 2],
+    heap_tables: [(u64, u64); 2],
     /// The dynamic slots the list holds: title heap, first, count; given
     /// back when the list has run, is reset or released.
     dynamic: Vec<(usize, u32, u32)>,
@@ -3036,7 +3029,7 @@ impl State {
         *bind_dirty = [true; 2];
         *host_roots = [0; 2];
         *host_heaps = [0; 2];
-        *heap_tables = [(0, [0; 2], 0); 2];
+        *heap_tables = [(0, 0); 2];
         dynamic.reuse();
         held.reuse();
         live.end();
@@ -3283,10 +3276,6 @@ impl State {
     pub(crate) fn set_heaps(&mut self, heaps: &[This]) {
         self.bind_dirty = [true; 2];
         self.heaps = [0; 2];
-        // bandaid (`TEMPO_FAST_HEAP_TABLES=1`; larp-homie 8a34675): a heap bound anew may be another at the same address.
-        if fast_heap_tables() {
-            self.heap_tables = Default::default();
-        }
         for &h in heaps {
             if !h.is_null() {
                 let samplers = crate::descriptor::heap(h).samplers();
@@ -5022,13 +5011,6 @@ impl State {
     /// view shifts by host slot (`tempo_shader::emit::SLOT_SHIFTS`), held
     /// by `list`.
     fn view_shifts(&mut self, list: &HostList) -> Option<u64> {
-        // bandaid (`TEMPO_FAST_HEAP_TABLES=1`; Kirk Sweeney, larp-homie 28df1ee): the same list and heaps: no look.
-        if fast_heap_tables() {
-            let (id, heaps, gpu) = self.heap_tables[1];
-            if gpu != 0 && id == list.id() && heaps == self.heaps {
-                return Some(gpu);
-            }
-        }
         let heap = self
             .heaps
             .iter()
@@ -5037,9 +5019,8 @@ impl State {
             .find(|h| !h.samplers())?;
         let host = heap.host()?;
         let gpu = host.shifts_gpu()?;
-        let asked = (list.id(), self.heaps, gpu);
-        if (self.heap_tables[1].0, self.heap_tables[1].2) == (asked.0, asked.2) {
-            self.heap_tables[1] = asked;
+        let asked = (list.id(), gpu);
+        if self.heap_tables[1] == asked {
             return Some(gpu);
         }
         self.heap_tables[1] = asked;
@@ -5066,13 +5047,6 @@ impl State {
     fn heap_buffers(&mut self, list: &HostList) -> Option<u64> {
         let _part = crate::tparts::part(crate::tparts::HEAP_BUFFERS);
         let _zone = tempo_tracy::zone_fine!("draw: heap buffer views pass");
-        // bandaid (`TEMPO_FAST_HEAP_TABLES=1`; Kirk Sweeney, larp-homie 28df1ee): the same list and heaps: no look.
-        if fast_heap_tables() {
-            let (id, heaps, gpu) = self.heap_tables[0];
-            if gpu != 0 && id == list.id() && heaps == self.heaps {
-                return Some(gpu);
-            }
-        }
         let (object, heap) = self
             .heaps
             .iter()
@@ -5081,9 +5055,8 @@ impl State {
             .find(|(_, h)| !h.samplers())?;
         let host = heap.host()?;
         let gpu = host.strides_gpu()?;
-        let asked = (list.id(), self.heaps, gpu);
-        if (self.heap_tables[0].0, self.heap_tables[0].2) == (asked.0, asked.2) {
-            self.heap_tables[0] = asked;
+        let asked = (list.id(), gpu);
+        if self.heap_tables[0] == asked {
             return Some(gpu);
         }
         self.heap_tables[0] = asked;

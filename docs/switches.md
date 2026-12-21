@@ -209,16 +209,9 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_LIST_KEEP_KB` | The largest a host list's containers may stay, in KiB, when the list is kept for reuse. |
 | `TEMPO_PRESEND=<ms>` | A thread makes a submission of no title list once the title's submitting thread has been out of every execute that long (`1`: 2 ms). |
 | `TEMPO_MIRROR_AHEAD=1` | The slots a submission's texture drain makes are made on a helper thread, in order, while the submission goes on. |
-| `TEMPO_OBJECT_ONCE=1` | Each object goes up once a submission, however many of its lists use it. |
-| `TEMPO_OPT_LIST_REUSE=1` | No second clear of a list at its reset; recycled lists' locks taken once a batch. |
-| `TEMPO_PREALLOC=1` | The submitting thread's vectors of lists made with room for the whole submission, and kept for the next. |
-| `TEMPO_ROOT_SHARE=1` | One root signature object per distinct blob, so a bind between pipelines of one layout sends no root signature or argument again. |
-| `TEMPO_FAST_HEAP_TABLES=1` | The heap tables of a draw answer the same list and heaps as last time without a look at the heap. |
 | `TEMPO_HEAP_PASS_THREADS=<n>` | The heap pass's looks at the slots made by n threads (1 to 8; 1). |
 | `TEMPO_MADE_STRIPES=<n>` | A host heap's record of made slots in n parts (2 to 64), each with its own lock (1). |
-| `TEMPO_OPT_VIEW_MIRROR=1` | larp-homie's lighter mirroring of view slots, without its 64 stripes (`descriptor/host.rs`). |
 | `TEMPO_OWNERLESS_VIEWS=<n>` | Views out of use kept: n (0: all); a million with `TEMPO_VIEW_LEAKS=1`. |
-| `TEMPO_TABLE_LOCKS=block` | A lock per block of the table in place of the one global lock. |
 | `TEMPO_BARRIER_BATCH=0` | The title's barrier calls recorded one by one, as before, instead of one call for the calls next to each other in a list where no range overlaps and no order must hold, and neighbouring mips or slices of one texture moving between the same states as one barrier (`Batch` and `transition_runs` in `crates/tempo-gpu/src/barriers.rs`; vodka's coalesced list barriers and transition runs, its port of Whiskey v0.1.1). For an A/B. |
 | `TEMPO_CARD_COPY_BARRIERS=0` | A list's copies of constants on the card fenced as before (a transition of the list's constants buffer and the barrier between unordered accesses) instead of by buffer barriers that name both buffers, wait for what writes a buffer on the card (shaders through an unordered access view, a clear of one, a copy) and make it visible to the copy (`card_copy_before` and `card_copy_after` in `crates/tempo-gpu/src/barriers.rs`; vodka's fix for constants a compute program has just written, the counters behind falling rain among them). For an A/B. |
 | `TEMPO_DRIVER_CACHE_PROBE=0` | The thread that takes the driver's shader cache out of the working set (`TEMPO_DRIVER_CACHE_TRIM`) does not have the driver compile a pipeline of ours first, once the start's pipelines are made: the driver then maps its cache at the first pipeline it compiles in play, as before (docs/notes/host-driver-cache.md). |

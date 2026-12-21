@@ -44,7 +44,7 @@ pub const MADE: usize = 20;
 pub const LOCKS: usize = 21;
 pub const NAMES: [&str; LOCKS] = [
     "hooks.rs global_table_bound, the one lock",
-    "hooks.rs global_table_bound, a block's lock (TEMPO_TABLE_LOCKS=block)",
+    "hooks.rs global_table_bound, a block's lock (no longer taken: the per-block locks went, 2026-12-21)",
     "heapfeed.rs FEED (the fed heap's state: written_back, enqueueing_lists, drawpacket_built and the draws' reads)",
     "heap_events.rs the write-back marks",
     "heap_events.rs LAST_KEPT",

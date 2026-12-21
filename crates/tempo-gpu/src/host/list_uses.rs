@@ -7,14 +7,12 @@ impl HostList {
     /// submissions carrying RT structure/positions writes are ordered against it.
     pub(crate) fn note_rt_read(&self) {
         self.rt_read.store(true, Ordering::Relaxed);
-        self.dirty.store(true, Ordering::Relaxed);
     }
 
     /// Notes that this list recorded a ray-tracing structure/positions write so
     /// cross-queue submissions carrying RT reads or writes are ordered against it.
     pub(crate) fn note_rt_write(&self) {
         self.rt_write.store(true, Ordering::Relaxed);
-        self.dirty.store(true, Ordering::Relaxed);
     }
 
     /// A command of the title's about to be recorded uses title texture
@@ -192,10 +190,7 @@ impl HostList {
                 _ if from == to => return,
                 Some(at) if to == rest => drop(away.swap_remove(at)),
                 Some(at) => away[at].1 = to,
-                None => {
-                    away.push((copy.clone(), to));
-                    self.has_away.store(true, Ordering::Relaxed);
-                }
+                None => away.push((copy.clone(), to)),
             }
             from
         };
@@ -211,10 +206,6 @@ impl HostList {
     /// Before the close: every texture of the layer's own the list has out
     /// of its resting state goes back to it ([`HostList::own_use`]).
     pub(super) fn own_back(&self) {
-        // bandaid (`TEMPO_OPT_LIST_REUSE=1`): nothing moved, no lock.
-        if list_reuse() && !self.has_away.swap(false, Ordering::Relaxed) {
-            return;
-        }
         let away = std::mem::take(&mut *self.away.lock().unwrap_or_else(|e| e.into_inner()));
         let barriers: Vec<D3D12_RESOURCE_BARRIER> = away
             .iter()

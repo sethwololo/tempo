@@ -999,65 +999,6 @@ pub(crate) fn spare_list() -> Option<crate::host::HostList> {
 /// (their allocators with them) and kept for [`fresh_list`] and
 /// [`spare_list`].
 pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
-    // bandaid (`TEMPO_OPT_LIST_REUSE=1`; Kirk Sweeney, larp-homie cc0d9dd): the spare states' and idle lists' locks
-    // taken once for the batch.
-    if crate::host::list_reuse() {
-        let mut states = Vec::with_capacity(lists.len());
-        let mut to_idle = Vec::with_capacity(lists.len());
-        let mut projected = IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len();
-        for (
-            i,
-            Detached {
-                host,
-                _uploads,
-                _state,
-            },
-        ) in lists.into_iter().enumerate()
-        {
-            if let Some(mut state) = _state {
-                state.clear();
-                states.push(state);
-            }
-            drop(_uploads);
-            if !ran.contains(&i) {
-                #[cfg(feature = "diagnostics")]
-                crate::copystat::add(crate::copystat::C::HostListsNotRun, 1);
-                continue;
-            }
-            if projected >= IDLE_MOST.0 {
-                #[cfg(feature = "diagnostics")]
-                crate::copystat::add(crate::copystat::C::HostListsOver, 1);
-                continue;
-            }
-            host.release();
-            let bytes = host.scratch_kept();
-            to_idle.push((host, bytes));
-            projected += 1;
-        }
-        if !states.is_empty() {
-            let mut spare = SPARE_STATES.lock().unwrap_or_else(|e| e.into_inner());
-            for state in states {
-                if spare.len() < IDLE_MOST.0 {
-                    spare.push(state);
-                } else {
-                    break;
-                }
-            }
-        }
-        if !to_idle.is_empty() {
-            let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-            for (host, bytes) in to_idle {
-                if idle.0.len() < IDLE_MOST.0 && idle.1 + bytes <= IDLE_MOST.1 {
-                    idle.0.push(Idle(host, bytes));
-                    idle.1 += bytes;
-                } else {
-                    #[cfg(feature = "diagnostics")]
-                    crate::copystat::add(crate::copystat::C::HostListsOver, 1);
-                }
-            }
-        }
-        return;
-    }
     for (
         i,
         Detached {
@@ -1319,16 +1260,10 @@ pub(crate) type Parts = Vec<(Vec<ValueWait>, Vec<Detached>, Vec<usize>)>;
 /// it has no wait and its host lists are in the entry being filled;
 /// otherwise the second naming is dropped (logged once).
 pub(crate) fn detach_parts(lists: &[This]) -> Parts {
-    // bandaid: room made at once (as in `detach`).
-    let room = if prealloc() { lists.len() + 4 } else { 0 };
-    let mut parts: Parts = vec![(
-        Vec::new(),
-        Vec::with_capacity(room),
-        Vec::with_capacity(room),
-    )];
+    let mut parts: Parts = vec![(Vec::new(), Vec::new(), Vec::new())];
     // The lists taken: where its host lists are (entry, places), or none
     // for a list with a wait.
-    let mut seen: Vec<(This, Option<(usize, Vec<usize>)>)> = Vec::with_capacity(room);
+    let mut seen: Vec<(This, Option<(usize, Vec<usize>)>)> = Vec::new();
     for &this in lists {
         if this.is_null() {
             continue;
@@ -1435,20 +1370,11 @@ fn taking(list: &List, host: &crate::host::HostList) {
 /// and which of them run in what order. A list cut at its bottom-of-pipe
 /// writes ([`end_at_write`]) gives its parts in order, its upload memory and
 /// draw state going with the last.
-/// bandaid, `TEMPO_PREALLOC=1` (off by default): the submitting thread's vectors of detached lists made
-/// with room for the submission at once, and a batch's kept for the next (`crate::queue`), not grown list by list.
-pub(crate) fn prealloc() -> bool {
-    tempo_switch::flag!("TEMPO_PREALLOC")
-}
-
 pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
-    // bandaid: room for a part each and a few cut parts made at once (a trace showed 4 % of the submitting thread
-    // in the vectors' growth here, a host list moved at each).
-    let room = if prealloc() { lists.len() } else { 0 };
-    let mut taken: Vec<Detached> = Vec::with_capacity(room + 4 * usize::from(room > 0));
+    let mut taken: Vec<Detached> = Vec::new();
     // The lists taken, with the places of their host lists in `taken`.
-    let mut seen: Vec<(This, Vec<usize>)> = Vec::with_capacity(room);
-    let mut order = Vec::with_capacity(room + 4 * usize::from(room > 0));
+    let mut seen: Vec<(This, Vec<usize>)> = Vec::new();
+    let mut order = Vec::new();
     for &this in lists {
         if this.is_null() {
             continue;
