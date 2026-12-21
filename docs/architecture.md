@@ -38,6 +38,11 @@ flow), and the host device and its lists (`tempo-gpu/src/host.rs`, `Host`, `Host
 (the layer's own sends, the card's work, the submission, the device's removal, a list's uses and
 its deferred work).
 
+A translation is judged against a reference interpreter of GFX10 on the processor
+(`tempo-shader/src/gfx10/exec/`, from PengVIn): programs of a few instructions, made by
+`tempo-shader/src/harness/`, are run by it and by whatever else runs them (`harness::instructions::Runs`),
+and the two ends must agree. What runs them through this tree's DXIL on a card is not written yet.
+
 ## Principles
 
 1. **One way to do each thing.** A feature a player chooses is a row of `tempo_game::settings`,

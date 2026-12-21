@@ -772,6 +772,16 @@ fn data_dwords(name: &str) -> u8 {
 
 /// Address dwords of an image opcode: offset, bias, compare, derivatives,
 /// coordinates, then LOD/clamp/mip, packed in pairs with `a16`.
+/// Where an a16 ray's direction and inverse direction are in the three address dwords after its
+/// origin, `(dword, bit)` for `dir.x`, `dir.y`, `dir.z`, `inv.x`, `inv.y`, `inv.z`: the six halves
+/// in order, two to a dword. Before GFX11 this is how AMD's compiler packs them (LLVM,
+/// `SIISelLowering.cpp`, `amdgcn_image_bvh_intersect_ray`: `packLanes(RayDir, true)` then
+/// `packLanes(RayInvDir, false)`), and it is the 8 dwords (9 with a 64-bit node) the opcode takes.
+/// `dir.c | inv.c << 16` per component is GFX11's NSA form, not this one.
+/// (From PengVIn, `crates/pengvin-shader/src/gfx10/fields.rs`; GPL-3.0-or-later.)
+pub(crate) const BVH_A16_HALVES: [(usize, u32); 6] =
+    [(0, 0), (0, 16), (1, 0), (1, 16), (2, 0), (2, 16)];
+
 fn image_addr_dwords(name: &str, dim: u8, a16: bool) -> u8 {
     // (coordinates, derivatives per direction) for 1D 2D 3D CUBE 1D_ARRAY
     // 2D_ARRAY 2D_MSAA 2D_MSAA_ARRAY.
