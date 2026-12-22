@@ -136,18 +136,18 @@ fn message_box(text: &str) {
 enum Page {
     Play,
     Settings,
+    Profiles,
     Mods,
     System,
     Logs,
-    /// Not in the bar: opened from the profile on Play.
-    Profiles,
 }
 
 impl Page {
     /// The pages of the bar, in its order.
-    const BAR: [Page; 5] = [
+    const BAR: [Page; 6] = [
         Page::Play,
         Page::Settings,
+        Page::Profiles,
         Page::Mods,
         Page::System,
         Page::Logs,
@@ -180,8 +180,21 @@ pub struct App {
     /// The precompile ran at the last frame: its end is seen once.
     precompiling: bool,
     page: Page,
+    /// The page shown at the last frame: the profiles are read again as Play or Profiles opens.
+    shown: Page,
+    /// The game ran at the last frame: the profiles are read again as it ends (its picker may
+    /// have changed them).
+    ran: bool,
     /// Every profile, the default first, as last read.
     profiles: Vec<Profile>,
+    /// The XUID of the profile in use, which the game opens with.
+    in_use: u64,
+    /// The player is asked who plays as Play is pressed.
+    asks: bool,
+    /// The profiles removed with their saves kept, which can be brought back.
+    removed: Vec<Profile>,
+    /// Each profile's saves (its XUID's) for the game chosen, as last read.
+    saves: Vec<(u64, tempo_core::profiles::Saves)>,
     play: pages::play::Play,
     profiles_page: pages::profiles::ProfilesPage,
     settings: pages::settings::SettingsPage,
@@ -233,7 +246,13 @@ impl App {
             precompile: Job::default(),
             precompiling: false,
             page: Page::Play,
+            shown: Page::Play,
+            ran: false,
             profiles: Vec::new(),
+            in_use: tempo_core::profiles::default_profile().xuid,
+            asks: false,
+            removed: Vec::new(),
+            saves: Vec::new(),
             play: Default::default(),
             profiles_page: Default::default(),
             settings: Default::default(),
@@ -304,25 +323,77 @@ impl App {
         }
     }
 
-    /// Reads the profiles again; the profile chosen falls back to the
-    /// default if it is gone.
-    fn reload_profiles(&mut self) {
-        let Ok(data) = &self.data else { return };
-        match tempo_core::profiles::list(data) {
-            Ok(list) => self.profiles = list,
-            Err(e) => {
-                self.profiles = vec![tempo_core::profiles::default_profile()];
+    /// Reads the profiles again: the list, the one in use, whether the player is asked who plays,
+    /// those that can be brought back, and each one's saves for the game chosen. The profile an
+    /// earlier launcher kept in its own file is made the one in use first.
+    pub(crate) fn reload_profiles(&mut self) {
+        use tempo_core::profiles;
+        let Ok(data) = self.data.clone() else { return };
+        if let Some(name) = self.choices.profile.take() {
+            let earlier = profiles::list(&data).ok().and_then(|list| {
+                list.into_iter()
+                    .find(|p| p.gamertag.eq_ignore_ascii_case(&name))
+            });
+            if let Some(p) = earlier
+                && let Err(e) = profiles::use_profile(&data, p.xuid)
+            {
                 self.note = Some(format!("{e:#}"));
             }
+            if let Err(e) = self.choices.save(&data) {
+                self.note = Some(format!("{}: {e}", choices::FILE));
+            }
         }
-        if let Some(name) = &self.choices.profile
-            && !self
+        let read = || -> anyhow::Result<_> {
+            Ok((
+                profiles::list(&data)?,
+                profiles::in_use(&data)?.xuid,
+                profiles::asks(&data)?,
+                profiles::removed(&data)?,
+            ))
+        };
+        (self.profiles, self.in_use, self.asks, self.removed) = match read() {
+            Ok(read) => read,
+            Err(e) => {
+                self.note = Some(format!("{e:#}"));
+                let first = profiles::default_profile();
+                let xuid = first.xuid;
+                (vec![first], xuid, false, Vec::new())
+            }
+        };
+        self.saves = match self.title_folder() {
+            Some(title) => self
                 .profiles
                 .iter()
-                .any(|p| p.gamertag.eq_ignore_ascii_case(name))
-        {
-            self.choices.profile = None;
-        }
+                .chain(&self.removed)
+                .map(|p| {
+                    let folder = profiles::saves_folder(&title.join("saves"), p.xuid);
+                    (p.xuid, profiles::saves(&folder))
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+    }
+
+    /// The saves of the profile `xuid` for the game chosen, as last read; `None` with no game
+    /// chosen.
+    fn saves_of(&self, xuid: u64) -> Option<tempo_core::profiles::Saves> {
+        self.title_folder()?;
+        Some(
+            self.saves
+                .iter()
+                .find(|(x, _)| *x == xuid)
+                .map(|(_, s)| *s)
+                .unwrap_or_default(),
+        )
+    }
+
+    /// The profile in use.
+    fn player(&self) -> Profile {
+        self.profiles
+            .iter()
+            .find(|p| p.xuid == self.in_use)
+            .cloned()
+            .unwrap_or_else(tempo_core::profiles::default_profile)
     }
 
     /// Shows the System page at `tab`.
@@ -384,10 +455,7 @@ impl App {
             ui.add_space(40.0);
             ui.spacing_mut().item_spacing.x = 26.0;
             for page in Page::BAR {
-                // The profiles are Play's.
-                let shown =
-                    self.page == page || (page == Page::Play && self.page == Page::Profiles);
-                if pages::tab(ui, page.label(), shown, whole.height()) {
+                if pages::tab(ui, page.label(), self.page == page, whole.height()) {
                     self.page = page;
                 }
             }
@@ -542,6 +610,10 @@ impl App {
             self.system = Some(system::check(&self.tempo, &ctx));
         }
         self.game.poll();
+        let running = self.game.running();
+        if std::mem::replace(&mut self.ran, running) && !running {
+            self.reload_profiles();
+        }
         self.precompile.poll();
         self.precompile_ended();
         pages::updates::poll(self, &ctx);
@@ -559,10 +631,16 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(pages::SIDE as i8, 0)),
             )
             .show_inside(ui, |ui| self.bar(ui));
+        if self.page != self.shown {
+            self.shown = self.page;
+            if matches!(self.page, Page::Play | Page::Profiles) {
+                self.reload_profiles();
+            }
+        }
         self.noted(ui);
-        // Play and Settings lay the whole body out themselves.
+        // Play, Settings and Profiles lay the whole body out themselves.
         let around = match self.page {
-            Page::Play | Page::Settings if self.data.is_ok() => egui::Margin::ZERO,
+            Page::Play | Page::Settings | Page::Profiles if self.data.is_ok() => egui::Margin::ZERO,
             _ => egui::Margin::symmetric(pages::SIDE as i8, 24),
         };
         let body = egui::Frame::new()
@@ -593,9 +671,10 @@ impl App {
             {
                 self.note = Some(format!("{}: {e}", choices::FILE));
             }
-            // Another game's settings file may name another language.
+            // Another game's settings file may name another language, and its saves are others.
             if self.choices.game != before.game {
                 self.follow_language(&ctx);
+                self.reload_profiles();
             }
         }
         self.closing(&ctx);

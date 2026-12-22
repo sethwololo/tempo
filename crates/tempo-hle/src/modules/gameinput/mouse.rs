@@ -429,7 +429,10 @@ pub(super) fn dialog_mouse(hwnd: *mut c_void, message: u32, wparam: usize, lpara
             crate::picker::click(fx, fy) || crate::settings::click(fx, fy)
         }
         wm::WM_LBUTTONUP | wm::WM_LBUTTONDBLCLK => true,
-        wm::WM_MOUSEWHEEL => crate::settings::wheel(i32::from((wparam >> 16) as u16 as i16)),
+        wm::WM_MOUSEWHEEL => {
+            let delta = i32::from((wparam >> 16) as u16 as i16);
+            crate::picker::wheel(delta) || crate::settings::wheel(delta)
+        }
         _ => false,
     }
 }

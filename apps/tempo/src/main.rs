@@ -195,7 +195,8 @@ enum Command {
         card_budget: Option<u64>,
         /// The player the title sees: a profile with its own XUID, gamertag
         /// and saves, made on first use (`<data>/profiles.txt`). Without
-        /// it, the default `Player`.
+        /// it, the profile in use: the one the launcher or the game's picker
+        /// chose last, the default `Player` at first.
         #[arg(long, value_name = "NAME")]
         profile: Option<String>,
         /// Arguments for the title, after `--` (it reads the whole command

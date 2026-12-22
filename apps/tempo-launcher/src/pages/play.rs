@@ -36,6 +36,8 @@ pub struct Play {
     clip: Option<crate::clip::Clip>,
     /// How high the two halves were when last laid out: each stands in the middle.
     heights: [f32; 2],
+    /// Play was pressed with the player to be asked who plays: the question is open.
+    asking: bool,
 }
 
 impl Play {
@@ -49,6 +51,12 @@ impl Play {
             }),
             ..Default::default()
         }
+    }
+
+    /// Opens the question of who plays, as Play does when the player is asked (tests).
+    #[cfg(test)]
+    pub fn ask(&mut self) {
+        self.asking = true;
     }
 }
 
@@ -121,6 +129,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         });
     }
     facts(app, ui, all.with_min_y(above.bottom()));
+    if app.play.asking {
+        asking(app, ui.ctx());
+    }
 }
 
 /// `add` in the middle of `place`, top to bottom, by the height it had when last laid out.
@@ -214,7 +225,8 @@ fn run(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>) {
     notes(app, ui, o, there && !running);
 }
 
-/// Who plays, on which console, and the profiles to change to.
+/// Who plays, with the profile's picture, and on which console, with the way to the profiles;
+/// or that the player is asked who plays when Play is pressed.
 fn who(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>) {
     let row = option("console");
     let console = match o {
@@ -224,35 +236,83 @@ fn who(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>) {
         },
         None => choice(row.choices[0].text),
     };
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let said = trf("launcher.play.player_on_console", &[&player(app), &console]);
-        ui.label(RichText::new(said).size(17.0).color(colour::TEXT));
-        let change = link(ui, tr("launcher.play.change_profile"), 17.0);
-        egui::Popup::menu(&change).gap(4.0).show(|ui| {
-            ui.set_min_width(200.0);
-            let current = player(app);
-            for (i, p) in app.profiles.iter().enumerate() {
-                let chosen = p.gamertag.eq_ignore_ascii_case(&current);
-                if ui.selectable_label(chosen, &p.gamertag).clicked() {
-                    // The first is the default, named by nothing.
-                    app.choices.profile = (i > 0).then(|| p.gamertag.clone());
+    let player = app.player();
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        if !app.asks {
+            let (place, _) = ui.allocate_exact_size(vec2(52.0, 52.0), egui::Sense::hover());
+            let initials = tempo_core::profiles::initials(&player.gamertag);
+            tempo_theme::controls::initials(ui.painter(), place, &initials, false);
+        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let head = match app.asks {
+                true => tr("launcher.play.you_choose_who_plays"),
+                false => &player.gamertag,
+            };
+            ui.label(RichText::new(head).font(bold(20.0)).color(colour::IVORY));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let said = trf("launcher.play.on_console", &[&console]);
+                ui.label(RichText::new(said).size(16.0).color(colour::TEXT));
+                let to = if app.asks {
+                    tr("launcher.play.see_the_profiles")
+                } else if app.profiles.len() > 1 {
+                    tr("launcher.play.change_profile")
+                } else {
+                    tr("launcher.play.see_the_profile")
+                };
+                if link(ui, to, 16.0).clicked() {
+                    app.page = crate::Page::Profiles;
                 }
-            }
-            ui.separator();
-            if ui.button(tr("launcher.play.manage_profiles")).clicked() {
-                app.page = crate::Page::Profiles;
-            }
+            });
         });
     });
 }
 
-/// The profile chosen: its gamertag.
-fn player(app: &App) -> String {
-    app.choices
-        .profile
-        .clone()
-        .unwrap_or_else(|| tempo_core::profiles::default_profile().gamertag)
+/// Asks who plays before the game starts (the profiles' switch): a press on a profile makes it the
+/// one in use, which the game opens with, and starts the game.
+fn asking(app: &mut App, ctx: &egui::Context) {
+    use super::profiles::{VEIL, person, question_frame, saved};
+    let mut picked = None;
+    let mut cancelled = false;
+    let modal = egui::Modal::new(egui::Id::new("who plays"))
+        .frame(question_frame())
+        .backdrop_color(VEIL)
+        .show(ctx, |ui| {
+            ui.set_width(380.0);
+            let title = RichText::new(tr("common.who_plays")).font(bold(22.0));
+            ui.label(title.color(colour::IVORY));
+            ui.add_space(12.0);
+            let now = tempo_theme::text::Moment::now();
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for p in app.profiles.clone() {
+                        let under = saved(app, p.xuid, now);
+                        if person(ui, &p, None, &under, false, colour::RAISED).clicked() {
+                            picked = Some(p.xuid);
+                        }
+                    }
+                });
+            ui.add_space(16.0);
+            cancelled = link(ui, tr("common.cancel"), 15.0).clicked();
+        });
+    if let Some(xuid) = picked {
+        app.play.asking = false;
+        if let Ok(data) = &app.data
+            && let Err(e) = tempo_core::profiles::use_profile(data, xuid)
+        {
+            app.note = Some(format!("{e:#}"));
+            return;
+        }
+        app.reload_profiles();
+        start(app, ctx);
+    } else if cancelled || modal.should_close() {
+        app.play.asking = false;
+    }
 }
 
 /// The precompile under way: the metronome (or the easter egg's loop), how many shaders are
@@ -363,6 +423,8 @@ fn button(app: &mut App, ui: &mut egui::Ui, there: bool, running: bool) {
     }
     if running {
         app.game.stop();
+    } else if there && app.asks {
+        app.play.asking = true;
     } else if there {
         start(app, ui.ctx());
     } else {

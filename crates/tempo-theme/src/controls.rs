@@ -334,6 +334,47 @@ pub fn field(
     place
 }
 
+/// A profile's picture while it has none, filling `place` (a square): its initials in ivory on a
+/// raised square with a strong line around it, or on the ground where the square stands on a
+/// raised row (`on_raised`), so that it stays apart from it.
+pub fn initials(painter: &Painter, place: Rect, initials: &str, on_raised: bool) {
+    let fill = if on_raised {
+        colour::GROUND
+    } else {
+        colour::RAISED
+    };
+    painter.rect(
+        place,
+        RADIUS,
+        fill,
+        Stroke::new(1.0_f32, colour::LINE_STRONG),
+        StrokeKind::Inside,
+    );
+    let size = (place.height() * 0.42).round();
+    painter.text(
+        place.center(),
+        Align2::CENTER_CENTER,
+        initials,
+        crate::bold(size),
+        colour::IVORY,
+    );
+}
+
+/// The square beside "New profile", as large as a profile's picture: a plus in a square of line.
+pub fn plus(painter: &Painter, place: Rect, ink: Color32) {
+    painter.rect_stroke(
+        place,
+        RADIUS,
+        Stroke::new(1.0_f32, colour::LINE_STRONG),
+        StrokeKind::Inside,
+    );
+    let arm = (place.width() * 0.19).round();
+    let line = Stroke::new(1.4_f32, ink);
+    let c = place.center();
+    painter.hline(c.x - arm..=c.x + arm, c.y, line);
+    painter.vline(c.x, c.y - arm..=c.y + arm, line);
+}
+
 /// Two strokes that meet at a point, facing along `d` (a unit vector) around `at`.
 pub fn chevron(painter: &Painter, at: Pos2, d: egui::Vec2, ink: Color32) {
     const REACH: f32 = 4.0;
@@ -344,6 +385,32 @@ pub fn chevron(painter: &Painter, at: Pos2, d: egui::Vec2, ink: Color32) {
         vec![back - across, tip, back + across],
         Stroke::new(1.8_f32, ink),
     ));
+}
+
+/// `text` on one line, `size` points in `ink`: its figures in Nordwand Mono, its words in Work
+/// Sans (a count, `4 of 15`).
+pub fn figures(
+    painter: &Painter,
+    text: &str,
+    size: f32,
+    ink: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let digit = first.is_ascii_digit();
+        let end = rest
+            .find(|c: char| c.is_ascii_digit() != digit)
+            .unwrap_or(rest.len());
+        let font = if digit {
+            FontId::monospace(size)
+        } else {
+            FontId::proportional(size)
+        };
+        job.append(&rest[..end], 0.0, egui::TextFormat::simple(font, ink));
+        rest = &rest[end..];
+    }
+    painter.layout_job(job)
 }
 
 /// A line's words cut to `width` with an ellipsis, laid out in `font` and `ink`.

@@ -1365,6 +1365,7 @@ mod tests {
             include_str!("menu.rs"),
             include_str!("menu/draw.rs"),
             include_str!("../picker.rs"),
+            include_str!("../picker/draw.rs"),
             include_str!("../look.rs"),
         ];
         // (the reasons stand there by themselves, shown from here)

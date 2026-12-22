@@ -29,14 +29,12 @@ pub struct Launch<'a> {
 
 /// The command a launch runs. The console, safe mode and the memory limits are rows of the
 /// title's settings file like the other options read at the start, and reach the run the same
-/// way, in their variables.
+/// way, in their variables. The run plays as the profile in use (`tempo_core::profiles`), which
+/// the launcher and the game's picker both keep.
 pub fn command(launch: &Launch) -> Command {
     let c = launch.choices;
     let mut cmd = Command::new(launch.tempo);
     cmd.arg("run").arg(launch.game).arg("--execute");
-    if let Some(profile) = &c.profile {
-        cmd.args(["--profile", profile]);
-    }
     if c.easter_egg {
         cmd.env(tempo_theme::easter_egg::VAR, "1");
     }
@@ -385,7 +383,7 @@ mod tests {
     #[test]
     fn a_launch_passes_the_choices_on() {
         let choices = Choices {
-            profile: Some("Ana".to_owned()),
+            easter_egg: true,
             ..Choices::default()
         };
         // The settings file's options read at the start: a choice gives its variable what the
@@ -412,15 +410,11 @@ mod tests {
             data: Path::new(r"C:\data"),
         };
         let cmd = command(&launch);
+        // The profile is the one in use: the run reads it from the list.
+        assert_eq!(args(&cmd), ["run", r"C:\Games\title\game.exe", "--execute"]);
         assert_eq!(
-            args(&cmd),
-            [
-                "run",
-                r"C:\Games\title\game.exe",
-                "--execute",
-                "--profile",
-                "Ana"
-            ]
+            env(&cmd, tempo_theme::easter_egg::VAR).as_deref(),
+            Some("1")
         );
         assert_eq!(env(&cmd, "NO_COLOR").as_deref(), Some("1"));
         assert_eq!(env(&cmd, "TEMPO_UPSCALER"), None);

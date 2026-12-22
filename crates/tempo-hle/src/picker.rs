@@ -1,34 +1,42 @@
-//! The profile picker: a dialog over the game where the player picks the
-//! profile (`crate::profiles`) a user add with UI gives
-//! (`modules::xuser`), or names a new one. Drawn with egui on the
-//! processor (`tempo_gpu::overlay::paint`) and shown by `tempo_gpu::overlay`.
+//! The layer's dialogs over the game that a player answers: the profile
+//! picker, where the player picks the profile (`tempo_core::profiles`) a user
+//! add with UI gives (`modules::xuser`) or names a new one, and the text box
+//! a title asks for (`modules::xgameui`). Drawn with egui on the processor
+//! ([`draw`], through `tempo_gpu::overlay::paint`) and shown by
+//! `tempo_gpu::overlay` over the game blurred, in the settings menu's look and
+//! at its scale.
+//!
+//! The picker lists the profiles with large names, each with its initials and
+//! when it last saved, "New profile" under them, and, with more than one, the
+//! switch that has the player asked who plays when the game opens. Picking a
+//! profile makes it the one in use, which the game opens with next time too.
+//!
+//! A new profile's name and a title's text are typed in the same box: on the
+//! keyboard, or with a pad on a keyboard drawn in the dialog (A types the key
+//! the cursor is on, X erases, Start is done), shown only while a pad is in
+//! use.
 //!
 //! Driven like the settings menu: a pad's d-pad or left stick, A and B, or
 //! the keyboard's arrows, Enter and Escape (`modules::gameinput` gives the
-//! actions held and the keys down at each of its polls). A new profile's
-//! name is typed on the keyboard, or on a keyboard in the dialog with the
-//! pad (A types the key the cursor is on, X erases, Start is done). While
-//! the picker is open, and until everything is let go after it closes, the
-//! title is given no pad or keyboard input. The mouse clicks its rows, its
-//! keys and its prompts ([`click`]).
-//!
-//! Drawn in the settings menu's look over the game blurred, its prompts
-//! those of the device in use (`crate::look`).
+//! actions held and the keys down at each of its polls). While a dialog is
+//! open, and until everything is let go after it closes, the title is given
+//! no pad or keyboard input. The mouse clicks its rows, its keys and its
+//! prompts ([`click`]), and its wheel scrolls a long list ([`wheel`]).
+
+mod draw;
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, vec2};
-use tempo_gpu::overlay::{self, Picture};
-use tempo_theme::colour;
-use tempo_theme::text::{key, tr};
+use tempo_core::profiles::{self, Profile, Refused};
+use tempo_gpu::overlay;
+use tempo_theme::text::{Moment, tr, trf};
 
-use crate::look::{self, Button, Device, Hint};
+use crate::look::{self, Device};
 use crate::settings::{BACK, CONFIRM, DOWN, LEFT, RIGHT, UP};
-use tempo_core::profiles::{self, Profile};
 
-/// The picker's own actions, beside the settings menu's bits: a pad's X
-/// (erase a character) and Start (done naming).
+/// The dialogs' own actions, beside the settings menu's bits: a pad's X
+/// (erase a character) and Start (done typing).
 pub const ERASE: u32 = 0x1000;
 pub const DONE: u32 = 0x2000;
 
@@ -37,65 +45,10 @@ const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(90);
 
-/// The longest gamertag (`crate::profiles` refuses longer).
-const NAME_MOST: usize = 15;
+/// The most characters a title's text takes where it sets no limit.
+const TEXT_MOST: usize = 256;
 
-/// The keyboard in the dialog, row by row: a character, or one of the keys
-/// below.
-const KEYS: [[Key; 10]; 4] = {
-    use Key::{Char as C, Done, Erase, Shift, Space};
-    [
-        [
-            C('A'),
-            C('B'),
-            C('C'),
-            C('D'),
-            C('E'),
-            C('F'),
-            C('G'),
-            C('H'),
-            C('I'),
-            C('J'),
-        ],
-        [
-            C('K'),
-            C('L'),
-            C('M'),
-            C('N'),
-            C('O'),
-            C('P'),
-            C('Q'),
-            C('R'),
-            C('S'),
-            C('T'),
-        ],
-        [
-            C('U'),
-            C('V'),
-            C('W'),
-            C('X'),
-            C('Y'),
-            C('Z'),
-            C('0'),
-            C('1'),
-            C('2'),
-            C('3'),
-        ],
-        [
-            C('4'),
-            C('5'),
-            C('6'),
-            C('7'),
-            C('8'),
-            C('9'),
-            Space,
-            Erase,
-            Shift,
-            Done,
-        ],
-    ]
-};
-
+/// A key of the keyboard in the dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Key {
     Char(char),
@@ -106,38 +59,234 @@ enum Key {
     Done,
 }
 
-/// A new profile's name as it is being typed.
-#[derive(Clone)]
-struct Naming {
-    text: String,
-    /// The name taken if none is typed.
-    suggested: String,
-    /// The key the cursor is on: row, column of [`KEYS`].
-    key: (usize, usize),
-    /// Letters typed with the dialog's keyboard are capitals.
-    capitals: bool,
+impl Key {
+    /// The columns of the keyboard's ten it spans.
+    fn span(self) -> usize {
+        match self {
+            Key::Space => 2,
+            Key::Done => 10,
+            _ => 1,
+        }
+    }
 }
 
-/// What an open picker shows.
-#[derive(Clone)]
-struct View {
-    profiles: Vec<Profile>,
+/// The keyboard in the dialog, row by row, as a QWERTY keyboard has its keys.
+const KEYS: [&[Key]; 5] = {
+    use Key::{Char as C, Done, Erase, Shift, Space};
+    [
+        &[
+            C('1'),
+            C('2'),
+            C('3'),
+            C('4'),
+            C('5'),
+            C('6'),
+            C('7'),
+            C('8'),
+            C('9'),
+            C('0'),
+        ],
+        &[
+            C('q'),
+            C('w'),
+            C('e'),
+            C('r'),
+            C('t'),
+            C('y'),
+            C('u'),
+            C('i'),
+            C('o'),
+            C('p'),
+        ],
+        &[
+            C('a'),
+            C('s'),
+            C('d'),
+            C('f'),
+            C('g'),
+            C('h'),
+            C('j'),
+            C('k'),
+            C('l'),
+            Erase,
+        ],
+        &[
+            Shift,
+            C('z'),
+            C('x'),
+            C('c'),
+            C('v'),
+            C('b'),
+            C('n'),
+            C('m'),
+            Space,
+        ],
+        &[Done],
+    ]
+};
+/// The keyboard's columns.
+const COLUMNS: usize = 10;
+
+/// The key of `row` that covers `column`, by its place in the row, and the column it starts at.
+fn key_at(row: usize, column: usize) -> (usize, usize) {
+    let mut start = 0;
+    for (i, key) in KEYS[row].iter().enumerate() {
+        if column < start + key.span() || i + 1 == KEYS[row].len() {
+            return (i, start);
+        }
+        start += key.span();
+    }
+    unreachable!("a row has keys")
+}
+
+/// The column the key `i` of `row` starts at.
+fn start_of(row: usize, i: usize) -> usize {
+    KEYS[row][..i].iter().map(|k| k.span()).sum()
+}
+
+/// What a box is typed for.
+#[derive(Clone, Debug, PartialEq)]
+enum Purpose {
+    /// A new profile's name.
+    Profile,
+    /// A title's text, with its heading and what it says of it.
+    Text { title: String, about: String },
+}
+
+/// A box being typed in.
+#[derive(Clone, Debug)]
+struct Field {
+    purpose: Purpose,
+    text: String,
+    /// Shown while nothing is typed, and taken if nothing is.
+    placeholder: String,
+    most: usize,
+    /// The pad's cursor on the dialog's keyboard: a row of [`KEYS`] and a
+    /// column of its ten, kept as the cursor goes up and down.
+    row: usize,
+    column: usize,
+    /// Letters typed with the dialog's keyboard are capitals.
+    capitals: bool,
+    /// Why what was typed was refused.
+    refused: Option<String>,
+}
+
+impl Field {
+    fn new(purpose: Purpose, placeholder: String, most: usize) -> Field {
+        Field {
+            purpose,
+            text: String::new(),
+            placeholder,
+            most,
+            row: 1,
+            column: 0,
+            capitals: true,
+            refused: None,
+        }
+    }
+
+    /// The key the pad's cursor is on.
+    fn key(&self) -> Key {
+        KEYS[self.row][key_at(self.row, self.column).0]
+    }
+
+    /// What is taken when it is done: what was typed, or the placeholder.
+    fn taken(&self) -> String {
+        match self.text.trim() {
+            "" => self.placeholder.clone(),
+            typed => typed.to_owned(),
+        }
+    }
+}
+
+/// A profile as the list shows it.
+#[derive(Clone, Debug)]
+struct Row {
+    profile: Profile,
+    /// When it last saved, or that it has not.
+    saved: String,
+}
+
+/// The picker's list.
+#[derive(Clone, Debug)]
+struct List {
+    rows: Vec<Row>,
     /// The XUID of the user the title has now.
     current: u64,
-    /// The row the cursor is on; one past the profiles is "New profile".
+    /// The name of the profile in use, which the game opens with.
+    in_use: String,
+    /// The player is asked who plays as the game opens.
+    asks: bool,
+    /// The row the cursor is on: a profile, then "New profile", then the
+    /// switch (where there is more than one profile).
     cursor: usize,
-    /// While a new profile is being named.
-    naming: Option<Naming>,
-    /// A line under the rest (a name refused).
-    note: Option<String>,
-    /// The device the prompts are drawn for.
+    /// How far down the profiles are scrolled, in points.
+    scroll: f32,
+}
+
+impl List {
+    fn new_row(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The switch's row, where it is shown.
+    fn ask_row(&self) -> Option<usize> {
+        (self.rows.len() > 1).then_some(self.rows.len() + 1)
+    }
+
+    fn row_count(&self) -> usize {
+        self.rows.len() + 1 + usize::from(self.ask_row().is_some())
+    }
+
+    /// Scrolls so that the cursor's profile is seen whole.
+    fn follow(&mut self) {
+        if self.cursor >= self.rows.len() {
+            return;
+        }
+        let top = draw::row_top(self.cursor);
+        let room = draw::list_room(self.rows.len());
+        if top < self.scroll {
+            self.scroll = top;
+        } else if top + draw::ROW > self.scroll + room {
+            self.scroll = top + draw::ROW - room;
+        }
+    }
+
+    /// Scrolls by `by` points, within the list.
+    fn scroll_by(&mut self, by: f32) {
+        let most = (draw::list_height(self.rows.len()) - draw::list_room(self.rows.len())).max(0.0);
+        self.scroll = (self.scroll + by).clamp(0.0, most);
+    }
+}
+
+/// What an open dialog shows.
+#[derive(Clone, Debug)]
+enum Dialog {
+    /// The picker, and the new profile's box while it is being named.
+    Pick { list: List, naming: Option<Field> },
+    /// A title's text box.
+    Text(Field),
+}
+
+#[derive(Clone, Debug)]
+struct View {
+    dialog: Dialog,
+    /// The device the prompts (and the dialog's keyboard) are drawn for.
     device: Device,
+}
+
+/// What a dialog came to: the profile picked or the text typed, `None` if
+/// the player backed out.
+#[derive(Debug)]
+enum Answer {
+    Picked(Option<Profile>),
+    Typed(Option<String>),
 }
 
 struct Open {
     view: View,
     /// What was held at the last poll (all at first, so that nothing held
-    /// as the picker opens counts as pressed), and the keys that were down.
+    /// as the dialog opens counts as pressed), and the keys that were down.
     held: u32,
     keys: Vec<u8>,
     repeat: Option<(u32, Instant)>,
@@ -145,8 +294,7 @@ struct Open {
 
 struct State {
     open: Option<Open>,
-    /// What the last picker came to: `Some(None)` if the player backed out.
-    answer: Option<Option<Profile>>,
+    answer: Option<Answer>,
     /// Closed, and the title gets nothing until all is let go.
     swallow: bool,
 }
@@ -156,37 +304,25 @@ static STATE: Mutex<State> = Mutex::new(State {
     answer: None,
     swallow: false,
 });
+/// Rung when a dialog answers and closes.
 static ANSWERED: Condvar = Condvar::new();
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Shows the picker with the cursor on the profile whose XUID is `current`,
-/// and waits until the player picks a profile (`None` if they back out).
-/// Called on a thread of ours, never one the title polls input on.
-pub fn pick(current: u64) -> Option<Profile> {
-    let profiles = match profiles::folder().map(profiles::list) {
-        Some(Ok(profiles)) => profiles,
-        Some(Err(e)) => {
-            tracing::warn!(
-                "profile picker: the list could not be read ({e:#}); the default profile only"
-            );
-            vec![profiles::default_profile()]
-        }
-        None => vec![profiles::default_profile()],
-    };
-    let cursor = profiles.iter().position(|p| p.xuid == current).unwrap_or(0);
+/// Shows `dialog` once no other is open, and waits for its answer. Called
+/// on a thread of ours, never one the title polls input on.
+fn run(dialog: Dialog) -> Answer {
     look::refresh();
     let view = View {
-        profiles,
-        current,
-        cursor,
-        naming: None,
-        note: None,
+        dialog,
         device: look::device(),
     };
-    let mut s = state();
+    let s = state();
+    let mut s = ANSWERED
+        .wait_while(s, |s| s.open.is_some())
+        .unwrap_or_else(|e| e.into_inner());
     show(&view);
     s.open = Some(Open {
         view,
@@ -198,10 +334,92 @@ pub fn pick(current: u64) -> Option<Profile> {
     let mut s = ANSWERED
         .wait_while(s, |s| s.answer.is_none())
         .unwrap_or_else(|e| e.into_inner());
-    s.answer.take().flatten()
+    s.answer.take().expect("answered")
 }
 
-/// The picker's share of a poll of the input: `held`, the actions held now
+/// The profiles of the data folder, the default only where there is none or
+/// the list cannot be read.
+fn profile_list() -> Vec<Profile> {
+    match profiles::folder().map(profiles::list) {
+        Some(Ok(profiles)) => profiles,
+        Some(Err(e)) => {
+            tracing::warn!(
+                "profile picker: the list could not be read ({e:#}); the default profile only"
+            );
+            vec![profiles::default_profile()]
+        }
+        None => vec![profiles::default_profile()],
+    }
+}
+
+/// When the profile `xuid` last saved, in the player's words.
+fn saved(xuid: u64, now: Option<Moment>) -> String {
+    let folder = profiles::saves_folder(&crate::runtime::title().saves(), xuid);
+    let last = profiles::saves(&folder).last.and_then(Moment::local);
+    match (last, now) {
+        (Some(last), Some(now)) => trf("common.last_save", &[&tempo_theme::text::when(last, now)]),
+        _ => tr("common.no_saves_yet").to_owned(),
+    }
+}
+
+/// Shows the picker with the cursor on the profile whose XUID is `current`,
+/// and waits until the player picks a profile (`None` if they back out).
+/// The profile picked is the one in use from then on. Called on a thread of
+/// ours, never one the title polls input on.
+pub fn pick(current: u64) -> Option<Profile> {
+    let now = Moment::now();
+    let rows: Vec<Row> = profile_list()
+        .into_iter()
+        .map(|profile| Row {
+            saved: saved(profile.xuid, now),
+            profile,
+        })
+        .collect();
+    let data = profiles::folder();
+    let in_use = data
+        .and_then(|d| profiles::in_use(d).ok())
+        .map_or_else(|| profiles::default_profile().gamertag, |p| p.gamertag);
+    let asks = data.and_then(|d| profiles::asks(d).ok()).unwrap_or(false);
+    let cursor = rows
+        .iter()
+        .position(|r| r.profile.xuid == current)
+        .unwrap_or(0);
+    let mut list = List {
+        rows,
+        current,
+        in_use,
+        asks,
+        cursor,
+        scroll: 0.0,
+    };
+    list.follow();
+    match run(Dialog::Pick { list, naming: None }) {
+        Answer::Picked(picked) => picked,
+        Answer::Typed(_) => unreachable!("the picker answers with a profile"),
+    }
+}
+
+/// Shows a title's text box (its heading `title`, what it says of the text,
+/// the text taken if none is typed, and the most characters, 0 for no limit)
+/// and waits until the player is done (`None` if they back out). Called on a
+/// thread of ours, never one the title polls input on.
+pub fn ask_text(title: &str, about: &str, default: &str, most: u32) -> Option<String> {
+    let most = match most as usize {
+        0 => TEXT_MOST,
+        most => most,
+    };
+    let purpose = Purpose::Text {
+        title: title.to_owned(),
+        about: about.to_owned(),
+    };
+    let field = Field::new(purpose, default.chars().take(most).collect(), most);
+    match run(Dialog::Text(field)) {
+        Answer::Typed(typed) => typed,
+        Answer::Picked(_) => unreachable!("the text box answers with text"),
+    }
+}
+
+/// The dialogs' share of a poll of the input: `held`, the actions held now
 /// (`crate::settings`' bits and [`ERASE`] and [`DONE`]), `keys`, the
 /// virtual keys down, and whether anything at all is pressed. True if the
 /// title is to get no input from this poll.
@@ -246,14 +464,28 @@ pub fn input(held: u32, keys: &[u8], anything: bool) -> bool {
     true
 }
 
-/// `act` and the keys `new_keys` pressed on the open picker: it answers
-/// and closes, or is shown again if `changed`.
+/// `act` and the keys `new_keys` pressed on the open dialog: it answers and
+/// closes, or is shown again if `changed`.
 fn apply(s: &mut State, act: u32, new_keys: &[u8], shift: bool, changed: bool) {
     let Some(open) = s.open.as_mut() else { return };
-    let answer = if open.view.naming.is_some() {
-        name_input(&mut open.view, act, new_keys, shift)
-    } else {
-        list_input(&mut open.view, act)
+    let answer = match &mut open.view.dialog {
+        Dialog::Pick { list, naming } => match naming {
+            Some(field) => match field_input(field, act, new_keys, shift) {
+                Typing::Going => None,
+                Typing::Back => {
+                    *naming = None;
+                    list.cursor = list.new_row();
+                    None
+                }
+                Typing::Done(name) => make(field, &name).map(|p| Answer::Picked(Some(p))),
+            },
+            None => list_input(list, naming, act),
+        },
+        Dialog::Text(field) => match field_input(field, act, new_keys, shift) {
+            Typing::Going => None,
+            Typing::Back => Some(Answer::Typed(None)),
+            Typing::Done(text) => Some(Answer::Typed(Some(text))),
+        },
     };
     if let Some(answer) = answer {
         s.open = None;
@@ -266,22 +498,22 @@ fn apply(s: &mut State, act: u32, new_keys: &[u8], shift: bool, changed: bool) {
     }
 }
 
-/// What a click on the picker's picture does, by where it lands.
+/// What a click on a dialog's picture does, by where it lands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
-    /// A profile's row, or "New profile" past them.
+    /// A row of the picker's list.
     Row(usize),
-    /// A key of the dialog's keyboard: its row and column of [`KEYS`].
+    /// A key of the dialog's keyboard: its row of [`KEYS`] and its place in it.
     Key(usize, usize),
     /// A prompt: the actions it stands for.
     Act(u32),
 }
 
 /// What the picture last painted has to click, in points.
-static HITS: Mutex<Vec<(Rect, Hit)>> = Mutex::new(Vec::new());
+static HITS: Mutex<Vec<(egui::Rect, Hit)>> = Mutex::new(Vec::new());
 
 /// A click on the output at `fx`, `fy` (fractions of its width and
-/// height): true if the picker is open (a click beside it does nothing to
+/// height): true if a dialog is open (a click beside it does nothing to
 /// the title either).
 pub fn click(fx: f32, fy: f32) -> bool {
     let mut s = state();
@@ -300,15 +532,20 @@ pub fn click(fx: f32, fy: f32) -> bool {
         .map(|&(_, h)| h);
     let act = match hit {
         None => return true,
-        Some(Hit::Row(n)) if open.view.naming.is_none() && open.view.cursor != n => {
-            open.view.cursor = n;
-            show(&open.view);
-            return true;
+        Some(Hit::Row(n)) => {
+            if let Dialog::Pick { list, naming: None } = &mut open.view.dialog {
+                list.cursor = n;
+            }
+            CONFIRM
         }
-        Some(Hit::Row(_)) => CONFIRM,
-        Some(Hit::Key(r, c)) => {
-            if let Some(naming) = open.view.naming.as_mut() {
-                naming.key = (r, c);
+        Some(Hit::Key(row, i)) => {
+            let field = match &mut open.view.dialog {
+                Dialog::Pick { naming, .. } => naming.as_mut(),
+                Dialog::Text(field) => Some(field),
+            };
+            if let Some(field) = field {
+                field.row = row;
+                field.column = start_of(row, i);
             }
             CONFIRM
         }
@@ -318,47 +555,80 @@ pub fn click(fx: f32, fy: f32) -> bool {
     true
 }
 
-/// The list's share: moves the cursor, picks a profile or starts naming a
-/// new one. The answer, if the picker is done.
-fn list_input(view: &mut View, act: u32) -> Option<Option<Profile>> {
-    let rows = view.profiles.len() + 1;
+/// A turn of the mouse's wheel by `delta` (120 a notch, up positive): scrolls
+/// the picker's list. True if a dialog is open.
+pub fn wheel(delta: i32) -> bool {
+    let mut s = state();
+    let Some(open) = s.open.as_mut() else {
+        return false;
+    };
+    if let Dialog::Pick { list, naming: None } = &mut open.view.dialog {
+        list.scroll_by(-(delta as f32) / 120.0 * draw::STEP);
+        show(&open.view);
+    }
+    true
+}
+
+/// The list's share: moves the cursor, picks a profile, starts naming a new
+/// one or turns the switch. The answer, if the picker is done.
+fn list_input(list: &mut List, naming: &mut Option<Field>, act: u32) -> Option<Answer> {
     if act & BACK != 0 {
-        return Some(None);
+        return Some(Answer::Picked(None));
     }
     if act & CONFIRM != 0 {
-        if let Some(profile) = view.profiles.get(view.cursor) {
-            return Some(Some(profile.clone()));
+        if let Some(row) = list.rows.get(list.cursor) {
+            let profile = row.profile.clone();
+            if let Some(data) = profiles::folder()
+                && let Err(e) = profiles::use_profile(data, profile.xuid)
+            {
+                tracing::warn!(
+                    "profile picker: {} not kept as in use: {e:#}",
+                    profile.gamertag
+                );
+            }
+            return Some(Answer::Picked(Some(profile)));
         }
-        let suggested = match profiles::folder().map(profiles::suggest) {
-            Some(Ok(name)) => name,
-            _ => "Player 2".to_owned(),
-        };
-        view.naming = Some(Naming {
-            text: String::new(),
-            suggested,
-            key: (0, 0),
-            capitals: true,
-        });
-        view.note = None;
+        if list.cursor == list.new_row() {
+            let suggested = match profiles::folder().map(profiles::suggest) {
+                Some(Ok(name)) => name,
+                _ => "Player 2".to_owned(),
+            };
+            *naming = Some(Field::new(Purpose::Profile, suggested, profiles::NAME_MOST));
+        } else if Some(list.cursor) == list.ask_row() {
+            list.asks = !list.asks;
+            if let Some(data) = profiles::folder()
+                && let Err(e) = profiles::set_asks(data, list.asks)
+            {
+                tracing::warn!("profile picker: the question not kept: {e:#}");
+            }
+        }
         return None;
     }
+    let rows = list.row_count();
     if act & UP != 0 {
-        view.cursor = (view.cursor + rows - 1) % rows;
+        list.cursor = (list.cursor + rows - 1) % rows;
     }
     if act & DOWN != 0 {
-        view.cursor = (view.cursor + 1) % rows;
+        list.cursor = (list.cursor + 1) % rows;
     }
+    list.follow();
     None
 }
 
-/// The naming's share: types, erases, moves on the dialog's keyboard, and
-/// makes the profile when done. The answer, if the picker is done.
-fn name_input(view: &mut View, act: u32, new_keys: &[u8], shift: bool) -> Option<Option<Profile>> {
-    let naming = view.naming.as_mut().expect("naming");
+/// Where typing in a box stands after a poll.
+#[derive(Debug, PartialEq)]
+enum Typing {
+    Going,
+    /// Backed out.
+    Back,
+    /// Done, with what is taken.
+    Done(String),
+}
+
+/// A box's share: types, erases and moves on the dialog's keyboard.
+fn field_input(field: &mut Field, act: u32, new_keys: &[u8], shift: bool) -> Typing {
     if act & BACK != 0 {
-        view.naming = None;
-        view.note = None;
-        return None;
+        return Typing::Back;
     }
     let mut done = act & DONE != 0;
     let mut typed: Vec<Key> = Vec::new();
@@ -379,15 +649,14 @@ fn name_input(view: &mut View, act: u32, new_keys: &[u8], shift: bool) -> Option
     // Enter is the keyboard's "done": its CONFIRM types no key.
     let from_keyboard = new_keys.contains(&0x0D);
     if act & CONFIRM != 0 && !from_keyboard {
-        let (row, column) = naming.key;
-        match KEYS[row][column] {
-            Key::Char(c) if c.is_ascii_alphabetic() => typed.push(Key::Char(if naming.capitals {
-                c
+        match field.key() {
+            Key::Char(c) if c.is_ascii_alphabetic() => typed.push(Key::Char(if field.capitals {
+                c.to_ascii_uppercase()
             } else {
-                c.to_ascii_lowercase()
+                c
             })),
             Key::Done => done = true,
-            Key::Shift => naming.capitals = !naming.capitals,
+            Key::Shift => field.capitals = !field.capitals,
             key => typed.push(key),
         }
     }
@@ -395,496 +664,435 @@ fn name_input(view: &mut View, act: u32, new_keys: &[u8], shift: bool) -> Option
         typed.push(Key::Erase);
     }
     for key in typed {
+        let room = field.text.chars().count() < field.most;
         match key {
             Key::Erase => {
-                naming.text.pop();
+                field.text.pop();
             }
-            Key::Space if !naming.text.is_empty() && naming.text.chars().count() < NAME_MOST => {
-                naming.text.push(' ')
-            }
-            Key::Char(c) if naming.text.chars().count() < NAME_MOST => {
-                naming.text.push(c);
+            Key::Space if room && !field.text.is_empty() => field.text.push(' '),
+            Key::Char(c) if room => {
+                field.text.push(c);
                 // After the first letter typed on the dialog's keyboard,
                 // small letters, as a name is written.
-                if naming.text.chars().count() == 1 {
-                    naming.capitals = false;
+                if field.text.chars().count() == 1 {
+                    field.capitals = false;
                 }
             }
             _ => {}
         }
-        view.note = None;
+        field.refused = None;
     }
-    let (rows, columns) = (KEYS.len(), KEYS[0].len());
-    let (row, column) = &mut naming.key;
-    if act & UP != 0 {
-        *row = (*row + rows - 1) % rows;
-    }
-    if act & DOWN != 0 {
-        *row = (*row + 1) % rows;
-    }
+    let row = field.row;
+    let (i, _) = key_at(row, field.column);
     if act & LEFT != 0 {
-        *column = (*column + columns - 1) % columns;
+        let i = (i + KEYS[row].len() - 1) % KEYS[row].len();
+        field.column = start_of(row, i);
     }
     if act & RIGHT != 0 {
-        *column = (*column + 1) % columns;
+        let i = (i + 1) % KEYS[row].len();
+        field.column = start_of(row, i);
     }
-    if !done {
-        return None;
+    if act & UP != 0 {
+        field.row = (field.row + KEYS.len() - 1) % KEYS.len();
     }
-    let name = if naming.text.trim().is_empty() {
-        naming.suggested.clone()
+    if act & DOWN != 0 {
+        field.row = (field.row + 1) % KEYS.len();
+    }
+    if done {
+        Typing::Done(field.taken())
     } else {
-        naming.text.trim().to_owned()
+        Typing::Going
+    }
+}
+
+/// Makes the profile named `name` and makes it the one in use; `None`, with
+/// why under the name, where it is refused.
+fn make(field: &mut Field, name: &str) -> Option<Profile> {
+    let Some(data) = profiles::folder() else {
+        field.refused = Some(tr("picker.no_data_folder_to_keep_profiles").to_owned());
+        return None;
     };
-    match profiles::folder().map(|data| profiles::create(data, &name)) {
-        Some(Ok(profile)) => Some(Some(profile)),
-        Some(Err(e)) => {
-            view.note = Some(format!("{e:#}"));
+    match profiles::create(data, name) {
+        Ok(profile) => {
+            if let Err(e) = profiles::use_profile(data, profile.xuid) {
+                tracing::warn!(
+                    "profile picker: {} not kept as in use: {e:#}",
+                    profile.gamertag
+                );
+            }
+            Some(profile)
+        }
+        Err(e) => {
+            field.refused = Some(refusal(&e));
             None
         }
-        None => {
-            view.note = Some(tr("picker.no_data_folder_to_keep_profiles").to_owned());
-            None
-        }
+    }
+}
+
+/// Why a name was refused, in the player's words.
+fn refusal(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<Refused>() {
+        Some(Refused::Taken(name)) => trf("common.profile_name_taken", &[name]),
+        Some(Refused::StartsWithDigit) => tr("common.profile_name_starts_with_a_letter").to_owned(),
+        Some(Refused::Unfit) => tr("common.profile_name_rule").to_owned(),
+        None => format!("{e:#}"),
     }
 }
 
 /// Has the overlay show `view` from the next present on.
 fn show(view: &View) {
     let view = view.clone();
-    overlay::show_dialog(Arc::new(move |width, height| paint(&view, width, height)));
-}
-
-const BACKGROUND: Color32 = colour::GROUND;
-const BORDER: Color32 = colour::LINE;
-const SELECTED: Color32 = colour::RAISED;
-const FIELD: Color32 = colour::PANEL;
-const HEADING: Color32 = colour::IVORY;
-const TEXT: Color32 = colour::TEXT;
-const DIM: Color32 = colour::DIM;
-const VALUE: Color32 = colour::AMBER;
-const WARN: Color32 = colour::ERROR;
-/// Corners, in points.
-const RADIUS: f32 = tempo_theme::RADIUS as f32;
-
-/// A row's height, in points.
-const ROW: f32 = 44.0;
-/// Around the content, in points.
-const MARGIN: f32 = 28.0;
-/// The dialog's width, in points.
-const WIDTH: f32 = 560.0;
-/// A key of the dialog's keyboard, in points.
-const KEY: f32 = 46.0;
-
-/// The dialog's height in points.
-fn height_of(view: &View) -> f32 {
-    let body = match view.naming {
-        Some(_) => ROW + 16.0 + KEYS.len() as f32 * KEY,
-        None => (view.profiles.len() + 1) as f32 * ROW,
-    };
-    2.0 * MARGIN + 40.0 + body + if view.note.is_some() { 30.0 } else { 0.0 } + 52.0
-}
-
-/// The picture of `view` for an output `width` x `height`, scaled as the
-/// settings menu is ([`overlay::dialog_scale`]).
-fn paint(view: &View, width: u32, height: u32) -> Picture {
-    let scale = overlay::dialog_scale(height);
-    let (w, h) = (
-        ((WIDTH * scale) as u32).min(width).max(1),
-        ((height_of(view) * scale) as u32).min(height).max(1),
-    );
-    let [r, g, b, _] = BACKGROUND.to_array();
-    let mut hits = Vec::new();
-    let picture = overlay::paint(w, h, scale, [r, g, b], |ui| hits = ui_of(ui, view));
-    *HITS.lock().unwrap_or_else(|e| e.into_inner()) = hits;
-    picture
-}
-
-/// The prompts of the list and of naming, with the actions a click on
-/// each stands for.
-const LIST: [(Hint, u32); 3] = [
-    (
-        Hint {
-            pad: &[Button::UpDown],
-            keys: &[look::Key::Up, look::Key::Down],
-            what: key("common.move"),
-        },
-        0,
-    ),
-    (
-        Hint {
-            pad: &[Button::A],
-            keys: &[look::Key::Named("Enter")],
-            what: key("common.choose"),
-        },
-        CONFIRM,
-    ),
-    (
-        Hint {
-            pad: &[Button::B],
-            keys: &[look::Key::Named("Esc")],
-            what: key("picker.back"),
-        },
-        BACK,
-    ),
-];
-const NAMING: [(Hint, u32); 4] = [
-    (
-        Hint {
-            pad: &[Button::A],
-            keys: &[look::Key::Named("A\u{2013}Z")],
-            what: key("picker.type"),
-        },
-        0,
-    ),
-    (
-        Hint {
-            pad: &[Button::X],
-            keys: &[look::Key::Named("Backspace")],
-            what: key("picker.erase"),
-        },
-        ERASE,
-    ),
-    (
-        Hint {
-            pad: &[Button::Menu],
-            keys: &[look::Key::Named("Enter")],
-            what: key("picker.done"),
-        },
-        DONE,
-    ),
-    (
-        Hint {
-            pad: &[Button::B],
-            keys: &[look::Key::Named("Esc")],
-            what: key("picker.back"),
-        },
-        BACK,
-    ),
-];
-
-fn ui_of(ui: &mut egui::Ui, view: &View) -> Vec<(Rect, Hit)> {
-    let mut hits = Vec::new();
-    let whole = ui.max_rect();
-    let painter = ui.painter();
-    // (rounded as the overlay's copy cuts the corners)
-    painter.rect(
-        whole,
-        overlay::RADIUS as f32,
-        BACKGROUND,
-        Stroke::new(1.0_f32, BORDER),
-        egui::StrokeKind::Inside,
-    );
-    let inner = whole.shrink(MARGIN);
-    let heading = if view.naming.is_some() {
-        tr("picker.name_the_new_profile")
-    } else {
-        tr("picker.choose_a_profile")
-    };
-    painter.text(
-        Pos2::new(inner.left(), inner.top()),
-        Align2::LEFT_TOP,
-        heading,
-        tempo_theme::bold(26.0),
-        HEADING,
-    );
-    let mut at = inner.top() + 40.0;
-    let prompts: &[(Hint, u32)] = match &view.naming {
-        Some(naming) => {
-            at = naming_ui(painter, &mut hits, inner, at, naming, view.device);
-            &NAMING
-        }
-        None => {
-            at = list_ui(painter, &mut hits, inner, at, view);
-            &LIST
-        }
-    };
-    if let Some(note) = &view.note {
-        painter.text(
-            Pos2::new(inner.left(), at + 4.0),
-            Align2::LEFT_TOP,
-            note,
-            FontId::proportional(16.0),
-            WARN,
-        );
-    }
-    let hints: Vec<Hint> = prompts
-        .iter()
-        .map(|(h, _)| Hint {
-            pad: h.pad,
-            keys: h.keys,
-            what: h.what,
-        })
-        .collect();
-    let extents = look::hints(
-        painter,
-        inner.left(),
-        inner.bottom() - look::MARK / 2.0,
-        &hints,
-        view.device,
-    );
-    for (extent, &(_, act)) in extents.into_iter().zip(prompts) {
-        if act != 0 {
-            hits.push((extent, Hit::Act(act)));
-        }
-    }
-    ui.allocate_rect(whole, Sense::hover());
-    hits
-}
-
-/// The profiles and "New profile", from `at` down; where they end.
-fn list_ui(
-    painter: &egui::Painter,
-    hits: &mut Vec<(Rect, Hit)>,
-    inner: Rect,
-    mut at: f32,
-    view: &View,
-) -> f32 {
-    let new = format!("+ {}", tr("common.new_profile"));
-    let texts = view
-        .profiles
-        .iter()
-        .map(|p| {
-            (
-                p.gamertag.as_str(),
-                if p.xuid == view.current {
-                    tr("picker.playing_now")
-                } else {
-                    ""
-                },
-            )
-        })
-        .chain([(new.as_str(), "")]);
-    for (n, (text, hint)) in texts.enumerate() {
-        let rect = Rect::from_min_size(Pos2::new(inner.left(), at), vec2(inner.width(), ROW - 4.0));
-        hits.push((rect, Hit::Row(n)));
-        if n == view.cursor {
-            look::selected(painter, rect);
-        } else if n % 2 == 1 {
-            painter.rect_filled(rect, RADIUS, FIELD);
-        }
-        let colour = if n == view.profiles.len() {
-            VALUE
-        } else {
-            TEXT
-        };
-        painter.text(
-            rect.left_center() + vec2(14.0, 0.0),
-            Align2::LEFT_CENTER,
-            text,
-            FontId::proportional(20.0),
-            colour,
-        );
-        if !hint.is_empty() {
-            painter.text(
-                rect.right_center() - vec2(14.0, 0.0),
-                Align2::RIGHT_CENTER,
-                hint,
-                FontId::proportional(16.0),
-                DIM,
-            );
-        }
-        at += ROW;
-    }
-    at
-}
-
-/// The name typed so far and the dialog's keyboard, from `at` down; where
-/// they end.
-fn naming_ui(
-    painter: &egui::Painter,
-    hits: &mut Vec<(Rect, Hit)>,
-    inner: Rect,
-    mut at: f32,
-    naming: &Naming,
-    device: Device,
-) -> f32 {
-    let field = Rect::from_min_size(Pos2::new(inner.left(), at), vec2(inner.width(), ROW - 4.0));
-    painter.rect(
-        field,
-        RADIUS,
-        FIELD,
-        Stroke::new(1.0_f32, BORDER),
-        egui::StrokeKind::Inside,
-    );
-    let (text, colour) = if naming.text.is_empty() {
-        (naming.suggested.clone(), DIM)
-    } else {
-        (format!("{}_", naming.text), HEADING)
-    };
-    painter.text(
-        field.left_center() + vec2(14.0, 0.0),
-        Align2::LEFT_CENTER,
-        text,
-        FontId::proportional(22.0),
-        colour,
-    );
-    at += ROW + 16.0;
-    let gap = 4.0;
-    let key_w = (inner.width() - gap * (KEYS[0].len() - 1) as f32) / KEYS[0].len() as f32;
-    for (r, row) in KEYS.iter().enumerate() {
-        for (c, key) in row.iter().enumerate() {
-            let rect = Rect::from_min_size(
-                Pos2::new(inner.left() + c as f32 * (key_w + gap), at),
-                vec2(key_w, KEY - gap),
-            );
-            hits.push((rect, Hit::Key(r, c)));
-            // The pad's cursor: on the keyboard, the keys are typed.
-            let on = naming.key == (r, c) && device != Device::Keys;
-            let edge = if on {
-                Stroke::new(2.0_f32, VALUE)
-            } else {
-                Stroke::new(1.0_f32, colour::LINE_STRONG)
-            };
-            let fill = if on { SELECTED } else { FIELD };
-            painter.rect(rect, RADIUS, fill, edge, egui::StrokeKind::Inside);
-            let (label, size) = match *key {
-                Key::Char(ch) if ch.is_ascii_alphabetic() && !naming.capitals => {
-                    (ch.to_ascii_lowercase().to_string(), 20.0)
-                }
-                Key::Char(ch) => (ch.to_string(), 20.0),
-                Key::Space => ("space".to_owned(), 13.0),
-                Key::Erase => ("del".to_owned(), 14.0),
-                Key::Shift => (
-                    (if naming.capitals { "abc" } else { "ABC" }).to_owned(),
-                    13.0,
-                ),
-                Key::Done => ("OK".to_owned(), 16.0),
-            };
-            let colour = if matches!(key, Key::Done) {
-                VALUE
-            } else {
-                TEXT
-            };
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(size),
-                colour,
-            );
-        }
-        at += KEY;
-    }
-    at
+    overlay::show_dialog(Arc::new(move |width, height| {
+        let (picture, hits) = draw::paint(&view, width, height);
+        *HITS.lock().unwrap_or_else(|e| e.into_inner()) = hits;
+        picture
+    }));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn view() -> View {
-        View {
-            profiles: vec![
-                profiles::default_profile(),
-                Profile {
-                    xuid: 2,
-                    gamertag: "Ana".to_owned(),
+    fn list(n: usize) -> List {
+        let rows = (0..n)
+            .map(|i| Row {
+                profile: Profile {
+                    xuid: i as u64 + 1,
+                    gamertag: format!("Name {i}"),
                 },
-            ],
-            current: 2,
-            cursor: 1,
-            naming: None,
-            note: None,
-            device: Device::Keys,
+                saved: String::new(),
+            })
+            .collect();
+        List {
+            rows,
+            current: 1,
+            in_use: "Name 0".to_owned(),
+            asks: false,
+            cursor: 0,
+            scroll: 0.0,
         }
     }
 
-    fn naming() -> View {
-        View {
-            naming: Some(Naming {
-                text: String::new(),
-                suggested: "Player 3".to_owned(),
-                key: (0, 0),
-                capitals: true,
-            }),
-            ..view()
+    fn naming() -> Field {
+        Field::new(Purpose::Profile, "Player 3".to_owned(), profiles::NAME_MOST)
+    }
+
+    #[test]
+    fn the_keyboard_types_with_shift_for_capitals() {
+        let mut f = naming();
+        // Shift held, then b, then a without shift, then 7 and backspace.
+        field_input(&mut f, 0, &[0x42], true);
+        field_input(&mut f, 0, &[0x41], false);
+        field_input(&mut f, 0, &[0x37], false);
+        assert_eq!(f.text, "Ba7");
+        field_input(&mut f, 0, &[0x08], false);
+        assert_eq!(f.text, "Ba");
+    }
+
+    #[test]
+    fn the_dialog_s_keyboard_types_a_capital_then_small_letters() {
+        let mut f = naming();
+        // The cursor starts on Q; A types it, right to W, A again; X erases.
+        field_input(&mut f, CONFIRM, &[], false);
+        field_input(&mut f, RIGHT, &[], false);
+        field_input(&mut f, CONFIRM, &[], false);
+        assert_eq!(f.text, "Qw");
+        field_input(&mut f, ERASE, &[], false);
+        assert_eq!(f.text, "Q");
+    }
+
+    #[test]
+    fn the_cursor_keeps_its_column_through_the_wide_keys() {
+        let mut f = naming();
+        // Q's row to L's, then along to L and down to the space bar.
+        field_input(&mut f, DOWN, &[], false);
+        for _ in 0..8 {
+            field_input(&mut f, RIGHT, &[], false);
         }
+        assert_eq!(f.key(), Key::Char('l'));
+        field_input(&mut f, DOWN, &[], false);
+        assert_eq!(f.key(), Key::Space);
+        field_input(&mut f, DOWN, &[], false);
+        assert_eq!(f.key(), Key::Done);
+        // Up from Done comes back to where it was.
+        field_input(&mut f, UP, &[], false);
+        field_input(&mut f, UP, &[], false);
+        assert_eq!(f.key(), Key::Char('l'));
+        // Right of L is the erase key; right again, round to A.
+        field_input(&mut f, RIGHT, &[], false);
+        assert_eq!(f.key(), Key::Erase);
+        field_input(&mut f, RIGHT, &[], false);
+        assert_eq!(f.key(), Key::Char('a'));
+    }
+
+    #[test]
+    fn enter_is_done_and_types_no_key() {
+        let mut f = naming();
+        field_input(&mut f, 0, &[0x5A], true);
+        // Enter arrives as CONFIRM too; it must not type the key under the
+        // cursor.
+        let typing = field_input(&mut f, CONFIRM, &[0x0D], false);
+        assert_eq!(typing, Typing::Done("Z".to_owned()));
+        assert_eq!(f.text, "Z");
+    }
+
+    #[test]
+    fn nothing_typed_takes_the_placeholder() {
+        let mut f = naming();
+        assert_eq!(
+            field_input(&mut f, DONE, &[], false),
+            Typing::Done("Player 3".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_name_stops_at_its_most_characters() {
+        let mut f = naming();
+        for _ in 0..20 {
+            field_input(&mut f, 0, &[0x41], false);
+            field_input(&mut f, 0, &[], false);
+        }
+        assert_eq!(f.text.len(), profiles::NAME_MOST);
+    }
+
+    #[test]
+    fn back_leaves_the_box() {
+        let mut f = naming();
+        assert_eq!(field_input(&mut f, BACK, &[], false), Typing::Back);
+    }
+
+    #[test]
+    fn the_list_goes_round_its_rows_and_the_switch_is_one_of_them() {
+        let mut l = list(2);
+        let mut naming = None;
+        // Two profiles, "New profile" and the switch.
+        for at in [1, 2, 3, 0] {
+            list_input(&mut l, &mut naming, DOWN);
+            assert_eq!(l.cursor, at);
+        }
+        let mut one = list(1);
+        list_input(&mut one, &mut naming, DOWN);
+        list_input(&mut one, &mut naming, DOWN);
+        assert_eq!(one.cursor, 0, "with one profile there is no switch");
+        // "New profile" opens the box with a name suggested.
+        l.cursor = l.new_row();
+        assert!(list_input(&mut l, &mut naming, CONFIRM).is_none());
+        assert!(naming.is_some());
+        assert!(matches!(
+            list_input(&mut l, &mut None, BACK),
+            Some(Answer::Picked(None))
+        ));
+    }
+
+    #[test]
+    fn a_long_list_scrolls_with_the_cursor() {
+        let mut l = list(12);
+        let mut naming = None;
+        for _ in 0..9 {
+            list_input(&mut l, &mut naming, DOWN);
+        }
+        let room = draw::list_room(12);
+        let top = draw::row_top(9);
+        assert!(l.scroll > 0.0);
+        assert!(top >= l.scroll && top + draw::ROW <= l.scroll + room + 0.5);
+        // Round to the top.
+        for _ in 9..l.row_count() {
+            list_input(&mut l, &mut naming, DOWN);
+        }
+        assert_eq!(l.cursor, 0);
+        assert_eq!(l.scroll, 0.0);
+        l.scroll_by(10_000.0);
+        assert!((l.scroll - (draw::list_height(12) - room)).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_refusal_is_said_in_the_player_s_words() {
+        tempo_theme::text::set(tempo_theme::text::Language::En);
+        let taken = anyhow::Error::from(Refused::Taken("Ana".to_owned()));
+        assert!(refusal(&taken).contains("Ana"));
+        let digit = anyhow::Error::from(Refused::StartsWithDigit);
+        assert_eq!(
+            refusal(&digit),
+            tr("common.profile_name_starts_with_a_letter")
+        );
     }
 
     /// The share of a picture's pixels that are not the background.
-    fn drawn(picture: &Picture) -> f64 {
-        let [r, g, b, _] = BACKGROUND.to_array();
+    fn drawn(picture: &tempo_gpu::overlay::Picture) -> f64 {
+        let [r, g, b, _] = tempo_theme::colour::GROUND.to_array();
         picture.pixels.iter().filter(|&&p| p != [r, g, b]).count() as f64
             / picture.pixels.len() as f64
     }
 
+    fn views() -> Vec<View> {
+        let pad = Device::Pad(look::Marks::Xbox);
+        let mut named = naming();
+        named.text = "Rafa".to_owned();
+        let text = Field::new(
+            Purpose::Text {
+                title: "Photo name".to_owned(),
+                about: "Who opens the album sees this name.".to_owned(),
+            },
+            "Photo 12".to_owned(),
+            24,
+        );
+        vec![
+            View {
+                dialog: Dialog::Pick {
+                    list: list(4),
+                    naming: None,
+                },
+                device: Device::Keys,
+            },
+            View {
+                dialog: Dialog::Pick {
+                    list: list(12),
+                    naming: None,
+                },
+                device: pad,
+            },
+            View {
+                dialog: Dialog::Pick {
+                    list: list(4),
+                    naming: Some(named),
+                },
+                device: pad,
+            },
+            View {
+                dialog: Dialog::Text(text),
+                device: Device::Keys,
+            },
+        ]
+    }
+
     #[test]
     fn every_painting_draws_at_the_output_s_scale() {
-        // One painting is all an output size gets: the first at a new
-        // scale must draw too.
-        let two = paint(&view(), 3840, 2160);
-        let one = paint(&view(), 1920, 1080);
-        assert_eq!((two.width, two.height), (2 * one.width, 2 * one.height));
-        for picture in [&two, &one, &paint(&naming(), 1920, 1080)] {
-            assert!(
-                drawn(picture) > 0.02,
-                "{:.4} of the pixels drawn",
-                drawn(picture)
-            );
+        for view in views() {
+            // One painting is all an output size gets: the first at a new
+            // scale must draw too.
+            let (two, _) = draw::paint(&view, 3840, 2160);
+            let (one, hits) = draw::paint(&view, 1920, 1080);
+            assert_eq!((two.width, two.height), (2 * one.width, 2 * one.height));
+            assert!(drawn(&one) > 0.02, "{:.4} of the pixels drawn", drawn(&one));
+            assert!(!hits.is_empty());
         }
     }
 
     #[test]
     fn a_picture_larger_than_the_output_is_cut_to_it() {
-        let small = paint(&view(), 320, 200);
-        assert!(small.width <= 320 && small.height <= 200);
-    }
-
-    fn text_of(view: &View) -> &str {
-        &view.naming.as_ref().unwrap().text
-    }
-
-    #[test]
-    fn the_keyboard_types_with_shift_for_capitals() {
-        let mut v = naming();
-        // Shift held, then b, then a without shift, then 7 and backspace.
-        name_input(&mut v, 0, &[0x42], true);
-        name_input(&mut v, 0, &[0x41], false);
-        name_input(&mut v, 0, &[0x37], false);
-        assert_eq!(text_of(&v), "Ba7");
-        name_input(&mut v, 0, &[0x08], false);
-        assert_eq!(text_of(&v), "Ba");
-    }
-
-    #[test]
-    fn the_dialog_s_keyboard_types_a_capital_then_small_letters() {
-        let mut v = naming();
-        // A on "A", right to "B", A again; X erases.
-        name_input(&mut v, CONFIRM, &[], false);
-        name_input(&mut v, RIGHT, &[], false);
-        name_input(&mut v, CONFIRM, &[], false);
-        assert_eq!(text_of(&v), "Ab");
-        name_input(&mut v, ERASE, &[], false);
-        assert_eq!(text_of(&v), "A");
-    }
-
-    #[test]
-    fn enter_is_done_and_types_no_key() {
-        let mut v = naming();
-        name_input(&mut v, 0, &[0x5A], true);
-        // Enter arrives as CONFIRM too; it must not type the key under the
-        // cursor. With no data folder the profile is refused with a note.
-        let answer = name_input(&mut v, CONFIRM, &[0x0D], false);
-        assert!(answer.is_none());
-        assert_eq!(text_of(&v), "Z");
-        assert!(v.note.is_some());
-    }
-
-    #[test]
-    fn a_name_stops_at_fifteen_characters() {
-        let mut v = naming();
-        for _ in 0..20 {
-            name_input(&mut v, 0, &[0x41], false);
-            name_input(&mut v, 0, &[], false);
+        for view in views() {
+            let (small, _) = draw::paint(&view, 320, 200);
+            assert!(small.width <= 320 && small.height <= 200);
         }
-        assert_eq!(text_of(&v).len(), NAME_MOST);
     }
 
+    /// The dialogs in the language of `TEMPO_LANGUAGE`, written to `target/menu-samples` to be
+    /// looked at: `cargo test -p tempo-hle picker_samples -- --ignored`.
     #[test]
-    fn back_leaves_naming_for_the_list() {
-        let mut v = naming();
-        assert!(name_input(&mut v, BACK, &[], false).is_none());
-        assert!(v.naming.is_none());
+    #[ignore = "writes pictures to look at"]
+    fn picker_samples() {
+        if let Some(language) = std::env::var(tempo_theme::text::VARIABLE)
+            .ok()
+            .and_then(|code| tempo_theme::text::Language::from_code(&code))
+        {
+            tempo_theme::text::set(language);
+        }
+        let to = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/menu-samples");
+        std::fs::create_dir_all(&to).expect("the folder");
+        let write = |view: &View, name: &str, (w, h): (u32, u32)| {
+            let (picture, _) = draw::paint(view, w, h);
+            let mut ppm = format!("P6 {} {} 255\n", picture.width, picture.height).into_bytes();
+            ppm.extend(picture.pixels.iter().flatten());
+            std::fs::write(to.join(format!("picker-{name}.ppm")), ppm).expect("the picture");
+        };
+        let names = [
+            "Player", "Marina", "Téo", "Dona Lu", "Rafa", "Player 2", "Player 3", "Iuri", "Sofia",
+            "Visita", "Caio", "Noah",
+        ];
+        let saved = [
+            trf(
+                "common.last_save",
+                &[&trf("common.on_saturday_at", &[&"16:05"])],
+            ),
+            trf(
+                "common.last_save",
+                &[&trf("common.yesterday_at", &[&"21:40"])],
+            ),
+            trf("common.last_save", &[&trf("common.today_at", &[&"09:12"])]),
+            tr("common.no_saves_yet").to_owned(),
+        ];
+        let list = |n: usize, cursor: usize| List {
+            rows: names[..n]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| Row {
+                    profile: Profile {
+                        xuid: i as u64 + 1,
+                        gamertag: (*name).to_owned(),
+                    },
+                    saved: saved[i % saved.len()].clone(),
+                })
+                .collect(),
+            current: 2,
+            in_use: "Marina".to_owned(),
+            asks: false,
+            cursor,
+            scroll: 0.0,
+        };
+        let pad = Device::Pad(look::Marks::Xbox);
+        let pick = |list: List, naming: Option<Field>, device| View {
+            dialog: Dialog::Pick { list, naming },
+            device,
+        };
+        write(&pick(list(1, 0), None, pad), "one", (1920, 1080));
+        write(&pick(list(4, 1), None, pad), "four", (1920, 1080));
+        let mut asks = list(4, 5);
+        asks.asks = true;
+        write(&pick(asks, None, Device::Keys), "four-asks", (1920, 1080));
+        let mut twelve = list(12, 6);
+        twelve.follow();
+        write(&pick(twelve.clone(), None, pad), "twelve", (1920, 1080));
+        write(&pick(list(4, 1), None, pad), "four-720", (1280, 720));
+        write(&pick(twelve, None, pad), "twelve-1440", (3440, 1440));
+        let mut named = naming();
+        named.text = "Rafa".to_owned();
+        named.capitals = false;
+        write(
+            &pick(list(4, 4), Some(named.clone()), pad),
+            "new-pad",
+            (1920, 1080),
+        );
+        write(
+            &pick(list(4, 4), Some(named.clone()), Device::Keys),
+            "new-keys",
+            (1920, 1080),
+        );
+        named.text = "Marina".to_owned();
+        named.refused = Some(trf("common.profile_name_taken", &[&"Marina"]));
+        write(
+            &pick(list(4, 4), Some(named), Device::Keys),
+            "new-taken",
+            (1920, 1080),
+        );
+        write(
+            &pick(list(4, 4), Some(naming()), pad),
+            "new-empty",
+            (1920, 1080),
+        );
+        let mut text = Field::new(
+            Purpose::Text {
+                title: "Photo name".to_owned(),
+                about: "Who opens the album sees this name.".to_owned(),
+            },
+            "Photo 12".to_owned(),
+            24,
+        );
+        text.text = "Pier".to_owned();
+        text.capitals = false;
+        let view = View {
+            dialog: Dialog::Text(text),
+            device: pad,
+        };
+        write(&view, "text", (1920, 1080));
     }
 }
