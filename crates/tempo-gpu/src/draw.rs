@@ -6909,20 +6909,31 @@ impl State {
     /// Before a dispatch of `p`: while ray reconstruction runs, the
     /// reflections' hit distance is copied at their temporal resolve
     /// (`crate::rrhit`; larp-frontier `crates/larp-gpu/src/draw.rs`,
-    /// GPL-3.0-or-later).
+    /// GPL-3.0-or-later), and the panes' layer and distance taken at the
+    /// glass reflections' (`crate::rrglass`).
     fn rr_hit_distance(&self, list: &HostList, p: &HostPipeline) {
-        if !crate::dlss::rr_active()
-            || p.stages
-                .first()
-                .is_none_or(|s| s.shader.hash != crate::rrhit::RESOLVE)
-        {
+        if !crate::dlss::rr_active() {
             return;
         }
-        let (slot, dwords) = crate::rrhit::VIEW;
-        if let Some(Root::Table(base)) = self.roots_ref(true).get(slot)
-            && let Some(View::Shader(source, _)) = crate::descriptor::view(base + dwords * 4)
-        {
-            crate::rrhit::snapshot(list, source);
+        let Some(hash) = p.stages.first().map(|s| s.shader.hash.as_str()) else {
+            return;
+        };
+        let roots = self.roots_ref(true);
+        let source = |(slot, dwords): (usize, u64)| match roots.get(slot) {
+            Some(Root::Table(base)) => match crate::descriptor::view(base + dwords * 4) {
+                Some(View::Shader(source, _)) => source,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        if hash == crate::rrhit::RESOLVE {
+            crate::rrhit::snapshot(list, source(crate::rrhit::VIEW));
+        } else if crate::rrglass::RESOLVES.contains(&hash) && crate::rrglass::wanted() {
+            crate::rrglass::capture(
+                list,
+                source(crate::rrglass::LAYER),
+                source(crate::rrglass::DISTANCE),
+            );
         }
     }
 
