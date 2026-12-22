@@ -134,6 +134,7 @@ pub mod rootsize;
 mod rrdecode;
 mod rrglass;
 mod rrhit;
+mod rroutliers;
 pub mod rrsignal;
 mod rt;
 mod safecopy;

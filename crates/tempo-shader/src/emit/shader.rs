@@ -1073,7 +1073,16 @@ impl Shader {
         if let Some(cap) = rr.history_cap {
             left_out += self.m.cap_rt_temporal_resolve(cap);
         }
-        if rr != super::by_hash::RrReflections::default() {
+        if let Some(k) = rr.history_frames {
+            // (A word of the code, put there before the translation:
+            // `by_hash::rr_full_rate_count`.)
+            super::sites::note(
+                super::by_hash::current_hash(),
+                &format!(
+                    "the Ray Reconstruction variant of the reflections' denoiser: its history counts at most {k} frames"
+                ),
+            );
+        } else if rr != super::by_hash::RrReflections::default() {
             // (0 places: the translation has not the shape the passes look
             // for, and the program runs as the title's.)
             super::sites::note(

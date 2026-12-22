@@ -5851,6 +5851,7 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
+        self.rr_outliers(list, p);
         // The title's bake of its HDR tone-map table: the layer's over it
         // where the row asks (`crate::tonemap`).
         if crate::tonemap::wanted()
@@ -6937,6 +6938,32 @@ impl State {
                 source(crate::rrglass::LAYER),
                 source(crate::rrglass::DISTANCE),
             );
+        }
+    }
+
+    /// After a dispatch of `p`: where it is the opaque reflections' resolve,
+    /// their lone bright points held to their neighbours' while Ray
+    /// Reconstruction denoises and the switch asks (`crate::rroutliers`).
+    fn rr_outliers(&mut self, list: &HostList, p: &HostPipeline) {
+        if let Some(view) = p
+            .stages
+            .first()
+            .and_then(|s| crate::rroutliers::wanted(&s.shader.hash))
+            && crate::rroutliers::after_resolve(list, self.table_unordered(view))
+        {
+            self.after_foreign(list);
+        }
+    }
+
+    /// The title resource of the unordered-access view `dwords` into the
+    /// bound compute root table `slot`; 0 for none.
+    fn table_unordered(&self, (slot, dwords): (usize, u64)) -> usize {
+        match self.roots_ref(true).get(slot) {
+            Some(Root::Table(base)) => match crate::descriptor::view(base + dwords * 4) {
+                Some(View::Unordered(r, ..)) => r,
+                _ => 0,
+            },
+            _ => 0,
         }
     }
 
@@ -9273,6 +9300,7 @@ impl State {
         );
         if kind == DISPATCH {
             DISPATCHED.fetch_add(1, Ordering::Relaxed);
+            self.rr_outliers(list, p);
         } else {
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }
