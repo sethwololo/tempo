@@ -24,6 +24,14 @@
 //! v1.3.0-rr-release's `DLSSD.SpecularHitDistance` fill (GPL-3.0-or-later,
 //! `crates/larp-gpu/src/dlssrr.rs`).
 //!
+//! Where a pane of glass stands in front of the scene, its own layer and
+//! the distance of the rays it reflects (`crate::rrglass`, behind
+//! `TEMPO_RR_GLASS_GUIDES`) give the guides there: the pane's normal and
+//! roughness, the specular albedo of glass (F0 0.04), the distance at the
+//! pane's texel or the nearest on the same pane, and the albedo behind it
+//! darkened by what the pane reflects. Ported from larp-more-better v0.8.1
+//! (`crates/larp-gpu/src/rrraw/guides/glass.rs`, GPL-3.0-or-later).
+//!
 //! The math is here twice: in the shader, and in Rust (test only) to check
 //! it against the title's encoding as its pixel shaders do it. Keep the two
 //! alike.
@@ -39,16 +47,18 @@ const GROUP: u32 = 8;
 /// Descriptor heaps in turn: one per evaluation, none rewritten while a
 /// frame in flight may still read it.
 const HEAPS: usize = 16;
-/// Views in a heap: the three targets, the hit distance snapshot and the
-/// depth, then the four outputs.
-const VIEWS: u32 = 9;
+/// Views in a heap: the three targets, the hit distance snapshot, the
+/// depth, the panes' layer and their distance, then the four outputs.
+const VIEWS: u32 = 11;
+/// The first output's view.
+const OUTS_AT: usize = 7;
 
 /// The state the outputs are in between passes and when handed over.
 const READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0,
 );
 
-const ROOT: &str = "RootConstants(num32BitConstants=20, b0), DescriptorTable(SRV(t0, numDescriptors=5), UAV(u0, numDescriptors=4))";
+const ROOT: &str = "RootConstants(num32BitConstants=20, b0), DescriptorTable(SRV(t0, numDescriptors=7), UAV(u0, numDescriptors=4))";
 
 const SOURCE: &str = include_str!("hlsl/rr_decode.hlsl");
 
@@ -279,9 +289,25 @@ pub(crate) fn record(
     // SAFETY: a live texture's description.
     let depth_format = depth.and_then(|d| depth_view_format(unsafe { d.GetDesc() }.Format));
     let depth = depth.filter(|_| depth_format.is_some());
+    // The panes' layer and distance (`crate::rrglass`): a layer of the
+    // scene's size, in a layout the list knows, beside a depth that is
+    // inverted (the layer's is too).
+    let glass = crate::rrglass::newest()
+        .filter(|_| depth.is_some() && depth_inverted)
+        .filter(|(layer, _)| {
+            // SAFETY: a live texture's description.
+            let d = unsafe { layer.texture.GetDesc() };
+            d.Width == u64::from(size[0]) && d.Height == size[1]
+        })
+        .and_then(|(layer, distance)| {
+            let layout = list.layout_now(&layer)?;
+            Some((layer, distance, layout))
+        });
     let flags = u32::from(hit.is_some())
         | (u32::from(depth_inverted) << 1)
-        | (u32::from(depth.is_some()) << 2);
+        | (u32::from(depth.is_some()) << 2)
+        | (u32::from(glass.is_some()) << 3)
+        | (u32::from(glass.is_some() && crate::rrglass::darkened()) << 4);
     let mut words = [0u32; 20];
     words[..5].copy_from_slice(&[
         size[0],
@@ -345,6 +371,17 @@ pub(crate) fn record(
             Some(&srv(depth_format.unwrap_or(DXGI_FORMAT_R32_FLOAT))),
             at(4),
         );
+        // t5 the panes' layer, t6 their distance.
+        device.CreateShaderResourceView(
+            glass.as_ref().map(|g| &g.0.texture),
+            Some(&srv(DXGI_FORMAT_R32G32_UINT)),
+            at(5),
+        );
+        device.CreateShaderResourceView(
+            glass.as_ref().map(|g| &g.1),
+            Some(&srv(DXGI_FORMAT_R16G16_FLOAT)),
+            at(6),
+        );
         for (i, out) in outs.iter().enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: if i == 3 {
@@ -364,11 +401,23 @@ pub(crate) fn record(
                 Some(*out),
                 None::<&ID3D12Resource>,
                 Some(&desc),
-                at(5 + i),
+                at(OUTS_AT + i),
             );
         }
+        // The layer, a title texture, goes to a shader's read and back.
+        let layer_barriers = glass.as_ref().map(|(layer, _, layout)| {
+            crate::barriers::around(
+                &layer.texture,
+                crate::barriers::WHOLE,
+                *layout,
+                crate::barriers::ACCESS_SHADER_RESOURCE,
+            )
+        });
         let uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         l.ResourceBarrier(&outs.map(|o| crate::host::transition(o, READ, uav)));
+        if let Some([to, _]) = &layer_barriers {
+            crate::barriers::record_textures(l, std::slice::from_ref(to));
+        }
         l.SetDescriptorHeaps(&[Some(heap.clone())]);
         l.SetComputeRootSignature(&pass.root);
         l.SetPipelineState(&pass.pso);
@@ -376,10 +425,17 @@ pub(crate) fn record(
         l.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
         l.Dispatch(size[0].div_ceil(GROUP), size[1].div_ceil(GROUP), 1);
         l.ResourceBarrier(&outs.map(|o| crate::host::transition(o, uav, READ)));
+        if let Some([_, back]) = &layer_barriers {
+            crate::barriers::record_textures(l, std::slice::from_ref(back));
+        }
     }
     list.hold(Box::new(outputs.clone()));
     if let Some(hit) = hit {
         list.keep(&hit);
+    }
+    if let Some((layer, distance, _)) = glass {
+        list.keep(&distance);
+        list.hold(Box::new(layer));
     }
     Ok(outputs)
 }

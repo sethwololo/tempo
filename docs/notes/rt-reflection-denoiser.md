@@ -101,8 +101,9 @@ one whose Ray Reconstruction takes the resolve's hit distance. The camera the la
 hook gives at that dispatch is the one in step with the dispatch: the resolve's is the frame
 before's. Taking the camera from these constants, as larp-more-better does, would give Ray
 Reconstruction last frame's camera while it moves. Whether the resolve itself is the frame
-before's (submitted after that frame's upscale), which would make its hit distance a frame old
-too, is not known.
+before's (recorded after that frame's upscale), which would make its hit distance a frame old
+too, is not shown here; for the glass reflections' resolve the panes' layer shows it is (the next
+section), and this camera points the same way.
 
 | Camera turning, by day | Dispatches |
 |---|---|
@@ -120,6 +121,71 @@ place of the constants and of the camera in them: larp-more-better v0.8.1
 (`crates/larp-gpu/src/rrhit.rs`, `read_cbv_camera`), which reads the position with the other
 sign.
 Used by: `tempo_gpu::dlssfg::camera_matrices` (the camera stays the hook's).
+
+## The glass reflections' resolve sees the panes' layer and their rays' distance
+
+Below the highest tier of ray-traced reflections, the temporal resolve of the reflections in glass
+(`34992f2b65a789a5`) runs once a frame, with the same two textures each time:
+
+- 936 dwords into its first root table, an R32G32_UINT texture of the render size, of which it
+  loads the second word at its pixel. Where a pane of glass was drawn, the first word holds an
+  octahedral normal in bits 0 to 23 (12 bits of u, then 12 of v) and a roughness in bits 24 to 28
+  (most of them 0 to 3, out of 31), and the second the pane's depth as a float, inverted as the
+  scene's is; elsewhere both are 0 (the one is never set without the other).
+- 16 dwords into its second root table, an R16G16_FLOAT texture of half the render size, which it
+  gathers around the pixel. Its red holds 0 (about half the texels), exactly -1 (a third or more),
+  exactly 10000 (about 0.2 %), and otherwise a distance in metres; green is set exactly where red
+  is.
+
+Between the resolve and the next upscaler dispatch the panes are drawn again: the layer read back
+at that dispatch holds as many of them (within 0.5 %) but not the same words, and the depth of its
+nearest pane is the same at every reading and differs from the one at the resolve, as a frame
+with another jitter would. With the camera of the previous section, this answers the question it
+leaves open: the resolve is recorded after the upscaler dispatch of the frame it resolves, and a
+snapshot taken at it holds the reflections of the frame before the next dispatch's.
+
+| Night street, a glass front across the view | At the resolve | At the next dispatch |
+|---|---|---|
+| layer pixels with a pane (of 4.93 M) | 235,606–242,067 | 234,530–241,018 |
+| their nearest depth | 0.0022089–0.0022141 | 0.0021967–0.0021975 |
+| distance texels 0 / -1 / 10000 (of 1.23 M) | 602,496 / 498,555 / 1,900 | 602,496 / 498,808 / 1,900 |
+
+Source: observed — 2026-12-22, runs `rs113` and `rs114` (RTX 4090, 3840x2160, DLSS Ultra Quality
+with Ray Reconstruction, a 2960x1664 render, the night street of the profile's save): both
+textures copied to readback buffers at the resolve's dispatch every 240th time and again at the
+next upscaler dispatch (a local probe, not in the tree), and counted; the loads in the resolve's
+disassembly (`image_load` of the second word at 0x4e8, `image_gather4_lz` of the second table's
+view at 0x78c). The meaning of the layer's words: larp-more-better v0.8.1
+(`crates/larp-gpu/src/rrraw/guides/glass.rs`, `surfaces.rs`), which reads the same views at the
+full-rate resolve `1069ceb574bc92ca`.
+Used by: `tempo_gpu::rrglass`, `tempo_gpu::rrdecode` (the panes' guides).
+
+## Ray Reconstruction given the panes' own guides looks the same in a standing view
+
+Handed the panes' normal, roughness, the specular albedo of glass and their rays' distance in
+place of the surface's behind them (`TEMPO_RR_GLASS_GUIDES=1`), Ray Reconstruction gives a
+standing view at night the same picture: the mean of a burst with them and of one without, in
+the same run and light, differ only where the scene moves by itself (the character breathing,
+clouds, windows lit and put out, leaves), and the glass front across the street measures the
+same grain and flicker either way. What the guides do to a reflection in moving glass, or seen
+from a moving camera, is not measured.
+
+| Glass front across the street (8-frame bursts) | Fixed grain | Flicker | Blotches |
+|---|---|---|---|
+| with the panes' guides (4 bursts) | 6.78 | 1.10 | 0.37 |
+| without (4 bursts) | 6.84 | 1.43 | 0.60 |
+| with, one burst / without, one burst, same light | 6.55 / 6.59 | 0.91 / 0.91 | 0.18 / 0.17 |
+
+(The differences in the first two rows come from passers-by in single bursts, which a burst
+mean takes in.)
+
+Source: measured — 2026-12-22, runs `rs117` and `rs118` (as above, the night street of the
+profile's save, standing): the guides turned on and off every 200 presents by a local change,
+not in the tree; only bursts 80 presents or more after a change counted. Fixed grain is the
+spread of the high-pass of a burst's mean, flicker the per-pixel spread in time, blotches the
+same after a blur (8-bit codes); the region is the glass front's, (0.47, 0.42)–(0.60, 0.55) of
+the frame.
+Used by: `TEMPO_RR_GLASS_GUIDES` stays off by default.
 
 ## The colour Ray Reconstruction is handed holds no NaN, infinity or negative value
 

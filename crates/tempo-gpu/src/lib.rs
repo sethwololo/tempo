@@ -132,6 +132,7 @@ pub mod resource;
 pub mod root;
 pub mod rootsize;
 mod rrdecode;
+mod rrglass;
 mod rrhit;
 pub mod rrsignal;
 mod rt;

@@ -5,6 +5,8 @@ cbuffer Constants : register(b0)
     // bit 0: a hit distance snapshot is bound; bit 1: depth is inverted (1
     // near); bit 2: depth is bound
     uint flags;
+    // bit 3: the panes' layer and distance are bound; bit 4: the albedo
+    // under a pane is darkened
     float near_plane;
     float far_plane;
     // The projection's scale across and up (`ViewToClip` [0][0], [1][1]).
@@ -27,6 +29,15 @@ RWTexture2D<float4> specular_out : register(u2);
 Texture2D<float4> hit_in : register(t3);
 Texture2D<float> depth_in : register(t4);
 RWTexture2D<float> hit_distance_out : register(u3);
+// The panes' layer (`crate::rrglass`), the scene's size: the 24-bit
+// octahedral normal (12 bits of u, then 12 of v) with a 5-bit roughness
+// above it, then the pane's depth as a float (inverted, as the scene's);
+// nothing where there is no pane.
+Texture2D<uint2> glass_layer : register(t5);
+// The hit distance of the rays the panes reflect, at the reflections' size:
+// metres in red; 0 nothing, -1 a texel not traced, 10000 a ray that met
+// nothing.
+Texture2D<float2> glass_distance : register(t6);
 
 // A reflected ray that met nothing holds 10000 (signed), this much or more
 // (docs/notes/rt-reflection-denoiser.md).
@@ -40,13 +51,9 @@ float linear_depth(float d)
     return (near_plane * far_plane) / (near_plane + rz * (far_plane - near_plane));
 }
 
-// The title's 24-bit octahedral normal: green, blue, alpha bytes; 12 bits
-// of u, then 12 of v, low byte first.
-float3 oct24(float4 t)
+// An octahedral normal of 12 bits an axis.
+float3 octahedral(uint u, uint v)
 {
-    uint3 b = (uint3)round(saturate(t.yzw) * 255.0);
-    uint u = b.x | ((b.y & 15u) << 8);
-    uint v = (b.y >> 4) | (b.z << 4);
     float2 e = float2(u, v) * (2.0 / 4095.0) - 1.0;
     float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
     float f = saturate(-n.z);
@@ -54,6 +61,35 @@ float3 oct24(float4 t)
     n.y += n.y >= 0.0 ? -f : f;
     return normalize(n);
 }
+
+// The title's 24-bit octahedral normal: green, blue, alpha bytes; 12 bits
+// of u, then 12 of v, low byte first.
+float3 oct24(float4 t)
+{
+    uint3 b = (uint3)round(saturate(t.yzw) * 255.0);
+    return octahedral(b.x | ((b.y & 15u) << 8), (b.y >> 4) | (b.z << 4));
+}
+
+// A pane's word in the layer: a normal there (bits 0 to 23) and a depth.
+bool pane_at(uint2 word)
+{
+    return (word.x & 0xffffffu) != 0u && asfloat(word.y) > 0.0;
+}
+
+float3 pane_normal(uint word)
+{
+    return octahedral(word & 0xfffu, (word >> 12) & 0xfffu);
+}
+
+// The offsets the panes' distance is looked for at, nearest first: the 24
+// around the texel, by their distance from it.
+static const int2 AROUND[24] = {
+    int2(0, -1), int2(-1, 0), int2(1, 0), int2(0, 1),
+    int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1),
+    int2(0, -2), int2(-2, 0), int2(2, 0), int2(0, 2),
+    int2(-1, -2), int2(1, -2), int2(-2, -1), int2(2, -1), int2(-2, 1), int2(2, 1), int2(-1, 2), int2(1, 2),
+    int2(-2, -2), int2(2, -2), int2(-2, 2), int2(2, 2),
+};
 
 float3 finite_or_zero(float3 v)
 {
@@ -95,7 +131,16 @@ void tempo_rr_decode(uint3 id : SV_DispatchThreadID)
     // hold whatever was drawn there before, so it gets neutral guides: grey
     // albedo, no normal, no specular, a reflection that goes far.
     float far_rz = has_depth ? ((flags & 2u) != 0u ? depth_in[id.xy] : 1.0 - depth_in[id.xy]) : 1.0;
-    bool sky = has_depth ? far_rz <= 0.0 : (!any(alb) && !any(t) && !any(s));
+    // A pane in front of the scene (bound only beside an inverted depth: a
+    // nearer one's is larger), whose guides replace the scene's behind it.
+    uint2 pane = uint2(0u, 0u);
+    bool glass = false;
+    if ((flags & 8u) != 0u)
+    {
+        pane = glass_layer[id.xy];
+        glass = pane_at(pane) && asfloat(pane.y) >= depth_in[id.xy] * 0.999;
+    }
+    bool sky = (has_depth ? far_rz <= 0.0 : (!any(alb) && !any(t) && !any(s))) && !glass;
     // How far a reflected ray that met nothing went: the far plane, at most
     // a kilometre.
     float max_hit = (isfinite(far_plane) && far_plane > 1.0) ? min(far_plane, 1000.0) : 1000.0;
@@ -107,7 +152,9 @@ void tempo_rr_decode(uint3 id : SV_DispatchThreadID)
         hit_distance_out[id.xy] = max_hit;
         return;
     }
-    albedo_out[id.xy] = float4(max(finite_or_zero(alb), 0.0), 1.0);
+    // (Under a pane with the sky behind it the targets hold whatever was
+    // drawn there before: grey.)
+    alb = glass && far_rz <= 0.0 ? float3(0.5, 0.5, 0.5) : max(finite_or_zero(alb), 0.0);
     // A normal that is not one (no such bytes from an 8-bit target, but a
     // float one could hold them) reads as rough and facing up.
     if (!all(isfinite(t)) || any(t < 0.0))
@@ -115,14 +162,61 @@ void tempo_rr_decode(uint3 id : SV_DispatchThreadID)
     float3 normal = oct24(t);
     // Red holds smoothness.
     float rough = saturate(1.0 - t.x);
-    normal_roughness_out[id.xy] = float4(normal, rough);
     s = saturate(finite_or_zero(s));
     float3 a = 1.0 - s * s;
     float3 f0 = 1.0 - a * a;
+    if (glass)
+    {
+        // The pane's own: its normal, its roughness, the F0 of glass.
+        normal = pane_normal(pane.x);
+        rough = float((pane.x >> 24) & 31u) / 31.0;
+        f0 = 0.04;
+    }
+    normal_roughness_out[id.xy] = float4(normal, rough);
     // The view ray through this pixel, in the world.
     float2 ndc = ((float2(id.xy) + 0.5) / float2(width, height) * 2.0 - 1.0) * float2(1.0, -1.0);
     float3 ray = normalize(ndc.x / projection_x * camera_right.xyz + ndc.y / projection_y * camera_up.xyz + camera_forward.xyz);
-    specular_out[id.xy] = float4(environment_brdf(f0, rough * rough, dot(normal, -ray)), 1.0);
+    float3 spec = environment_brdf(f0, rough * rough, dot(normal, -ray));
+    specular_out[id.xy] = float4(spec, 1.0);
+    if (glass && (flags & 16u) != 0u)
+    {
+        // What the pane reflects is not lit through it: the albedo behind
+        // it darkened by the pane's reflectance, more on a smooth one.
+        float fresnel = saturate(max(spec.r, max(spec.g, spec.b)));
+        alb *= saturate(1.0 - saturate(fresnel * 2.5 + 0.35 * (1.0 - rough)));
+    }
+    albedo_out[id.xy] = float4(alb, 1.0);
+    // How far a pane's reflected ray went: the distance at its texel, or
+    // the nearest of the 24 around it that lies on the same pane (normals
+    // within about 18 degrees); a ray that met nothing went far; none at
+    // all, a steady 64 m.
+    if (glass)
+    {
+        uint gw, gh;
+        glass_distance.GetDimensions(gw, gh);
+        int2 grid_max = int2(int(gw) - 1, int(gh) - 1);
+        int2 full_max = int2(int(width) - 1, int(height) - 1);
+        int2 c = min(int2(id.xy * uint2(gw, gh) / uint2(width, height)), grid_max);
+        float d = glass_distance.Load(int3(c, 0)).x;
+        bool found = isfinite(d) && d > 0.0;
+        [loop] for (uint i = 0u; i < 24u && !found; ++i)
+        {
+            int2 q = c + AROUND[i];
+            int2 at = int2(id.xy) + AROUND[i];
+            if (any(q < 0) || any(q > grid_max) || any(at < 0) || any(at > full_max))
+                continue;
+            float dq = glass_distance.Load(int3(q, 0)).x;
+            if (!isfinite(dq) || dq <= 0.0)
+                continue;
+            uint2 other = glass_layer.Load(int3(at, 0));
+            if (!pane_at(other) || dot(normal, pane_normal(other.x)) <= 0.95)
+                continue;
+            d = dq;
+            found = true;
+        }
+        hit_distance_out[id.xy] = !found ? 64.0 : (d >= MISS ? max_hit : clamp(d, 0.05, max_hit));
+        return;
+    }
 
     // The hit distance. Rough surfaces (roughness 0.48 and up) hold a steady
     // 64 m, so their wide stochastic rays do not move the reflection about
