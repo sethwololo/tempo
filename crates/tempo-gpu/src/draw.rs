@@ -4411,8 +4411,11 @@ impl State {
         let changed_pipeline = self.host_pipeline != p.pso.as_raw() as usize;
         if changed_pipeline {
             let t0 = crate::tparts::now();
-            // SAFETY: an open list and a live pipeline.
-            unsafe { l.SetPipelineState(&p.pso) };
+            // SAFETY: an open list and a live pipeline. A pipeline's first
+            // bind is not run on two threads at once (`FirstBind`).
+            p.first_bind.run(p.pso.as_raw() as usize, || unsafe {
+                l.SetPipelineState(&p.pso)
+            });
             if t0 != 0 {
                 crate::tparts::pso_set(
                     list.id(),

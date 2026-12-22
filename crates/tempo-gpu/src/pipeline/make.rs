@@ -1843,9 +1843,12 @@ fn warm_mesh(p: &HostPipeline) {
         };
         let Ok((lease, list)) = opened else { return };
         // SAFETY: an open list of ours that is closed below and never executed; live objects.
+        // This is the pipeline's first bind, so it takes the same turn as a title list's
+        // (`super::host::FirstBind`).
         unsafe {
             list.SetGraphicsRootSignature(&p.root);
-            list.SetPipelineState(&p.pso);
+            p.first_bind
+                .run(p.pso.as_raw() as usize, || list.SetPipelineState(&p.pso));
             if let Ok(l6) =
                 list.cast::<windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList6>()
             {

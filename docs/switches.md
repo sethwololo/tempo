@@ -227,6 +227,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_CULL_FIRST=0` | The title's culling on the card may run before its pipelines are made, as before (on: never without them). |
 | `TEMPO_SHADOW_WAIT=0` | A draw of the title's shadows (a program with `Shadow` in its name) is skipped while its pipeline is made, as other draws are, instead of waiting for it. |
 | `TEMPO_DYNAMIC_DEPTH_BIAS=0` | A pipeline with a depth bias is made with its own bias, one host pipeline for each, instead of sharing one made for dynamic depth bias whose bias the list sets. |
+| `TEMPO_PSO_FIRST_BIND_LOCK=0` | Threads may make a host pipeline's first `SetPipelineState` at the same moment (by default one at a time on NVIDIA's own driver, against a fault of that driver others saw). |
 
 ### Memory, uploads and streaming
 
