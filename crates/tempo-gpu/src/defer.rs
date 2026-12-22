@@ -572,7 +572,7 @@ pub(crate) struct Piece {
     notes: Mutex<Notes>,
     /// The host list and state it was translated into, once it is ([`DIRECT`]).
     made: Mutex<Option<(crate::host::HostList, crate::draw::State)>>,
-    /// bandaid experiment ([`late_on`]): [`LATE_TAKEN`] once a submission took it without
+    /// From bandaid ([`late_on`]): [`LATE_TAKEN`] once a submission took it without
     /// waiting, [`LATE_RAN`] once its notes have run. Whichever comes second finds the other:
     /// the piece counts in [`AWAY`] from the first to the second.
     late: AtomicU8,
@@ -580,11 +580,11 @@ pub(crate) struct Piece {
 const LATE_TAKEN: u8 = 1;
 const LATE_RAN: u8 = 2;
 
-/// bandaid experiment ([`late_on`]): the pieces submissions took without waiting for them whose
+/// From bandaid ([`late_on`]): the pieces submissions took without waiting for them whose
 /// notes have not run (signed: the two sides of [`Piece::late`] count in either order).
 static AWAY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
-/// bandaid experiment (`TEMPO_BEHIND_LATE=1`, off by default; needs [`on`] and `crate::behind`):
+/// On by default (`TEMPO_BEHIND_LATE=0` turns it off; needs [`on`] and `crate::behind`):
 /// the title's execute does not wait for its lists' translation. A list's close makes what is
 /// left of its notes its last piece ([`tail`]), so the whole recording is pieces with host
 /// lists and states of their own; the execute hands the pieces not yet run to the line of
@@ -600,13 +600,13 @@ pub(crate) fn late_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = on()
-            && tempo_switch::flag!("TEMPO_BEHIND_LATE")
+            && tempo_switch::flag!("TEMPO_BEHIND_LATE", on)
             && piece() != 0
             && !cfg!(feature = "diagnostics")
             && crate::behind::on();
         if on {
             tracing::info!(
-                "deferred lists: the title's executes do not wait for their lists' translation; the line of submissions does (TEMPO_BEHIND_LATE=1)"
+                "deferred lists: the title's executes do not wait for their lists' translation; the line of submissions does (TEMPO_BEHIND_LATE=0 turns it off)"
             );
         }
         on
@@ -2044,7 +2044,7 @@ pub(crate) fn report(frames: f64) {
     }
     if late_on() {
         tracing::info!(
-            "deferred lists late (TEMPO_BEHIND_LATE=1), a frame: {:.1} lists handed to the line of submissions with {:.1} pieces not yet \
+            "deferred lists late (TEMPO_BEHIND_LATE), a frame: {:.1} lists handed to the line of submissions with {:.1} pieces not yet \
              translated; the line's thread ran or stood for their pieces {:.2} ms; {:.2} frames began with pieces not yet translated, \
              the title's thread helping or standing {:.2} ms",
             c[C_LATE_LISTS] / frames,
