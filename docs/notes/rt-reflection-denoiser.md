@@ -65,9 +65,58 @@ something else.
 Source: observed — 2026-12-18, runs `r1hit` and `r1raw`: the layer's line at the first copy
 (`half=960x544` for a 1920x1088 render, the format checked before the copy). What the quarter
 holds: larp-frontier `crates/larp-gpu/src/rrhit.rs`, after rickestrickster/larp
-v1.3.0-rr-release (`crates/larp-gpu/src/dlssrr.rs`); not yet read back here.
+v1.3.0-rr-release (`crates/larp-gpu/src/dlssrr.rs`), read back below.
 Used by: `tempo_gpu::rrhit`, `tempo_gpu::rrdecode` (the hit distance's fill),
 `tempo_gpu::draw::State::rr_hit_distance`.
+
+## A reflected ray that met nothing holds 10000 there, a pixel with no ray 0
+
+In the quarter's red, a reflected ray that met nothing (the sky, or past what is traced) holds
+exactly 10000 or -10000; a pixel with no ray holds 0 or -0. Every other value is a distance in
+metres, up to the far plane (some beyond 1000). No value is larger than 10000, and none is NaN
+or infinite. Taking 10000 as a distance puts the reflection of the sky at the surface's depth,
+or at a cap the fill chooses: the fill takes it as far instead.
+
+| Share of the quarter (13 readings) | Least | Most |
+|---|---|---|
+| 10000 or -10000 | 18 % | 29 % |
+| 0 or -0 | 10 % | 36 % |
+| between 1000 and 10000 | 0.6 % | 1.3 % |
+
+Source: observed — 2026-12-21, run `rs93` (RTX 4090, 3840x2160, DLSS Ultra Quality with Ray
+Reconstruction, a 2960x1664 render, standing in a street by day): the quarter copied to a
+readback buffer at the resolve's dispatch every 240th snapshot (a local probe, not in the tree)
+and counted. The threshold of 9999: larp-more-better v0.8.1 (`crates/larp-gpu/src/rrdecode.rs`).
+Used by: `tempo_gpu::rrdecode` (the hit distance's fill).
+
+## Ray Reconstruction's hit distance flickers an edge when rough surfaces get it
+
+Ray Reconstruction is given the reflections' hit distance from the quarter above. Given on
+surfaces up to a roughness of 0.85 (larp-more-better's fill: a 3x3 mean stopped by depth and
+normal, a ray that met nothing taken as far), it makes the lower edge of a car's sill, beside the
+bright light of its underglow, flicker; given only below 0.48, with a steady 64 m above, it does
+not. What keeps that fill quiet is the specular albedo: with the material's F0 as it is stored,
+in place of F0 integrated with the environment BRDF as NVIDIA's guide asks for (Streamline
+`docs/ProgrammingGuideDLSS_RR.md`, 4.2.1), the same edge flickers far more.
+
+| Specular albedo | Hit distance | Points a frame (two runs where two) |
+|---|---|---|
+| F0 | 5x5 harmonic mean below 0.48, 64 m cap (the fill before) | 0.1, 1.4 |
+| F0 | 3x3 mean below 0.85, a miss far | 16.5 |
+| environment BRDF | the fill before | 1.1 |
+| environment BRDF | 3x3 mean below 0.85, a miss far | 2.5 |
+| environment BRDF | the fill before, a miss far and no 64 m cap | 2.8 |
+| environment BRDF | 3x3 mean below 0.48, a miss far, 64 m above | 0.6, 0.4 |
+
+Source: measured — 2026-12-21, runs `rs94` to `rs101`: RTX 4090, 3840x2160, DLSS Ultra Quality
+with Ray Reconstruction (a 2960x1664 render), the night scene beside the car (save of the city,
+clock set by a script), standing still, eight bursts of eight presented frames a run. Counted
+with the method of the next section but one, on the ground under the car clear of the
+character's leg (from 48 % to 70 % of the width, 81 % to 94 % of the height): every point is on
+the sill's edge. The darker asphalt to the right holds none in any run. All of it standing
+still: what the hit distance does to a reflection in motion is not measured.
+Used by: `tempo_gpu::rrdecode` (the specular albedo, the hit distance's fill and its roughness
+limit).
 
 ## Ray Reconstruction given the denoised reflections leaves them as they are
 
