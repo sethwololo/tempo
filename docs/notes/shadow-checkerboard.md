@@ -16,20 +16,28 @@ stands for two pixels of a row, and the one it traces is
 
 where `frame` is a dword of the view's constants (byte 0x5f0) that counts frames: the tracer
 takes the parity at 0x128 (`v_xor_b32 v4, s88, v1`), the mask at 0x88 (`v_add_nc_u32 v4, s0,
-v17`). The mask writes the pixel it traced and, by a `quad_perm` exchange (0x7cfc), the other pixel
-of the pair with the same value (the stores at 0x7d84–0x7da0). So each frame half the pixels hold
-a ray of their own, in a checkerboard, and the checkerboard trades places the next frame. The
-tracer also uses the count as the seed of its noise (0xf1c). The mask holds the light's whole
+v17`). The tracer works out the pixel of the pair it did not trace from its four traced neighbours
+(the rows above and below, and the pairs beside), weighted by how close their depth is (from
+0x2920); it keeps both values, four bits each, in one texel of a block of its own for the tile
+and light (written at 0x2ce4), blended with the pair's texel of a second image of such blocks
+(read at 0x28d0). The mask writes both pixels of the pair (the stores at 0x7d84–0x7da0). The tracer also
+uses the frame count as the seed of its noise (0xf1c). The mask holds the light's whole
 shadowing: with `5cf00dc39042edaf`'s pipeline not made (`TEMPO_SKIP_PIPELINES`), the lamp's light
 on the bed of the room next to the balcony is gone.
 
-The title has a pair that traces every pixel, `CS_TraceShadowRays_Fullres` (`4e816e1ef600ddcf`,
-wave64, 8x8) and `CS_GenerateShadowMasks_Raytraced` (`12b0005a30bc18a9`, wave64, 8x8), but the
-`rt_local_shadows` row at high or ultra does not change what is seen on that bed.
+With `rt_local_shadows` at ultra the title classifies each tile for
+a ray rate (`CS_RTConstantCostShadowsTileClassificationNormalCones`, `2620618869072a85`), traces
+with `CS_TraceShadowRays_Eighth`, `_Quarter`, `_Half` and `_FullAdaptive`, and filters with
+`CS_DenoiseShadowMaskPoissonDisc` and `CS_DenoiseShadowMaskLDS`, but its mask is still a
+checkerboard (`CS_GenerateShadowMasksCheckerboard_SampleHairScreenSpace`, `47608b6c13152cd1`).
+The title also has a pair that traces every pixel, `CS_TraceShadowRays_Fullres`
+(`4e816e1ef600ddcf`) and `CS_GenerateShadowMasks_Raytraced` (`12b0005a30bc18a9`), which neither
+the default nor ultra dispatches.
 
 Source: observed — 2026-12-22, `tempo shader-info --disasm` of the census containers; the runs
-rs147 (defaults), rs149 (`rt_local_shadows=high`), rs150 (`=ultra`) and rs151
-(`TEMPO_SKIP_PIPELINES=5cf00dc39042edaf`), save at the balcony at sunset, 2560x1440, DLAA.
+rs147 (defaults), rs151 (`TEMPO_SKIP_PIPELINES=5cf00dc39042edaf`) and rs155 (`rt_local_shadows=ultra`
+with `TEMPO_CARD_TIMES=1,TEMPO_CARD_MARKS=off,TEMPO_CARD_FIND=compute`: the programs each frame
+dispatched), save at the balcony at sunset, 2560x1440, DLAA.
 Used by: `tempo_shader::emit::by_hash::RT_LOCAL_SHADOW_DENOISERS` (what the mask's denoiser
 works on).
 
@@ -41,11 +49,16 @@ from one frame to the next is the same on the bed as on a plain wall beside it (
 of 255 under DLAA; 0.96 and 1.06 under the title's), and its share at one pixel's period is the
 same too. What differs is the burst's mean: its Laplacian is 8.2 on the bed and 5.4 on the wall
 under DLAA, 3.2 and 2.9 under the title's upscaler. DLAA is sharper everywhere, and on the bed
-by more. Our dynamic depth bias is not the cause (the same with `TEMPO_DYNAMIC_DEPTH_BIAS=0`),
-and nor is the shadows' level (high and ultra the same).
+by more. The grain is the lamp's shadow's, not the fabric's: in the folds the Laplacian is 13.9 %
+of the mean brightness with the lamp's mask, 4.6 % with the mask's pipeline not made (the bed lit
+by the rest of the scene alone) and 5.3 % under the title's upscaler; on the lit top of the bed
+the three are alike (2.9, 4.4 and 2.3 %). Our dynamic depth bias is not the cause (the same with
+`TEMPO_DYNAMIC_DEPTH_BIAS=0`), and nor is the ray rate: at ultra, with more rays and the stronger
+denoisers above, the bed's Laplacian is 8.7 against 8.2.
 
 Source: measured — 2026-12-22, GeForce RTX 4090, 2560x1440, the runs rs146 and rs147 (DLAA),
-rs148 (the title's upscaler), the bed at (2390, 960)–(2560, 1040) and the wall at
+rs148 (the title's upscaler), rs150 (`rt_local_shadows=ultra`), rs151 (the mask's pipeline not
+made), the bed at (2390, 960)–(2560, 1040) and the wall at
 (2200, 560)–(2360, 640) of the first frames of the game's camera, eight-frame bursts.
 Used by: nothing yet.
 
