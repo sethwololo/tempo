@@ -1803,6 +1803,10 @@ pub(crate) extern "system" fn create_placed_srv(
             }
             return;
         }
+        // Counted only where the counts are shown: the count looks the
+        // address up under the resource tables' locks (adapted from VODKA's
+        // 7d50450, which names #3592 by Davery239 as its source).
+        #[cfg(feature = "diagnostics")]
         crate::texevents::left(&view);
         placed_record(handle, view);
     }
