@@ -89,8 +89,9 @@ fn no_lens_flare() -> bool {
 }
 
 /// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`],
-/// [`NO_LENS_FLARE`] and [`LONG_CACHE_CELLS`]) for a program's GFX10 code as stored, on this
-/// host, in the table's order: a program may have several, each a stretch of its own.
+/// [`NO_LENS_FLARE`] and [`LONG_CACHE_CELLS`]; in the translation of a Ray Reconstruction
+/// variant, [`rr_full_rate_count`]) for a program's GFX10 code as stored, on this host, in the
+/// table's order: a program may have several, each a stretch of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
     let asked = super::postfx::asked();
@@ -100,6 +101,8 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (no_lens_flare(), NO_LENS_FLARE),
         (long_cache_cells(), LONG_CACHE_CELLS),
     ];
+    // (the Ray Reconstruction variant's, in its translation alone)
+    let rr = RR_VARIANT.get().then(rr_full_rate_count).flatten();
     CODE.iter()
         .chain(
             opt_in
@@ -107,6 +110,7 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
                 .filter(|&(on, _)| on)
                 .flat_map(|(_, entries)| entries),
         )
+        .chain(rr)
         .filter(|r| r.every_host || super::host_uses_wave32())
         .filter(move |r| r.len == len && r.fnv == fnv)
 }
@@ -559,6 +563,12 @@ pub(super) fn opt_passes_of(h: u64) -> Option<u32> {
 /// guides come from. (rickestrickster/larp v1.3.0-rr-release, GPL-3.0, by way of
 /// larp-frontier `crates/larp-shader/src/emit/by_hash.rs`.)
 const RT_OPAQUE_TEMPORAL_RESOLVE: u64 = 0x7188_3e40_620a_567a;
+/// The temporal resolve of the opaque reflections where they are traced at full rate (the
+/// `rt_reflection_rays = full` row: one ray a pixel), in place of [`RT_OPAQUE_TEMPORAL_RESOLVE`]:
+/// a program of another shape, whose history weight is `1 - 1/n` over a count of frames `n`
+/// it keeps per pixel, so its variant is a word of its code ([`rr_full_rate_count`]), not a pass
+/// of `bitcode::opt` (`docs/notes/rt-reflection-denoiser.md`).
+const RT_OPAQUE_TEMPORAL_RESOLVE_FULL: u64 = 0x4031_c6c0_5fa7_ec48;
 const RT_OPAQUE_SPATIAL_FILTER_STD: u64 = 0x6338_1c32_50b2_87fa;
 const RT_OPAQUE_SPATIAL_FILTER: u64 = 0xff6f_df23_ce0b_9048;
 /// The temporal resolve of the reflections in glass (`CS_TemporalResolve1_Alpha`): it blends its
@@ -601,9 +611,10 @@ impl RrSignal {
 /// the place of.
 pub(super) fn rr_signal_of(h: u64) -> Option<RrSignal> {
     match h {
-        RT_OPAQUE_TEMPORAL_RESOLVE | RT_OPAQUE_SPATIAL_FILTER_STD | RT_OPAQUE_SPATIAL_FILTER => {
-            Some(RrSignal::Opaque)
-        }
+        RT_OPAQUE_TEMPORAL_RESOLVE
+        | RT_OPAQUE_TEMPORAL_RESOLVE_FULL
+        | RT_OPAQUE_SPATIAL_FILTER_STD
+        | RT_OPAQUE_SPATIAL_FILTER => Some(RrSignal::Opaque),
         RT_GLASS_TEMPORAL_RESOLVE => Some(RrSignal::Glass),
         h if RT_LOCAL_SHADOW_DENOISERS.contains(&h) => Some(RrSignal::LocalShadows),
         _ => None,
@@ -668,6 +679,57 @@ pub(super) struct RrReflections {
     pub history_cap: Option<f32>,
     /// The neighbour blur takes no samples (`bitcode::opt`'s `bypass_rt_spatial_filter`).
     pub no_blur: bool,
+    /// The most frames the full-rate resolve's history counts, 1 to 64: 1 the frame's own
+    /// rays, `k` a weight of at most `1 - 1/k` ([`rr_full_rate_count`]).
+    pub history_frames: Option<u8>,
+}
+
+/// The frames of history a cap of the history weight `cap` (as [`rr_rt_blend`] gives it) stands
+/// for in a resolve that weighs its history `1 - 1/n`: the `n` whose weight is nearest.
+fn frames_of(cap: f32) -> u8 {
+    (1.0 / (1.0 - cap.clamp(0.0, 0.99)))
+        .round()
+        .clamp(1.0, 64.0) as u8
+}
+
+/// The full-rate resolve's code ([`RT_OPAQUE_TEMPORAL_RESOLVE_FULL`]) as stored: its length and
+/// FNV-1a, and where it bounds the count of frames its history weight is `1 - 1/n` over. At
+/// 0x1e54, `v_min_i32 v12, v19, v12` holds one more than the pixel's count (v12) to the most the
+/// constants allow (v19, 31 at most); the variant puts an inline constant `k` in place of v19.
+/// Pixels the frame traced no ray for keep the weight the program gives them apart (1 or 0.9,
+/// the `v_cndmask_b32` at 0x1e98), as in the title's.
+const FULL_RATE_CODE: (usize, u64) = (8768, 0xe827_beb1_db4e_c962);
+const FULL_RATE_COUNT_AT: usize = 0x1e54;
+
+/// `v_min_i32 v12, k, v12` for each `k` from 1 to 64 (VOP2, `src0` the inline integer
+/// `128 + k`).
+static COUNT_WORDS: [u32; 64] = {
+    let mut words = [0; 64];
+    let mut k = 0;
+    while k < 64 {
+        words[k] = 0x2218_1800 | (129 + k as u32);
+        k += 1;
+    }
+    words
+};
+
+/// The [`Code`] rule of the full-rate resolve's Ray Reconstruction variant: its history held to
+/// the frames [`rr_variant_of`] gives ([`FULL_RATE_CODE`]). Applied only in the translation of
+/// the variant ([`code_rules`] while [`as_rr_variant`] runs).
+fn rr_full_rate_count() -> Option<&'static Code> {
+    static RULE: std::sync::OnceLock<Option<Code>> = std::sync::OnceLock::new();
+    RULE.get_or_init(|| {
+        let k = rr_variant_of(RT_OPAQUE_TEMPORAL_RESOLVE_FULL).history_frames?;
+        Some(Code {
+            len: FULL_RATE_CODE.0,
+            fnv: FULL_RATE_CODE.1,
+            from: FULL_RATE_COUNT_AT,
+            to: FULL_RATE_COUNT_AT + 4,
+            words: std::slice::from_ref(&COUNT_WORDS[usize::from(k.clamp(1, 64)) - 1]),
+            every_host: true,
+        })
+    })
+    .as_ref()
 }
 
 /// What the Ray Reconstruction variant of the program with hash `h` leaves out; the default
@@ -676,17 +738,22 @@ pub(super) fn rr_variant_of(h: u64) -> RrReflections {
     match h {
         RT_OPAQUE_TEMPORAL_RESOLVE => RrReflections {
             history_cap: rr_rt_blend(),
-            no_blur: false,
+            ..RrReflections::default()
+        },
+        // (The same cap, as the count of frames it stands for.)
+        RT_OPAQUE_TEMPORAL_RESOLVE_FULL => RrReflections {
+            history_frames: rr_rt_blend().map(frames_of),
+            ..RrReflections::default()
         },
         RT_OPAQUE_SPATIAL_FILTER_STD | RT_OPAQUE_SPATIAL_FILTER => RrReflections {
-            history_cap: None,
             no_blur: rr_rt_no_blur(),
+            ..RrReflections::default()
         },
         // (`TEMPO_RR_GLASS_BLEND`: an experiment's switch, as `TEMPO_RR_RT_BLEND` is the opaque
         // resolve's.)
         RT_GLASS_TEMPORAL_RESOLVE => RrReflections {
             history_cap: rr_blend(tempo_switch::number!("TEMPO_RR_GLASS_BLEND", f32)),
-            no_blur: false,
+            ..RrReflections::default()
         },
         _ => RrReflections::default(),
     }
@@ -1107,6 +1174,13 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
             }
         }
         f.bool(rr.no_blur);
+        match rr.history_frames {
+            None => f.u64(0),
+            Some(k) => {
+                f.u64(1);
+                f.u32(u32::from(k));
+            }
+        }
         any = true;
     }
     if any {
@@ -1180,7 +1254,7 @@ mod tests {
         }
         let capped = RrReflections {
             history_cap: Some(0.9),
-            no_blur: false,
+            ..RrReflections::default()
         };
         let h = RT_OPAQUE_TEMPORAL_RESOLVE;
         assert_eq!(rr_reflections_of(h), RrReflections::default());
@@ -1203,6 +1277,34 @@ mod tests {
             assert!(super::super::has_rr_variant(h));
         }
         assert!(!super::super::has_rr_variant(0x9a33_a94e_2820_9a2f));
+        // (the full-rate resolve: the same cap, as ten frames, by a word of its code that only
+        // the variant's translation is given)
+        let h = RT_OPAQUE_TEMPORAL_RESOLVE_FULL;
+        assert_eq!(rr_reflections_of(h), RrReflections::default());
+        assert_eq!(
+            as_rr_variant(|| rr_reflections_of(h)).history_frames,
+            Some(10)
+        );
+        assert!(super::super::has_rr_variant(h));
+        let code = [0u8; FULL_RATE_CODE.0];
+        assert!(code_rules(&code).all(|r| r.len != FULL_RATE_CODE.0));
+    }
+
+    /// A cap of the history weight stands for the count of frames whose weight `1 - 1/n` is
+    /// nearest, and the full-rate resolve's word holds that count where v19 was.
+    #[test]
+    fn a_cap_is_a_count_of_frames_in_the_full_rate_resolve() {
+        assert_eq!(frames_of(0.0), 1);
+        assert_eq!(frames_of(0.5), 2);
+        assert_eq!(frames_of(0.75), 4);
+        assert_eq!(frames_of(0.9), 10);
+        assert_eq!(frames_of(0.99), 64);
+        // `v_min_i32 v12, v19, v12` as stored, and with the inline 1 and 31 in place of v19
+        // (the program's own `v_min_i32 v19, 31, v19` at 0x1d0c is 0x2226269f)
+        let stored: u32 = 0x2218_1913;
+        assert_eq!(stored & !0x1ff, COUNT_WORDS[0] & !0x1ff);
+        assert_eq!(COUNT_WORDS[0], 0x2218_1881);
+        assert_eq!(COUNT_WORDS[30] & 0x1ff, 0x9f);
     }
 
     /// Each program of a denoiser Ray Reconstruction can take the place of names its signal,
@@ -1216,6 +1318,10 @@ mod tests {
         );
         assert_eq!(
             rr_signal_of(RT_OPAQUE_SPATIAL_FILTER),
+            Some(RrSignal::Opaque)
+        );
+        assert_eq!(
+            rr_signal_of(RT_OPAQUE_TEMPORAL_RESOLVE_FULL),
             Some(RrSignal::Opaque)
         );
         assert_eq!(

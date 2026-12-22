@@ -170,6 +170,13 @@ const PROGRAMS: &[Program] = &[
         "cs_6_0",
         &[],
     ),
+    (
+        "rr_outliers",
+        "hlsl/rr_outliers.hlsl",
+        "main",
+        "cs_6_0",
+        &[],
+    ),
     ("memprobe", "hlsl/memprobe.hlsl", "main", "cs_6_0", &[]),
     ("mvfg.0", "mvfg.hlsl", "main", "cs_6_0", &[("PASS", "0")]),
     ("mvfg.1", "mvfg.hlsl", "main", "cs_6_0", &[("PASS", "1")]),

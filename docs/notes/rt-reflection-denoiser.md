@@ -322,3 +322,61 @@ and go from frame to frame all over the ground. The edges: the door's pictures o
 by side. All of it standing still: how the shorter history behaves in motion is not measured.
 Used by: `tempo_shader::emit::by_hash::rr_variant_of` (the variant's history weight, 0.9, and
 the blurs kept), `tempo_gpu::pipeline::rr_pipeline`.
+
+## At full rate another program resolves them, counting its history in frames
+
+With the reflections traced at full rate (the `rt_reflection_rays = full` row: one ray a pixel),
+`71883e40620a567a` is not dispatched; `4031c6c05fa7ec48` resolves the opaque reflections in its
+place (and `1069ceb574bc92ca` the glass's). Its history weight is `1 - 1/n`, `n` a count of
+frames per pixel: one more than the count the pixel's history holds, held to a most the constants
+give (at most 31), scaled down by how far the history's value is from the frame's, and at least 1.
+Where the frame traced no ray for the pixel (the view 40 dwords into its second table holds a
+negative value there) and a neighbour had one, the weight is 1 or 0.9 in its place, by a bit of
+the pixel's history.
+
+The most is one instruction, `v_min_i32 v12, v19, v12` at byte 0x1e54 of its code (8,768 bytes,
+FNV-1a `0xe827beb1db4ec962`): v19 the most, v12 the pixel's count plus one. An inline constant
+`k` in place of v19 holds the history to at most `k` frames; `k = 1` leaves the frame's own rays.
+Like `71883e40620a567a`, it writes the colour scaled by a constant either as floats or as RGB9E5
+words (the layout of `DXGI_FORMAT_R9G9B9E5_SHAREDEXP`, packed as Microsoft's MiniEngine
+`Pack_R9G9B9_E5_FLOAT` does), by a constant at byte 0x2a0 of the constant buffer viewed 1032 dwords into its first root table
+(0: floats): through
+the views 120 and 136 dwords into its second root table (`71883e40620a567a`: 128 and 144), and
+its per-pixel history state through the view 128 dwords in (136).
+
+Source: observed — 2026-12-22, the program's disassembly (`tempo shader-info --disasm` of the
+census container); runs `rs141` (the row on, with Ray Reconstruction: the hit distance, taken at
+`71883e40620a567a`, never taken) and `rs142` (the variant with `k = 1`: the translation's note
+says it, and the reflections come through with the points of the next section). The two outputs:
+larp-more-better v0.8.1 (`crates/larp-gpu/src/rrraw.rs`, `OUTPUTS`), which writes both as
+R32_UINT.
+Used by: `tempo_shader::emit::by_hash::rr_full_rate_count`, `tempo_gpu::rroutliers`.
+
+## The frame's own rays at full rate show points on a lit wall, which a neighbourhood clamp takes away
+
+Given the frame's own rays at full rate (the variant above with `k = 1`), Ray Reconstruction
+shows bright points over the wall beside a lit window across the street at dusk, gold on brown,
+new in every frame; with the title's history (no variant at full rate then) the same wall is
+grainy but has none. Right after the resolve, a pass of ours that brings each pixel brighter
+than its 5x5 neighbours allow (their mean plus two deviations of the luminance compressed as
+`L / (1 + L)`) down to that brightness takes them away: the wall comes out as grainy as with the
+title's history, and the edges of the window, the curtain and the woman at it stay as sharp as
+without the pass. Painted magenta where it acts, the pass is seen on that wall and almost nowhere
+else in the frame.
+
+| The wall beside the window (250x300 pixels, 8-frame bursts) | Points a frame, by burst | Mean |
+|---|---|---|
+| The title's history (`rs141`) | 152, 731, 780, 764, 1,380 | 761 |
+| The frame's own rays (`rs142`) | 1,027, 548, 1,059, 751 | 846 |
+| The frame's own rays, held to the neighbours (`rs145`) | 512, 690, 297, 885, 1,208 | 718 |
+
+The counts (pixels of a frame more than 10 levels of 255 above the burst's median there) move
+more from burst to burst than from run to run, with the camera and the woman moving: they do not
+tell the runs apart. Four frames in a row of each run, side by side, do.
+
+Source: observed — 2026-12-22, runs `rs141`, `rs142`, `rs144` (the pass painting) and `rs145`
+(RTX 4090, 2560x1440, DLAA with Ray Reconstruction, the title's settings otherwise, the
+profile's save at dusk; `TEMPO_RR_RT_BLEND=0`, `TEMPO_RR_RT_BLUR=0`, `TEMPO_RR_RT_OUTLIERS=2`).
+What the pass costs is not measured.
+Used by: `tempo_gpu::rroutliers`.
+
