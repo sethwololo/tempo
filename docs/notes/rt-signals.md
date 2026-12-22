@@ -88,8 +88,10 @@ denoiser would have filtered. In the scenes tried nothing else changed either, b
 number: at the title's level the local shadows' rays are a hundredth of a millisecond of the
 frame, and a wall at high, and at night the room behind the glass lit by its lamps, give the
 same deviation and grain as with the denoisers (the wall 0.87 and 2.21 to 2.24 either way, the
-room 0.93 to 1.03 and 4.22 to 4.25). A scene where a local light's penumbra fills part of the
-screen was not reached.
+room 0.93 to 1.03 and 4.22 to 4.25). Where a lamp's penumbra fills part of the screen (the bed
+of the room next to the balcony at sunset, reached on 2026-12-22), Ray Reconstruction given the
+mask without its denoiser draws stripes across it, and with the denoiser it does not
+([shadow-checkerboard.md](shadow-checkerboard.md)).
 
 Source: measured — 2026-12-20, the same card and settings: the balcony at sunset with
 `rt_local_shadows` at the title's value and at high, and at night (the room behind the glass

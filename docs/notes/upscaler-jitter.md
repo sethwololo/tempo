@@ -34,3 +34,36 @@ and one reflection ray a pixel. The title's sequence stays.
 Source: measured — 2026-12-21, GeForce RTX 4090, 3840x2160 output, the start of VIrage 0.7.3's
 jason-house zone (the camera still), eight frames in a row, one run each.
 Used by: nothing; kept so that it is not tried again.
+
+## The FidelityFX path differs from the title's own upscaler in three more places, and they are not the noise
+
+The title keeps its pick (6, its own temporal upscaler; 7, FidelityFX) in a global that a getter
+(`<exe>+0x5400190`) returns; nineteen places call it. Most only ask whether there is a temporal
+upscaler at all (`<exe>+0x5400180`, a mode of 2 or more). Three tell 6 from 7:
+
+| Place | What it does with the mode |
+|---|---|
+| `<exe>+0xAA1256` | `cmp eax, 7; sete`: the second of a pair of floats goes into a field (`+0xcc`) of a block it fills |
+| `<exe>+0x1002FCB` | `cmp eax, 7; cmove`: a mask gains bit 2 |
+| `<exe>+0x119AD44` | `cmp eax, 6; sete`: an effect's pass 10 under the title's own upscaler, 11 under FidelityFX |
+
+With DLSS's DLAA answering FidelityFX, ray-traced shadows and reflections boil more than with the
+title's own upscaler at the same render size. Patched so that all three take the side of the
+title's own upscaler, the frame is whole and the boiling barely moves: the 99th percentile of the
+per-pixel standard deviation over eight frames, on a still wall and metal frame of a balcony, is
+1.80 to 1.93 with the patches, 1.87 to 2.50 without, and 1.54 to 1.58 with the title's own
+upscaler. What smooths the noise is the title's upscaler itself.
+
+Source: observed — 2026-12-22, the getter's callers and the three places disassembled; measured —
+the same day, GeForce RTX 4090, 3840x2160 output, rendering at 3840x2160 in all three, the
+balcony of the save the test runs load, four bursts of eight frames a run (the patches as an
+experiment, not kept).
+Used by: nothing; kept so that it is not tried again.
+
+## The textures' mip bias is not the noise either
+
+With DLSS's DLAA, the `manual_mip_bias` row at −1, −0.5, 0 (the title's) and 0.5 left the boiling
+of the ray-traced shadows and reflections on metal as it was, by eye, in the same scenes.
+
+Source: observed — 2026-12-22, the user, in play, switching the row from the in-game menu.
+Used by: nothing; kept so that it is not tried again.
