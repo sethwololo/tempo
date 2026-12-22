@@ -1475,13 +1475,12 @@ unsafe fn changed_runs_avx2(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
     runs
 }
 
-/// `TEMPO_CHANGED_AVX2=1` (off by default; from DelusionFix): [`changed_runs`] compares 32 bytes
-/// at a time where the processor has AVX2; the same runs as the plain compare.
+/// From DelusionFix, on by default (`TEMPO_CHANGED_AVX2=0` turns it off): [`changed_runs`]
+/// compares 32 bytes at a time where the processor has AVX2; the same runs as the plain compare.
 fn changed_avx2() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_CHANGED_AVX2")
-            .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
+        let on = tempo_switch::flag!("TEMPO_CHANGED_AVX2", on);
         #[cfg(target_arch = "x86_64")]
         let on = on && std::arch::is_x86_feature_detected!("avx2");
         #[cfg(not(target_arch = "x86_64"))]

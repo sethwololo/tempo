@@ -211,7 +211,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_XLATE_LEVEL=title` or `above` | Translating threads at the title's top worker level at all times (`above`: one step over it). |
 | `TEMPO_XLATE_PRIO=below` or `lowest` | Translating threads below normal priority, so the title's threads get a processor first; normal while an execute waits. |
 | `TEMPO_BEHIND=1` | On by default (`off` turns it off). Submissions sent ahead go through a line of their own thread: the title runs at most `TEMPO_BEHIND_FRAMES` (1) presents ahead of what is sent, and a submission returns once at most `TEMPO_BEHIND_DEPTH` (64) are in the line; `TEMPO_BEHIND_PRIORITY=1` raises the line's thread. |
-| `TEMPO_BEHIND_LATE=1` | Experiment, off by default; needs `TEMPO_BEHIND` and `TEMPO_DEFER_PIECE` above 0. The title's ExecuteCommandLists does not wait for its lists' translation: a list's close makes the rest of its notes its last piece, the pieces not yet run go to the line with the submission, and the line's thread runs or waits for them. The title's next frame begins once they have all run. |
+| `TEMPO_BEHIND_LATE=0` | On by default; needs `TEMPO_BEHIND` and `TEMPO_DEFER_PIECE` above 0 (and not in a diagnostics build). `0` turns it off. The title's ExecuteCommandLists does not wait for its lists' translation: a list's close makes the rest of its notes its last piece, the pieces not yet run go to the line with the submission, and the line's thread runs or waits for them. The title's next frame begins once they have all run. |
 | `TEMPO_LATE_MOST` | The most host lists in the air before the submitting thread waits for fewer. |
 | `TEMPO_LIST_KEEP_KB` | The largest a host list's containers may stay, in KiB, when the list is kept for reuse. |
 | `TEMPO_PRESEND=<ms>` | A thread makes a submission of no title list once the title's submitting thread has been out of every execute that long (`1`: 2 ms). |
@@ -248,7 +248,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_LOW4G_CUSHION=1` | Address space reserved below 4 GiB before the host device is made, so a driver that fills it first leaves room for the title's 32-bit heap. |
 | `TEMPO_CVV=1` | NVIDIA's CPU-visible video memory heaps (NVAPI) on cards without GPU upload heaps; also the menu's `nvapi_cvv`. |
 | `TEMPO_TILE_MERGE=1` | Contiguous tile runs of one buffer and heap mapped as one region. |
-| `TEMPO_CHANGED_AVX2=1` | Changed bytes found 32 at a time with AVX2. |
+| `TEMPO_CHANGED_AVX2=0` | Changed bytes found by the plain compare, eight at a time, in place of 32 at a time with AVX2 (on by default where the processor has AVX2). |
 | `TEMPO_RT_STRUCT_CACHE=1` | Rehydrated ray-tracing structures kept by their inputs, within `TEMPO_RT_STRUCT_CACHE_MB` (64) and `TEMPO_RT_STRUCT_CACHE_SECS` (30) unused; `report` and `verify` measure. |
 | `TEMPO_RT_FAST_TRACE` | Ray-tracing builds asked to prefer fast tracing: `1` top levels and never-refitted bottom levels, `2` every build. |
 | `TEMPO_DSTORAGE_HIT_DIRECT=1` | A record bound for a transient buffer is read straight into it. |
