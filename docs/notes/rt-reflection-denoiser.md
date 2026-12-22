@@ -89,6 +89,38 @@ readback buffer at the resolve's dispatch every 240th snapshot (a local probe, n
 and counted. The threshold of 9999: larp-more-better v0.8.1 (`crates/larp-gpu/src/rrdecode.rs`).
 Used by: `tempo_gpu::rrdecode` (the hit distance's fill).
 
+## The resolve seen at the upscaler's dispatch holds the frame before's camera
+
+At the resolve's dispatch, the constants 152 dwords into its second root table (480 bytes) hold a
+camera twice over, both copies the same: a rotation whose columns are the camera's right, up and
+back axes, a projection with the jitter in its third row (x as -2 × the pixels over the width,
+y as 2 × the pixels over the height), the rotation's inverse, then the camera's position negated,
+and after them a view-projection matrix, also twice. That camera and jitter are those of the
+upscaler dispatch recorded before the resolve, never those of the dispatch after it, which is the
+one whose Ray Reconstruction takes the resolve's hit distance. The camera the layer's camera
+hook gives at that dispatch is the one in step with the dispatch: the resolve's is the frame
+before's. Taking the camera from these constants, as larp-more-better does, would give Ray
+Reconstruction last frame's camera while it moves. Whether the resolve itself is the frame
+before's (submitted after that frame's upscale), which would make its hit distance a frame old
+too, is not known.
+
+| Camera turning, by day | Dispatches |
+|---|---|
+| resolve's jitter is the previous dispatch's | 2,488 |
+| resolve's jitter is the dispatch's own | 0 |
+| neither (jitter 0, the first frames) | 210 |
+| camera standing still: resolve's camera = hook's | 2,091 of 2,091 |
+| camera moving: resolve's camera = hook's at the dispatch before | 524 of 607 |
+
+Source: observed — 2026-12-21, runs `rs104` to `rs107` (RTX 4090, 3840x2160, DLSS Ultra Quality
+with Ray Reconstruction, a 2960x1664 render, the street by day, the right stick turned left and
+right by posted keys): local probes, not in the tree, reading the constants at each resolve and
+comparing them with the hook's camera and the dispatch's jitter at each upscaler dispatch. The
+place of the constants and of the camera in them: larp-more-better v0.8.1
+(`crates/larp-gpu/src/rrhit.rs`, `read_cbv_camera`), which reads the position with the other
+sign.
+Used by: `tempo_gpu::dlssfg::camera_matrices` (the camera stays the hook's).
+
 ## Ray Reconstruction's hit distance flickers an edge when rough surfaces get it
 
 Ray Reconstruction is given the reflections' hit distance from the quarter above. Given on
