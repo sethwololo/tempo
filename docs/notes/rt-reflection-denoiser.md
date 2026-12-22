@@ -143,6 +143,45 @@ runs' lines searched for a failed evaluation. The guard: larp-more-better v0.8.1
 (`crates/larp-gpu/src/dlss/mask_combine.rs`).
 Used by: `tempo_gpu::dlss` (the colour is handed over as the title gives it).
 
+## Moving the rays' noise from frame to frame takes no grain away
+
+The reflections' pre-passes, which pick each ray's direction (`fd8393c7f4e0e3da`
+`CS_RayPrePass_Opaque`, `7168dd781ca7efb9` `CS_RayPrePass_Opaque_SSR`, `d2b169b82f67ec5b`
+`CS_RayPrePass_Alpha`, `049459e0c78e0d50` `CS_RayPrePass_Water`, `11276d0c8bbe180a`
+`CS_RayPrePass_Water_SSR`), read it from a table of noise bytes 128 texels square in eight
+slices. The texel is the pixel's position wrapped at 128; the slice is the frame number modulo a
+count of at most eight, which the surface's roughness sets, less the attempt. A pixel is given
+the same eight directions over and over, which NVIDIA's guide for Ray Reconstruction advises
+against ([rt-signals.md](rt-signals.md), "What Ray Reconstruction asks of a signal").
+
+Moving the table while Ray Reconstruction denoises, by 37 columns and 89 rows a step (wrapping at
+128), so that a pixel goes through 64 directions before they repeat, takes no fixed grain away
+from a reflection standing still. Stepping every eight frames, the pattern does change from one
+burst to the next, but the blotches that flicker within a burst grow past every run without the
+change. Stepping every frame, nothing differs from the title's noise. The flickering points on the
+ground differ from run to run as much with the change as without it.
+
+| Car paint, at night | Grain | The same pattern from burst to burst | Blotches that flicker | Points on the ground a frame |
+|---|---|---|---|---|
+| The title's noise (`rs100`, `rs101`, `rs108`, `rs111`) | 2.69, 3.22, 3.33, 4.14 | 0.947, 0.984, 0.976, 0.992 | 0.190, 0.177, 0.201, 0.175 | 1.4, 0.4, 1.2, 3.3 |
+| A step every eight frames (`rs110`) | 2.64 | 0.880 | 0.228 | 3.0 |
+| A step every frame (`rs112`) | 3.90 | 0.979 | 0.167 | 2.4 |
+
+Source: observed — 2026-12-21, the pre-passes' code, disassembled (`tempo shader-info --disasm`):
+the texel and the slice joined by mask into the index of a typed buffer load of one byte.
+Measured — 2026-12-21 and 22, runs `rs100`, `rs101`, `rs108` and `rs110` to `rs112` (`rs110` to
+`rs112` one build, `rs111` with the change switched off): RTX 4090, 3840x2160, DLSS Ultra Quality
+with Ray Reconstruction (a 2960x1664 render), the night scene beside the car, standing still,
+eight bursts of eight presented frames a run. In luma levels of 255 over the car's paint (47 % to
+66 % of the width, 60 % to 74 % of the height): the grain, the standard deviation of the burst
+mean less its Gaussian blur of radius 2; the same pattern, the correlation of that between
+successive bursts; the blotches, each pixel's standard deviation over the burst after a Gaussian
+blur of radius 3, averaged. The points: counted as in "The history is what removes the bright
+points on rough ground" below, on the ground of the next section. The change was a local patch,
+not in the tree, after larp-more-better v0.8.1 (`crates/larp-shader/src/emit/lower/rr_raw.rs`,
+`raw_cycle`, there for the opaque pre-pass alone).
+Used by: nothing: the pre-passes run as the title's while Ray Reconstruction denoises.
+
 ## Ray Reconstruction's hit distance flickers an edge when rough surfaces get it
 
 Ray Reconstruction is given the reflections' hit distance from the quarter above. Given on
