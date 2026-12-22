@@ -1,19 +1,28 @@
 //! The decode pass of DLSS Ray Reconstruction's guides (`crate::gbuffer`):
 //! the title's G-buffer holds its albedo as sRGB, its normal as 24-bit
-//! octahedral bytes beside smoothness, and its specular albedo encoded; ray
-//! reconstruction takes linear albedo (no sRGB formats), world normals in
-//! `[-1, 1]` with roughness in their alpha (packed) and linear specular
-//! albedo. A compute shader of ours, recorded on the host list just before
-//! the evaluation, writes the three into textures of ours (RGBA16F, the
-//! G-buffer's size), which are handed over in place of the targets. Ported
-//! from DropItLikeItsHot (`dilih-gpu` `streamline/rr_decode.rs`), the albedo
-//! copy added.
+//! octahedral bytes beside smoothness, and its specular albedo encoded (its
+//! F0); ray reconstruction takes linear albedo (no sRGB formats), world
+//! normals in `[-1, 1]` with roughness in their alpha (packed) and the
+//! linear specular albedo as the view sees it: F0 integrated with the
+//! environment BRDF, by NVIDIA's fit (Streamline
+//! `docs/ProgrammingGuideDLSS_RR.md`, 4.2.1, MIT), for which the pass is
+//! given the camera. A compute shader of ours, recorded on the host list
+//! just before the evaluation, writes the three into textures of ours
+//! (RGBA16F, the G-buffer's size), which are handed over in place of the
+//! targets. Ported from DropItLikeItsHot (`dilih-gpu`
+//! `streamline/rr_decode.rs`), the albedo copy added.
 //!
 //! A fourth output is the reflections' hit distance (`crate::rrhit`), filled
-//! from the newest snapshot of the title's half-size one. That fill is ported
-//! from larp-frontier (`crates/larp-gpu/src/rrdecode.rs`, GPL-3.0-or-later),
-//! after rickestrickster/larp v1.3.0-rr-release's `DLSSD.SpecularHitDistance`
-//! fill (GPL-3.0-or-later, `crates/larp-gpu/src/dlssrr.rs`).
+//! from the newest snapshot of the title's half-size one: on glossy
+//! surfaces a mean of the neighbours on the pixel's own surface, a ray that
+//! met nothing taken as far; a steady 64 m on rough ones. Pixels of the sky
+//! get neutral guides. What each part does to the picture is in
+//! `docs/notes/rt-reflection-denoiser.md`. The glossy fill and the sky are
+//! ported from larp-more-better v0.8.1 (`crates/larp-gpu/src/rrdecode.rs`,
+//! GPL-3.0-or-later), whose earlier fill came from larp-frontier
+//! (`crates/larp-gpu/src/rrdecode.rs`), after rickestrickster/larp
+//! v1.3.0-rr-release's `DLSSD.SpecularHitDistance` fill (GPL-3.0-or-later,
+//! `crates/larp-gpu/src/dlssrr.rs`).
 //!
 //! The math is here twice: in the shader, and in Rust (test only) to check
 //! it against the title's encoding as its pixel shaders do it. Keep the two
@@ -39,7 +48,7 @@ const READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0,
 );
 
-const ROOT: &str = "RootConstants(num32BitConstants=5, b0), DescriptorTable(SRV(t0, numDescriptors=5), UAV(u0, numDescriptors=4))";
+const ROOT: &str = "RootConstants(num32BitConstants=20, b0), DescriptorTable(SRV(t0, numDescriptors=5), UAV(u0, numDescriptors=4))";
 
 const SOURCE: &str = include_str!("hlsl/rr_decode.hlsl");
 
@@ -209,9 +218,12 @@ fn view_format(format: DXGI_FORMAT, srgb: bool) -> DXGI_FORMAT {
 /// specular targets, in a state a compute shader reads) into `list` for a
 /// `size` scene. `depth` (the scene's, in such a state too, with the
 /// camera's `planes` and whether it is inverted) keeps the hit distance's
-/// fill on one surface. Leaves the list's heaps, root signature and pipeline
-/// changed: the caller restores the title's state. The outputs are in
-/// [`READ`] and held by `list`.
+/// fill on one surface and finds the sky; `camera` (world to view, view to
+/// clip, as handed to the feature) gives each pixel's view of its surface.
+/// Leaves the list's heaps, root signature and pipeline changed: the caller
+/// restores the title's state. The outputs are in [`READ`] and held by
+/// `list`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn record(
     list: &crate::host::HostList,
     inputs: [&ID3D12Resource; 3],
@@ -220,6 +232,7 @@ pub(crate) fn record(
     depth: Option<&ID3D12Resource>,
     planes: [f32; 2],
     depth_inverted: bool,
+    camera: &[[[f32; 4]; 4]; 2],
 ) -> Result<Arc<Outputs>, &'static str> {
     let pass = pass().ok_or("the guide decode pass is not made (yet)")?;
     let host = crate::host::host().ok_or("no host device")?;
@@ -269,13 +282,15 @@ pub(crate) fn record(
     let flags = u32::from(hit.is_some())
         | (u32::from(depth_inverted) << 1)
         | (u32::from(depth.is_some()) << 2);
-    let words = [
+    let mut words = [0u32; 20];
+    words[..5].copy_from_slice(&[
         size[0],
         size[1],
         flags,
         planes[0].to_bits(),
         planes[1].to_bits(),
-    ];
+    ]);
+    words[5..].copy_from_slice(&camera_words(camera));
     let outs = [
         &outputs.albedo,
         &outputs.normal_roughness,
@@ -367,6 +382,35 @@ pub(crate) fn record(
         list.keep(&hit);
     }
     Ok(outputs)
+}
+
+/// The shader's camera words, from the matrices handed to the feature
+/// (vectors are rows, `crate::dlssfg`): the projection's scale across and
+/// up, a padding word, then the camera's right, up and forward axes in the
+/// world, each with a fourth word. The world-to-view rotation's columns are
+/// the camera's right, up and back axes; it looks down the back axis's
+/// negative.
+fn camera_words([to_view, to_clip]: &[[[f32; 4]; 4]; 2]) -> [u32; 15] {
+    let column = |j: usize| [to_view[0][j], to_view[1][j], to_view[2][j]];
+    let [right, up, back] = [column(0), column(1), column(2)];
+    [
+        to_clip[0][0],
+        to_clip[1][1],
+        0.0,
+        right[0],
+        right[1],
+        right[2],
+        0.0,
+        up[0],
+        up[1],
+        up[2],
+        0.0,
+        -back[0],
+        -back[1],
+        -back[2],
+        0.0,
+    ]
+    .map(f32::to_bits)
 }
 
 /// A depth texture's format as a compute shader reads its depth.
@@ -476,10 +520,111 @@ mod tests {
         }
     }
 
+    /// The fit's coefficients, as the shader has them: rows of `m1`, `m2`,
+    /// `m3`, `m4`.
+    const M1: [f32; 4] = [0.99044, -1.28514, 1.29678, -0.755907];
+    const M2: [f32; 9] = [
+        1.0, 2.92338, 59.4188, 20.3225, -27.0302, 222.592, 121.563, 626.13, 316.627,
+    ];
+    const M3: [f32; 4] = [0.0365463, 3.32707, 9.0632, -9.04756];
+    const M4: [f32; 9] = [
+        1.0, 3.59685, -1.36772, 9.04401, -16.3174, 9.22949, 5.56589, 19.7886, -20.2123,
+    ];
+
+    /// The shader's environment BRDF of one channel, in Rust.
+    fn environment_brdf(f0: f32, alpha: f32, n_dot_v: f32) -> f32 {
+        let nov = n_dot_v.abs();
+        let x = [1.0, nov, nov * nov, nov * nov * nov];
+        let y = [1.0, alpha, alpha * alpha, alpha * alpha * alpha];
+        // `floatNxN(...)` lists rows; `mul(m, v)` is m times the column v.
+        let two = |m: [f32; 4], v: [f32; 2], w: [f32; 2]| {
+            (m[0] * v[0] + m[1] * v[1]) * w[0] + (m[2] * v[0] + m[3] * v[1]) * w[1]
+        };
+        let three = |m: [f32; 9], v: [f32; 3], w: [f32; 3]| {
+            (0..3)
+                .map(|r| (m[3 * r] * v[0] + m[3 * r + 1] * v[1] + m[3 * r + 2] * v[2]) * w[r])
+                .sum::<f32>()
+        };
+        let bias =
+            two(M1, [x[0], x[1]], [y[0], y[1]]) / three(M2, [x[0], x[1], x[3]], [y[0], y[1], y[3]]);
+        let scale =
+            two(M3, [x[0], x[1]], [y[0], y[1]]) / three(M4, [x[0], x[2], x[3]], [y[0], y[1], y[3]]);
+        let bias = bias * (f0 * 50.0).clamp(0.0, 1.0);
+        f0 * scale.max(0.0) + bias.max(0.0)
+    }
+
+    /// The fit behaves as reflectance does: about F0 seen face on, nearly
+    /// all at a grazing angle on a smooth surface, less there on a rough
+    /// one, none without specular reflectance.
+    #[test]
+    fn the_specular_albedo_follows_the_view() {
+        for f0 in [0.02f32, 0.04, 0.5, 1.0] {
+            let face_on = environment_brdf(f0, 0.0, 1.0);
+            assert!((face_on - f0).abs() < 0.05 * f0, "{f0}: face on {face_on}");
+            let grazing = environment_brdf(f0, 0.0, 0.0);
+            assert!(grazing > 0.95 && grazing < 1.05, "{f0}: grazing {grazing}");
+            let rough = environment_brdf(f0, 0.8, 0.0);
+            assert!(rough < grazing, "{f0}: rough {rough}");
+            // The sign of N·V does not matter.
+            assert_eq!(
+                environment_brdf(f0, 0.3, 0.6),
+                environment_brdf(f0, 0.3, -0.6)
+            );
+        }
+        assert_eq!(environment_brdf(0.0, 0.0, 0.0), 0.0);
+        assert_eq!(environment_brdf(0.0, 0.5, 1.0), 0.0);
+        // The shader has the same coefficients, in the same order.
+        let s = source();
+        for m in [&M1[..], &M2[..], &M3[..], &M4[..]] {
+            let listed = m
+                .iter()
+                .map(|v| format!("{v:?}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            assert!(s.contains(&listed), "{listed}");
+        }
+    }
+
+    /// The camera's words: a camera at the origin looking down the world's
+    /// negative z, and one turned to look down x.
+    #[test]
+    fn the_camera_words_give_its_axes_and_scale() {
+        let mut to_clip = [[0.0; 4]; 4];
+        to_clip[0][0] = 1.25;
+        to_clip[1][1] = 2.5;
+        let floats = |w: [u32; 15]| w.map(f32::from_bits);
+        let identity = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        assert_eq!(
+            floats(camera_words(&[identity, to_clip])),
+            [
+                1.25, 2.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -0.0, -0.0, -1.0, 0.0
+            ]
+        );
+        // Right is the world's -z, up its y, back its x: it looks down -x.
+        // World to view has those axes as columns, the position's dots below.
+        let turned = [
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0, 0.0],
+            [5.0, -6.0, 7.0, 1.0],
+        ];
+        let w = floats(camera_words(&[turned, to_clip]));
+        assert_eq!(&w[3..6], &[0.0, 0.0, -1.0]);
+        assert_eq!(&w[7..10], &[0.0, 1.0, 0.0]);
+        assert_eq!(&w[11..14], &[-1.0, -0.0, -0.0]);
+    }
+
     #[test]
     fn the_shader_matches_and_views_decode_srgb_albedo_only() {
         let s = source();
         assert!(s.contains(&format!("#define RR_ROOT \"{ROOT}\"")));
+        // The constants: five words, the camera's fifteen.
+        assert!(ROOT.contains(&format!("num32BitConstants={}", 5 + 15)));
         // The build gave dxc the same root signature as a macro.
         assert_eq!(
             crate::hlsl::macros!("RR_DECODE"),

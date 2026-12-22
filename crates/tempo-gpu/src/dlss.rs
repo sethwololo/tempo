@@ -2111,8 +2111,16 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         };
         // The guides, decoded on this list right before the evaluation.
         let guides = match &rr_inputs {
-            Some((guides, _)) => {
-                match rr_guides(list, guides, render, title_depth, planes, depth_inverted) {
+            Some((guides, camera)) => {
+                match rr_guides(
+                    list,
+                    guides,
+                    render,
+                    title_depth,
+                    planes,
+                    depth_inverted,
+                    camera,
+                ) {
                     Ok(outputs) => Some(outputs),
                     Err(why) => {
                         // An RR feature without guides is not evaluated: this
@@ -2323,7 +2331,8 @@ fn rr_inputs(
     Ok((guides, camera))
 }
 
-/// The guides decoded on `list` from the G-buffer's targets.
+/// The guides decoded on `list` from the G-buffer's targets, seen by
+/// `camera`.
 fn rr_guides(
     list: &crate::host::HostList,
     guides: &crate::gbuffer::Guides,
@@ -2331,6 +2340,7 @@ fn rr_guides(
     depth: This,
     planes: [f32; 2],
     depth_inverted: bool,
+    camera: &[[[f32; 4]; 4]; 2],
 ) -> Result<Arc<crate::rrdecode::Outputs>, &'static str> {
     let [albedo, normals, specular] = guides.targets.map(|t| input_resource(list, t));
     let (Some(albedo), Some(normals), Some(specular)) = (albedo, normals, specular) else {
@@ -2344,6 +2354,7 @@ fn rr_guides(
         input_resource(list, depth),
         planes,
         depth_inverted,
+        camera,
     )
 }
 

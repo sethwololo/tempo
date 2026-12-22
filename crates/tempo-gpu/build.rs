@@ -54,7 +54,7 @@ const INDIRECT: Macros = &[("SPLIT", "4u")];
 /// together).
 const RR_DECODE: Macros = &[(
     "RR_ROOT",
-    "\"RootConstants(num32BitConstants=5, b0), DescriptorTable(SRV(t0, numDescriptors=5), UAV(u0, numDescriptors=4))\"",
+    "\"RootConstants(num32BitConstants=20, b0), DescriptorTable(SRV(t0, numDescriptors=5), UAV(u0, numDescriptors=4))\"",
 )];
 
 const PROGRAMS: &[Program] = &[
