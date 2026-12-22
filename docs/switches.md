@@ -248,6 +248,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_LOW4G_CUSHION=1` | Address space reserved below 4 GiB before the host device is made, so a driver that fills it first leaves room for the title's 32-bit heap. |
 | `TEMPO_CVV=1` | NVIDIA's CPU-visible video memory heaps (NVAPI) on cards without GPU upload heaps; also the menu's `nvapi_cvv`. |
 | `TEMPO_TILE_MERGE=1` | Contiguous tile runs of one buffer and heap mapped as one region. |
+| `TEMPO_SKIP_TITLE_CLWB=0` | The title's cache write-back loop runs after its range is heard, also while the graphics heap is fed (on by default: it is not run then; `docs/notes/gpu-memory.md`). |
 | `TEMPO_CHANGED_AVX2=0` | Changed bytes found by the plain compare, eight at a time, in place of 32 at a time with AVX2 (on by default where the processor has AVX2). |
 | `TEMPO_RT_STRUCT_CACHE=1` | Rehydrated ray-tracing structures kept by their inputs, within `TEMPO_RT_STRUCT_CACHE_MB` (64) and `TEMPO_RT_STRUCT_CACHE_SECS` (30) unused; `report` and `verify` measure. |
 | `TEMPO_RT_FAST_TRACE` | Ray-tracing builds asked to prefer fast tracing: `1` top levels and never-refitted bottom levels, `2` every build. |

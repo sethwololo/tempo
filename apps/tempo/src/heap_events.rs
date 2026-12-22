@@ -177,28 +177,59 @@ impl Marks {
     }
 }
 
+/// `TEMPO_SKIP_TITLE_CLWB` (on unless `0`): while the heap is fed,
+/// `xmem_cache_writeback_range` is not run after its range is heard
+/// ([`written_back`]).
+fn skip_title_clwb() -> bool {
+    tempo_switch::flag!("TEMPO_SKIP_TITLE_CLWB", on)
+}
+
+/// What `xmem_cache_writeback_range(address, len)` returns: the address of
+/// the range's last byte, wrapping as the function's `lea` does
+/// (`docs/notes/gpu-memory.md`, "The title's cache write-back of a range
+/// writes its lines back and returns its last byte").
+const fn writeback_result(address: usize, len: usize) -> u64 {
+    address.wrapping_add(len).wrapping_sub(1) as u64
+}
+
 /// In place of `xmem_cache_writeback_range(address, len)`: the range is
 /// final; a range from the current base of a heap the job writes back is
 /// the job's (no other writer starts there), and its end is that heap's
-/// mark. Then the function.
+/// mark. Then the function, unless the heap is fed and [`skip_title_clwb`]:
+/// all it does is write each cache line of the range back (`clwb`), which
+/// on the console hands lines the CPU wrote to the GPU. Here the range is
+/// ordinary memory whose bytes the feed has just been told of: the
+/// write-back changes nothing a later read returns, orders no store, and
+/// costs a pass over the range: in the city some 4,600 calls and 16.6 MB a
+/// frame, 0.48 ms of the title's threads (`docs/notes/gpu-memory.md`). With
+/// the feed off, or before the table is set, the function runs as it was.
+///
+/// Adapted from VODKA's 34f5be7 (v0.9.0-rc.2, by skuzadev,
+/// `apps/larp/src/heap_events.rs`).
 extern "system" fn written_back(address: usize, len: usize) -> u64 {
     // SAFETY: the function as it was.
     let original: extern "system" fn(usize, usize) -> u64 = unsafe { original(WRITEBACK) };
     if !heapfeed::on() {
         return original(address, len);
     }
-    if let Some((t, image)) = TABLE.get() {
-        if len > 0 {
-            heapfeed::written(address, len, Event::WriteBack);
+    let Some((t, image)) = TABLE.get() else {
+        return original(address, len);
+    };
+    if len > 0 {
+        heapfeed::written(address, len, Event::WriteBack);
+    }
+    let f = &t.frame_heaps;
+    for (i, &heap) in f.written_back.iter().enumerate() {
+        // SAFETY: the title's global, eight bytes per heap.
+        let base: usize = unsafe { global(image + f.base + size_of::<u64>() * heap) };
+        if base != 0 && base == address {
+            MARKS.job_wrote(i, base, address + len);
         }
-        let f = &t.frame_heaps;
-        for (i, &heap) in f.written_back.iter().enumerate() {
-            // SAFETY: the title's global, eight bytes per heap.
-            let base: usize = unsafe { global(image + f.base + size_of::<u64>() * heap) };
-            if base != 0 && base == address {
-                MARKS.job_wrote(i, base, address + len);
-            }
-        }
+    }
+    // (The feed asked again: an announcement that found it cannot be fed
+    // turns it off for good, and from then on the function runs.)
+    if skip_title_clwb() && heapfeed::on() {
+        return writeback_result(address, len);
     }
     original(address, len)
 }
@@ -1789,4 +1820,32 @@ pub fn heap_events(blake3_hex: &str, base: usize) {
     tracing::debug!(
         "hook: heap events: all 17 hooks in; the title's statements that a range of the graphics heap is written are heard"
     );
+    if skip_title_clwb() {
+        tracing::debug!(
+            "hook: xmem_cache_writeback_range: its write-back loop is not run while the heap is fed (TEMPO_SKIP_TITLE_CLWB=0 runs it)"
+        );
+    } else {
+        tracing::info!(
+            "hook: xmem_cache_writeback_range: its write-back loop runs as the title wrote it (TEMPO_SKIP_TITLE_CLWB=0)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::writeback_result;
+
+    #[test]
+    fn a_skipped_write_back_returns_what_the_titles_lea_leaves_in_rax() {
+        // `lea rax, [rdx + rcx - 1]` with rcx the address and rdx the length.
+        assert_eq!(writeback_result(0x2_4000_0000, 0x1000), 0x2_4000_0fff);
+        assert_eq!(writeback_result(0x2_4000_003f, 2), 0x2_4000_0040);
+        assert_eq!(writeback_result(0x2_4000_0000, 0x0AE0_0000), 0x2_4ADF_FFFF);
+        // A length of zero (the title's loop still writes one line back):
+        // the byte before the address.
+        assert_eq!(writeback_result(0x2_4000_0040, 0), 0x2_4000_003f);
+        // Wrapping as the `lea` does, never a panic on a title thread.
+        assert_eq!(writeback_result(0, 0), u64::MAX);
+        assert_eq!(writeback_result(usize::MAX, 2), 0);
+    }
 }
