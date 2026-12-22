@@ -121,6 +121,28 @@ place of the constants and of the camera in them: larp-more-better v0.8.1
 sign.
 Used by: `tempo_gpu::dlssfg::camera_matrices` (the camera stays the hook's).
 
+## The colour Ray Reconstruction is handed holds no NaN, infinity or negative value
+
+The colour the title hands its upscaler (RGBA16F, the render size) holds, in red, green and blue,
+no NaN, no infinity, no negative value and nothing above 65000, by night or by day, standing or
+turning. Its brightest pixels are lights: at most 18144 by night, 4696 by day. The guard
+larp-more-better puts in front of Ray Reconstruction (NaN, infinity and negatives to 0, a cap at
+65000, a pass over the whole colour each frame) has nothing to catch here, and no evaluation of
+Ray Reconstruction has failed in the layer's logs, so neither the guard nor its fall back to
+Super Resolution in the same frame is in the tree.
+
+| Run | Readings | Pixels | NaN, infinity, negative, above 65000 | Above 1000 | Brightest |
+|---|---|---|---|---|---|
+| `rs108`, night, standing by the car | 32 | 157.6 M | 0 | 116 | 18144 |
+| `rs109`, day, camera turning | 24 | 118.2 M | 0 | 6 | 4696 |
+
+Source: observed — 2026-12-21, runs `rs108` and `rs109` (RTX 4090, 3840x2160, DLSS Ultra Quality
+with Ray Reconstruction, a 2960x1664 render): a local probe, not in the tree, copying the colour
+to a readback buffer at every 120th evaluation, right before it, and counting it; the logs: 923
+runs' lines searched for a failed evaluation. The guard: larp-more-better v0.8.1
+(`crates/larp-gpu/src/dlss/mask_combine.rs`).
+Used by: `tempo_gpu::dlss` (the colour is handed over as the title gives it).
+
 ## Ray Reconstruction's hit distance flickers an edge when rough surfaces get it
 
 Ray Reconstruction is given the reflections' hit distance from the quarter above. Given on
