@@ -38,6 +38,9 @@ impl Window {
         let game = data.join("game").join("game.exe");
         std::fs::create_dir_all(game.parent().unwrap()).unwrap();
         std::fs::write(&game, "a program").unwrap();
+        // The manifest a game's folder holds, so Play does not say it is missing.
+        let manifest = "<Game><TitleId>0000ABCD</TitleId></Game>";
+        std::fs::write(game.with_file_name("MicrosoftGame.config"), manifest).unwrap();
         let tempo = data.join("tempo.exe");
         std::fs::write(&tempo, "tempo").unwrap();
         let mut app = App::at(Ok(data.clone()), Some(data.join("cache")), tempo);

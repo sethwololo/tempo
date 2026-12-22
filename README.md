@@ -29,7 +29,7 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
    `Program Files`: the launcher saves its optional downloads next to itself.
 3. **Open `tempo-launcher.exe`.** If Windows says *"Windows protected your PC"*, click *More info*,
    then *Run anyway* (the program is not signed).
-4. **Get the components** (recommended): on the *Components* page, install the DirectX 12 Agility
+4. **Get the components** (recommended): under *System > Components*, install the DirectX 12 Agility
    SDK, and the upscaler of your card: NVIDIA DLSS and NVIDIA Streamline (for frame generation),
    AMD FidelityFX, or Intel XeSS (which works on any card). With a PlayStation controller, install
    SDL3 too. Each comes straight from its maker and is checked before it is used.
@@ -38,11 +38,11 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
    anything is missing.
 6. **Click Play.** The first start prepares the shaders while the game's menu shows; this takes a
    few minutes, once. Later starts are quick.
+7. **In the game**, press **F10** (or *View* and *Menu* together on a controller) to open tempo's
+   settings: graphics, upscaling, frame generation, controls and more. Most changes apply at once.
 
 Later versions come through the launcher: it says when one is out, and *System > Updates* puts it
 in ([Updates](#updates)).
-7. **In the game**, press **F10** (or *View* and *Menu* together on a controller) to open tempo's
-   settings: graphics, upscaling, frame generation, controls and more. Most changes apply at once.
 
 ### Controllers
 
@@ -58,8 +58,8 @@ profiles and settings are kept: they live in `%LOCALAPPDATA%\tempo`, not in temp
 ### If something goes wrong
 
 - **The first start is slow**: that is the shaders being prepared; wait for the menu to finish.
-- **After a graphics driver update**, starts are slow again: on the *Shaders* page, prepare the
-  shaders ahead before playing.
+- **After a graphics driver update**, starts are slow again: under *System > Shaders*, prepare
+  the shaders ahead before playing.
 - **The game crashes or shows errors**: try again with *Safe mode* on (on the *Play* page), which
   turns off the upscaler, frame generation and Reflex for that run, and loads no mod.
 - **To report a problem**, open an issue here with what you did, your graphics card and driver,
@@ -76,15 +76,16 @@ The rest of this page is for those who want the details.
   player, what the run starts with where it is not the usual, anything this computer lacks of
   what the layer needs, how the shaders stand, then Play. The profiles (each with its own
   gamertag and saves) open from *Change profile*.
-- **Settings**: display, upscaling and frame generation, picture, controls and more; each option
-  says what it does and its default, and can be reset. *Launch* holds how the run starts:
-  tempo's language, the console to present (Series X or S), safe mode, the intro movies, memory
-  limits.
+- **Settings**: ten pages by subject (display, upscaling, picture, textures, shadows, light and
+  reflections, world, controls, the game, tempo itself), with a search; each option says what it
+  does and its default, and can be reset, and one that only matters with another's choice shows
+  under it once that is chosen. *For this PC* sets beside each choice what this computer asks for,
+  and why; *Changed* lists every option away from its default.
 - **Mods**: the mods folder and the native mods in it, each with its switch (below).
-- **System**: the shader caches and the precompile (the pipelines earlier runs used made ahead,
-  after a driver update or a cleared cache), the vendors' runtimes the layer loads but does not
-  ship (below), this computer against what the layer needs, and the launcher's version and its
-  desktop shortcut.
+- **System**: *Shaders* (the caches and the precompile: the pipelines earlier runs used, made
+  ahead after a driver update or a cleared cache), *Components* (the vendors' runtimes the layer
+  loads but does not ship, below), *This computer* (against what the layer needs), *Updates* and
+  *About* (the version and the desktop shortcut).
 - **Logs**: the run's output.
 
 In the game, **F10** (or View and Menu together on a pad) opens the settings menu. The game's
@@ -92,8 +93,8 @@ account picker opens tempo's own: pick a profile, or name a new one.
 
 The launcher and the menu are in the language Windows is shown in, where tempo has it: English,
 Brazilian Portuguese, Spanish, French, German, Italian, Russian, Simplified Chinese and Japanese
-(*Settings*, *Launch*, *Language* chooses another). Most were written without a native speaker's
-review, and corrections are welcome. The advanced settings, the logs and errors are in English.
+(*Settings > tempo > Language* chooses another). Most were written without a native speaker's
+review, and corrections are welcome. The logs and errors are in English.
 
 <p align="center">
   <img src="docs/screenshots/menu.webp" alt="The settings menu over the game, blurred (the background here is simulated)" width="98%">
@@ -114,7 +115,7 @@ changes while the game runs, from the launcher or the F10 menu:
 | HDR brightness, HDR peak brightness, HDR black level | The game's own three HDR settings, as its console menu has them. Peak is the display's unless chosen; black level 0 leaves black as black (an OLED), higher values lift the darkest tones. |
 | HDR paper white | The brightness of white in tempo's panels and in the game's interface: 203 nits unless chosen. |
 | HDR tone mapper | *The game's*, or *RenoDRT*: shadows and mid tones stay the game's and highlights go up to the HDR peak brightness. With the game's own, a brightness under 50 also dims the highlights (at 25 they end under half the peak). |
-| *Advanced > HDR grading* | Contrast, highlights, shadows, black floor, saturation and highlight saturation under either tone mapper; blowout, hue correction and white clip under RenoDRT. Each does nothing at its default. |
+| *More options* under HDR | Contrast, highlights, shadows, black floor, saturation and highlight saturation under either tone mapper; blowout, hue correction and white clip under RenoDRT. Each does nothing at its default. |
 
 DLSS, DLSS frame generation, LumaSharpen and Vibrance were measured in HDR and work as in SDR;
 the other upscalers and frame generators have not been seen in HDR yet. What the game does in
@@ -214,8 +215,9 @@ Over the code base and the forks it carries, for the player:
   under it, and a reset for the option, the page or everything. The video memory limits say
   what they do in plain words.
 - **The same options in the game**: the settings menu (F10, or View and Menu together) in the
-  launcher's look, over the game's picture blurred, driven by pad, keyboard or mouse; LB and RB
-  turn its pages, LT and RT Advanced's. Most changes take effect at once.
+  launcher's look, over the game's picture blurred and paused, driven by pad, keyboard or mouse;
+  LB and RB turn its pages. Most changes take effect at once, and the resolution changes while
+  the game runs.
 - **Prompts of the device in use**: the menu's and the game's own button prompts follow what was
   last touched: an Xbox pad, a PlayStation pad or the keyboard's keys.
 - **Profiles in the game**: the game's account picker opens tempo's own, in the same look; a new
@@ -256,7 +258,7 @@ at their defaults, the ones the game has on the console: the game's own upscaler
 | A walk through a house | 60.6 | 21.9 ms | 60.4 | 52.8 |
 | A fast drive, 180 km/h | 54.4 | 33.4 ms | 54.5 | 51.3 |
 
-*Reflection rays* (*Settings > Advanced > Ray tracing*) is how many rays trace the reflections.
+*Reflection rays* (*Settings > Light and reflections*) is how many rays trace the reflections.
 The game's own is one to four pixels at most, and one to sixteen on glass. **Quarter** is one to
 four everywhere: reflections in glass are steadier and thin things in them come out whole, at no
 cost we could measure. **Full** is one a pixel and takes 1.8 ms more a frame; on glass the
