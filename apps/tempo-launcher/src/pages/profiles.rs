@@ -996,9 +996,9 @@ mod tests {
 
     #[test]
     fn a_refusal_is_said_in_the_player_s_words() {
-        tempo_theme::text::set(tempo_theme::text::Language::En);
+        // (in the language of the run: the tests share it, and none changes it)
         let taken = anyhow::Error::from(Refused::Taken("Ana".to_owned()));
-        assert_eq!(refusal(&taken), "A profile is named Ana already.");
+        assert_eq!(refusal(&taken), trf("common.profile_name_taken", &[&"Ana"]));
         assert_eq!(megabytes(13_002_342), "12.4 MB");
     }
 }
