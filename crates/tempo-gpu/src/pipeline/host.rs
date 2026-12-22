@@ -689,7 +689,80 @@ fn dynamic_bias_wanted() -> bool {
     tempo_switch::flag!("TEMPO_DYNAMIC_DEPTH_BIAS", on)
 }
 
+/// The first `SetPipelineState` of each host pipeline, one thread at a
+/// time.
+///
+/// With deferred lists several translating threads may bind one new
+/// pipeline at the same moment. D3D12 allows it; on NVIDIA drivers (seen by
+/// others on 621.24 and 621.47, RTX 3080 to RTX 5050) two such first binds
+/// have faulted together on one driver object (`nvwgf2umx.dll` reading
+/// 0x444 from a null pointer, or a fast fail a moment later). One thread
+/// binds first while the others for that pipeline wait; every later bind
+/// passes after one acquire load. The locks are striped by the pipeline's
+/// address, so first binds of different pipelines mostly still run side
+/// by side. Only on NVIDIA's own driver (an NVIDIA card, not under Wine);
+/// `TEMPO_PSO_FIRST_BIND_LOCK=0` turns it off there.
+///
+/// Adapted from VODKA's 42d8d12 (v0.9.0-rc.2, by skuzadev,
+/// `crates/larp-gpu/src/pipeline/host.rs`), which names the work of
+/// HombaGay420 in #2656 as its source.
+#[derive(Default)]
+pub(crate) struct FirstBind(std::sync::atomic::AtomicBool);
+
+/// Lock stripes for [`FirstBind`]: a power of two.
+const FIRST_BIND_STRIPES: usize = 64;
+
+static FIRST_BIND_LOCKS: [std::sync::Mutex<()>; FIRST_BIND_STRIPES] =
+    [const { std::sync::Mutex::new(()) }; FIRST_BIND_STRIPES];
+
+/// Whether [`FirstBind`] holds first binds apart: on NVIDIA's own driver,
+/// unless turned off.
+fn first_bind_lock_wanted() -> bool {
+    tempo_switch::flag!("TEMPO_PSO_FIRST_BIND_LOCK", on)
+        && crate::vendor::vendor() == crate::vendor::NVIDIA
+        && !crate::host::on_wine()
+}
+
+/// The stripe for the object at `key`: its low bits are alignment, so the
+/// address is mixed before the stripe is taken.
+fn first_bind_stripe(key: usize) -> usize {
+    let mixed = (key as u64 >> 4).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (mixed >> 58) as usize & (FIRST_BIND_STRIPES - 1)
+}
+
+impl FirstBind {
+    /// Runs `bind` for the object at `key`: under its stripe's lock until a
+    /// first bind of it has returned, then without any lock.
+    pub(crate) fn run<R>(&self, key: usize, bind: impl FnOnce() -> R) -> R {
+        self.run_when(first_bind_lock_wanted, key, bind)
+    }
+
+    /// [`Self::run`], held apart only where `wanted`.
+    fn run_when<R>(&self, wanted: impl Fn() -> bool, key: usize, bind: impl FnOnce() -> R) -> R {
+        // Acquire: whatever the finished first bind did happens before ours.
+        if self.0.load(std::sync::atomic::Ordering::Acquire) || !wanted() {
+            return bind();
+        }
+        self.run_locked(key, bind)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn run_locked<R>(&self, key: usize, bind: impl FnOnce() -> R) -> R {
+        // `SetPipelineState` returns nothing and does not call back into the
+        // layer, so a poisoned stripe guards nothing broken.
+        let _held = FIRST_BIND_LOCKS[first_bind_stripe(key)]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let result = bind();
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+        result
+    }
+}
+
 pub(crate) struct HostPipeline {
+    /// Whether a thread has finished binding the pipeline yet ([`FirstBind`]).
+    pub(crate) first_bind: FirstBind,
     /// The depth bias the list sets for this pipeline (dynamic depth bias,
     /// [`GraphicsState::host_raster`]): bias, clamp, slope.
     pub(crate) depth_bias: Option<[f32; 3]>,
@@ -1087,6 +1160,7 @@ impl HostPipeline {
             tracing::trace!(?shaders, "host pipeline: made");
             crate::host::name(&pso, || format!("{shaders:?}"));
             return Some(HostPipeline {
+                first_bind: FirstBind::default(),
                 depth_bias: None,
                 _shared: None,
                 compute: true,
@@ -1175,6 +1249,7 @@ impl HostPipeline {
             tracing::trace!(?shaders, "host mesh pipeline: made");
             crate::host::name(&pso, || format!("{shaders:?}"));
             return Some(HostPipeline {
+                first_bind: FirstBind::default(),
                 depth_bias,
                 _shared: shared,
                 compute: false,
@@ -1334,6 +1409,7 @@ impl HostPipeline {
             "host pipeline: graphics state"
         );
         Some(HostPipeline {
+            first_bind: FirstBind::default(),
             depth_bias,
             _shared: shared,
             compute: false,

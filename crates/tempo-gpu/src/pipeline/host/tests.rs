@@ -142,3 +142,56 @@ fn a_biased_pipeline_of_a_checked_depth_format_is_made_without_its_bias() {
         assert_eq!(g.describe_raster(raster), g.describe());
     }
 }
+
+#[test]
+fn first_bind_stripes_spread_aligned_addresses() {
+    use super::{FIRST_BIND_STRIPES, first_bind_stripe};
+    let used: std::collections::HashSet<usize> = (0..256usize)
+        .map(|i| first_bind_stripe(0x1_2340_0000 + i * 0x100))
+        .collect();
+    assert!(used.iter().all(|&s| s < FIRST_BIND_STRIPES));
+    assert!(
+        used.len() > FIRST_BIND_STRIPES / 2,
+        "{} stripes used",
+        used.len()
+    );
+}
+
+#[test]
+fn first_binds_of_one_pipeline_never_overlap_and_later_binds_skip_the_lock() {
+    use super::{FIRST_BIND_LOCKS, FirstBind, first_bind_stripe};
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let first = FirstBind::default();
+    let inside = AtomicUsize::new(0);
+    let most = AtomicUsize::new(0);
+    let key = 0x7ff0_1234_5670;
+    let bind = || {
+        let now = inside.fetch_add(1, SeqCst) + 1;
+        most.fetch_max(now, SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        inside.fetch_sub(1, SeqCst);
+    };
+    let start = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                start.wait();
+                first.run_when(|| true, key, bind);
+            });
+        }
+    });
+    assert_eq!(most.load(SeqCst), 1, "first binds overlapped");
+    // Once a bind has finished, others run side by side, even while the
+    // stripe is held (here by this thread).
+    let _held = FIRST_BIND_LOCKS[first_bind_stripe(key)].lock().unwrap();
+    assert_eq!(first.run_when(|| true, key, || 7), 7);
+}
+
+#[test]
+fn first_binds_are_not_held_apart_where_not_wanted() {
+    use super::FirstBind;
+    let first = FirstBind::default();
+    assert_eq!(first.run_when(|| false, 0x7ff0_1234_5670, || 3), 3);
+    // Nothing is noted: a bind where it is wanted is still a first one.
+    assert!(!first.0.load(std::sync::atomic::Ordering::Acquire));
+}
