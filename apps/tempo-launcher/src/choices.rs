@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 pub struct Choices {
     /// The title's executable.
     pub game: Option<PathBuf>,
-    /// The profile to play as, by its gamertag; `None` for the default.
+    /// The profile an earlier launcher played as, by its gamertag: made the one in use
+    /// (`tempo_core::profiles::use_profile`), which the game's picker keeps too, and written here
+    /// only until then.
     pub profile: Option<String>,
     /// The easter egg (`tempo_theme::easter_egg`): here, and given to the
     /// run.

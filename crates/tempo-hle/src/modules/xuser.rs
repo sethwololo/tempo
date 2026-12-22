@@ -172,7 +172,8 @@ const SILENTLY: u32 = 1;
 
 /// Adds the current user at once when asked to without UI; otherwise the
 /// player picks a profile (`crate::picker`), which becomes the current
-/// user, and backing out fails the call with `E_ABORT`.
+/// user and the one in use the next launch opens with, and backing out fails
+/// the call with `E_ABORT`.
 extern "system" fn add_async(_: This, options: u32, block: *mut AsyncBlock) -> HRESULT {
     let identity = (&raw const ADD).cast();
     if options & SILENTLY != 0 {

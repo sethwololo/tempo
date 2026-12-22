@@ -175,6 +175,62 @@ fn every_page_is_laid_out_in_the_least_window() {
     }
 }
 
+/// A profile is made on its page with a press and a name typed, and made the one the game opens
+/// with by its button.
+#[test]
+fn a_profile_is_made_and_put_in_use_on_its_page() {
+    use tempo_core::profiles;
+    let mut w = Window::new("made", "");
+    w.app.page = Page::Profiles;
+    w.rest();
+    // "New profile" under the one profile: the list starts 16 under the bar, a row is 56 high and
+    // 2 from the next, with 2 more before it.
+    w.press(pos2(150.0, 58.0 + 16.0 + 58.0 + 2.0 + 28.0));
+    w.rest();
+    w.frame(vec![Event::Text("Rafa".to_owned())]);
+    w.frame(vec![Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    let names: Vec<String> = profiles::list(&w.data)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.gamertag)
+        .collect();
+    assert_eq!(names, ["Player", "Rafa"]);
+    assert_eq!(profiles::in_use(&w.data).unwrap().gamertag, "Player");
+    // The new profile is shown, not in use: its button, under its name beside the picture, makes
+    // it so.
+    w.rest();
+    w.press(pos2(312.0 + 32.0 + 96.0 + 22.0 + 20.0, 58.0 + 32.0 + 74.0));
+    assert_eq!(profiles::in_use(&w.data).unwrap().gamertag, "Rafa");
+}
+
+/// Four profiles with saves of their own, the second in use, as an evening of play leaves them.
+fn people(w: &Window) -> Vec<tempo_core::profiles::Profile> {
+    use tempo_core::profiles;
+    for name in ["Marina", "Téo", "Dona Lu"] {
+        profiles::create(&w.data, name).unwrap();
+    }
+    let list = profiles::list(&w.data).unwrap();
+    profiles::use_profile(&w.data, list[1].xuid).unwrap();
+    let saves = w.app.title_folder().unwrap().join("saves");
+    let now = std::time::SystemTime::now();
+    for (n, bytes, hours) in [(0, 3_250_000, 50), (1, 13_000_000, 14), (2, 29_400_000, 1)] {
+        let folder = profiles::saves_folder(&saves, list[n].xuid);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("slot0.sav");
+        std::fs::write(&file, vec![0u8; bytes]).unwrap();
+        let then = now - Duration::from_secs(hours * 3600);
+        let file = std::fs::File::options().write(true).open(&file).unwrap();
+        file.set_modified(then).unwrap();
+    }
+    list
+}
+
 /// A computer that speaks for HDR, fewer people and fewer cars beside [`CHANGED`].
 fn this_pc() -> crate::system::System {
     crate::system::System::parse(
@@ -271,4 +327,55 @@ fn launcher_samples() {
     w.picture("least-play");
     w.app.page = Page::Settings;
     w.picture("least-settings");
+    profile_samples();
+}
+
+/// The Profiles page and the profile on Play, with four profiles and with one.
+fn profile_samples() {
+    use crate::pages::profiles::ProfilesPage;
+    use tempo_core::profiles;
+    let mut w = Window::new("profiles", CHANGED);
+    let list = people(&w);
+    w.app.reload_profiles();
+    w.app.page = Page::Profiles;
+    w.picture("profiles-four");
+    w.app.profiles_page = ProfilesPage::at(list[2].xuid);
+    w.picture("profiles-other");
+    w.app.profiles_page = ProfilesPage::at(list[3].xuid);
+    w.picture("profiles-no-saves");
+    w.app.profiles_page = ProfilesPage::renaming(list[1].xuid, "Marina S", None);
+    w.picture("profiles-rename");
+    let taken = text::trf("common.profile_name_taken", &[&"Téo"]);
+    w.app.profiles_page = ProfilesPage::renaming(list[1].xuid, "Téo", Some(taken.clone()));
+    w.picture("profiles-rename-taken");
+    w.app.profiles_page = ProfilesPage::making("", None);
+    w.picture("profiles-new");
+    w.app.profiles_page = ProfilesPage::making("Téo", Some(taken));
+    w.picture("profiles-new-taken");
+    w.app.profiles_page = ProfilesPage::removing(list[1].clone(), false);
+    w.picture("profiles-remove");
+    w.app.profiles_page = ProfilesPage::removing(list[1].clone(), true);
+    w.picture("profiles-remove-delete");
+    w.app.profiles_page = ProfilesPage::removing(list[3].clone(), false);
+    w.picture("profiles-remove-no-saves");
+    w.app.profiles_page = ProfilesPage::default();
+    profiles::remove(&w.data, list[3].xuid, true).unwrap();
+    w.app.reload_profiles();
+    w.picture("profiles-removed");
+    profiles::restore(&w.data, list[3].xuid).unwrap();
+    profiles::set_asks(&w.data, true).unwrap();
+    w.app.reload_profiles();
+    w.picture("profiles-asks");
+    w.app.page = Page::Play;
+    w.picture("play-asks");
+    w.app.play.ask();
+    w.picture("play-asking");
+    profiles::set_asks(&w.data, false).unwrap();
+    w.app.play =
+        crate::pages::play::Play::known(w.app.choices.game.as_ref().unwrap(), "1.0.2.1 (Series X)");
+    w.app.reload_profiles();
+    w.picture("play-profile");
+    let mut one = Window::new("profiles-one", CHANGED);
+    one.app.page = Page::Profiles;
+    one.picture("profiles-one");
 }

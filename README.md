@@ -74,13 +74,15 @@ The rest of this page is for those who want the details.
 
 - **Play**: the game's program (its build is checked against the ones the layer knows), the
   player, what the run starts with where it is not the usual, anything this computer lacks of
-  what the layer needs, how the shaders stand, then Play. The profiles (each with its own
-  gamertag and saves) open from *Change profile*.
+  what the layer needs, how the shaders stand, then Play.
 - **Settings**: ten pages by subject (display, upscaling, picture, textures, shadows, light and
   reflections, world, controls, the game, tempo itself), with a search; each option says what it
   does and its default, and can be reset, and one that only matters with another's choice shows
   under it once that is chosen. *For this PC* sets beside each choice what this computer asks for,
   and why; *Changed* lists every option away from its default.
+- **Profiles**: the players, each with its own gamertag and saves: the one the game opens with,
+  made, renamed (the first, `Player`, too) and removed, its saves kept so it can come back or
+  deleted with it. With more than one, a switch has the launcher ask who plays at each Play.
 - **Mods**: the mods folder and the native mods in it, each with its switch (below).
 - **System**: *Shaders* (the caches and the precompile: the pipelines earlier runs used, made
   ahead after a driver update or a cleared cache), *Components* (the vendors' runtimes the layer
@@ -89,7 +91,9 @@ The rest of this page is for those who want the details.
 - **Logs**: the run's output.
 
 In the game, **F10** (or View and Menu together on a pad) opens the settings menu. The game's
-account picker opens tempo's own: pick a profile, or name a new one.
+account picker opens tempo's own: pick a profile (the game opens with it next time too), or name
+a new one. A name or a text the game asks for is typed in the same box, on the keyboard or, with
+a pad, on the keyboard drawn in it.
 
 The launcher and the menu are in the language Windows is shown in, where tempo has it: English,
 Brazilian Portuguese, Spanish, French, German, Italian, Russian, Simplified Chinese and Japanese
@@ -221,7 +225,7 @@ Over the code base and the forks it carries, for the player:
 - **Prompts of the device in use**: the menu's and the game's own button prompts follow what was
   last touched: an Xbox pad, a PlayStation pad or the keyboard's keys.
 - **Profiles in the game**: the game's account picker opens tempo's own, in the same look; a new
-  profile is named with the pad or the keyboard.
+  profile is named, and a text the game asks for typed, with the pad or the keyboard.
 - **Components fetched safely**: the vendors' runtimes are downloaded on request from their
   vendors, checked against pinned SHA-256 sums and their signatures; nothing of theirs is shipped.
 - **Updates from the launcher**: it says when a newer tempo is out and, on a click, downloads it,

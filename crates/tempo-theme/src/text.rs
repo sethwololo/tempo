@@ -247,6 +247,99 @@ fn fill(text: &str, with: &[&dyn Display]) -> String {
     out
 }
 
+/// A moment on this computer's calendar and clock, as a player reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moment {
+    pub year: u16,
+    /// 1 to 12.
+    pub month: u8,
+    /// 1 to 31.
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+impl Moment {
+    /// `time` in this computer's time zone; `None` where Windows cannot say it.
+    pub fn local(time: std::time::SystemTime) -> Option<Moment> {
+        use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows_sys::Win32::System::Time::{
+            FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime,
+        };
+        // FILETIME counts 100 ns from 1601; the Unix epoch is 11,644,473,600 s after it.
+        let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+        let ticks =
+            (since.as_secs() + 11_644_473_600) * 10_000_000 + u64::from(since.subsec_nanos() / 100);
+        let file = FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
+        // SAFETY: plain conversions into structures of ours.
+        let local = unsafe {
+            let mut utc: SYSTEMTIME = std::mem::zeroed();
+            let mut local: SYSTEMTIME = std::mem::zeroed();
+            if FileTimeToSystemTime(&file, &mut utc) == 0
+                || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0
+            {
+                return None;
+            }
+            local
+        };
+        Some(Moment {
+            year: local.wYear,
+            month: local.wMonth as u8,
+            day: local.wDay as u8,
+            hour: local.wHour as u8,
+            minute: local.wMinute as u8,
+        })
+    }
+
+    /// Now, on this computer's clock.
+    pub fn now() -> Option<Moment> {
+        Moment::local(std::time::SystemTime::now())
+    }
+
+    /// Days since 1970-01-01 (from Howard Hinnant's `days_from_civil`, public domain).
+    fn days(self) -> i64 {
+        let (m, d) = (i64::from(self.month), i64::from(self.day));
+        let y = i64::from(self.year) - i64::from(m <= 2);
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe - 719_468
+    }
+}
+
+/// When `then` was, said from `now`: today, yesterday or a weekday of the last week with the
+/// time ("today at 09:12", "on Saturday at 16:05"), else the date ("on 12/14/2026").
+pub fn when(then: Moment, now: Moment) -> String {
+    let clock = format!("{:02}:{:02}", then.hour, then.minute);
+    // 1970-01-01 was a Thursday.
+    const WEEKDAYS: [&str; 7] = [
+        key("common.on_thursday_at"),
+        key("common.on_friday_at"),
+        key("common.on_saturday_at"),
+        key("common.on_sunday_at"),
+        key("common.on_monday_at"),
+        key("common.on_tuesday_at"),
+        key("common.on_wednesday_at"),
+    ];
+    match now.days() - then.days() {
+        0 => trf("common.today_at", &[&clock]),
+        1 => trf("common.yesterday_at", &[&clock]),
+        2..=6 => trf(WEEKDAYS[then.days().rem_euclid(7) as usize], &[&clock]),
+        _ => trf(
+            "common.on_date",
+            &[
+                &format!("{:02}", then.day),
+                &format!("{:02}", then.month),
+                &then.year,
+            ],
+        ),
+    }
+}
+
 /// Marks `id` as a text's, where it is shown through [`tr`] elsewhere (a field of a table,
 /// an arm of a match).
 pub const fn key(id: &'static str) -> &'static str {
@@ -437,6 +530,33 @@ mod tests {
         assert_eq!(fill("{0}%", &[&50]), "50%");
         // No such item, and braces that are no place, stay as written.
         assert_eq!(fill("{2} {a} {", &[&1]), "{2} {a} {");
+    }
+
+    #[test]
+    fn a_moment_is_said_by_how_long_ago_it_was() {
+        set(Language::En);
+        let at = |day: u8, hour: u8, minute: u8| Moment {
+            year: 2026,
+            month: 12,
+            day,
+            hour,
+            minute,
+        };
+        // 2026-12-21 is a Monday.
+        let now = at(21, 10, 0);
+        assert_eq!(when(at(21, 9, 12), now), "today at 09:12");
+        assert_eq!(when(at(20, 21, 40), now), "yesterday at 21:40");
+        assert_eq!(when(at(19, 16, 5), now), "on Saturday at 16:05");
+        assert_eq!(when(at(15, 8, 0), now), "on Tuesday at 08:00");
+        assert_eq!(when(at(14, 8, 0), now), "on 12/14/2026");
+        let new_year = Moment {
+            year: 2027,
+            month: 1,
+            day: 1,
+            hour: 0,
+            minute: 30,
+        };
+        assert_eq!(when(at(31, 23, 0), new_year), "yesterday at 23:00");
     }
 
     #[test]
