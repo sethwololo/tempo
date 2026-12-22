@@ -534,7 +534,8 @@ mod tests {
 
     #[test]
     fn a_moment_is_said_by_how_long_ago_it_was() {
-        set(Language::En);
+        // In the language of the run (the tests share it, and none changes it): English says
+        // "today at 09:12", "on Saturday at 16:05", "on 12/14/2026".
         let at = |day: u8, hour: u8, minute: u8| Moment {
             year: 2026,
             month: 12,
@@ -544,11 +545,26 @@ mod tests {
         };
         // 2026-12-21 is a Monday.
         let now = at(21, 10, 0);
-        assert_eq!(when(at(21, 9, 12), now), "today at 09:12");
-        assert_eq!(when(at(20, 21, 40), now), "yesterday at 21:40");
-        assert_eq!(when(at(19, 16, 5), now), "on Saturday at 16:05");
-        assert_eq!(when(at(15, 8, 0), now), "on Tuesday at 08:00");
-        assert_eq!(when(at(14, 8, 0), now), "on 12/14/2026");
+        assert_eq!(
+            when(at(21, 9, 12), now),
+            trf("common.today_at", &[&"09:12"])
+        );
+        assert_eq!(
+            when(at(20, 21, 40), now),
+            trf("common.yesterday_at", &[&"21:40"])
+        );
+        assert_eq!(
+            when(at(19, 16, 5), now),
+            trf("common.on_saturday_at", &[&"16:05"])
+        );
+        assert_eq!(
+            when(at(15, 8, 0), now),
+            trf("common.on_tuesday_at", &[&"08:00"])
+        );
+        assert_eq!(
+            when(at(14, 8, 0), now),
+            trf("common.on_date", &[&"14", &"12", &2026])
+        );
         let new_year = Moment {
             year: 2027,
             month: 1,
@@ -556,7 +572,10 @@ mod tests {
             hour: 0,
             minute: 30,
         };
-        assert_eq!(when(at(31, 23, 0), new_year), "yesterday at 23:00");
+        assert_eq!(
+            when(at(31, 23, 0), new_year),
+            trf("common.yesterday_at", &[&"23:00"])
+        );
     }
 
     #[test]

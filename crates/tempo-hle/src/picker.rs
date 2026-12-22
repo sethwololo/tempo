@@ -907,7 +907,6 @@ mod tests {
 
     #[test]
     fn a_refusal_is_said_in_the_player_s_words() {
-        tempo_theme::text::set(tempo_theme::text::Language::En);
         let taken = anyhow::Error::from(Refused::Taken("Ana".to_owned()));
         assert!(refusal(&taken).contains("Ana"));
         let digit = anyhow::Error::from(Refused::StartsWithDigit);
