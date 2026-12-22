@@ -252,6 +252,42 @@ https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-memory_basic_
 of a `tempo run` (2026-12-08).
 Used by: `tempo_mem::committed_run`, `tempo_gpu::mirror::root_view`.
 
+## The title's cache write-back of a range writes its lines back and returns its last byte
+
+`xmem_cache_writeback_range(address, len)`, one of the functions the heap events hook
+(`tempo_game::hooks`, `HeapEvents::writeback`), is, in the build that table names, these
+instructions at `<exe>+0x4E4B670` and no others:
+
+| Bytes | Instruction |
+|---|---|
+| `48 8D 44 0A FF` | `lea rax, [rdx + rcx - 1]` |
+| `48 83 E1 C0` | `and rcx, -64` |
+| `0F 1F 80 00 00 00 00` | `nop` (seven bytes, aligning the loop) |
+| `66 0F AE 31` | `clwb [rcx]` |
+| `48 83 C1 40` | `add rcx, 64` |
+| `48 39 C1` | `cmp rcx, rax` |
+| `76 F3` | `jbe` back to the `clwb` |
+| `C3` | `ret` |
+
+So it returns the address of the range's last byte (wrapping as the `lea` does), stores nothing,
+and fences nothing: each 64-byte line from the one holding `address` to the one holding the last
+byte is written back to memory, one line even for a length of 0. `clwb` changes no byte a later
+read returns and is ordered against other stores only by a fence, which this function does not
+issue. On the console that write-back is what hands lines the CPU wrote to the GPU; here the
+heap's bytes reach the card by the feed (`tempo_gpu::heapfeed`), which the hook has told of the
+range before the function would run, so the function is not run while the heap is fed.
+
+What it costs, timed around each call with the function run (city save at night, 4K, 18 reports
+of 5 s at 193 frames each): 4,587 calls a frame, 16.6 MB written back, 0.477 ms in the function,
+the title's threads added up (104 ns and 3.6 KB a call on average; the timing's own two clock
+reads a call are in that figure).
+
+Source: observed: the bytes read from the title's image at that place (2026-12-22); measured:
+run `rs121` (2026-12-22); public:
+the `CLWB` entry of Intel's instruction set reference,
+https://www.felixcloutier.com/x86/clwb.
+Used by: `written_back` in `apps/tempo/src/heap_events.rs` (`TEMPO_SKIP_TITLE_CLWB`).
+
 ## Frame stats
 
 Once a second the log has one line: frames a second, and per frame the draws and dispatches run,
