@@ -637,7 +637,7 @@
   "settings.rt_directional_shadows.label": "太陽の影 (レイトレーシング)",
   "settings.rt_hit_light.about": "「正確」は反射に映るものを、1 つの標本ではなく周囲の光すべてで照らします。ざらつきが減り、ガラスの白い斑点が消えます。",
   "settings.rt_hit_light.label": "反射の中の光",
-  "settings.rt_light_history.about": "「長い」は 2 倍のフレームで平均します。DLSS と DLAA で壁の脈打ちが減りますが、点灯や消灯が落ち着くまでの時間は長くなります。",
+  "settings.rt_light_history.about": "「標準」は遠くのバルコニーなど、隅の光を安定させます。「長い」はさらに 2 倍のフレームで平均します。DLSS と DLAA で壁の脈打ちが減りますが、点灯や消灯が落ち着くまでの時間は長くなります。",
   "settings.rt_light_history.label": "間接光の安定",
   "settings.rt_local_shadows.about": "「オフ」では通常の影を使います。",
   "settings.rt_local_shadows.label": "光源の影 (レイトレーシング)",

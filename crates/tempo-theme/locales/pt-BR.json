@@ -637,7 +637,7 @@
   "settings.rt_directional_shadows.label": "Sombras do sol com ray tracing",
   "settings.rt_hit_light.about": "Exata ilumina o que o reflexo mostra com toda a luz ao redor, não com uma amostra só: menos granulado e sem manchas brancas no vidro.",
   "settings.rt_hit_light.label": "Luz nos reflexos",
-  "settings.rt_light_history.about": "Longo tira a média do dobro de quadros: as paredes pulsam menos com DLSS e DLAA, mas uma luz que acende ou apaga demora mais a assentar.",
+  "settings.rt_light_history.about": "Normal mantém estável a luz dos cantos, como em varandas distantes. Longo também tira a média do dobro de quadros: as paredes pulsam menos com DLSS e DLAA, mas uma luz que acende ou apaga demora mais a assentar.",
   "settings.rt_light_history.label": "Luz indireta estável",
   "settings.rt_local_shadows.about": "Em Não, o jogo usa sombra comum.",
   "settings.rt_local_shadows.label": "Sombras das luzes com ray tracing",

@@ -637,7 +637,7 @@
   "settings.rt_directional_shadows.label": "Sonnenschatten mit Raytracing",
   "settings.rt_hit_light.about": "Exakt beleuchtet, was eine Spiegelung zeigt, mit dem ganzen Licht ringsum statt mit einer Stichprobe: weniger Korn und keine weißen Flecken im Glas.",
   "settings.rt_hit_light.label": "Licht in Spiegelungen",
-  "settings.rt_light_history.about": "Lang mittelt es über doppelt so viele Bilder: Wände pulsieren mit DLSS und DLAA weniger, aber ein Licht, das an- oder ausgeht, braucht länger, bis es sich setzt.",
+  "settings.rt_light_history.about": "Normal hält das Licht in Ecken ruhig, etwa auf fernen Balkonen. Lang mittelt es zudem über doppelt so viele Bilder: Wände pulsieren mit DLSS und DLAA weniger, aber ein Licht, das an- oder ausgeht, braucht länger, bis es sich setzt.",
   "settings.rt_light_history.label": "Ruhiges indirektes Licht",
   "settings.rt_local_shadows.about": "Bei Aus nutzt das Spiel gewöhnliche Schatten.",
   "settings.rt_local_shadows.label": "Schatten von Lichtern mit Raytracing",
