@@ -9,13 +9,36 @@ The function at `<exe>+0x28EF560` makes a frame's offset. A byte of the upscaler
 is 1 as the title runs, and then the offset is the R2 sequence of the phase `n` (the fractional
 parts of `0.75488 n` and `0.56984 n`), and FidelityFX's jitter query is never made; with the byte at
 0 it would be. The phase is a frame counter modulo the count at `+0x10C`, which the reset asks for
-with the phase count query: the layer's answer, `8 (output / render)^2`, 8 phases with DLAA and 32
-with DLSS Performance. The title's own upscaler has a function of its own (`<exe>+0x6E30D0`, one of
-three sequences).
+with the phase count query: the layer's answer, `8 (output / render)^2` brought up to a count in
+step with 32 frames (below), 8 phases with DLAA and 32 with DLSS Performance. The title's own
+upscaler has a function of its own (`<exe>+0x6E30D0`, one of three sequences).
 
 Source: observed — 2026-12-21, the two functions disassembled; the offset of every dispatch of two
 runs logged, a period of 8 with DLAA and of 32 with Performance.
 Used by: `tempo_gpu::dlss::query`.
+
+## A count of phases out of step with the global illumination's 32 frames makes the light drift
+
+The rays of the global illumination's screen probes repeat every 32 frames
+([screen-probe-history.md](screen-probe-history.md)). With DLSS at quality the ratio asks for 18
+phases, and the two together repeat only every 288 frames. Flat walls then vary in periods past 40
+frames as well, which 16 or 32 phases halve while the wave of 32 frames stays:
+
+| DLSS at quality | Periods past 40 frames | Periods of 24 to 40 |
+|---|---|---|
+| 18 phases | 0.20 (0.86) | 0.23 (1.07) |
+| 16 phases | 0.10 (0.34) | 0.25 (1.01) |
+| 32 phases | 0.12 (0.40) | 0.22 (1.17) |
+| 32 phases, with 32 frames of history | 0.06 (0.18) | 0.13 (0.43) |
+
+(In % of a flat block's light, the median block and the 90th in a hundred.) The layer answers the
+ratio's count brought up to a power of two, or past 32 to a multiple of it: 8 with DLAA, 16 with
+ultra quality, 32 from quality to performance, 96 with ultra performance. Never fewer than the
+ratio asks for.
+
+Source: measured — 2026-12-22, GeForce RTX 4090, 2560x1440, the view and the bursts of
+[screen-probe-history.md](screen-probe-history.md), one run each.
+Used by: `tempo_gpu::dlss::jitter_phases`.
 
 ## The sequence repeats in step with the reflections' four phases, and undoing that changes nothing
 
