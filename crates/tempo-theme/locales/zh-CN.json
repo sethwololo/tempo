@@ -635,6 +635,8 @@
   "settings.rt_cache_cells.label": "光照缓存",
   "settings.rt_directional_shadows.about": "用光线追踪太阳的阴影。“低”可能呈块状。",
   "settings.rt_directional_shadows.label": "太阳阴影光追",
+  "settings.rt_light_history.about": "“长”会对两倍的帧取平均：墙面在 DLSS 和 DLAA 下脉动更少，但灯光开关后需要更久才能稳定。",
+  "settings.rt_light_history.label": "稳定间接光",
   "settings.rt_local_shadows.about": "选择“关”时，游戏使用普通阴影。",
   "settings.rt_local_shadows.label": "光源阴影光追",
   "settings.rt_reflection_rays.about": "每 4 像素 1 条可去除玻璃上的颗粒，开销测不出来。每像素 1 条在 RTX 4090 上约需 1.8 毫秒。适用于游戏版本 1.0.2.1。",

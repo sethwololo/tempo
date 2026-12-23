@@ -635,6 +635,8 @@
   "settings.rt_cache_cells.label": "Caché de luz",
   "settings.rt_directional_shadows.about": "Sombras del sol trazadas con rayos. Baja puede dejarlas en bloques.",
   "settings.rt_directional_shadows.label": "Sombras del sol con trazado de rayos",
+  "settings.rt_light_history.about": "Larga promedia el doble de fotogramas: las paredes palpitan menos con DLSS y DLAA, pero una luz que se enciende o se apaga tarda más en asentarse.",
+  "settings.rt_light_history.label": "Luz indirecta estable",
   "settings.rt_local_shadows.about": "En No, el juego usa sombras normales.",
   "settings.rt_local_shadows.label": "Sombras de las luces con trazado de rayos",
   "settings.rt_reflection_rays.about": "1 cada 4 píxeles quita el grano del cristal sin un coste que se pueda medir. 1 por píxel cuesta unos 1,8 ms en una RTX 4090. Para la versión 1.0.2.1 del juego.",

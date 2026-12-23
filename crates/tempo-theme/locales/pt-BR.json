@@ -635,6 +635,8 @@
   "settings.rt_cache_cells.label": "Cache de luz",
   "settings.rt_directional_shadows.about": "Sombras do sol traçadas por raios. Baixa pode deixá-las em blocos.",
   "settings.rt_directional_shadows.label": "Sombras do sol com ray tracing",
+  "settings.rt_light_history.about": "Longo tira a média do dobro de quadros: as paredes pulsam menos com DLSS e DLAA, mas uma luz que acende ou apaga demora mais a assentar.",
+  "settings.rt_light_history.label": "Luz indireta estável",
   "settings.rt_local_shadows.about": "Em Não, o jogo usa sombra comum.",
   "settings.rt_local_shadows.label": "Sombras das luzes com ray tracing",
   "settings.rt_reflection_rays.about": "1 a cada 4 pixels tira o granulado do vidro sem custo que se meça. 1 por pixel custa perto de 1,8 ms numa RTX 4090. Para a versão 1.0.2.1 do jogo.",

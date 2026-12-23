@@ -1258,6 +1258,14 @@ pub const SETTINGS: &[Setting] = &[
         ],
     ),
     launch(
+        "rt_light_history",
+        "Steady indirect light",
+        "Long averages it over twice the frames: walls pulse less with DLSS and DLAA, but a light turned on or off takes longer to settle.",
+        "TEMPO_RT_LIGHT_HISTORY",
+        "the game's",
+        &[v("the game's", 0.0, ""), c("long", 1.0)],
+    ),
+    launch(
         "rt_cache_cells",
         "Light cache",
         "Long keeps the light of far places for longer: trees flicker less in reflections.",
