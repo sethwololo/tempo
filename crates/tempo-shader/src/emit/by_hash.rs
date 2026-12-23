@@ -80,6 +80,15 @@ const NO_LENS_FLARE: &[Code] = include!("by_hash/no_lens_flare.rs");
 /// [`NO_VIGNETTE`].
 const LONG_CACHE_CELLS: &[Code] = include!("by_hash/long_cache_cells.rs");
 
+/// `TEMPO_RT_LIGHT_HISTORY=long` (the `rt_light_history` row): the entries of [`CODE`]'s kind that
+/// make the global illumination's screen probes hold 32 frames of history, not 16, and hold it
+/// in corners too; see the file. Off, as [`NO_VIGNETTE`].
+const LIGHT_HISTORY: &[Code] = include!("by_hash/light_history.rs");
+
+fn long_light_history() -> bool {
+    tempo_switch::word!("TEMPO_RT_LIGHT_HISTORY", ["long"]).is_some()
+}
+
 fn long_cache_cells() -> bool {
     tempo_switch::word!("TEMPO_RT_CACHE_CELLS", ["long"]).is_some()
 }
@@ -89,9 +98,10 @@ fn no_lens_flare() -> bool {
 }
 
 /// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`],
-/// [`NO_LENS_FLARE`] and [`LONG_CACHE_CELLS`]; in the translation of a Ray Reconstruction
-/// variant, [`rr_full_rate_count`]) for a program's GFX10 code as stored, on this host, in the
-/// table's order: a program may have several, each a stretch of its own.
+/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`] and [`LIGHT_HISTORY`]; in the
+/// translation of a Ray Reconstruction variant, [`rr_full_rate_count`]) for a program's GFX10
+/// code as stored, on this host, in the table's order: a program may have several, each a stretch
+/// of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
     let asked = super::postfx::asked();
@@ -100,6 +110,7 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (asked.gradient, NO_SCREEN_GRADIENT_DM),
         (no_lens_flare(), NO_LENS_FLARE),
         (long_cache_cells(), LONG_CACHE_CELLS),
+        (long_light_history(), LIGHT_HISTORY),
     ];
     // (the Ray Reconstruction variant's, in its translation alone)
     let rr = RR_VARIANT.get().then(rr_full_rate_count).flatten();
@@ -1305,6 +1316,33 @@ mod tests {
         assert_eq!(stored & !0x1ff, COUNT_WORDS[0] & !0x1ff);
         assert_eq!(COUNT_WORDS[0], 0x2218_1881);
         assert_eq!(COUNT_WORDS[30] & 0x1ff, 0x9f);
+    }
+
+    /// The longer history of the screen probes fills the stretch it replaces with whole
+    /// instructions, and doubles a full count of 16 alone.
+    #[test]
+    fn a_longer_light_history_doubles_a_full_count_alone() {
+        let [entry, openness] = LIGHT_HISTORY else {
+            panic!("two entries");
+        };
+        assert!(openness.to <= entry.from, "the two do not overlap");
+        for e in [entry, openness] {
+            assert_eq!(e.words.len() * 4, e.to - e.from);
+        }
+        // (with an `s_endpgm` after it, which the decoder ends at)
+        let words = entry.words.iter().chain(&[0xBF81_0000]);
+        let code: Vec<u8> = words.flat_map(|w| w.to_le_bytes()).collect();
+        let insts = crate::gfx10::decode(&code).expect("whole instructions");
+        let text: Vec<String> = insts.iter().map(|i| i.text(true)).collect();
+        let shift = ["v_lshrrev_b32 v27, 4, v24", "v_lshlrev_b32 v24, v27, v24"];
+        assert!(
+            text.windows(2)
+                .any(|w| w[0].contains(shift[0]) && w[1].contains(shift[1])),
+            "{text:?}"
+        );
+        for n in 1..=16u32 {
+            assert_eq!(n << (n >> 4), if n == 16 { 32 } else { n });
+        }
     }
 
     /// Each program of a denoiser Ray Reconstruction can take the place of names its signal,

@@ -635,6 +635,8 @@
   "settings.rt_cache_cells.label": "光のキャッシュ",
   "settings.rt_directional_shadows.about": "太陽の影を光線で求めます。「低」ではブロック状になることがあります。",
   "settings.rt_directional_shadows.label": "太陽の影 (レイトレーシング)",
+  "settings.rt_light_history.about": "「長い」は 2 倍のフレームで平均します。DLSS と DLAA で壁の脈打ちが減りますが、点灯や消灯が落ち着くまでの時間は長くなります。",
+  "settings.rt_light_history.label": "間接光の安定",
   "settings.rt_local_shadows.about": "「オフ」では通常の影を使います。",
   "settings.rt_local_shadows.label": "光源の影 (レイトレーシング)",
   "settings.rt_reflection_rays.about": "4 ピクセルに 1 本なら、測れるほどの負担なしにガラスのざらつきが消えます。1 ピクセルに 1 本は RTX 4090 で約 1.8 ms かかります。ゲームのバージョン 1.0.2.1 用。",

@@ -329,6 +329,7 @@ pub const SECTIONS: &[Section] = &[
         "Lighting",
         &[
             row("global_illumination_quality"),
+            row("rt_light_history"),
             row("rt_cache_cells"),
             more("lighting_quality"),
             more("subsurface_scatter_quality"),

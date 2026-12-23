@@ -1,0 +1,117 @@
+# The title's screen probes: noise that repeats every 32 frames, and a history of 16
+
+Why walls in indirect light pulse with DLSS and DLAA and less with the title's own temporal
+upscaler, and what a longer history of the global illumination changes. Places are offsets in the
+image (`<exe>+0x…`) of the build this tree runs (1.0.2.1 for the Series X, BLAKE3 `b99f876b…`);
+programs are named by their hash, as in [irradiance-cache-cells.md](irradiance-cache-cells.md).
+
+## The probes draw their rays from a frame number that wraps at 32
+
+The function at `<exe>+0x22A3B0` steps a frame number and wraps it with a mask, `mov edx, 1Fh` at
+`<exe>+0x22A4A0` (0xFFFF where a flag at `<exe>+0x52053D0` is set). It reaches the screen probes'
+programs as the word at +0x28 of a block of 544 bytes of constants, which the resolve below, the
+final gather, the ray binning and the spatial filters all read. A second one, `mov edx, 3Fh` at
+`<exe>+0x22AF90`, wraps at 64 and is the reflections'.
+
+What is left of the noise in the picture is a wave of exactly 32 frames, with DLAA and with the
+title's own upscaler alike. With the mask changed the wave is gone or has the new period; with the
+reflections' mask changed nothing happens to it.
+
+Source: observed — 2026-12-22, the two functions disassembled, the constants of the frame's compute
+programs copied back over frames in a row, and runs with either mask changed (experiments, not
+kept).
+Used by: `tempo_gpu::dlss::jitter_phases`.
+
+## The probes' temporal resolve averages 16 frames at most, so a third of the wave passes
+
+`CS_ScreenProbes_TemporalResolve_ReflectiveCaustics` (`34fb51b8a0312e82`, the one of its family the
+title runs here) mixes a frame into its history by `1 / n`. `n` is the least of 16 times how far
+the history is trusted, a count kept with the probe in four bits (0 to 15, one added), and two
+limits of its constants (+0x84 and +0x88, both 16). A mean that forgets by 1/16 a frame passes 31 %
+of a wave of 32 frames; by 1/32, 16 %.
+
+The global illumination hands DLAA and the title's upscaler the same noise: over still balconies the
+90th block in a hundred varied as much in the final gather (18.3 % and 18.8 %), in this resolve (3.76 % and
+3.80 %) and in the scene's colour before the upscaler (1.88 % and 1.84 %). The title's upscaler
+smooths what is slower than its jitter; DLAA keeps it.
+
+Source: observed — 2026-12-22, the program's listing (`tempo shader-info --disasm`) and its
+constants copied back; measured — the same day, the textures of six frames in a row copied back in
+two runs of the same view, one with each upscaler.
+Used by: `tempo_shader::emit::by_hash` (`by_hash/light_history.rs`).
+
+## In a corner the history is cut to 4 to 7 frames, by an openness that is noise there
+
+How far the resolve trusts its history is a product: how far the depth and the normal of the
+history's four samples are the pixel's, and two factors made of the point's openness. The final
+gather hands the openness over in three bits (how much of the half-space round the point is free, 0
+to 7) and the history keeps two of them. One factor falls with the openness itself; the other,
+`v25` at +0x1094 of the code, with how far the frame's openness is from the history's.
+
+In a corner, a balcony's niche for one, the frame's openness is noise: it steps by one or two from
+frame to frame, and each step cuts the history. Over a hotel's facade seen from the beach the count
+kept beside the history was 15 on the sand and on bare walls, 7 on average on the facade and 4 to 6
+at the bottom of the niches, and there the probes' wave of 32 frames came through whole: stains
+that move and white dots, at every scale of DLSS.
+
+Each row is a run with factors left out; how much a block of 4 pixels of the still facade varies in
+64 frames, in % of its light (the median block, the 90th and the 99th in a hundred), and the
+pixels a frame that jump by a fifth of their light.
+
+| DLSS at quality | Varies by | Jump |
+|---|---|---|
+| the title's | 3.14, 8.30, 21.39 | 645 |
+| 32 frames, nothing left out | 2.36, 6.39, 16.78 | 449 |
+| 32 frames, only the change of openness left in | 2.26, 5.69, 17.04 | 402 |
+| 32 frames, only the change of openness left out | 1.25, 2.71, 5.20 | 55 |
+| 32 frames, both factors of the openness left out | 1.14, 2.61, 4.74 | 32 |
+| 32 frames, no trust at all | 1.20, 2.64, 4.78 | 12 |
+| the title's upscaler at 1/1, ultra global illumination | 0.89, 1.78, 3.10 | 10 |
+
+So `rt_light_history` leaves out the change of openness alone. With DLAA it takes the same facade from
+3.42, 7.91, 19.41 (796) to 1.73, 3.81, 6.61 (263).
+
+What the factor is for is light that lags where something moves away. With the character put against
+a wall and taken away every 40 frames, what was left of the old shadow after 2, 8 and 16 frames was
+0.80, 0.56 to 0.59 and 0.31 to 0.38 of it with the title's history, and 0.77 to 0.79, 0.58 to 0.61
+and 0.37 to 0.42 with the row on: two or three frames more.
+
+Source: observed — 2026-12-22, the program's listing, and the count and the openness copied back
+over frames in a row; measured — the same day, GeForce RTX 4090, 2560x1440, a scripted still camera
+on the beach at 18:00, one run each.
+Used by: `tempo_shader::emit::by_hash` (`by_hash/light_history.rs`).
+
+## With 32 frames of history the wave halves, and the picture keeps its grain
+
+The `rt_light_history` row (`TEMPO_RT_LIGHT_HISTORY=long`) makes a full history 32 frames. In the
+table, how much a flat 16-pixel block varies in periods of 24 to 40 frames, in % of its light, the
+median block and the 90th in a hundred; and the grain that stays in the mean of 64 frames, the 90th
+in a hundred.
+
+| | The title's 16 | 32 | Grain, the title's | Grain, 32 |
+|---|---|---|---|---|
+| DLAA | 0.35 (1.45) | 0.28 (0.67) | 5.5 | 5.7 |
+| DLAA, at night | 0.37 (1.19) | 0.19 (0.62) | 5.7 | 5.7 |
+| DLAA and Ray Reconstruction, ultra global illumination | 0.42 (0.80) | 0.18 (0.40), 0.30 (0.44) | 5.9 | 7.7, 7.6 |
+| The title's upscaler, its render scale at 1/1 | 0.19 (0.66) | – | 6.2 | – |
+
+What it costs is time: with the clock jumping between 18:00 and 22:00 every 90 frames or so, the
+shaded walls had settled some 40 frames after a jump with the title's history and were still moving
+at the next jump with 32. At 60 frames a second 32 frames last what 16 do at the console's 30. The
+default stays the title's.
+
+Tried and left out:
+
+- 64 and 80 frames. The wave falls to a quarter, but the light does not settle within the 90
+  frames of a jump, and at the ultra tier with Ray Reconstruction single points stay on the walls.
+- The frame number wrapped at 8, in step with DLAA's jitter. The wave is gone (0.05, 0.12) with no
+  delay, but only eight sets of rays are ever drawn: where a small bright light lights a wall they
+  stay as a pattern of dots (grain 7.1). At 16 with 32 frames of history, half of that pattern.
+
+At the ultra tier dark stains stay on edges in shade with every upscaler, history and wrap: another
+matter, not looked into.
+
+Source: measured — 2026-12-22, GeForce RTX 4090, 2560x1440, a scripted still camera on a hotel's
+facade at 18:00 and at 22:00, four bursts of 64 frames in a row a run, one run each (two where
+two values stand).
+Used by: the `rt_light_history` row.
