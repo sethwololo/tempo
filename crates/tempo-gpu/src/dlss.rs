@@ -1416,6 +1416,21 @@ pub unsafe extern "system" fn destroy_context(
     FFX_OK
 }
 
+/// The phases of the sub-pixel jitter at these widths: as FSR, 8 times the ratio of pixel areas,
+/// then up to a count in step with the 32 frames the noise of the title's global illumination
+/// repeats in (a power of two, past 32 a multiple of it). Out of step (18 phases with DLSS at
+/// quality) the two make a beat of hundreds of frames, light that drifts
+/// (`docs/notes/upscaler-jitter.md`).
+fn jitter_phases(render: u32, display: u32) -> i32 {
+    let count = (8.0f32 * (display as f32 / render as f32).powf(2.0)) as u32;
+    let in_step = if count <= 32 {
+        count.next_power_of_two()
+    } else {
+        count.next_multiple_of(32)
+    };
+    in_step as i32
+}
+
 /// FSR's Halton number (`ffx_fsr3upscaler.cpp` `halton`).
 fn halton(index: i32, base: i32) -> f32 {
     let (mut f, mut result) = (1.0f32, 0.0f32);
@@ -1469,8 +1484,7 @@ pub unsafe extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) ->
             if render == 0 || out.is_null() {
                 return FFX_PARAMETER;
             }
-            // As FSR: 8 times the ratio of pixel areas.
-            let count = (8.0f32 * (display as f32 / render as f32).powf(2.0)) as i32;
+            let count = jitter_phases(render, display);
             // SAFETY: the title's out pointer.
             unsafe { out.write(count) };
             FFX_OK
@@ -2418,6 +2432,20 @@ pub(crate) fn report(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Never fewer phases than the ratio asks for, and always in step with 32 frames.
+    #[test]
+    fn the_jitters_phases_are_in_step_with_the_lights_noise() {
+        let phases = |ratio: f32| jitter_phases((3840.0 * ratio) as u32, 3840);
+        // DLAA, ultra quality, quality, balanced, performance, ultra performance.
+        let got = [1.0, 0.77, 2.0 / 3.0, 0.58, 0.5, 1.0 / 3.0].map(phases);
+        assert_eq!(got, [8, 16, 32, 32, 32, 96]);
+        for width in 1280..=3840u32 {
+            let n = jitter_phases(width, 3840);
+            assert!(n >= (8.0 * (3840.0 / width as f32).powi(2)) as i32);
+            assert!(n % 32 == 0 || 32 % n == 0, "{width}: {n}");
+        }
+    }
 
     #[test]
     fn rr_presets_follow_the_header() {
