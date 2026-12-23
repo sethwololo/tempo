@@ -11,7 +11,9 @@
 //! The pass has every hit go through the title's own loop, to its end, and sums what each cell
 //! gives by the cell's share of the place (trilinear), the mean the draws had: a cell with
 //! nothing to give counts for nothing, and the rest make up for it; one behind the hit's surface,
-//! which the title moves the draw away from, counts only where there is no other. What is no
+//! which the title moves the draw away from, counts only where there is no other. One that does
+//! not see the hit counts only where none that does gives anything: in a corner none may, and
+//! the title's own loop then leaves the hit black. What is no
 //! light (the index of the cell, for a look-up after the loop) is taken from the cell with the
 //! largest share.
 //!
@@ -137,6 +139,10 @@ struct LookUp {
     /// Registers that keep the cell with the largest share.
     chosen: Vec<u8>,
     unknown: Option<Unknown>,
+    /// Where a cell that does not see the hit (what its map of distances holds that way is under
+    /// how far the hit is) gets 0 as a factor of what it gives, and one that does 1.0: one place,
+    /// or one for each of the four texels the map is read at; none in a loop that does not ask.
+    seen: Vec<At>,
 }
 
 /// Who uses a value: an instruction that reads it as an operand, or a join.
@@ -455,9 +461,35 @@ fn look_up(p: &Program, flow: &Flow, h: usize) -> Result<LookUp, &'static str> {
         chosen: Vec::new(),
         normal,
         unknown: None,
+        seen: seen(p, flow, &inside),
     };
     outs(p, flow, &inside, last_block, &[out, after], &mut l)?;
     Ok(l)
+}
+
+/// Where the loop of the blocks `inside` makes 0 or 1.0 of whether a cell sees the hit: the
+/// choices between the two by a compare of two registers.
+fn seen(p: &Program, flow: &Flow, inside: &[usize]) -> Vec<At> {
+    let by_two = |i: &Inst| {
+        // (in the long form: the short one has no place for the second constant)
+        let long = i.name() == "v_cndmask_b32" && i.machine.encoding == Encoding::Vop3;
+        two(i).filter(|t| long && (t.a, t.b) == (ZERO, ONE))?;
+        let by = i.read(scalar(i.machine.words[1] >> 18 & 0x1ff))?;
+        let compare = inst(p, *flow.defs.get(&by)?);
+        let registers = two(compare).is_some_and(|t| t.a >= VGPR && t.b >= VGPR);
+        const NAMES: [&str; 4] = [
+            "v_cmp_ge_f32",
+            "v_cmp_gt_f32",
+            "v_cmp_le_f32",
+            "v_cmp_lt_f32",
+        ];
+        (registers && NAMES.contains(&compare.name())).then_some(())
+    };
+    let places = inside.iter().flat_map(|&b| {
+        let insts = p.blocks[b].insts.iter().enumerate();
+        insts.filter_map(move |(i, inst)| by_two(inst).map(|_| (b, i)))
+    });
+    places.collect()
 }
 
 /// The value of the scalar that keeps the lanes from before the compare at `at`, which leaves
@@ -889,6 +921,11 @@ const TINY: u32 = 0x1e3c_e508; // 1e-20
 const SHARE: u32 = 0x38d1_b717; // 1e-4
 /// What the share of a cell behind the surface is multiplied by.
 const BEHIND: u32 = 0x3586_37bd; // 1e-6
+/// What a cell that does not see the hit has for a factor of what it gives, in place of 0: the
+/// title's compares still find nothing in it.
+const UNSEEN: u32 = 0x3a83_126f; // 1e-3
+/// What the share of such a cell is multiplied by.
+const LAST: u32 = 0x322b_cc77; // 1e-8
 
 /// The registers the pass adds for one look-up.
 struct Spares {
@@ -1047,6 +1084,19 @@ fn edit(p: &Program, blocks: &mut [Block], look_ups: &[LookUp]) -> Result<(), &'
         )?;
         other.push((l.leave, m.made.remove(0)));
 
+        // a cell that does not see the hit gives next to nothing, not nothing
+        for &seen in &l.seen {
+            let machine = &inst(p, seen).machine;
+            let mut m = at(seen);
+            let words = vec![
+                machine.words[0],
+                machine.words[1] & !0x1ff | LITERAL,
+                UNSEEN,
+            ];
+            m.put(Encoding::Vop3, machine.opcode, words)?;
+            other.push((seen, m.made.remove(0)));
+        }
+
         // a cell's share: on each axis 1 less how far the hit is from it
         let mut m = at(l.next);
         m.vop1(MOV, s.before, ZERO)?;
@@ -1077,6 +1127,14 @@ fn edit(p: &Program, blocks: &mut [Block], look_ups: &[LookUp]) -> Result<(), &'
             let to = if g == 0 { s.share } else { s.b };
             m.vop2(ADD, s.a, Literal(LEAST | 1 << 31), group.weight)?;
             m.vop3(LONG + MUL, CLAMP, s.a, [Literal(HUGE), V(s.a), Code(0)])?;
+            if !l.seen.is_empty() {
+                let any = [Literal(HUGE), V(group.weight), Code(0)];
+                m.vop3(LONG + MUL, CLAMP, s.b, any)?;
+                // (the first group's factor is in the share from then on)
+                let last = if g == 0 { Literal(LAST) } else { Code(ONE) };
+                m.vop2(MUL, s.b, last, s.b)?;
+                m.vop2(MAX, s.a, V(s.b), s.a)?;
+            }
             m.vop2(MUL, to, V(s.a), s.share)?;
             m.vop2(ADD, *sum, V(to), *sum)?;
             for (&light, &sum) in group.lights.iter().zip(lights) {
@@ -1230,8 +1288,9 @@ mod tests {
     /// A look-up as the title's compiler leaves it, in either of its two forms. The hit's place is
     /// in v[0:2], the surface's normal in v[26:28] (and its first axis as a half in v34) and the cell drawn for it in v3; cell `k`
     /// gives the light `k + 1` where bit `k` of s20 is set, and the sun `k / 8` where bit `k` of
-    /// s21 is, too: where it is not, the hit's is v29. The light ends in v21, the cell in v22 and
-    /// the sun in v25; lane 31 does not look up.
+    /// s21 is, too: where it is not, the hit's is v29. A cell whose bit of s23 is not set does not
+    /// see the hit: by one compare of v35 with v36, or by four. The light ends in v21, the cell in
+    /// v22 and the sun in v25; lane 31 does not look up.
     fn program(masks_by_compare: bool) -> Vec<u8> {
         use Part::{Is, Label, To};
         const VCC: u32 = 106;
@@ -1290,6 +1349,11 @@ mod tests {
             Is(vop2(0x1b, 13, ZERO + 1, 13)),
             Is(vop1(6, 13, v(13))),
             Is(vop2(8, 13, HALF, 13)), // what the drawn cell weighs
+            Is(vop1(1, 14, 23)),
+            Is(vop2(0x16, 14, v(3), 14)),
+            Is(vop2(0x1b, 14, ZERO + 1, 14)),
+            Is(vop1(6, 14, v(14))),
+            Is(vop2(8, 13, v(14), 13)), // (where it sees the hit)
             Is(vop1(6, 15, v(3))),
             Is(vop2(3, 15, ONE, 15)), // and its light
             Is(vop1(1, 16, v(3))),
@@ -1335,6 +1399,29 @@ mod tests {
             Is(sop2(0x0e, 14, 14, ZERO + 1)),
             Is(vop1(6, 13, 14)),
             Is(vop2(8, 13, HALF, 13)),
+        ]);
+        p.extend([
+            Is(sop2(0x20, 14, 23, 35)),
+            Is(sop2(0x0e, 14, 14, ZERO + 1)),
+            Is(vop1(6, 35, 14)),
+            Is(vop1(1, 36, HALF)),
+            Is(vop3(6, 9, v(35), v(36), 0)), // v_cmp_ge_f32 s9
+            Is(vop3(0x101, 35, ZERO, ONE, 9)),
+        ]);
+        if masks_by_compare {
+            // (the mean of four texels, all of the same)
+            p.extend([
+                Is(vop3(0x101, 36, ZERO, ONE, 9)),
+                Is(vop2(3, 35, v(36), 35)),
+                Is(vop3(0x101, 36, ZERO, ONE, 9)),
+                Is(vop2(3, 35, v(36), 35)),
+                Is(vop3(0x101, 36, ZERO, ONE, 9)),
+                Is(vop2(3, 35, v(36), 35)),
+                Is([vop2(8, 35, LITERAL, 35), vec![0x3e80_0000]].concat()),
+            ]);
+        }
+        p.extend([
+            Is(vop2(8, 13, v(35), 13)),
             Is(vop1(6, 15, 35)),
             Is(vop2(3, 15, ONE, 15)),
             Is(vop1(1, 16, 35)),
@@ -1451,11 +1538,12 @@ mod tests {
     }
 
     /// The light, the cell and the sun each hit ends with: a lane for each place and drawn cell.
-    fn run(code: &[u8], gives: u32, knows: u32) -> Vec<(f32, u32, f32)> {
+    fn run(code: &[u8], gives: u32, knows: u32, sees: u32) -> Vec<(f32, u32, f32)> {
         let program = exec::Program::new(code, false).expect("the program");
         let mut wave = exec::Wave::new(0);
         wave.s[usize::from(ir::EXEC)] = u32::MAX;
         (wave.s[20], wave.s[21], wave.s[22]) = (gives, knows, u32::MAX >> 1);
+        wave.s[23] = sees;
         for lane in 0..32 {
             for axis in 0..3 {
                 wave.v[axis][lane] = PLACES[lane / 8][axis].to_bits();
@@ -1480,20 +1568,28 @@ mod tests {
         for form in [false, true] {
             let stored = program(form);
             assert!(!may_have(&stored), "no number drawn in it");
-            let p = ir::build(&stored, false, 35).expect("ir::build");
+            let p = ir::build(&stored, false, 37).expect("ir::build");
             let made = averaged(&p).expect("the look-up is found");
             let changed = code(&made);
-            for (gives, knows) in [
-                (0xffu32, 0xffu32),
-                (0b1010_0110, 0b1010_0110),
-                (0xff, 0b0011_1010),
-                (0b0111_1010, 0b1100_0110),
-                (0b0001_0000, 0),
-                (0, 0xff),
+            for (gives, knows, sees) in [
+                (0xffu32, 0xffu32, 0xffu32),
+                (0b1010_0110, 0b1010_0110, 0xff),
+                (0xff, 0b0011_1010, 0xff),
+                (0b0111_1010, 0b1100_0110, 0xff),
+                (0b0001_0000, 0, 0xff),
+                (0, 0xff, 0xff),
+                (0xff, 0b0011_1010, 0b0101_1100),
+                (0b0111_1010, 0b1100_0110, 0b1000_0101),
+                (0b0111_1010, 0b1100_0110, 0),
+                (0, 0xff, 0),
             ] {
-                let before = run(&stored, gives, knows);
-                for (lane, &(light, cell, sun)) in run(&changed, gives, knows).iter().enumerate() {
-                    let what = format!("{form} {gives:#b} {knows:#b} {lane}");
+                let before = run(&stored, gives, knows, sees);
+                // one that does not see the hit counts where none that gives does
+                let seen = gives & sees;
+                let gives = if seen == 0 { gives } else { seen };
+                let changed = run(&changed, gives, knows, sees);
+                for (lane, &(light, cell, sun)) in changed.iter().enumerate() {
+                    let what = format!("{form} {gives:#b} {knows:#b} {sees:#b} {lane}");
                     if lane == 31 {
                         assert_eq!((light, cell, sun), (0.0, 0, OTHER), "{what}: no look-up");
                         assert_eq!(before[lane], (light, cell, sun));
@@ -1514,7 +1610,7 @@ mod tests {
                     };
                     let its = mean(&|k| (k + 1) as f32);
                     assert!((light - its).abs() < 1e-3, "{what}: {light}, not {its}");
-                    let sees = |k: u32| {
+                    let its_sun = |k: u32| {
                         if knows >> k & 1 == 1 {
                             k as f32 / 8.0
                         } else {
@@ -1523,19 +1619,28 @@ mod tests {
                     };
                     let drawn = lane as u32 % 8;
                     if let Some(most) = cells().map(share).reduce(f32::max) {
-                        let its = mean(&sees);
+                        let its = mean(&its_sun);
                         assert!((sun - its).abs() < 1e-3, "{what}: sun {sun}, not {its}");
                         assert!(
                             share(cell) >= most * 0.999 && gives >> cell & 1 == 1,
                             "{what}"
                         );
-                        // (the title's: the cell drawn, or the first that gives)
+                        // (the title's: the cell drawn, or the first that gives; none of those
+                        // that do not see the hit)
+                        if seen == 0 {
+                            assert_eq!((before[lane].0, before[lane].2), (0.0, OTHER), "{what}");
+                            continue;
+                        }
                         let its = if gives >> drawn & 1 == 1 {
                             drawn
                         } else {
                             gives.trailing_zeros()
                         };
-                        assert_eq!(before[lane], ((its + 1) as f32, its, sees(its)), "{what}");
+                        assert_eq!(
+                            before[lane],
+                            ((its + 1) as f32, its, its_sun(its)),
+                            "{what}"
+                        );
                     } else {
                         assert_eq!((light, sun), (0.0, OTHER), "{what}");
                         assert_eq!((before[lane].0, before[lane].2), (0.0, OTHER), "{what}");
@@ -1552,7 +1657,7 @@ mod tests {
         let eight = (0xbf08_0000 | (ZERO + 7) << 8 | 35).to_le_bytes();
         let at = stored.windows(4).position(|w| w == eight).unwrap();
         stored[at + 1] = (ZERO + 3) as u8;
-        let p = ir::build(&stored, false, 35).expect("ir::build");
+        let p = ir::build(&stored, false, 37).expect("ir::build");
         assert!(averaged(&p).is_none());
     }
 }

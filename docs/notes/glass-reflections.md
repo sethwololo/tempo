@@ -79,3 +79,33 @@ Source: measured — 2026-12-22, GeForce RTX 4090, 2560x1440, DLSS at quality, a
 on the balcony at one hour, 32 frames in a row, one run each. The cost: VIrage 0.7.3, one zone,
 the two settings in turns.
 Used by: the `rt_hit_light` row.
+
+## In a corner no cell sees the hit, and the mean had nothing: a black patch
+
+What a cell gives is the product of whether it sees the hit (0 or 1), how far it is before the
+surface, and whether it is of the hit's own room; below 0.2 the product is cubed and times 25, and
+under 0.01 the cell gives nothing. A cell sees the hit when the distance its map holds that way (8x8
+texels for the whole sphere) is not under the hit's own. In the corner of a window, where the wall
+and the sill meet the pane, the one cell of the outside that is before the wall holds the distance of
+the frame beside the hit and so does not see it; the rest are in the wall, or of the room behind the
+glass. The hit has no light at all, and the pane shows a black patch with a curved edge, still, some
+40 pixels high, at the same corner of every window of the front.
+
+The title's loop leaves such a hit black too. It does not show there with the title's own light: the
+hit is on the screen, and is copied from it (the first section). It shows since the glass's hits are
+shaded.
+
+The layer gives a cell that does not see the hit a factor of 0.001 in place of 0. The title's
+compares still find nothing in it; the mean counts it with 1e-8 of its share, so it decides only
+where no cell that sees the hit gives anything. The room's factor stays, so the light of the room
+behind the glass does not come out. The patch takes the light of the wall around it, with no edge.
+
+Of the look-ups the pass finds, those that ask whether a cell sees the hit do it in one of two ways:
+one compare of the distance, or four, one a texel, and their mean by the hit's place between them.
+Those of the far levels do not ask.
+
+Source: observed — 2026-12-23, the listing of `230256e20bfd61ab` (the loops at 0x9b18 and 0xafbc),
+the pass's own search over the 1,000 resolves (678 with look-ups), and runs of one still camera on
+the balcony at noon under clouds with the title's light, with the mean, and with the factor (GeForce
+RTX 4090, 2560x1440, the title's upscaler at full size).
+Used by: `tempo_shader::emit::hit_cells`.
