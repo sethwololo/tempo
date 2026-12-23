@@ -340,7 +340,11 @@ pub const SECTIONS: &[Section] = &[
         Page::Light,
         "reflections",
         "Reflections",
-        &[row("rt_reflection_rays"), row("mirror_quality")],
+        &[
+            row("rt_reflection_rays"),
+            row("rt_hit_light"),
+            row("mirror_quality"),
+        ],
     ),
     section(
         Page::Light,

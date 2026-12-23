@@ -635,6 +635,8 @@
   "settings.rt_cache_cells.label": "Cache de lumière",
   "settings.rt_directional_shadows.about": "Ombres du soleil tracées par des rayons. Basse peut les laisser en blocs.",
   "settings.rt_directional_shadows.label": "Ombres du soleil en ray tracing",
+  "settings.rt_hit_light.about": "Exacte éclaire ce que montre un reflet avec toute la lumière alentour, pas avec un seul échantillon : moins de grain et pas de taches blanches dans le verre.",
+  "settings.rt_hit_light.label": "Lumière dans les reflets",
   "settings.rt_light_history.about": "Long fait la moyenne de deux fois plus d'images : les murs palpitent moins avec le DLSS et le DLAA, mais une lumière qui s'allume ou s'éteint met plus de temps à se stabiliser.",
   "settings.rt_light_history.label": "Lumière indirecte stable",
   "settings.rt_local_shadows.about": "Sur Non, le jeu utilise des ombres ordinaires.",

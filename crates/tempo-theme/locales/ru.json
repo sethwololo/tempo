@@ -635,6 +635,8 @@
   "settings.rt_cache_cells.label": "Кэш света",
   "settings.rt_directional_shadows.about": "Тени солнца, трассируемые лучами. «Низкое» может оставить их блоками.",
   "settings.rt_directional_shadows.label": "Тени солнца с трассировкой",
+  "settings.rt_hit_light.about": "«Точная» освещает то, что видно в отражении, всем светом вокруг, а не одной пробой: меньше зерна и нет белых пятен на стекле.",
+  "settings.rt_hit_light.label": "Свет в отражениях",
   "settings.rt_light_history.about": "«Долгий» усредняет вдвое больше кадров: стены меньше пульсируют с DLSS и DLAA, но включённый или выключенный свет дольше устанавливается.",
   "settings.rt_light_history.label": "Ровный непрямой свет",
   "settings.rt_local_shadows.about": "При «Нет» игра использует обычные тени.",
