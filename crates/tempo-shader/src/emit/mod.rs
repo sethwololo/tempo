@@ -124,6 +124,7 @@ pub mod sites;
 mod threading;
 pub mod validator;
 mod wave;
+mod young_light;
 
 use crate::dxbc::{Container, FourCC};
 use crate::native::{HwStage, NativeProgram, RootType};
