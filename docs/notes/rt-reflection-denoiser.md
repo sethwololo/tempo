@@ -430,3 +430,60 @@ pixels that falls by 6 % or more against its surroundings (100 pixels) from one 
 where the mean is far over the median someone walked by. A point that stays is a pixel of the bursts'
 mean a quarter brighter than the 11x11 around it.
 Used by: `tempo_shader::emit::by_hash` (`by_hash/few_rays.rs`).
+
+## A pixel just come into view shows its own ray, as smoke over a polished floor
+
+What `71883e40620a567a` gives a pixel with no history, or one of a few frames, is little: the mean of
+the rays in the 5x5 cells around it while there is no history, and its own ray (or its neighbours'
+in the 3x3 pixels) from then on, with a fixed weight: an eighth or more a frame from the fourth on.
+At one ray to four pixels a cell of 5x5 holds few rays that agree, and what each one met is as bright
+as a lamp or as dark as a wall. Behind someone who walks over a polished floor the ground that
+appears is then a smoke of blotches 8 to 30 pixels wide, that takes a dozen frames and more to go. The two
+neighbour blurs before the resolve do not reach that far. Painted with one colour, the reflection
+takes the smoke with it: it is no shadow's and no indirect light's.
+
+The layer changes what goes into a history that is not full (none, or 1 to 6 frames), on surfaces
+rougher than 0.08 and where the reflections are traced at half the render size each way: the title's
+own rate, which leaves some of those rays out, and one ray to four pixels. At full size another
+program resolves them (`4031c6c05fa7ec48`), and it is left as it is.
+
+- 16 more rays are read, up to 16 pixels away, in pairs opposite each other. A pair counts where the
+  pixel's depth is halfway between theirs, which holds on any plane however it leans, and each of them
+  where it is as rough (within 0.05) and its ray has a light. The title's own mean weighs 4 among them.
+- That mean goes into the history until it is full, and each frame weighs as much as the others
+  (`1 / n`), so the first frames, the worst, do not stay.
+
+A full history is the title's own, so a view that stands still does not change. With Ray
+Reconstruction the title's resolve stays as it is: that denoiser wants the frame's own rays.
+
+How much the floor differs from one pass of the same walk to the next, some 4 frames after the
+character uncovered it (of 255; fine: under 8 pixels, blotches: 8 and more), with the title's resolve
+and this one in turns in the same run, the title's before and after this one's:
+
+| One ray to four pixels, but for the last two rows | Fine, the title's | Fine, this | Blotches, the title's | Blotches, this |
+|---|---|---|---|---|
+| DLSS at performance, by day | 1.26, 1.30 | 0.82 | 2.70, 1.83 | 0.84 |
+| the title's upscaler, its render scale at 1/1, by day | 0.88, 0.98 | 0.53 | 0.77, 0.82 | 0.35 |
+| the same, at night | 0.50, 0.27 | 0.25 | 0.31, 0.07 | 0.05 |
+| DLAA, by day | 1.44 | 1.47 | 1.00 | 0.86 |
+| DLAA, at night | 0.53, 0.36 | 0.31 | 0.29, 0.10 | 0.07 |
+| the title's upscaler at 1/1 and its own rate of rays, by day | 0.88 | 0.78 | 0.65 | 0.48 |
+| the same, at night | 0.61, 0.50 | 0.37 | 0.44, 0.31 | 0.16 |
+
+With the global illumination's (`docs/notes/screen-probe-history.md`), a flight of a minute over the
+city takes 18.09 ms a frame on average (18.03 to 18.15), 18.12 without them (17.97 to 18.37). The 99th
+frame in a hundred is 30.7 ms (29.8 to 31.2) and 28.9 (25.8 to 32.4), a difference smaller than what
+the runs without them differ by.
+
+Tried and left out: the 5x5 mean alone with the even weights (fine 0.90, blotches 1.06 in the first
+row's run), and that mean for settled pixels too (0.90 and 1.19), which gives nothing more.
+
+Source: observed — 2026-12-23, the program's listing (`tempo shader-info --disasm`) and a run with
+the resolve's reflection painted; measured — the same day, GeForce RTX 4090, 2560x1440, the character
+put 6 cm further each frame across a scripted still camera under a hotel's porch, the world stopped,
+at 8:00 and 22:00, four passes a value. Each pass's last frame, 16 later, is taken off it, and so is
+what changes evenly, since the clouds' light drifts; the first value at night comes while the light
+still settles after the clock's jump. Only the values of one row compare.
+The flight: VIrage 0.7.3, its zone `vice-city-downtown-1`, 3840x2160 with the title's upscaler at 2/3,
+no frame limit, three runs each way in turns.
+Used by: `tempo_shader::emit::young_light` (`TEMPO_RT_YOUNG_LIGHT=title` puts the title's back).

@@ -40,7 +40,8 @@ pub(crate) struct Code {
     /// rule.)
     pub len: usize,
     pub fnv: u64,
-    /// The bytes replaced, `from..to`: `words`, then `s_nop` up to `to`.
+    /// The bytes replaced, `from..to`: `words`, then `s_nop` up to `to`; more words than fit
+    /// there go after the program's end, with a branch to them and one back to `to`.
     pub from: usize,
     pub to: usize,
     pub words: &'static [u32],
@@ -99,6 +100,11 @@ const GLASS_HITS: &[Code] = include!("by_hash/glass_hits.rs");
 /// `TEMPO_RT_REFLECTION_HISTORY=title`.
 const FEW_RAYS: &[Code] = include!("by_hash/few_rays.rs");
 
+/// `TEMPO_RT_YOUNG_LIGHT=title`: without [`super::young_light`].
+fn title_young_light() -> bool {
+    tempo_switch::word!("TEMPO_RT_YOUNG_LIGHT", ["title"]).is_some()
+}
+
 fn light_history() -> Option<&'static str> {
     tempo_switch::word!("TEMPO_RT_LIGHT_HISTORY", ["long", "title"])
 }
@@ -116,8 +122,8 @@ fn no_lens_flare() -> bool {
 }
 
 /// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`],
-/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`], [`CORNER_HISTORY`], [`GLASS_HITS`]
-/// and [`FEW_RAYS`]; in the translation of a Ray Reconstruction variant, [`rr_full_rate_count`]) for a program's GFX10
+/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`], [`CORNER_HISTORY`], [`GLASS_HITS`],
+/// [`FEW_RAYS`] and [`super::young_light`]; in the translation of a Ray Reconstruction variant, [`rr_full_rate_count`]) for a program's GFX10
 /// code as stored, on this host, in the table's order: a program may have several, each a stretch
 /// of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
@@ -132,6 +138,11 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (light_history() != Some("title"), CORNER_HISTORY),
         (super::hit_cells::asked(), GLASS_HITS),
         (!title_reflection_history(), FEW_RAYS),
+        // (Ray Reconstruction takes the reflections as they come)
+        (
+            !title_young_light() && !RR_VARIANT.get(),
+            super::young_light::entries(),
+        ),
     ];
     // (the Ray Reconstruction variant's, in its translation alone)
     let rr = RR_VARIANT.get().then(rr_full_rate_count).flatten();
@@ -149,14 +160,31 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
 
 /// `code` (a program's GFX10 code as stored) with what [`CODE`] replaces in that program on
 /// this host.
-pub(crate) fn replace_code(code: &mut [u8]) {
+pub(crate) fn replace_code(code: &mut Vec<u8>) {
     let rules: Vec<&Code> = code_rules(code).collect();
     for rule in rules {
-        let words = rule.words.iter().copied().chain(std::iter::repeat(S_NOP));
-        for (at, word) in (rule.from..rule.to).step_by(4).zip(words) {
-            code[at..at + 4].copy_from_slice(&word.to_le_bytes());
-        }
+        put(code, rule);
     }
+}
+
+fn put(code: &mut Vec<u8>, rule: &Code) {
+    let aside = [s_branch(rule.from, code.len())];
+    let fits = 4 * rule.words.len() <= rule.to - rule.from;
+    let words = if fits { rule.words } else { &aside };
+    let words = words.iter().copied().chain(std::iter::repeat(S_NOP));
+    for (at, word) in (rule.from..rule.to).step_by(4).zip(words) {
+        code[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    if !fits {
+        code.extend(rule.words.iter().flat_map(|w| w.to_le_bytes()));
+        code.extend(s_branch(code.len(), rule.to).to_le_bytes());
+    }
+}
+
+/// `s_branch` at byte `at` of the code to byte `to`, both whole words.
+fn s_branch(at: usize, to: usize) -> u32 {
+    let words = (to as isize - at as isize) / 4 - 1;
+    0xBF82_0000 | u32::from(words as i16 as u16)
 }
 
 /// The FNV-1a (64-bit) of a program's code as stored: with the code's length, the key of a
@@ -1326,6 +1354,50 @@ mod tests {
         assert!(super::super::has_rr_variant(h));
         let code = [0u8; FULL_RATE_CODE.0];
         assert!(code_rules(&code).all(|r| r.len != FULL_RATE_CODE.0));
+    }
+
+    /// Words that do not fit where they go are put after the program's end: the stretch branches
+    /// to them, and they back to what follows it.
+    #[test]
+    fn words_that_do_not_fit_go_after_the_programs_end() {
+        const END: u32 = 0xBF81_0000; // s_endpgm
+        const MOVE: u32 = 0x7E00_0280; // v_mov_b32 v0, 0
+        let program = || [MOVE, MOVE, MOVE, END].map(u32::to_le_bytes).concat();
+        let read = |code: &[u8]| -> Vec<(usize, String)> {
+            let insts = crate::gfx10::decode(code).unwrap();
+            insts.iter().map(|i| (i.offset, i.text(false))).collect()
+        };
+        let rule = |words| Code {
+            len: 16,
+            fnv: 0,
+            from: 4,
+            to: 12,
+            every_host: true,
+            words,
+        };
+        let mut code = program();
+        put(&mut code, &rule(&[MOVE]));
+        assert_eq!(code.len(), 16);
+        assert_eq!(read(&code)[2].1, "s_nop 0x0000");
+        let mut code = program();
+        put(&mut code, &rule(&[MOVE, MOVE, MOVE]));
+        assert_eq!(code.len(), 32);
+        let read = read(&code);
+        assert_eq!(read[1], (4, "s_branch label_0010".to_owned()));
+        assert_eq!(read.last().unwrap().1, "s_branch label_000C");
+    }
+
+    /// The added stretches are whole instructions, whose branches stay among them.
+    #[test]
+    fn the_added_stretches_are_whole_instructions() {
+        for rule in super::super::young_light::entries() {
+            let words = rule.words.iter().copied().chain([0xBF81_0000]); // s_endpgm
+            let code: Vec<u8> = words.flat_map(u32::to_le_bytes).collect();
+            let insts = crate::gfx10::decode(&code).unwrap();
+            assert!(insts.iter().all(|i| i.name().is_some()), "{:#x}", rule.from);
+            let words: usize = insts.iter().map(|i| i.words.len()).sum();
+            assert_eq!(4 * words, code.len(), "{:#x}", rule.from);
+        }
     }
 
     /// A cap of the history weight stands for the count of frames whose weight `1 - 1/n` is

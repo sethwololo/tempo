@@ -119,3 +119,27 @@ Source: measured — 2026-12-22, GeForce RTX 4090, 2560x1440, a scripted still c
 facade at 18:00 and at 22:00, four bursts of 64 frames in a row a run, one run each (two where
 two values stand).
 Used by: the `rt_light_history` row.
+
+## A pixel with no history has one probe's light, so it takes the mean of those around
+
+`34fb51b8a0312e82` gives a pixel with no history the frame's light as it is, which is one probe's, and
+mixes the next frames in by `1 / n`: after a cut, or behind someone who walks, the indirect light is
+as grainy as its probes are few until some 8 frames are in it.
+
+Until the history has 8 frames, the layer puts in the place of the frame's light the mean of 16
+pixels around, up to 6 away and in pairs opposite each other, each pair where the pixel's depth is
+halfway between theirs (its plane, however it leans). It does so for the diffuse light, in the space
+the history is in (the square root of what is above 1), and for what rough surfaces reflect, under the
+title's own curve and without the pixels that are black, which had no sample. From 8 frames on the
+light is the title's own.
+
+In a kitchen in shade, after a cut, how much the walls vary from one visit to the next at the same
+frame (of 255; fine: under 8 pixels, blotches: 8 and more), DLSS at performance: at the first frame
+the fine noise goes from 0.74 to 0.46 and the blotches from 0.48 to 0.39, with this and the
+reflections' (`docs/notes/rt-reflection-denoiser.md`) both on, and both stay lower at every age
+measured, to 23 frames.
+
+Source: observed — 2026-12-23, the program's listing (`tempo shader-info --disasm`); measured — the same
+day, GeForce RTX 4090, 2560x1440, a scripted camera that cuts between two views every 24 frames, one
+run each way.
+Used by: `tempo_shader::emit::young_light` (`TEMPO_RT_YOUNG_LIGHT=title` puts the title's back).
