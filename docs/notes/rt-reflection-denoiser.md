@@ -380,3 +380,53 @@ profile's save at dusk; `TEMPO_RR_RT_BLEND=0`, `TEMPO_RR_RT_BLUR=0`, `TEMPO_RR_R
 What the pass costs is not measured.
 Used by: `tempo_gpu::rroutliers`.
 
+
+## A lone ray has no spread, so the resolve takes it for certain and throws its history away
+
+`71883e40620a567a` holds a pixel's history against the frame's own rays in the 3x3 pixels around it.
+It sums the brightness of those that have one and its square, by weights (the neighbours' rays that
+go another way count for less), and has their mean `m` and spread `s`. A history of brightness `h`
+counts whole while `|h - m|` is under `(1 + x) s` and not at all past twice that (`x` is 1, or how
+well the pixel's place in the frame before fits, 0 to 1). What does not count is brought to the
+rays' own range, and the frame's value then weighs up to 0.75.
+
+At one ray to four pixels or fewer most of the nine have none. Where a single one has, `s` is 0 and
+any history is outside: the pixel becomes that ray at once, and comes back over the dozen frames its
+history takes to fill. On a dark polished floor that is a stain some 8 pixels wide that comes in one
+frame and fades, new ones in every frame, in no fixed place and at no period. The title's own
+upscaler smooths them away; DLSS and DLAA show them.
+
+The layer adds `m` squared over the sum of the weights to the variance: what a mean of so few rays
+does not know. A lone ray then has a spread as wide as itself, nine that agree a third of that.
+
+| New dark stains a frame (mean, and the median frame) | View along the porch | View past the column | Points that stay |
+|---|---|---|---|
+| the title's, its own rate | 15.3 (12) | 21.3 (20) | 25 |
+| the title's, one ray to four | 12.1 (12) | 50.2 (7) | 36 |
+| the variance widened, the title's rate | 3.2 (0) | 4.6 (3) | – |
+| the variance widened, one ray to four | 0.6 (0) | 1.4 (0) | 19 |
+| a spread of at least half the history, one ray to four | 3.3 (1) | 0.2 (0) | 129 |
+| a spread of at least the mean, one ray to four | 6.1 (4) | 3.0 (1) | 49 |
+| the resolve left out, the title's rate | – | 1.0 | – |
+| the title's upscaler, the title's resolve | 3.4 (3) | 1.3 | 2 |
+
+A spread taken from the history keeps bright points as well as it keeps the rest: they stood still on
+the floor. Taken from the rays it does not.
+
+With DLAA the median frame has 1 and 0 stains (17.1 a frame before, past the column, at the title's
+rate). At night, with lamps in the floor, the far floor goes from 14.4 a frame to 0.2 (the title's
+upscaler: 0.0). With the camera going sideways at 0.8 and 1.2 m/s, and behind passers-by, no trail was
+seen that the title's resolve does not leave.
+
+The full-rate resolve and the glass's and the water's work their spread out the same way
+(`4031c6c05fa7ec48`, `34992f2b65a789a5`, `9a33a94e28209a2f`); no stain was seen that is theirs, and
+they are left as they are.
+
+Source: observed — 2026-12-23, the program's listing (`tempo shader-info --disasm`: the variance at
+0xc88, its root at 0xcd4, the trust from 0x1c00 to 0x1c80), and runs with the program left out;
+measured — the same day, GeForce RTX 4090, 2560x1440, DLSS at quality, a scripted still camera under a
+hotel's porch at 7:45 and at 22:00, 64 frames in a row a view, one run each. A stain is a block of 4x4
+pixels that falls by 6 % or more against its surroundings (100 pixels) from one frame to the next;
+where the mean is far over the median someone walked by. A point that stays is a pixel of the bursts'
+mean a quarter brighter than the 11x11 around it.
+Used by: `tempo_shader::emit::by_hash` (`by_hash/few_rays.rs`).

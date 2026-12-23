@@ -94,8 +94,17 @@ const CORNER_HISTORY: &[Code] = include!("by_hash/corner_history.rs");
 /// `super::hit_cells` is the rest of what the switch does.
 const GLASS_HITS: &[Code] = include!("by_hash/glass_hits.rs");
 
+/// The entry of [`CODE`]'s kind that has the opaque reflections' temporal resolve keep its history
+/// where few of the frame's rays are around a pixel; see the file. On unless
+/// `TEMPO_RT_REFLECTION_HISTORY=title`.
+const FEW_RAYS: &[Code] = include!("by_hash/few_rays.rs");
+
 fn light_history() -> Option<&'static str> {
     tempo_switch::word!("TEMPO_RT_LIGHT_HISTORY", ["long", "title"])
+}
+
+fn title_reflection_history() -> bool {
+    tempo_switch::word!("TEMPO_RT_REFLECTION_HISTORY", ["title"]).is_some()
 }
 
 fn long_cache_cells() -> bool {
@@ -107,8 +116,8 @@ fn no_lens_flare() -> bool {
 }
 
 /// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`],
-/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`], [`CORNER_HISTORY`] and [`GLASS_HITS`]; in the
-/// translation of a Ray Reconstruction variant, [`rr_full_rate_count`]) for a program's GFX10
+/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`], [`CORNER_HISTORY`], [`GLASS_HITS`]
+/// and [`FEW_RAYS`]; in the translation of a Ray Reconstruction variant, [`rr_full_rate_count`]) for a program's GFX10
 /// code as stored, on this host, in the table's order: a program may have several, each a stretch
 /// of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
@@ -122,6 +131,7 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (light_history() == Some("long"), LIGHT_HISTORY),
         (light_history() != Some("title"), CORNER_HISTORY),
         (super::hit_cells::asked(), GLASS_HITS),
+        (!title_reflection_history(), FEW_RAYS),
     ];
     // (the Ray Reconstruction variant's, in its translation alone)
     let rr = RR_VARIANT.get().then(rr_full_rate_count).flatten();
@@ -1361,6 +1371,23 @@ mod tests {
         for n in 1..=16u32 {
             assert_eq!(n << (n >> 4), if n == 16 { 32 } else { n });
         }
+    }
+
+    /// The entry of the reflections' resolve adds the mean's square over the rays' count to the
+    /// variance, then takes its root: two whole instructions in the room of one.
+    #[test]
+    fn few_rays_widen_the_spread_of_the_reflections() {
+        let [entry] = FEW_RAYS else {
+            panic!("one entry");
+        };
+        assert_eq!(entry.words.len() * 4, entry.to - entry.from);
+        // (with an `s_endpgm` after it, which the decoder ends at)
+        let words = entry.words.iter().chain(&[0xBF81_0000]);
+        let code: Vec<u8> = words.flat_map(|w| w.to_le_bytes()).collect();
+        let insts = crate::gfx10::decode(&code).expect("whole instructions");
+        let text: Vec<String> = insts.iter().map(|i| i.text(true)).collect();
+        assert!(text[0].contains("v_fmac_f32 v34, v39, v36"), "{text:?}");
+        assert!(text[1].contains("v_sqrt_f32 v17, v34"), "{text:?}");
     }
 
     /// Each program of a denoiser Ray Reconstruction can take the place of names its signal,
