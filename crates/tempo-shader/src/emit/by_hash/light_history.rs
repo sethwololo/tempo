@@ -9,16 +9,11 @@
 // repeat every 32 frames, so what 16 do not average is a wave of that period
 // (`docs/notes/screen-probe-history.md`).
 //
-// The first entry makes a full history 32 frames: the trust counts 32 where it counted 16, and `n`,
+// The entry makes a full history 32 frames: the trust counts 32 where it counted 16, and `n`,
 // after the title's bounds, which stay, is shifted left by `n >> 4`, so 16 becomes 32 and a
 // shorter history stays as it is. Room for the two words added comes from a product the title
 // makes twice (`s1 * v27` is in v35 already) and from a wait for a load, which means nothing in
 // translated code.
-//
-// The second has the trust not fall where the history's openness (how much of the sky and the room
-// a point sees, kept in two bits) is not the frame's. In a corner the frame's own is noise: it
-// kept the history there at 4 to 7 frames, and the probes' noise came through whole. What is left
-// of the trust is how far the history's depth and normal are the pixel's, and the openness itself.
 {
 &[
     Code { len: 7808, fnv: 0xe36f_ad00_adf6_e332, from: 0x10e8, to: 0x1138, every_host: true, words: &[
@@ -41,9 +36,6 @@
         0x2C36_3084, // v_lshrrev_b32 v27, 4, v24 (added)
         0x3430_311B, // v_lshlrev_b32 v24, v27, v24 (added)
         0x7E36_672A, // v_sqrt_f32 v27, v42
-    ] },
-    Code { len: 7808, fnv: 0xe36f_ad00_adf6_e332, from: 0x1094, to: 0x1098, every_host: true, words: &[
-        0x0E30_30F2, // v_mul_legacy_f32 v24, 1.0, v24 (was by v25, the change of openness)
     ] },
 ]
 }

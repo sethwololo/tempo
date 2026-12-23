@@ -637,7 +637,7 @@
   "settings.rt_directional_shadows.label": "太阳阴影光追",
   "settings.rt_hit_light.about": "“精确”用周围的全部光照亮反射中的物体，而不是只取一个样本：颗粒更少，玻璃上没有白斑。",
   "settings.rt_hit_light.label": "反射中的光照",
-  "settings.rt_light_history.about": "“长”会对两倍的帧取平均：墙面在 DLSS 和 DLAA 下脉动更少，但灯光开关后需要更久才能稳定。",
+  "settings.rt_light_history.about": "“标准”让角落的光保持稳定，例如远处的阳台。“长”还会对两倍的帧取平均：墙面在 DLSS 和 DLAA 下脉动更少，但灯光开关后需要更久才能稳定。",
   "settings.rt_light_history.label": "稳定间接光",
   "settings.rt_local_shadows.about": "选择“关”时，游戏使用普通阴影。",
   "settings.rt_local_shadows.label": "光源阴影光追",

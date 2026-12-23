@@ -61,6 +61,7 @@ pixels a frame that jump by a fifth of their light.
 | DLSS at quality | Varies by | Jump |
 |---|---|---|
 | the title's | 3.14, 8.30, 21.39 | 645 |
+| 16 frames, only the change of openness left out | 1.96, 4.35, 9.31 | 37 |
 | 32 frames, nothing left out | 2.36, 6.39, 16.78 | 449 |
 | 32 frames, only the change of openness left in | 2.26, 5.69, 17.04 | 402 |
 | 32 frames, only the change of openness left out | 1.25, 2.71, 5.20 | 55 |
@@ -68,18 +69,21 @@ pixels a frame that jump by a fifth of their light.
 | 32 frames, no trust at all | 1.20, 2.64, 4.78 | 12 |
 | the title's upscaler at 1/1, ultra global illumination | 0.89, 1.78, 3.10 | 10 |
 
-So `rt_light_history` leaves out the change of openness alone. With DLAA it takes the same facade from
-3.42, 7.91, 19.41 (796) to 1.73, 3.81, 6.61 (263).
+So the layer leaves out the change of openness by default, with the title's 16 frames, and with 32
+where `rt_light_history` is `long` (`TEMPO_RT_LIGHT_HISTORY=title` puts it back). With DLAA the same
+facade goes from 3.42, 7.91, 19.41 (796) to 2.62, 5.84, 10.66 (284), and to 1.73, 3.81, 6.61 (263)
+with 32 frames.
 
 What the factor is for is light that lags where something moves away. With the character put against
 a wall and taken away every 40 frames, what was left of the old shadow after 2, 8 and 16 frames was
-0.80, 0.56 to 0.59 and 0.31 to 0.38 of it with the title's history, and 0.77 to 0.79, 0.58 to 0.61
-and 0.37 to 0.42 with the row on: two or three frames more.
+0.80, 0.56 to 0.59 and 0.31 to 0.38 of it with the title's history, 0.74 to 0.84, 0.54 to 0.66 and
+0.35 to 0.42 with 16 frames and the factor left out, and 0.77 to 0.79, 0.58 to 0.61 and 0.37 to 0.42
+with 32: two or three frames more in both.
 
 Source: observed — 2026-12-22, the program's listing, and the count and the openness copied back
-over frames in a row; measured — the same day, GeForce RTX 4090, 2560x1440, a scripted still camera
+over frames in a row; measured — 2026-12-22 and 23, GeForce RTX 4090, 2560x1440, a scripted still camera
 on the beach at 18:00, one run each.
-Used by: `tempo_shader::emit::by_hash` (`by_hash/light_history.rs`).
+Used by: `tempo_shader::emit::by_hash` (`by_hash/corner_history.rs`).
 
 ## With 32 frames of history the wave halves, and the picture keeps its grain
 
@@ -98,7 +102,7 @@ in a hundred.
 What it costs is time: with the clock jumping between 18:00 and 22:00 every 90 frames or so, the
 shaded walls had settled some 40 frames after a jump with the title's history and were still moving
 at the next jump with 32. At 60 frames a second 32 frames last what 16 do at the console's 30. The
-default stays the title's.
+default stays 16.
 
 Tried and left out:
 

@@ -637,7 +637,7 @@
   "settings.rt_directional_shadows.label": "Sombras del sol con trazado de rayos",
   "settings.rt_hit_light.about": "Exacta ilumina lo que muestra un reflejo con toda la luz de alrededor, no con una sola muestra: menos grano y sin manchas blancas en el cristal.",
   "settings.rt_hit_light.label": "Luz en los reflejos",
-  "settings.rt_light_history.about": "Larga promedia el doble de fotogramas: las paredes palpitan menos con DLSS y DLAA, pero una luz que se enciende o se apaga tarda más en asentarse.",
+  "settings.rt_light_history.about": "Estándar mantiene estable la luz de los rincones, como en balcones lejanos. Larga además promedia el doble de fotogramas: las paredes palpitan menos con DLSS y DLAA, pero una luz que se enciende o se apaga tarda más en asentarse.",
   "settings.rt_light_history.label": "Luz indirecta estable",
   "settings.rt_local_shadows.about": "En No, el juego usa sombras normales.",
   "settings.rt_local_shadows.label": "Sombras de las luces con trazado de rayos",

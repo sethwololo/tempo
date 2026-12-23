@@ -80,18 +80,22 @@ const NO_LENS_FLARE: &[Code] = include!("by_hash/no_lens_flare.rs");
 /// [`NO_VIGNETTE`].
 const LONG_CACHE_CELLS: &[Code] = include!("by_hash/long_cache_cells.rs");
 
-/// `TEMPO_RT_LIGHT_HISTORY=long` (the `rt_light_history` row): the entries of [`CODE`]'s kind that
-/// make the global illumination's screen probes hold 32 frames of history, not 16, and hold it
-/// in corners too; see the file. Off, as [`NO_VIGNETTE`].
+/// `TEMPO_RT_LIGHT_HISTORY=long` (the `rt_light_history` row): the entry of [`CODE`]'s kind that
+/// makes the global illumination's screen probes hold 32 frames of history, not 16; see the file.
+/// Off, as [`NO_VIGNETTE`].
 const LIGHT_HISTORY: &[Code] = include!("by_hash/light_history.rs");
+
+/// The entry of [`CODE`]'s kind that has the same probes hold their history in corners too; see
+/// the file. On unless `TEMPO_RT_LIGHT_HISTORY=title` (the `rt_light_history` row).
+const CORNER_HISTORY: &[Code] = include!("by_hash/corner_history.rs");
 
 /// The entry of [`CODE`]'s kind that has what a glass's reflection rays hit shaded, not copied from
 /// the screen; see the file. On unless `TEMPO_RT_HIT_LIGHT=title` (the `rt_hit_light` row);
 /// `super::hit_cells` is the rest of what the switch does.
 const GLASS_HITS: &[Code] = include!("by_hash/glass_hits.rs");
 
-fn long_light_history() -> bool {
-    tempo_switch::word!("TEMPO_RT_LIGHT_HISTORY", ["long"]).is_some()
+fn light_history() -> Option<&'static str> {
+    tempo_switch::word!("TEMPO_RT_LIGHT_HISTORY", ["long", "title"])
 }
 
 fn long_cache_cells() -> bool {
@@ -103,7 +107,7 @@ fn no_lens_flare() -> bool {
 }
 
 /// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`],
-/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`] and [`GLASS_HITS`]; in the
+/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`], [`CORNER_HISTORY`] and [`GLASS_HITS`]; in the
 /// translation of a Ray Reconstruction variant, [`rr_full_rate_count`]) for a program's GFX10
 /// code as stored, on this host, in the table's order: a program may have several, each a stretch
 /// of its own.
@@ -115,7 +119,8 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (asked.gradient, NO_SCREEN_GRADIENT_DM),
         (no_lens_flare(), NO_LENS_FLARE),
         (long_cache_cells(), LONG_CACHE_CELLS),
-        (long_light_history(), LIGHT_HISTORY),
+        (light_history() == Some("long"), LIGHT_HISTORY),
+        (light_history() != Some("title"), CORNER_HISTORY),
         (super::hit_cells::asked(), GLASS_HITS),
     ];
     // (the Ray Reconstruction variant's, in its translation alone)
@@ -1334,11 +1339,12 @@ mod tests {
     /// instructions, and doubles a full count of 16 alone.
     #[test]
     fn a_longer_light_history_doubles_a_full_count_alone() {
-        let [entry, openness] = LIGHT_HISTORY else {
-            panic!("two entries");
+        let ([entry], [corner]) = (LIGHT_HISTORY, CORNER_HISTORY) else {
+            panic!("one entry each");
         };
-        assert!(openness.to <= entry.from, "the two do not overlap");
-        for e in [entry, openness] {
+        assert_eq!((entry.len, entry.fnv), (corner.len, corner.fnv));
+        assert!(corner.to <= entry.from, "the two do not overlap");
+        for e in [entry, corner] {
             assert_eq!(e.words.len() * 4, e.to - e.from);
         }
         // (with an `s_endpgm` after it, which the decoder ends at)
