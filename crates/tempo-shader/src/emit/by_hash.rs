@@ -85,6 +85,11 @@ const LONG_CACHE_CELLS: &[Code] = include!("by_hash/long_cache_cells.rs");
 /// in corners too; see the file. Off, as [`NO_VIGNETTE`].
 const LIGHT_HISTORY: &[Code] = include!("by_hash/light_history.rs");
 
+/// The entry of [`CODE`]'s kind that has what a glass's reflection rays hit shaded, not copied from
+/// the screen; see the file. On unless `TEMPO_RT_HIT_LIGHT=title` (the `rt_hit_light` row);
+/// `super::hit_cells` is the rest of what the switch does.
+const GLASS_HITS: &[Code] = include!("by_hash/glass_hits.rs");
+
 fn long_light_history() -> bool {
     tempo_switch::word!("TEMPO_RT_LIGHT_HISTORY", ["long"]).is_some()
 }
@@ -98,7 +103,7 @@ fn no_lens_flare() -> bool {
 }
 
 /// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`],
-/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`] and [`LIGHT_HISTORY`]; in the
+/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`] and [`GLASS_HITS`]; in the
 /// translation of a Ray Reconstruction variant, [`rr_full_rate_count`]) for a program's GFX10
 /// code as stored, on this host, in the table's order: a program may have several, each a stretch
 /// of its own.
@@ -111,6 +116,7 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (no_lens_flare(), NO_LENS_FLARE),
         (long_cache_cells(), LONG_CACHE_CELLS),
         (long_light_history(), LIGHT_HISTORY),
+        (super::hit_cells::asked(), GLASS_HITS),
     ];
     // (the Ray Reconstruction variant's, in its translation alone)
     let rr = RR_VARIANT.get().then(rr_full_rate_count).flatten();
@@ -1050,6 +1056,12 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         f.usize(*to);
         f.list(words, |f, &w| f.u32(w));
         f.bool(*every_host);
+        any = true;
+    }
+    // the hits' light as the mean of the cache's cells (tag 14): the pass is this crate's code, so
+    // that whether it is asked for is all the key needs
+    if super::hit_cells::asked() && program.iter().any(|p| super::hit_cells::may_have(&p.code)) {
+        f.u64(14);
         any = true;
     }
     // [`TABLE`], by the code's key

@@ -25,12 +25,13 @@ use crate::native::{HwStage, NativeProgram, StageIo};
 const FIRST: u32 = 16;
 
 /// [`ir::build`] of `native`'s code as the hardware runs it, with the loads
-/// of a spilled user-data table rewritten ([`user_data`]).
+/// of a spilled user-data table rewritten ([`user_data`]), and with a hit's light the mean of the
+/// cache's cells round it where that is asked for ([`crate::emit::hit_cells`]).
 pub fn build(native: &NativeProgram) -> Result<Program, ShaderError> {
     let _zone = tempo_tracy::zone!("shader: build IR");
     let mut p = ir::build(&native.patched_code(), native.wave64, native.vgprs)?;
     user_data(&mut p, native);
-    Ok(p)
+    Ok(crate::emit::hit_cells::apply(p))
 }
 
 /// Whether `native` is a compute program that keeps its root parameters in

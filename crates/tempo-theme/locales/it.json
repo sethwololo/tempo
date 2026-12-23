@@ -635,6 +635,8 @@
   "settings.rt_cache_cells.label": "Cache della luce",
   "settings.rt_directional_shadows.about": "Ombre del sole tracciate con raggi. Bassa può lasciarle a blocchi.",
   "settings.rt_directional_shadows.label": "Ombre del sole in ray tracing",
+  "settings.rt_hit_light.about": "Esatta illumina ciò che un riflesso mostra con tutta la luce intorno, non con un solo campione: meno grana e niente macchie bianche nel vetro.",
+  "settings.rt_hit_light.label": "Luce nei riflessi",
   "settings.rt_light_history.about": "Lunga fa la media sul doppio dei fotogrammi: i muri pulsano meno con DLSS e DLAA, ma una luce che si accende o si spegne ci mette di più ad assestarsi.",
   "settings.rt_light_history.label": "Luce indiretta stabile",
   "settings.rt_local_shadows.about": "Con No il gioco usa ombre normali.",

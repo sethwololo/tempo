@@ -1266,6 +1266,14 @@ pub const SETTINGS: &[Setting] = &[
         &[v("the game's", 0.0, ""), c("long", 1.0)],
     ),
     launch(
+        "rt_hit_light",
+        "Light in reflections",
+        "Exact lights what a reflection shows by all the light around it, not by one sample: less grain, and no white patches in glass.",
+        "TEMPO_RT_HIT_LIGHT",
+        "exact",
+        &[v("the game's", 0.0, "title"), v("exact", 1.0, "")],
+    ),
+    launch(
         "rt_cache_cells",
         "Light cache",
         "Long keeps the light of far places for longer: trees flicker less in reflections.",

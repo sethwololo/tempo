@@ -635,6 +635,8 @@
   "settings.rt_cache_cells.label": "Light cache",
   "settings.rt_directional_shadows.about": "Shadows of the sun traced by rays. Low can leave them in blocks.",
   "settings.rt_directional_shadows.label": "Sun shadows, ray traced",
+  "settings.rt_hit_light.about": "Exact lights what a reflection shows by all the light around it, not by one sample: less grain, and no white patches in glass.",
+  "settings.rt_hit_light.label": "Light in reflections",
   "settings.rt_light_history.about": "Long averages it over twice the frames: walls pulse less with DLSS and DLAA, but a light turned on or off takes longer to settle.",
   "settings.rt_light_history.label": "Steady indirect light",
   "settings.rt_local_shadows.about": "At Low the game uses ordinary shadows.",
