@@ -1134,9 +1134,17 @@ fn chain_prio() -> i32 {
 }
 
 /// The level [`title_level`] found last (`i32::MIN`: not yet). Found on a thread of its own (`tempo-levels`, below
-/// normal priority, every two seconds; started at the first ask): the threads' snapshot takes milliseconds, which a
-/// chain thread must not spend (done on the asking thread it made a 40-80 ms frame every two seconds).
+/// normal priority, at [`levels_rest`]'s pace; started at the first ask): the threads' snapshot takes milliseconds,
+/// which a chain thread must not spend (done on the asking thread it made a 40-80 ms frame every two seconds).
 static LEVEL_FOUND: AtomicI32 = AtomicI32::new(i32::MIN);
+
+/// How long to rest after `same` looks in a row that found the level found before: two seconds, then twice as long
+/// each time, to a minute. The title sets its workers' priorities as it starts and the answer stays (one change in a
+/// run's log), while a snapshot of the whole system's threads takes some 27 ms of processor
+/// (docs/notes/time-in-the-kernel.md).
+fn levels_rest(same: u32) -> std::time::Duration {
+    std::time::Duration::from_secs((2u64 << same.min(5)).min(60))
+}
 
 fn title_level_cached() -> i32 {
     static STARTED: OnceLock<()> = OnceLock::new();
@@ -1146,16 +1154,20 @@ fn title_level_cached() -> i32 {
             .spawn(|| {
                 // SAFETY: this thread's pseudo handle and a documented priority.
                 unsafe { SetThreadPriority(GetCurrentThread(), -1) };
+                let mut same = 0;
                 loop {
-                    LEVEL_FOUND.store(title_level(), Relaxed);
-                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let level = title_level();
+                    let changed = LEVEL_FOUND.swap(level, Relaxed) != level;
+                    // Threads to unbind may start at any time: looked for at the first pace.
+                    same = if changed || spill_on() { 0 } else { same + 1 };
+                    std::thread::sleep(levels_rest(same));
                 }
             });
     });
     LEVEL_FOUND.load(Relaxed).max(0)
 }
 
-/// With `TEMPO_LOCK_BOOST=1`: the level a lock's holder is raised to, found anew at most every two seconds
+/// With `TEMPO_LOCK_BOOST=1`: the level a lock's holder is raised to, found anew at [`levels_rest`]'s pace
 /// (called by the chain's threads: the heap pass, a making of pieces).
 pub(crate) fn refresh_levels() {
     if tempo_tracy::locks::boost_on() || spill_on() {

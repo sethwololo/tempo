@@ -65,6 +65,44 @@ extern "C" HRESULT tempo_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adap
     return S_OK;
 }
 
+// How a texture is made in its piece: in legacy state `state`, or, with `device10`, in barrier layout
+// `layout` with the `count` formats of `casts` it may be viewed in (none: not castable).
+struct Made {
+    D3D12_RESOURCE_STATES state;
+    ID3D12Device10* device10;
+    D3D12_BARRIER_LAYOUT layout;
+    UINT32 count;
+    const DXGI_FORMAT* casts;
+};
+
+static D3D12_RESOURCE_DESC1 desc1(const D3D12_RESOURCE_DESC* d) {
+    D3D12_RESOURCE_DESC1 one = {};
+    one.Dimension = d->Dimension;
+    one.Alignment = d->Alignment;
+    one.Width = d->Width;
+    one.Height = d->Height;
+    one.DepthOrArraySize = d->DepthOrArraySize;
+    one.MipLevels = d->MipLevels;
+    one.Format = d->Format;
+    one.SampleDesc = d->SampleDesc;
+    one.Layout = d->Layout;
+    one.Flags = d->Flags;
+    return one;
+}
+
+// What a texture of `desc` takes, with the formats it may be viewed in named: they may change it. A
+// device that cannot be asked with them (before `ID3D12Device12`) answers `UINT64_MAX`: refused.
+static D3D12_RESOURCE_ALLOCATION_INFO takes(ID3D12Device* device, const D3D12_RESOURCE_DESC* desc, const Made* made) {
+    if (made->count == 0) return device->GetResourceAllocationInfo(0, 1, desc);
+    D3D12_RESOURCE_ALLOCATION_INFO info = { UINT64_MAX, 0 };
+    ID3D12Device12* device12 = nullptr;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&device12)))) return info;
+    const D3D12_RESOURCE_DESC1 one = desc1(desc);
+    info = device12->GetResourceAllocationInfo3(0, 1, &one, &made->count, &made->casts, nullptr);
+    device12->Release();
+    return info;
+}
+
 // The most a texture takes at the default alignment for the small alignment to be asked for it.
 // The host allows 4 KiB for a texture whose most detailed level is 64 KiB at most, and such a
 // texture with all its levels takes under 128 KiB; the device says whether one asked is allowed.
@@ -76,13 +114,14 @@ static const UINT64 SMALL_MOST = 128 << 10;
 // A host that cannot place on 4 KiB answers with the default alignment, with a size made larger so
 // that it can align the texture itself (vkd3d-proton, where the driver wants more), or with no
 // size: each leaves `desc` as it was.
-static bool on_4k(ID3D12Device* device, D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_ALLOCATION_INFO* whole) {
+static bool on_4k(ID3D12Device* device, D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_ALLOCATION_INFO* whole,
+                  const Made* made) {
     if (whole->SizeInBytes > SMALL_MOST || desc->Alignment != 0 || desc->SampleDesc.Count != 1 ||
         desc->Layout != D3D12_TEXTURE_LAYOUT_UNKNOWN || desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ||
         (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)))
         return false;
     desc->Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
-    const D3D12_RESOURCE_ALLOCATION_INFO on = device->GetResourceAllocationInfo(0, 1, desc);
+    const D3D12_RESOURCE_ALLOCATION_INFO on = takes(device, desc, made);
     if (on.SizeInBytes != UINT64_MAX && on.Alignment == D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT &&
         on.SizeInBytes < whole->SizeInBytes) {
         *whole = on;
@@ -92,11 +131,11 @@ static bool on_4k(ID3D12Device* device, D3D12_RESOURCE_DESC* desc, D3D12_RESOURC
     return false;
 }
 
-// A texture of `desc` in `state`, placed in a piece of `info`'s size and alignment (what the device
-// answered for `desc`) of a heap, of the pool of the textures on 4 KiB with `on_small`; `how` as
-// `tempo_d3d12ma_texture`'s, without the 4.
+// A texture of `desc` made as `made` says, placed in a piece of `info`'s size and alignment (what the
+// device answered for `desc`) of a heap, of the pool of the textures on 4 KiB with `on_small`; `how`
+// as `tempo_d3d12ma_texture`'s, without the 4.
 static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DESC* desc,
-                     const D3D12_RESOURCE_ALLOCATION_INFO* info, bool on_small, D3D12_RESOURCE_STATES state, BOOL grow,
+                     const D3D12_RESOURCE_ALLOCATION_INFO* info, bool on_small, const Made* made, BOOL grow,
                      ID3D12Resource** texture, UINT32* how) {
     *texture = nullptr;
     *how = 0;
@@ -122,7 +161,14 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
         }
     }
     if (FAILED(hr)) return hr;
-    hr = device->CreatePlacedResource(piece->GetHeap(), piece->GetOffset(), desc, state, nullptr, IID_PPV_ARGS(texture));
+    if (made->device10) {
+        const D3D12_RESOURCE_DESC1 one = desc1(desc);
+        hr = made->device10->CreatePlacedResource2(piece->GetHeap(), piece->GetOffset(), &one, made->layout, nullptr,
+                                                   made->count, made->casts, IID_PPV_ARGS(texture));
+    } else {
+        hr = device->CreatePlacedResource(piece->GetHeap(), piece->GetOffset(), desc, made->state, nullptr,
+                                          IID_PPV_ARGS(texture));
+    }
     if (SUCCEEDED(hr)) hr = (*texture)->SetPrivateDataInterface(PIECE, piece);
     // The texture holds the piece now; where it does not, this gives the piece back.
     piece->Release();
@@ -133,25 +179,28 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
     return hr;
 }
 
-// A texture of `asked` in `state`, placed in a piece of a heap; `bytes` is the piece's size. With
-// `grow` its pool may make a heap for it; without, it is placed in the heaps there are, and only
+// A texture of `asked` in `state` (or in `layout` with `casts`, given `device10`: `Made`), placed in a
+// piece of a heap; `bytes` is the piece's size. With `grow` its pool may make a heap for it; without, it is placed in the heaps there are, and only
 // where none has room is a heap made all the same (`how` 1: the texture is needed). A texture
 // larger than a heap gets a heap of its own (`how` 2). `how` has 4 added for a texture placed on
 // 4 KiB, and `saved` is what that took less than the default alignment would have. A texture the
 // device said it places on 4 KiB and then does not is placed at the default alignment.
 extern "C" HRESULT tempo_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DESC* asked,
-                                           D3D12_RESOURCE_STATES state, BOOL grow, ID3D12Resource** texture,
+                                           D3D12_RESOURCE_STATES state, ID3D12Device10* device10,
+                                           D3D12_BARRIER_LAYOUT layout, UINT32 count, const DXGI_FORMAT* casts,
+                                           BOOL grow, ID3D12Resource** texture,
                                            UINT64* bytes, UINT32* how, UINT64* saved) {
     *texture = nullptr;
     *how = 0;
     *saved = 0;
     D3D12_RESOURCE_DESC desc = *asked;
-    const D3D12_RESOURCE_ALLOCATION_INFO whole = device->GetResourceAllocationInfo(0, 1, &desc);
+    const Made made = { state, device10, layout, count, casts };
+    const D3D12_RESOURCE_ALLOCATION_INFO whole = takes(device, &desc, &made);
     if (whole.SizeInBytes == UINT64_MAX) return E_INVALIDARG;
     D3D12_RESOURCE_ALLOCATION_INFO info = whole;
-    if (on_4k(device, &desc, &info)) {
+    if (on_4k(device, &desc, &info, &made)) {
         *bytes = info.SizeInBytes;
-        if (SUCCEEDED(place(heaps, device, &desc, &info, true, state, grow, texture, how))) {
+        if (SUCCEEDED(place(heaps, device, &desc, &info, true, &made, grow, texture, how))) {
             *how += 4;
             *saved = whole.SizeInBytes - info.SizeInBytes;
             return S_OK;
@@ -159,7 +208,7 @@ extern "C" HRESULT tempo_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, con
         desc.Alignment = 0;
     }
     *bytes = whole.SizeInBytes;
-    return place(heaps, device, &desc, &whole, false, state, grow, texture, how);
+    return place(heaps, device, &desc, &whole, false, &made, grow, texture, how);
 }
 
 // The bytes of the allocator's heaps of the card's own memory, and those of them in pieces taken (the

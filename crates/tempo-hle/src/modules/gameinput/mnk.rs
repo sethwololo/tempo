@@ -752,6 +752,7 @@ pub(crate) fn window_message(
     lparam: isize,
 ) -> Option<isize> {
     // Keys held, for the poll (`host::keys`), from the key messages themselves.
+    super::host::learn_keyboard(hwnd);
     super::host::note_key_message(message, wparam, lparam);
     // The settings menu and the profile picker take the mouse while they are open.
     if !hwnd.is_null()
