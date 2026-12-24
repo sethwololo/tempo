@@ -13,9 +13,6 @@ pub struct Choices {
     /// (`tempo_core::profiles::use_profile`), which the game's picker keeps too, and written here
     /// only until then.
     pub profile: Option<String>,
-    /// The easter egg (`tempo_theme::easter_egg`): here, and given to the
-    /// run.
-    pub easter_egg: bool,
     /// The launcher asks, when it starts, whether a newer tempo is out (`crate::update`); on
     /// unless turned off.
     pub check_updates: bool,
@@ -31,7 +28,6 @@ impl Default for Choices {
         Choices {
             game: None,
             profile: None,
-            easter_egg: false,
             check_updates: true,
             at_launch: Default::default(),
         }
@@ -103,7 +99,6 @@ impl Choices {
             match key.trim() {
                 "game" => c.game = Some(PathBuf::from(value)),
                 "profile" => c.profile = Some(value.to_owned()),
-                "easter_egg" => c.easter_egg = value == "on",
                 "check_updates" => c.check_updates = value != "off",
                 key => {
                     if let Some(key) = key.strip_prefix(LAUNCH) {
@@ -124,10 +119,6 @@ impl Choices {
         };
         put("game", self.game.as_ref().map(|p| p.display().to_string()));
         put("profile", self.profile.clone());
-        put(
-            "easter_egg",
-            Some(if self.easter_egg { "on" } else { "off" }.to_owned()),
-        );
         put(
             "check_updates",
             Some(if self.check_updates { "on" } else { "off" }.to_owned()),
@@ -175,13 +166,12 @@ mod tests {
         let c = Choices {
             game: Some(PathBuf::from(r"C:\Games\title\game.exe")),
             profile: Some("Ana Bia".to_owned()),
-            easter_egg: true,
             check_updates: false,
             at_launch: [("resolution".to_owned(), "2560x1440".to_owned())].into(),
         };
         assert_eq!(Choices::parse(&c.text()), c);
         // A file written before the check was a choice leaves it on.
-        assert!(Choices::parse("easter_egg = on\n").check_updates);
+        assert!(Choices::parse("profile = Ana Bia\n").check_updates);
         assert_eq!(
             Choices::parse(&Choices::default().text()),
             Choices::default()

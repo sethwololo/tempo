@@ -1509,10 +1509,9 @@ fn progress() {
                     empty_since = None;
                 }
                 if hold || of >= SHOWN_FROM {
-                    let (beside, next) = crate::overlay::progress::moving(from.elapsed());
-                    tick = tick.min(next);
+                    tick = tick.min(crate::overlay::progress::NEEDLE_EVERY);
                     shown = true;
-                    crate::overlay::progress::show(made, of, beside);
+                    crate::overlay::progress::show(made, of, from.elapsed());
                 }
             }
         });

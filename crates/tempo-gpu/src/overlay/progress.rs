@@ -2,20 +2,16 @@
 //! made (`crate::pipeline`): the metronome, beating, and beside it
 //! "Preparing shaders", a bar that fills as they are made and the count;
 //! and that the title gets no input yet while it is kept at its menu
-//! (`crate::pipeline::holding_input`). With the easter egg on
-//! (`tempo_theme::easter_egg`) its loop stands in the metronome's place,
-//! framed by a one-pixel line. Painted with egui at the performance
+//! (`crate::pipeline::holding_input`). Painted with egui at the performance
 //! overlay's scale ([`super::corner_scale`], [`super::perf::OWN`]).
 //!
 //! While tempo's start screen shows, which has a metronome of its own, the progress is said
-//! there (`crate::start_screen`) and the corner is left empty, unless the easter egg is on.
+//! there (`crate::start_screen`) and the corner is left empty.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
-use image::RgbaImage;
-use image::imageops::{FilterType, resize};
+use egui::{Align2, Color32, FontId, Pos2, Rect, pos2, vec2};
 use tempo_theme::colour;
 use tempo_theme::text::{tr, trf};
 
@@ -25,7 +21,7 @@ use super::Picture;
 const PAD_LEFT: f32 = 12.0;
 const PAD_RIGHT: f32 = 16.0;
 const PAD_Y: f32 = 11.0;
-/// The metronome's size, and the loop's height, in points.
+/// The metronome's size, in points.
 const NEEDLE: egui::Vec2 = vec2(44.0, 52.0);
 /// Between it and the words, in points.
 const GAP: f32 = 14.0;
@@ -43,42 +39,19 @@ const HEIGHT_HELD: f32 = HEIGHT + 19.0;
 /// Wide enough for any language's words, in points: the picture is cut to what is drawn.
 const MOST_W: f32 = 700.0;
 /// How often the metronome is painted anew.
-const NEEDLE_EVERY: Duration = Duration::from_millis(50);
+pub(crate) const NEEDLE_EVERY: Duration = Duration::from_millis(50);
 
-/// What moves beside the count, at a moment of it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Moving {
-    /// The metronome, this many seconds into its beat.
-    Needle(f64),
-    /// The easter egg's loop, at this frame.
-    Clip(usize),
-}
-
-/// What is shown `since` the start, and how long until the next.
-pub(crate) fn moving(since: Duration) -> (Moving, Duration) {
-    if tempo_theme::easter_egg::on() {
-        let (frame, next) = tempo_theme::easter_egg::clip().at(since);
-        (Moving::Clip(frame), next)
-    } else {
-        (Moving::Needle(since.as_secs_f64()), NEEDLE_EVERY)
-    }
-}
-
-/// Shows `made` of `of` from the next present on, with `beside` beside them.
-pub(crate) fn show(made: u64, of: u64, beside: Moving) {
+/// Shows `made` of `of` from the next present on, the metronome `since` the start of its beat
+/// beside them; anew every [`NEEDLE_EVERY`].
+pub(crate) fn show(made: u64, of: u64, since: Duration) {
     let held = crate::pipeline::holding_input();
-    let on_screen = matches!(beside, Moving::Needle(_)).then_some(crate::start_screen::Progress {
-        made,
-        of,
-        held,
-    });
-    if crate::start_screen::say(on_screen) && on_screen.is_some() {
+    if crate::start_screen::say(Some(crate::start_screen::Progress { made, of, held })) {
         super::hide_top_right();
         return;
     }
     super::show_in_top_right(Arc::new(move |width, height| {
         let scale = super::corner_scale(height) * super::perf::OWN;
-        paint(made, of, held, beside, scale, width)
+        paint(made, of, held, since.as_secs_f64(), scale, width)
     }));
 }
 
@@ -101,19 +74,12 @@ pub(crate) fn thousands(n: u64) -> String {
     out
 }
 
-/// The picture, at `scale` pixels a point, no wider than `output_width`; `held`: the title gets
-/// no input yet, which is said under the count.
-fn paint(made: u64, of: u64, held: bool, beside: Moving, scale: f32, output_width: u32) -> Picture {
+/// The picture, `time` seconds into the metronome's beat, at `scale` pixels a point, no wider
+/// than `output_width`; `held`: the title gets no input yet, which is said under the count.
+fn paint(made: u64, of: u64, held: bool, time: f64, scale: f32, output_width: u32) -> Picture {
     let height = if held { HEIGHT_HELD } else { HEIGHT };
     let most = ((MOST_W * scale) as u32).min(output_width);
-    let size = match beside {
-        Moving::Needle(_) => NEEDLE,
-        Moving::Clip(_) => vec2(
-            (NEEDLE.y * tempo_theme::easter_egg::clip().aspect()).round(),
-            NEEDLE.y,
-        ),
-    };
-    let place = Rect::from_min_size(pos2(PAD_LEFT, (height - size.y) / 2.0), size);
+    let place = Rect::from_min_size(pos2(PAD_LEFT, (height - NEEDLE.y) / 2.0), NEEDLE);
     let ground = {
         let [r, g, b, _] = colour::GROUND.to_array();
         [r, g, b]
@@ -121,15 +87,6 @@ fn paint(made: u64, of: u64, held: bool, beside: Moving, scale: f32, output_widt
     let mut right = 0.0_f32;
     let picture = super::paint(most, (height * scale).round() as u32, scale, ground, |ui| {
         let painter = ui.painter();
-        if let Moving::Clip(_) = beside {
-            // The line just outside the loop, which is laid in after.
-            painter.rect_stroke(
-                place,
-                0.0,
-                Stroke::new(1.0 / scale, colour::LINE_STRONG),
-                egui::StrokeKind::Outside,
-            );
-        }
         let x = place.right() + GAP;
         let mut wide = LEAST_W;
         let mut say = |y: f32, font: FontId, ink: Color32, text: &str| {
@@ -174,10 +131,7 @@ fn paint(made: u64, of: u64, held: bool, beside: Moving, scale: f32, output_widt
         );
     });
     let mut picture = cut(picture, ((right * scale).ceil() as u32).min(most));
-    match beside {
-        Moving::Clip(n) => lay_in(&mut picture, n, place, scale),
-        Moving::Needle(time) => lay_needle(&mut picture, time, place, scale, ground),
-    }
+    lay_needle(&mut picture, time, place, scale, ground);
     picture
 }
 
@@ -230,44 +184,6 @@ fn cut(picture: Picture, width: u32) -> Picture {
     }
 }
 
-/// The loop's frames at the size last laid in, made from its own once per
-/// size.
-static SIZED: Mutex<Option<((u32, u32), Vec<RgbaImage>)>> = Mutex::new(None);
-
-/// Lays the loop's frame `n` into `picture` over `rect` (in points).
-fn lay_in(picture: &mut Picture, n: usize, rect: Rect, scale: f32) {
-    let x0 = (rect.left() * scale).round() as u32;
-    let y0 = (rect.top() * scale).round() as u32;
-    let x1 = ((rect.right() * scale).round() as u32).min(picture.width);
-    let y1 = ((rect.bottom() * scale).round() as u32).min(picture.height);
-    if x1 <= x0 || y1 <= y0 {
-        return;
-    }
-    let size = (x1 - x0, y1 - y0);
-    let mut sized = SIZED.lock().unwrap_or_else(|e| e.into_inner());
-    if sized.as_ref().is_none_or(|(s, _)| *s != size) {
-        let frames = tempo_theme::easter_egg::clip()
-            .frames
-            .iter()
-            .map(|(rgba, _)| resize(rgba, size.0, size.1, FilterType::Triangle))
-            .collect();
-        *sized = Some((size, frames));
-    }
-    let Some((_, frames)) = sized.as_ref() else {
-        return;
-    };
-    let Some(frame) = frames.get(n) else {
-        return;
-    };
-    for (y, row) in frame.rows().enumerate() {
-        let at = (y0 as usize + y) * picture.width as usize + x0 as usize;
-        for (x, p) in row.enumerate() {
-            let [r, g, b, _] = p.0;
-            picture.pixels[at + x] = [r, g, b];
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,10 +210,10 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_is_cut_to_its_text_and_has_the_metronome_or_the_loop() {
+    fn the_panel_is_cut_to_its_text_and_has_the_metronome() {
         let before = tempo_theme::text::language();
         tempo_theme::text::set(tempo_theme::text::Language::En);
-        let needle = |time| paint(18_502, 60_620, false, Moving::Needle(time), 1.0, 3840);
+        let needle = |time| paint(18_502, 60_620, false, time, 1.0, 3840);
         let plain = needle(0.5);
         assert_eq!(plain.height, HEIGHT as u32);
         let least = PAD_LEFT + NEEDLE.x + GAP + LEAST_W + PAD_RIGHT;
@@ -308,13 +224,10 @@ mod tests {
         assert!(amber > bar - BAR_H && amber < bar + 400.0, "{amber}");
         // The needle beats.
         assert!(needle(1.5).pixels != plain.pixels);
-        let egg = paint(18_502, 60_620, true, Moving::Clip(0), 1.0, 3840);
-        assert_eq!(egg.height, HEIGHT_HELD as u32);
-        assert!(egg.width > plain.width);
-        // The loop's line is drawn around it.
-        assert!(count(&egg, colour::LINE_STRONG) > 2 * NEEDLE.y as usize);
+        let held = paint(18_502, 60_620, true, 0.5, 1.0, 3840);
+        assert_eq!(held.height, HEIGHT_HELD as u32);
         // A narrow output cuts it.
-        assert!(paint(1, 2, true, Moving::Needle(0.0), 1.0, 100).width <= 100);
+        assert!(paint(1, 2, true, 0.0, 1.0, 100).width <= 100);
         tempo_theme::text::set(before);
     }
 
@@ -332,12 +245,8 @@ mod tests {
             tempo_theme::text::set(language);
             // (the painter's fonts are the first language's)
             *super::super::PAINTER.lock().unwrap() = None;
-            for (name, held, beside) in [
-                ("plain", false, Moving::Needle(0.35)),
-                ("held", true, Moving::Needle(1.5)),
-                ("loop", true, Moving::Clip(3)),
-            ] {
-                let p = paint(1_950, 5_012, held, beside, 1.75, 3840);
+            for (name, held, time) in [("plain", false, 0.35), ("held", true, 1.5)] {
+                let p = paint(1_950, 5_012, held, time, 1.75, 3840);
                 let mut file = format!("P6 {} {} 255\n", p.width, p.height).into_bytes();
                 file.extend(p.pixels.iter().flatten());
                 std::fs::write(

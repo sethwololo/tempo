@@ -237,8 +237,7 @@ fn shader_heap(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
 }
 
-/// The launcher itself: its version and licence, the desktop shortcut, and
-/// the easter egg.
+/// The launcher itself: its version and licence, and the desktop shortcut.
 fn about(app: &mut App, ui: &mut egui::Ui) {
     card(ui, |ui| {
         ui.horizontal(|ui| {
@@ -277,15 +276,6 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         caption(ui, tr("launcher.system.desktop_shortcut"));
         ui.add_space(8.0);
         shortcut(app, ui);
-    });
-    ui.add_space(16.0);
-    card(ui, |ui| {
-        caption(ui, tr("launcher.system.easter_egg"));
-        ui.add_space(8.0);
-        let label = tr("launcher.system.easter_egg");
-        switch(ui, &mut app.choices.easter_egg, false, label);
-        ui.add_space(4.0);
-        dim(ui, tr("launcher.system.a_short_loop_beside_the_shaders"));
     });
 }
 
