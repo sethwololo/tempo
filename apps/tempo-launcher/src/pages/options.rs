@@ -4,6 +4,10 @@
 //! and the control its value is chosen with (`tempo_theme::controls`), used by Settings, by the
 //! few options on Play and by Mods.
 //!
+//! A preset (`super::presets`) is taken here too. The choices it takes the place of, where they
+//! were no preset's, are kept beside the settings file (`settings-own.ini`), and brought back
+//! from there.
+//!
 //! The runtime reads the file once, at its start: a change made here while the game runs reaches
 //! it at the next start, while its own menu (F10) changes most options at once.
 
@@ -12,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui::{Align2, FontId, Pos2, Rect, Stroke, pos2, vec2};
+use tempo_game::settings::presets::{self, Preset};
 use tempo_game::settings::{
     Console, Control, Now, Placed, SAFE_MODE, SETTINGS, Setting, file, from_the_display, shown_in,
     size_of,
@@ -43,15 +48,16 @@ pub fn option(key: &str) -> &'static Setting {
         .unwrap_or_else(|| panic!("the settings have no option {key}"))
 }
 
+/// The option's value as it is written in the file, if it is there.
+fn written<'a>(parsed: &'a file::File, s: &Setting) -> Option<&'a str> {
+    let of = parsed.entries().filter(|e| e.key == s.key);
+    of.last().map(|e| e.value)
+}
+
 pub fn current(parsed: &file::File, s: &Setting) -> Current {
-    let written = parsed
-        .entries()
-        .filter(|e| e.key == s.key)
-        .last()
-        .map(|e| e.value.to_owned());
-    match written {
+    match written(parsed, s) {
         None => Ok(None),
-        Some(text) => file::pick(s, &text).ok_or(text),
+        Some(text) => file::pick(s, text).ok_or(text.to_owned()),
     }
 }
 
@@ -197,10 +203,83 @@ impl Options {
             let text = to.map_or("default", |i| s.choices[i].text);
             self.file.set(s.key, text, place.section.page);
         }
+        self.save(app, ctx);
+    }
+
+    fn save(&self, app: &mut App, ctx: &egui::Context) {
         if let Err(e) = write(&self.path, &self.file.text()) {
             app.note = Some(format!("{}: {e}", self.path.display()));
         }
         app.follow_language(ctx);
+    }
+
+    /// The preset the options stand at; none where they are the player's own.
+    pub fn preset(&self) -> Option<Preset> {
+        self.with_now(presets::in_use)
+    }
+
+    /// Where the player's own choices are kept while a preset stands in their place.
+    fn own(&self) -> PathBuf {
+        self.path.with_file_name("settings-own.ini")
+    }
+
+    /// Whether the player's own choices are kept, to be brought back.
+    pub fn own_kept(&self) -> bool {
+        self.own().is_file()
+    }
+
+    /// Puts the options a preset goes by at those of `preset`, `card` the card's own upscaler;
+    /// the player's own choices, where they stand, are kept first.
+    pub fn take_preset(
+        &mut self,
+        app: &mut App,
+        ctx: &egui::Context,
+        preset: Preset,
+        card: Option<&'static str>,
+    ) {
+        if self.preset().is_none() {
+            let own = self.own();
+            if let Err(e) = write(&own, &own_choices(&self.file).text()) {
+                app.note = Some(format!("{}: {e}", own.display()));
+                return;
+            }
+        }
+        self.console = preset.console();
+        self.set(app, ctx, preset.choices(card));
+    }
+
+    /// Brings the player's own choices back.
+    pub fn take_own(&mut self, app: &mut App, ctx: &egui::Context) {
+        let own = self.own();
+        match std::fs::read_to_string(&own) {
+            Ok(text) => {
+                put_own(&mut self.file, &file::File::parse(&text));
+                self.save(app, ctx);
+            }
+            Err(e) => app.note = Some(format!("{}: {e}", own.display())),
+        }
+    }
+}
+
+/// The options a preset goes by as they are written in `from`, in a file of their own.
+fn own_choices(from: &file::File) -> file::File {
+    let mut own = file::File::parse(
+        "; Your own choices, kept by the launcher while a preset is in use. `Custom` brings them back.",
+    );
+    for p in presets::governed() {
+        let text = written(from, p.setting).unwrap_or("default");
+        own.set(p.setting.key, text, p.section.page);
+    }
+    own
+}
+
+/// Writes the choices kept in `own` to `to`; one that is not there goes to its default.
+fn put_own(to: &mut file::File, own: &file::File) {
+    for p in presets::governed() {
+        let text = written(own, p.setting).unwrap_or("default");
+        if written(to, p.setting).unwrap_or("default") != text {
+            to.set(p.setting.key, text, p.section.page);
+        }
     }
 }
 
@@ -427,26 +506,9 @@ fn control(
                 && current.is_ok()
                 && controls::segments_width(ui.painter(), WINDOW, &texts) <= room
             {
-                let pointer = ui.input(|i| i.pointer.hover_pos());
-                let pointer = pointer.filter(|_| ui.rect_contains_pointer(ui.max_rect()));
-                let places =
-                    controls::segments(ui.painter(), WINDOW, right, &texts, at, changed, pointer);
-                for (i, place) in places.iter().enumerate() {
-                    let button = ui.interact(*place, id.with(i), egui::Sense::click());
-                    button.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::WidgetType::RadioButton,
-                            ui.is_enabled(),
-                            at == Some(i),
-                            format!("{label}: {}", texts[i]),
-                        )
-                    });
-                    hand(ui, &button, *place, 3.0, did);
-                    if button.clicked() && at != Some(i) {
-                        did.to = Some(stops[i]);
-                    }
-                }
-                return places.first().map_or(right.x, Rect::left);
+                let row = buttons(ui, right, label, &texts, at, changed, did);
+                did.to = row.pressed.map(|i| stops[i]).or(did.to);
+                return row.left;
             }
             // The run takes an option given at its start as it is written; another's is ignored.
             let text = match &current {
@@ -484,9 +546,59 @@ fn control(
     }
 }
 
+/// A row of buttons as it was laid out.
+pub struct Buttons {
+    /// Where its left side is.
+    pub left: f32,
+    /// The one pressed, and the one under the pointer or with the keyboard on it.
+    pub pressed: Option<usize>,
+    pub over: Option<usize>,
+}
+
+/// A row of buttons, `texts` on them and the one it is `at` filled, its right side's middle at
+/// `right`.
+pub fn buttons(
+    ui: &egui::Ui,
+    right: Pos2,
+    label: &str,
+    texts: &[String],
+    at: Option<usize>,
+    changed: bool,
+    did: &mut Did,
+) -> Buttons {
+    let id = ui.id().with("control");
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let pointer = pointer.filter(|_| ui.rect_contains_pointer(ui.max_rect()));
+    let places = controls::segments(ui.painter(), WINDOW, right, texts, at, changed, pointer);
+    let (mut pressed, mut over) = (None, None);
+    for (i, place) in places.iter().enumerate() {
+        let button = ui.interact(*place, id.with(i), egui::Sense::click());
+        button.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::RadioButton,
+                ui.is_enabled(),
+                at == Some(i),
+                format!("{label}: {}", texts[i]),
+            )
+        });
+        hand(ui, &button, *place, 3.0, did);
+        if button.clicked() && at != Some(i) {
+            pressed = Some(i);
+        }
+        if button.hovered() || button.has_focus() {
+            over = Some(i);
+        }
+    }
+    Buttons {
+        left: places.first().map_or(right.x, Rect::left),
+        pressed,
+        over,
+    }
+}
+
 /// What every part that can be pressed does: the pointer a hand over it, a line around it while
 /// the keyboard is on it, and its option the one the page speaks of.
-fn hand(ui: &egui::Ui, part: &egui::Response, place: Rect, radius: f32, did: &mut Did) {
+pub fn hand(ui: &egui::Ui, part: &egui::Response, place: Rect, radius: f32, did: &mut Did) {
     if part.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -506,7 +618,12 @@ fn hand(ui: &egui::Ui, part: &egui::Response, place: Rect, radius: f32, did: &mu
 
 /// The list under a field that was pressed, `texts` in it and the one it is `at` lit; the one
 /// chosen.
-fn list(field: &egui::Response, width: f32, texts: &[String], at: Option<usize>) -> Option<usize> {
+pub fn list(
+    field: &egui::Response,
+    width: f32,
+    texts: &[String],
+    at: Option<usize>,
+) -> Option<usize> {
     let mut chosen = None;
     egui::Popup::menu(field)
         .align(egui::RectAlign::BOTTOM_END)
@@ -566,6 +683,38 @@ mod tests {
         let o = read("safe_mode = on\nupscaler = dlss\n");
         assert_eq!(o.held(option("reflex")), Some(Held::SafeMode));
         assert_eq!(o.held(option("motion_blur")), None);
+    }
+
+    #[test]
+    fn the_player_s_own_choices_are_kept_as_written_and_brought_back() {
+        let mine = "[game]\nconsole = series s\n[upscaling]\nupscaler = sometimes\n\
+                    [shadows]\nrt_local_shadows = high\n[picture]\nmotion_blur = off\n";
+        let mut o = read(mine);
+        assert_eq!(o.preset(), None);
+        let kept = own_choices(&o.file);
+        assert!(kept.strays().next().is_none());
+        assert!(kept.entries().all(|e| e.key != "motion_blur"));
+        for (s, to) in Preset::Ps5Pro.choices(Some("dlss")) {
+            let text = to.map_or("default", |i| s.choices[i].text);
+            o.file.set(s.key, text, s.place().unwrap().section.page);
+        }
+        o.file
+            .set("motion_blur", "on", tempo_game::settings::Page::Picture);
+        assert_eq!(read(&o.file.text()).preset(), Some(Preset::Ps5Pro));
+        put_own(&mut o.file, &file::File::parse(&kept.text()));
+        let back = read(&o.file.text());
+        assert_eq!(back.console, Console::SeriesS);
+        assert_eq!(
+            back.current(option("upscaler")),
+            Err("sometimes".to_owned())
+        );
+        assert_eq!(back.chosen(option("rt_local_shadows")), "high");
+        assert_eq!(
+            back.current(option("global_illumination_quality")),
+            Ok(None)
+        );
+        // What no preset goes by stays as it was chosen since.
+        assert_eq!(back.chosen(option("motion_blur")), "on");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Play: whether the game can start, said large, with the button that starts it; beside it the
-//! few options changed most often, the same rows Settings has; and along the foot the game, its
-//! shaders and the mods, each with the way to it. The game's build is checked against the
-//! builds the layer knows (`tempo_game::KNOWN_BUILDS`) as soon as it is chosen.
+//! presets and the few options changed most often, the same rows Settings has; and along the
+//! foot the game, its shaders and the mods, each with the way to it. The game's build is checked
+//! against the builds the layer knows (`tempo_game::KNOWN_BUILDS`) as soon as it is chosen.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -13,7 +13,7 @@ use tempo_theme::{bold, colour, semibold};
 
 use super::options::{self, Look, Options, Pick, choice, option};
 use super::settings::row_link;
-use super::{SIDE, link, prose};
+use super::{SIDE, link, presets, prose};
 use crate::App;
 use crate::jobs::{self, Launch, State};
 
@@ -99,8 +99,10 @@ fn known() -> String {
 }
 
 /// The quick settings' width, and the strip's height along the foot.
-const QUICK_WIDTH: f32 = 478.0;
+const QUICK_WIDTH: f32 = 490.0;
 const FACTS: f32 = 88.0;
+/// The least room over a half of the page.
+const OVER: f32 = 16.0;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let all = ui.max_rect();
@@ -125,7 +127,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     middle(app, ui, 0, left, |app, ui| run(app, ui, options.as_ref()));
     if let Some(options) = options {
         middle(app, ui, 1, quick, |app, ui| {
-            quick_settings(app, ui, options)
+            quick_settings(app, ui, options, quick.height() - 2.0 * OVER)
         });
     }
     facts(app, ui, all.with_min_y(above.bottom()));
@@ -143,7 +145,7 @@ fn middle(
     add: impl FnOnce(&mut App, &mut egui::Ui),
 ) {
     let was = app.play.heights[which];
-    let top = place.top() + ((place.height() - was) / 2.0).max(16.0).round();
+    let top = place.top() + ((place.height() - was) / 2.0).max(OVER).round();
     let place = place.with_min_y(top.min(place.bottom()));
     let builder = egui::UiBuilder::new().max_rect(place).id_salt(which);
     let now = ui.scope_builder(builder, |ui| {
@@ -521,9 +523,11 @@ fn notes(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>, next: bool) {
     }
 }
 
-/// The options changed most often, and the way to the others.
-fn quick_settings(app: &mut App, ui: &mut egui::Ui, mut o: Options) {
+/// The presets, the options changed most often, and the way to the others: in `room` points at
+/// most, turned with the wheel where they take more, which a chevron at the foot says.
+fn quick_settings(app: &mut App, ui: &mut egui::Ui, mut o: Options, room: f32) {
     let mut changes: Vec<(_, Pick)> = Vec::new();
+    let mut preset = None;
     let mut all = false;
     let inner = egui::Margin {
         left: 10,
@@ -531,20 +535,33 @@ fn quick_settings(app: &mut App, ui: &mut egui::Ui, mut o: Options) {
         top: 16,
         bottom: 8,
     };
-    egui::Frame::new()
+    let frame = egui::Frame::new()
         .fill(colour::PANEL)
         .stroke(Stroke::new(1.0_f32, colour::LINE))
         .corner_radius(4.0)
-        .inner_margin(inner)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 0.0;
+        .inner_margin(inner);
+    let panel = |ui: &mut egui::Ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let turned = egui::ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .max_height(room - inner.sum().y - 2.0);
+        let turned = turned.show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.add_space(options::PAD);
                 let title = RichText::new(tr("launcher.play.quick_settings"));
                 ui.label(title.font(semibold(17.0)).color(colour::IVORY));
             });
             ui.add_space(8.0);
+            preset = presets::rows(app, ui, &o);
+            ui.add_space(10.0);
+            let (line, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 9.0), egui::Sense::hover());
+            ui.painter().hline(
+                line.left() + options::PAD..=line.right() - options::PAD,
+                line.top(),
+                Stroke::new(1.0_f32, colour::LINE),
+            );
             let rows: Vec<_> = QUICK.iter().filter_map(|key| option(key).place()).collect();
             for p in rows {
                 let listed = o.with_now(|now| now.listed(p));
@@ -570,13 +587,51 @@ fn quick_settings(app: &mut App, ui: &mut egui::Ui, mut o: Options) {
             };
             all = row_link(ui, &said, false);
         });
+        let shown = turned.inner_rect;
+        if turned.content_size.y - turned.state.offset.y > shown.height() + 1.0 {
+            more_below(ui.painter(), shown);
+        }
+    };
+    // The room is its own whatever height it had when last laid out.
+    let place = Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), room));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+        frame.show(ui, panel);
+    });
+    let ctx = ui.ctx().clone();
     if !changes.is_empty() {
-        let ctx = ui.ctx().clone();
         o.set(app, &ctx, changes);
     }
+    presets::settle(app, &ctx, &mut o, preset);
     if all {
         super::settings::open_changed(app);
     }
+}
+
+/// The foot of `shown` fades into the panel, a chevron on it: there is more to turn to.
+fn more_below(painter: &egui::Painter, shown: Rect) {
+    const HIGH: f32 = 34.0;
+    // (what is turned shows a little past its edge)
+    let foot = shown
+        .with_min_y(shown.bottom() - HIGH)
+        .with_max_y(shown.bottom() + 4.0);
+    let mut fade = egui::Mesh::default();
+    for (at, ink) in [
+        (foot.left_top(), colour::PANEL.gamma_multiply(0.0)),
+        (foot.right_top(), colour::PANEL.gamma_multiply(0.0)),
+        (foot.left_center(), colour::PANEL),
+        (foot.right_center(), colour::PANEL),
+        (foot.left_bottom(), colour::PANEL),
+        (foot.right_bottom(), colour::PANEL),
+    ] {
+        fade.colored_vertex(at, ink);
+    }
+    for first in [0, 2] {
+        fade.add_triangle(first, first + 1, first + 2);
+        fade.add_triangle(first + 1, first + 2, first + 3);
+    }
+    painter.add(fade);
+    let at = pos2(foot.center().x, foot.bottom() - 8.0);
+    tempo_theme::controls::chevron(painter, at, vec2(0.0, 1.0), colour::DIM);
 }
 
 /// The game, its shaders and the mods, along the foot.

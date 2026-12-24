@@ -1,7 +1,7 @@
 //! Settings: every option of the title's settings file and of tempo's own, by page
 //! (`tempo_game::settings::Page`), as the menu over the game (F10) has them. The pages stand at
 //! the left, under a search over all of them, with how many of each one's options are away from
-//! their default; the options of the one shown in the middle, each with its control
+//! their default, and the preset in use (`super::presets`); the options of the one shown in the middle, each with its control
 //! (`super::options`); and at the right what the option under the pointer does, what it is at
 //! by default and when a change takes effect.
 //!
@@ -20,7 +20,7 @@ use tempo_theme::text::{tr, tr_or, trf};
 use tempo_theme::{colour, controls, semibold};
 
 use super::options::{self, Held, Look, Options, PAD, Pick};
-use super::{link, prose, text_width};
+use super::{link, presets, prose, text_width};
 use crate::App;
 
 /// What the list shows.
@@ -120,17 +120,19 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             add(ui);
         });
     };
-    part(column, "pages", &mut |ui| pages(app, ui, &o));
+    let mut preset = None;
+    part(column, "pages", &mut |ui| preset = pages(app, ui, &o));
     part(list, "options", &mut |ui| {
         changes.extend(options_shown(app, ui, &o));
     });
     part(info.shrink2(vec2(22.0, 22.0)), "info", &mut |ui| {
         changes.extend(about(app, ui, &o));
     });
+    let ctx = ui.ctx().clone();
     if !changes.is_empty() {
-        let ctx = ui.ctx().clone();
         o.set(app, &ctx, changes);
     }
+    presets::settle(app, &ctx, &mut o, preset);
 }
 
 /// What this computer speaks for beside what is chosen, but of an option something holds over
@@ -146,8 +148,9 @@ fn advised(app: &App, o: &Options) -> Option<Result<Vec<Advice>, String>> {
     Some(Ok(all))
 }
 
-/// The pages, under the field that searches them all.
-fn pages(app: &mut App, ui: &mut egui::Ui, o: &Options) {
+/// The pages, under the field that searches them all and the one of the presets; the preset
+/// chosen.
+fn pages(app: &mut App, ui: &mut egui::Ui, o: &Options) -> Option<presets::Pick> {
     let advised = advised(app, o).and_then(Result::ok).map_or(0, |a| a.len());
     let inner = ui
         .max_rect()
@@ -172,6 +175,9 @@ fn pages(app: &mut App, ui: &mut egui::Ui, o: &Options) {
         page.visit += 1;
     }
     ui.add_space(8.0);
+    let preset = presets::field(app, ui, o);
+    ui.add_space(10.0);
+    let page = &mut app.settings;
     let searching = !page.search.trim().is_empty();
     let mut turned = None;
     egui::ScrollArea::vertical()
@@ -202,6 +208,7 @@ fn pages(app: &mut App, ui: &mut egui::Ui, o: &Options) {
     if let Some(view) = turned {
         page.turn(view);
     }
+    preset
 }
 
 /// A page in the column of them, with how many of its options are changed. True when pressed.

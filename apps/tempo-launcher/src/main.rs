@@ -198,6 +198,8 @@ pub struct App {
     play: pages::play::Play,
     profiles_page: pages::profiles::ProfilesPage,
     settings: pages::settings::SettingsPage,
+    /// The preset pressed, until this computer has been looked at: it goes by the card.
+    preset: Option<tempo_game::settings::presets::Preset>,
     /// What this computer has that some options go by.
     around: pages::options::Around,
     logs: pages::logs::LogsPage,
@@ -256,6 +258,7 @@ impl App {
             play: Default::default(),
             profiles_page: Default::default(),
             settings: Default::default(),
+            preset: None,
             around: Default::default(),
             logs: Default::default(),
             mods: Default::default(),

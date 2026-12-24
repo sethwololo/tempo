@@ -6,6 +6,7 @@ pub mod logs;
 pub mod mods;
 pub mod options;
 pub mod play;
+pub mod presets;
 pub mod profiles;
 pub mod settings;
 pub mod shaders;
@@ -220,8 +221,21 @@ pub fn trailing(ui: &mut egui::Ui, need: f32) {
 /// Text to be read, `size` points in `ink`, that wraps at the width there is.
 pub fn prose(ui: &mut egui::Ui, text: &str, size: f32, ink: egui::Color32) {
     let text = RichText::new(text).size(size).color(ink);
-    let text = text.line_height(Some((size * 1.4).round()));
+    let text = text.line_height(Some(line_height(size)));
     ui.add(egui::Label::new(text).wrap());
+}
+
+fn line_height(size: f32) -> f32 {
+    (size * 1.4).round()
+}
+
+/// How high [`prose`] is with `text` in the width there is.
+pub fn prose_height(ui: &egui::Ui, text: &str, size: f32) -> f32 {
+    let (font, width) = (egui::FontId::proportional(size), ui.available_width());
+    let text = ui
+        .painter()
+        .layout(text.to_owned(), font, colour::DIM, width);
+    text.rows.len() as f32 * line_height(size)
 }
 
 /// Text in the dim colour that wraps at the width there is.

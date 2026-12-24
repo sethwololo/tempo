@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+use tempo_game::settings::presets::Preset;
 use tempo_theme::text;
 
 use crate::jobs::State;
@@ -154,6 +155,19 @@ impl Window {
     }
 }
 
+/// Settings' page `i` in the column of them: under the search and the presets, 38 apart.
+fn settings_page(i: usize) -> Pos2 {
+    pos2(80.0, PRESETS_FIELD.y + 57.0 + 38.0 * i as f32)
+}
+
+/// The list of what this computer speaks for, under the pages and a line.
+fn this_pc_s_list() -> Pos2 {
+    settings_page(tempo_game::settings::Page::ALL.len()) + vec2(0.0, 17.0)
+}
+
+/// The field of the presets, under the search over Settings' pages.
+const PRESETS_FIELD: Pos2 = pos2(120.0, 129.0);
+
 /// Where the pictures are written.
 fn samples_folder() -> PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/launcher-samples")
@@ -169,9 +183,8 @@ fn a_press_on_a_control_is_written_to_the_settings_file() {
     let mut w = Window::new("press", "[upscaling]\nupscaler = dlss\n");
     w.app.page = Page::Settings;
     w.rest();
-    // The pages stand at the left from under the search field, 38 apart: the second is
-    // Upscaling.
-    w.press(pos2(80.0, 58.0 + 20.0 + 38.0 + 10.0 + 38.0 + 18.0));
+    // The second page is Upscaling.
+    w.press(settings_page(1));
     // Its first row's buttons end at the list's right; the last one is another upscaler.
     let row = 58.0 + 20.0 + 22.0;
     w.press(pos2(1120.0 - 270.0 - 28.0 - 20.0, row));
@@ -301,8 +314,7 @@ fn what_this_computer_speaks_for_is_taken_with_a_press() {
     w.app.system = Some(Arc::new(OnceLock::from(Ok(this_pc()))));
     w.app.page = Page::Settings;
     w.rest();
-    let pages = tempo_game::settings::Page::ALL.len() as f32;
-    w.press(pos2(80.0, 144.0 + 38.0 * pages + 17.0));
+    w.press(this_pc_s_list());
     // The button that takes them all stands under the last one: found by pressing down the list.
     let chosen = |w: &Window, key: &str| -> Option<String> {
         let file = tempo_game::settings::file::File::parse(&w.settings());
@@ -317,6 +329,54 @@ fn what_this_computer_speaks_for_is_taken_with_a_press() {
     assert_eq!(chosen(&w, "hdr").as_deref(), Some("on"));
     assert_eq!(chosen(&w, "crowd_density").as_deref(), Some("50%"));
     assert_eq!(chosen(&w, "traffic_density").as_deref(), Some("50%"));
+}
+
+/// A preset taken in Settings goes by the card, leaves the rest as it is and keeps the player's own
+/// choices, which `Custom` brings back.
+#[test]
+fn a_preset_is_taken_and_the_player_s_own_choices_brought_back() {
+    let mut w = Window::new("presets", CHANGED);
+    // The list opens under its field, a line every 26: the consoles', the PC's, the player's own.
+    let take = |w: &mut Window, i: usize| {
+        w.press(PRESETS_FIELD);
+        w.rest();
+        w.press(PRESETS_FIELD + vec2(0.0, 45.0 + 26.0 * i as f32));
+        w.rest();
+    };
+    let chosen = |w: &Window, key: &str| -> String {
+        let file = tempo_game::settings::file::File::parse(&w.settings());
+        let of = file.entries().filter(|e| e.key == key).last();
+        of.map_or("default".to_owned(), |e| e.value.to_owned())
+    };
+    w.app.page = Page::Settings;
+    w.app.system = Some(Arc::new(OnceLock::new()));
+    w.rest();
+    // The computer has not answered yet: nothing is written.
+    take(&mut w, 2);
+    assert_eq!(w.app.preset, Some(Preset::Ps5Pro));
+    assert_eq!(w.settings(), CHANGED);
+    let _ = w.app.system.as_ref().unwrap().set(Ok(this_pc()));
+    w.rest();
+    assert_eq!(w.app.preset, None);
+    for (key, text) in [
+        ("upscaler", "dlss"),
+        ("upscaler_mode", "quality"),
+        ("rt_local_shadows", "medium"),
+        ("rt_reflection_rays", "default"),
+        ("frame_rate", "60"),
+        ("motion_blur", "off"),
+    ] {
+        assert_eq!(chosen(&w, key), text, "{key}");
+    }
+    take(&mut w, 0);
+    assert_eq!(chosen(&w, "console"), "series s");
+    assert_eq!(chosen(&w, "upscaler"), "default");
+    take(&mut w, 5);
+    for line in CHANGED.lines().filter(|l| l.contains('=')) {
+        assert!(w.settings().lines().any(|l| l == line), "{line}");
+    }
+    assert_eq!(chosen(&w, "console"), "default");
+    assert_eq!(chosen(&w, "rt_local_shadows"), "default");
 }
 
 /// The pages in the language of `TEMPO_LANGUAGE`, written to `target/launcher-samples` to be
@@ -356,17 +416,16 @@ fn launcher_samples() {
     w.rest();
     // Every page, the pointer on its first option.
     for (i, page) in tempo_game::settings::Page::ALL.iter().enumerate() {
-        w.press(pos2(80.0, 144.0 + 38.0 * i as f32));
+        w.press(settings_page(i));
         w.point(pos2(320.0, 104.0));
         w.picture(&format!("settings-{i:02}-{}", page.section()));
     }
-    let after = 144.0 + 38.0 * tempo_game::settings::Page::ALL.len() as f32 + 17.0;
-    w.press(pos2(80.0, after));
+    w.press(this_pc_s_list());
     w.picture("settings-this-pc-asked");
     let _ = w.app.system.as_ref().unwrap().set(Ok(this_pc()));
     w.point(pos2(320.0, 180.0));
     w.picture("settings-this-pc");
-    w.press(pos2(80.0, after + 38.0));
+    w.press(this_pc_s_list() + vec2(0.0, 38.0));
     w.picture("settings-changed");
     for (page, name) in [
         (Page::Mods, "mods"),
@@ -382,7 +441,52 @@ fn launcher_samples() {
     w.picture("least-play");
     w.app.page = Page::Settings;
     w.picture("least-settings");
+    preset_samples();
     profile_samples();
+}
+
+/// The settings file with `preset` taken on a card with DLSS.
+fn taken(preset: Preset) -> String {
+    let mut file = tempo_game::settings::file::File::parse("");
+    for (s, to) in preset.choices(Some("dlss")) {
+        if let Some(i) = to {
+            file.set(s.key, s.choices[i].text, s.place().unwrap().section.page);
+        }
+    }
+    file.text()
+}
+
+/// Play and Settings with each preset in use, the list of them open, and the presets on Play in
+/// every language.
+fn preset_samples() {
+    for (i, preset) in Preset::CONSOLES.into_iter().chain(Preset::PC).enumerate() {
+        let mut w = Window::new("preset", &taken(preset));
+        w.picture(&format!("preset-{i}-play"));
+        w.app.page = Page::Settings;
+        w.rest();
+        w.press(settings_page(1));
+        w.picture(&format!("preset-{i}-settings"));
+    }
+    let mut w = Window::new("preset-own", CHANGED);
+    w.app.page = Page::Settings;
+    w.rest();
+    w.point(PRESETS_FIELD);
+    for _ in 0..4 {
+        w.rest();
+    }
+    w.picture("preset-own-hover");
+    w.press(PRESETS_FIELD);
+    w.picture("preset-own-list");
+    let was = text::language();
+    for language in text::Language::ALL {
+        text::set(language);
+        w.app.page = Page::Play;
+        w.point(pos2(20.0, 300.0));
+        w.picture(&format!("preset-in-{}-play", language.code()));
+        w.app.page = Page::Settings;
+        w.picture(&format!("preset-in-{}-settings", language.code()));
+    }
+    text::set(was);
 }
 
 /// The Profiles page and the profile on Play, with four profiles and with one.
@@ -506,7 +610,7 @@ fn readme_pictures() {
     w.picture("readme-play");
     w.app.page = Page::Settings;
     w.rest();
-    w.press(pos2(80.0, 144.0 + 38.0));
+    w.press(settings_page(1));
     w.point(pos2(320.0, 104.0));
     w.picture("readme-settings");
     w.app.page = Page::Profiles;
