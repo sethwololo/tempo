@@ -182,7 +182,7 @@ pub mod wcheap;
 mod writers;
 
 pub use host::{
-    alt_enter, ask_vsync, dress_window, on_defer_workers, on_every_report, on_failure,
+    alt_enter, ask_vsync, dress_window, each_second, on_defer_workers, on_every_report, on_failure,
     on_frame_thread, on_report, on_window_input, window_input,
 };
 pub use hostmem::title_wc_heap;

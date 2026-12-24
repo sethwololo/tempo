@@ -838,6 +838,20 @@ pub struct RenderPhases {
     pub names: &'static [(u32, &'static str)],
 }
 
+/// The title's job workers: two pools whose threads take the frame's small
+/// jobs out of queues and sleep at an event each when there is none
+/// (`apps/tempo` `jobs.rs`).
+///
+/// The place is after CoinTosser (`crates/hustler-pc/src/engine/jobs.rs`;
+/// GPL-3.0-or-later).
+#[derive(Debug, Clone, Copy)]
+pub struct JobWorkers {
+    /// In a worker's loop, its call for the next job of its pool
+    /// (`job_pool_take_q(pool) -> job`, null when there is none; the worker
+    /// then looks at the second pool once and sleeps).
+    pub ask: crate::mips::CallSite,
+}
+
 /// The title's statements that a range of its graphics heap (regions R2 to
 /// R4) is written, for the heap as a card buffer (`tempo_gpu` `heapfeed`).
 /// Each function is reached only by direct
@@ -1306,6 +1320,7 @@ pub struct Hooks {
     pub streamed: Option<StreamedChunks>,
     pub stream_pager: Option<StreamPager>,
     pub render_phases: Option<RenderPhases>,
+    pub job_workers: Option<JobWorkers>,
     /// `frame_render_phases_create()`: builds every render phase once, in
     /// the session start that follows the start press. Its constructors
     /// create the title's second batch of pipelines, and it ends by
@@ -1743,6 +1758,12 @@ const HOOKS: &[Hooks] = &[Hooks {
             (79, "g-buffer, hair"),
             (82, "g-buffer, last"),
         ],
+    }),
+    job_workers: Some(JobWorkers {
+        ask: crate::mips::CallSite {
+            rva: 0x221_C25C,
+            bytes: [0xE8, 0x8F, 0x17, 0xB8, 0x02],
+        },
     }),
     global_tables: Some(GlobalTables {
         // Each begins with four pushes (r15, r14, r13, r12).
@@ -2955,5 +2976,15 @@ mod tests {
             .expect("1.0.2.1 turn_limit entry");
         assert_eq!(l.rva, 0x87_52D4);
         assert_eq!(l.old, [0x0F, 0x87, 0x26, 0x03, 0x00, 0x00]);
+    }
+
+    /// The job workers' call for their next job goes to the function that
+    /// takes one out of a pool.
+    #[test]
+    fn the_job_workers_call_takes_a_job() {
+        for h in HOOKS {
+            let Some(w) = h.job_workers else { continue };
+            assert_eq!(w.ask.callee(), Some(0x4D9_D9F0));
+        }
     }
 }

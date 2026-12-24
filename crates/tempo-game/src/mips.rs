@@ -66,6 +66,16 @@ pub struct CallSite {
     pub bytes: [u8; 5],
 }
 
+impl CallSite {
+    /// The offset in the image of the function it calls, for an `E8`.
+    pub fn callee(&self) -> Option<usize> {
+        let [0xE8, rel @ ..] = self.bytes else {
+            return None;
+        };
+        (self.rva + 5).checked_add_signed(i32::from_le_bytes(rel) as isize)
+    }
+}
+
 /// A CPU sampler view's fill: the view (its address: +8 the texels'
 /// address, +16 width | height << 32, +24 the layout object), where the fill
 /// finds its texture, and which of `g_tex_cpu_view_layouts_q` it gives the
