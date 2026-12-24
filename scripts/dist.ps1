@@ -9,13 +9,17 @@
 #
 #   scripts\dist.ps1 -Train -Install <folder>   builds the counting `tempo.exe` and puts it in
 #                                               <folder>, an install with its runtimes (the one
-#                                               there is kept beside it). Play there, then close
-#                                               the game.
+#                                               there is kept beside it). Play there, with the
+#                                               shaders already made, then close the game.
 #   scripts\dist.ps1 -Pgo -Install <folder>     puts <folder>'s own `tempo.exe` back, builds with
 #                                               the session's counts and makes the package.
 #
 # Without -Install, -Train only says where the counting program is: it must run from an install's
 # folder, in place of its `tempo.exe`.
+#
+# `tempo.exe` is built for processors with AVX2 and FMA, which the title's own code uses, and with
+# thin whole-program optimization over 16 units: with the counts, the `dist` profile's one unit
+# did not end (docs/notes/release-pgo.md).
 #
 # The replacement shaders (`shaders\replace\`) are translations of the title's own programs, so
 # their compiled form is not packaged; the layer translates those programs itself.
@@ -32,12 +36,16 @@ $raw = Join-Path $work 'raw'
 $counted = Join-Path $work 'tempo.profdata'
 $kept = if ($Install) { Join-Path $Install 'tempo-before-training.exe' } else { '' }
 
-# A build of `tempo` alone with `flags` in RUSTFLAGS, for the target by name so that build scripts
-# and macros are built without them. Returns cargo's lines (its warnings are on the error stream,
-# which `cmd` joins: PowerShell would stop at the first).
+# A build of `tempo` alone with `flags` in RUSTFLAGS beside the ones every package's program has,
+# for the target by name so that build scripts and macros are built without them. The counting
+# build and the one that takes the counts are cut in the same units: a function private to its
+# unit has the unit's name in the counts. Returns cargo's lines (its warnings are on the error
+# stream, which `cmd` joins: PowerShell would stop at the first).
 function Build-Tempo([string]$flags, [string]$dir, [string]$features) {
-    $before = $env:RUSTFLAGS
-    $env:RUSTFLAGS = $flags
+    $before = $env:RUSTFLAGS, $env:CARGO_PROFILE_DIST_LTO, $env:CARGO_PROFILE_DIST_CODEGEN_UNITS
+    $env:RUSTFLAGS = "-Ctarget-feature=+avx2,+fma $flags".Trim()
+    $env:CARGO_PROFILE_DIST_LTO = 'thin'
+    $env:CARGO_PROFILE_DIST_CODEGEN_UNITS = '16'
     try {
         $lines = cmd /c "cargo build --profile dist -p tempo $features --target $target --target-dir $dir 2>&1"
         if ($LASTEXITCODE -ne 0) {
@@ -46,8 +54,15 @@ function Build-Tempo([string]$flags, [string]$dir, [string]$features) {
         }
         return $lines
     } finally {
-        $env:RUSTFLAGS = $before
+        $env:RUSTFLAGS, $env:CARGO_PROFILE_DIST_LTO, $env:CARGO_PROFILE_DIST_CODEGEN_UNITS = $before
     }
+}
+
+# How many times the blocks of the profile `file` ran, all together, as `tool` says it.
+function Get-Count([string]$tool, [string]$file) {
+    $said = & $tool show $file | Select-String '^Total count: (\d+)'
+    if (-not $said) { throw "llvm-profdata says no total of $file" }
+    [double]$said.Matches[0].Groups[1].Value
 }
 
 if ($Train) {
@@ -56,6 +71,8 @@ if ($Train) {
     New-Item -ItemType Directory -Force $raw | Out-Null
     Build-Tempo "-Cprofile-generate=$($raw -replace '\\', '/')" 'target\pgo-train' '--features pgo-flush' | Out-Null
     $counting = Join-Path $root "target\pgo-train\$target\dist\tempo.exe"
+    "The session needs its shaders made already: after a change of version or of driver, start the game"
+    "once with the program there was, until the start screen's count of shaders ends, and close it."
     if (-not $Install) {
         "The counting program: $counting"
         "Put it in an install's folder in place of its tempo.exe, play, close the game, then run: scripts\dist.ps1 -Pgo"
@@ -81,8 +98,17 @@ if ($Pgo) {
     # The compiler's own tool, of its version (rust-toolchain.toml, `llvm-tools`).
     $tool = Join-Path (rustc --print sysroot) "lib\rustlib\$target\bin\llvm-profdata.exe"
     if (-not (Test-Path $tool)) { throw "no llvm-profdata: rustup component add llvm-tools" }
-    & $tool merge -o $counted $counts.FullName
+    # Without the shader translator's counts: it runs while shaders are made, not while one plays.
+    $all = Join-Path $work 'all.profdata'
+    & $tool merge -o $all $counts.FullName
     if ($LASTEXITCODE -ne 0) { throw "llvm-profdata failed ($LASTEXITCODE)" }
+    & $tool merge -o $counted --no-function=tempo_shader $all
+    if ($LASTEXITCODE -ne 0) { throw "llvm-profdata failed ($LASTEXITCODE)" }
+    $translator = 1 - (Get-Count $tool $counted) / (Get-Count $tool $all)
+    "The shader translator's part of the counts, left out: {0:P0}" -f $translator
+    if ($translator -gt 0.1) {
+        Write-Warning 'the session made many shaders: what it counted of the frames is that much less (play it with the shaders made)'
+    }
     "{0} file(s) of counts, {1:N1} MB; the profile: {2:N1} MB" -f $counts.Count, (($counts | Measure-Object Length -Sum).Sum / 1MB), ((Get-Item $counted).Length / 1MB)
     $lines = Build-Tempo "-Cprofile-use=$($counted -replace '\\', '/')" 'target\pgo-use' ''
     # A function changed since the session was played takes no counts (built as without them).
@@ -92,9 +118,10 @@ if ($Pgo) {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
     $programs = (Join-Path $root "target\pgo-use\$target\dist\tempo.exe"), 'target\dist\tempo-launcher.exe'
 } else {
-    cargo build --profile dist -p tempo -p tempo-launcher
+    Build-Tempo '' 'target\package' '' | Out-Null
+    cargo build --profile dist -p tempo-launcher
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
-    $programs = 'target\dist\tempo.exe', 'target\dist\tempo-launcher.exe'
+    $programs = (Join-Path $root "target\package\$target\dist\tempo.exe"), 'target\dist\tempo-launcher.exe'
 }
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
