@@ -199,7 +199,7 @@ pub struct Region {
 /// from arena `arena`, `crate::staging::Piece`), to offset `at` of the card
 /// buffer.
 struct Queued {
-    buffer: ID3D12Resource,
+    buffer: CopyFrom,
     offset: u64,
     arena: Option<usize>,
     at: u64,
@@ -211,27 +211,45 @@ struct Queued {
     hash: u64,
     /// bandaid (`TEMPO_FEED_PATH=tickets`): its piece was cut from [`TSTAGING`], not the feed's own staging.
     ticketed: bool,
-    /// bandaid (`TEMPO_INPLACE=1`): `buffer` is placed in a section of the title's ([`crate::inplace`]), read in
-    /// place; kept by that module, and by the sends that name it until they finish ([`retire_copies`]).
-    inplace: bool,
+}
+
+/// What a queued copy reads.
+enum CopyFrom {
+    /// Upload memory.
+    Upload(ID3D12Resource),
+    /// bandaid (`TEMPO_INPLACE=1`): title memory where it lies, a window of a section
+    /// ([`crate::inplace`]); kept by that module, and by the sends that name it until they finish
+    /// ([`retire_copies`]).
+    Title(std::sync::Arc<crate::inplace::Placed>),
+}
+
+impl std::ops::Deref for CopyFrom {
+    type Target = ID3D12Resource;
+    fn deref(&self) -> &ID3D12Resource {
+        match self {
+            CopyFrom::Upload(buffer) => buffer,
+            CopyFrom::Title(placed) => &placed.buffer,
+        }
+    }
 }
 
 /// The upload buffers of their own of `queued` (no arena) let go once submission `sent` (`None`: the
-/// submissions running now) has finished, one by one as before; the buffers placed in title memory
-/// ([`Queued::inplace`]) named by them, each once, in one retirement.
+/// submissions running now) has finished, one by one as before; the windows of title memory
+/// ([`CopyFrom::Title`]) named by them, each once, in one retirement.
 fn retire_copies(queued: impl IntoIterator<Item = Queued>, sent: Option<u64>) {
-    use windows::core::Interface;
-    let mut in_place: Vec<ID3D12Resource> = Vec::new();
+    let mut in_place: Vec<std::sync::Arc<crate::inplace::Placed>> = Vec::new();
     for q in queued {
-        if q.inplace {
-            if !in_place.iter().any(|b| b.as_raw() == q.buffer.as_raw()) {
-                in_place.push(q.buffer);
+        match q.buffer {
+            CopyFrom::Title(placed) => {
+                if !in_place.iter().any(|p| std::sync::Arc::ptr_eq(p, &placed)) {
+                    in_place.push(placed);
+                }
             }
-        } else if q.arena.is_none() {
-            match sent {
-                Some(number) => crate::host::retire_at(number, q.buffer),
-                None => crate::host::retire(q.buffer),
-            }
+            CopyFrom::Upload(buffer) if q.arena.is_none() => match sent {
+                Some(number) => crate::host::retire_at(number, buffer),
+                None => crate::host::retire(buffer),
+            },
+            CopyFrom::Upload(_) => {}
         }
     }
     if !in_place.is_empty() {
@@ -859,7 +877,7 @@ impl Feed {
         } = self.staging.cut_from(len, made)?;
         let event = TAKE_EVENT.get().min(EVENTS - 1) as u8;
         self.queued.push(Queued {
-            buffer,
+            buffer: CopyFrom::Upload(buffer),
             offset,
             arena,
             at: (from - start) as u64,
@@ -868,7 +886,6 @@ impl Feed {
             event,
             hash: 0,
             ticketed: false,
-            inplace: false,
         });
         queued_now(self.queued.len());
         Ok(data)
@@ -900,7 +917,7 @@ impl Feed {
         {
             let (lo, hi) = (from.max(s.at), to.min(s.at + s.len as usize));
             self.queued.push(Queued {
-                buffer: s.buffer.clone(),
+                buffer: CopyFrom::Title(s.placed.clone()),
                 offset: s.offset + (lo - s.at) as u64,
                 arena: None,
                 at: (lo - start) as u64,
@@ -909,7 +926,6 @@ impl Feed {
                 event,
                 hash: 0,
                 ticketed: false,
-                inplace: true,
             });
             crate::inplace::counted_in_place((hi - lo) as u64);
         }
@@ -947,7 +963,7 @@ impl Feed {
             unsafe { std::ptr::copy_nonoverlapping(beside.as_ptr(), data, to - from) };
             let event = TAKE_EVENT.get().min(EVENTS - 1) as u8;
             self.queued.push(Queued {
-                buffer,
+                buffer: CopyFrom::Upload(buffer),
                 offset,
                 arena,
                 at: (from - start) as u64,
@@ -956,7 +972,6 @@ impl Feed {
                 event,
                 hash: 0,
                 ticketed: false,
-                inplace: false,
             });
             queued_now(self.queued.len());
             return Ok(());
@@ -969,7 +984,7 @@ impl Feed {
             0
         };
         self.queued.push(Queued {
-            buffer,
+            buffer: CopyFrom::Upload(buffer),
             offset,
             arena,
             at: (from - start) as u64,
@@ -978,7 +993,6 @@ impl Feed {
             event,
             hash,
             ticketed: false,
-            inplace: false,
         });
         queued_now(self.queued.len());
         Ok(())
@@ -1068,8 +1082,12 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
             );
             return true;
         }
-        // bandaid (`TEMPO_INPLACE=probe` or `1`): the sections behind the heap, opened once, with the host's answers.
-        if crate::inplace::mode() != crate::inplace::Mode::Off
+        // bandaid (`TEMPO_INPLACE`): the windows over the heap are opened now, while the title loads (opening
+        // pins their pages, tens of milliseconds a window), not at the first copy in play. `probe`: the
+        // sections behind the heap, with the host's answers.
+        if crate::inplace::on() {
+            crate::inplace::sources(start, end - start, &mut Vec::new());
+        } else if crate::inplace::mode() == crate::inplace::Mode::Probe
             && let Some(host) = crate::host::host()
         {
             crate::inplace::probe_heap(&host.device, start, end);
@@ -2490,7 +2508,7 @@ fn lie(queued: &[Queued], weight: u64) {
                 None => counts[2] += 1,
                 Some(0) => {
                     counts[3] += 1;
-                    counts[4] += u64::from(q.buffer == r.buffer && q.offset == r.offset + r.len);
+                    counts[4] += u64::from(*q.buffer == *r.buffer && q.offset == r.offset + r.len);
                 }
                 Some(gap) if gap <= LIE_NEAR => {
                     (counts[5], counts[6]) = (counts[5] + 1, counts[6] + gap)
@@ -3213,7 +3231,7 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
         .map(|q| CopyUp {
             class: CopyClass::Heap,
             to: buffer.clone(),
-            from: q.buffer.clone(),
+            from: (*q.buffer).clone(),
             offset: q.offset,
             at: q.at,
             len: q.len,
@@ -3405,7 +3423,7 @@ fn written_ticketed(from: usize, to: usize, start: usize, event: Event) {
         queued.push((
             ticket,
             Queued {
-                buffer,
+                buffer: CopyFrom::Upload(buffer),
                 offset,
                 arena,
                 at: (a - start) as u64,
@@ -3414,7 +3432,6 @@ fn written_ticketed(from: usize, to: usize, start: usize, event: Event) {
                 event: ev,
                 hash: 0,
                 ticketed: true,
-                inplace: false,
             },
         ));
     }
@@ -3717,7 +3734,7 @@ fn written_sharded(from: usize, to: usize, start: usize, event: Event) {
                 {
                     let (lo, hi) = (x.max(src.at), y.min(src.at + src.len as usize));
                     q.queued.push(Queued {
-                        buffer: src.buffer.clone(),
+                        buffer: CopyFrom::Title(src.placed.clone()),
                         offset: src.offset + (lo - src.at) as u64,
                         arena: None,
                         at: (lo - start) as u64,
@@ -3726,7 +3743,6 @@ fn written_sharded(from: usize, to: usize, start: usize, event: Event) {
                         event: ev,
                         hash: 0,
                         ticketed: false,
-                        inplace: true,
                     });
                     crate::inplace::counted_in_place((hi - lo) as u64);
                     k += 1;
@@ -3786,7 +3802,7 @@ fn sharded_copy(
         arena,
     } = piece;
     let queued = Queued {
-        buffer,
+        buffer: CopyFrom::Upload(buffer),
         offset,
         arena,
         at: (a - start) as u64,
@@ -3795,7 +3811,6 @@ fn sharded_copy(
         event,
         hash: 0,
         ticketed: true,
-        inplace: false,
     };
     let mut q = shard_lock(shard);
     match place {

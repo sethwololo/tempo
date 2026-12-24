@@ -5,13 +5,18 @@
 //!
 //! How: the title's physical pages are sections the runtime makes (`tempo_hle` xmem,
 //! `XMemAllocatePhysicalPages`), each mapped at the title's addresses through views
-//! (`crate::titleviews`). A section committed whole (`SEC_COMMIT`) is opened as a heap of the host's
-//! (`OpenExistingHeapFromFileMapping`: nothing is locked, and no address range of the title's is
-//! pinned), and buffers are placed in that heap, one per [`WINDOW`] of the section, made when first
-//! wanted and kept until the section goes ([`section_gone`]). A copy of title bytes `[a, b)` then
-//! reads from such a buffer at the section offset the view shows at `a` ([`sources`]); where any byte
-//! of a range is no view of a whole section, or the host turns the heap or a buffer down, the range
-//! is copied as before (counted, [`line`]).
+//! (`crate::titleviews`). Of a section committed whole (`SEC_COMMIT`), the [`WINDOW`]s that are read
+//! are each mapped once more, in a view of the layer's own, and that view is opened as a heap of the
+//! host's (`OpenExistingHeapFromAddress`) with one buffer over it ([`Placed`]), made when first wanted
+//! and kept until the section goes ([`section_gone`]). A copy of title bytes `[a, b)` then reads from
+//! such a buffer at the section offset the view shows at `a` ([`sources`]); where any byte of a range
+//! is no view of a whole section, or the host turns a window down, the range is copied as before
+//! (counted, [`line`]).
+//!
+//! Why a view of our own: a section opened by its handle (`OpenExistingHeapFromFileMapping`) stays
+//! committed after the process ends, until Windows starts again (docs/notes/host-memory-reach.md), and
+//! opening the title's own addresses would pin what it may protect or unmap. The pages of a window are
+//! pinned while it is open; the title's views of them stay its own.
 //!
 //! When the bytes are read: at the copy's execution on the copy queue, which is ahead of the
 //! submission's own lists, and the title's fences for that submission are signalled only once it
@@ -19,20 +24,19 @@
 //! the title could have written before its own work ran.
 //!
 //! What is never done with such a heap: tile mappings into it (they remove the device, jaxe's
-//! finding), and opening a range by address (`OpenExistingHeapFromAddress1` locks the pages and the
-//! title can no longer protect or decommit inside it).
+//! finding).
 //!
-//! The opening and the placing follow jaxe's `inplace.rs` (`open`, `place`), copied with credit.
+//! The method follows jaxe's `inplace.rs` (`open`, `place`), copied with credit; that a section opened
+//! by its handle outlives the process, and the opening by address in pieces, are CoinTosser's.
 //!
 //! `TEMPO_INPLACE=probe`: nothing is copied in place; at the fed heap's fill, the sections behind it
-//! are listed and each whole one is opened and a buffer placed, with what the host answered
+//! are listed and a window of each whole one is opened, with what the host answered
 //! ([`probe_heap`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::core::Interface;
@@ -74,10 +78,71 @@ struct Section {
     size: u64,
     /// Made with `SEC_COMMIT`: every page committed, the kind the host opens.
     whole: bool,
-    /// Not yet asked (`None`), opened, or turned down by the host (`Some(None)`, not asked again).
-    heap: Option<Option<ID3D12Heap>>,
-    /// By window number: the buffer placed there, or `None` if the host turned it down.
-    windows: HashMap<u64, Option<ID3D12Resource>>,
+    /// By window number: what was opened there, or `None` if the host turned it down (not asked again).
+    windows: HashMap<u64, Option<Arc<Placed>>>,
+}
+
+/// One [`WINDOW`] of a section, open to the card: a view of the layer's own, the host's heap over it
+/// and a buffer over the heap. Let go in that order backwards (the fields' order), once nothing holds
+/// it: the section's list, a thread's last answer, the copies queued from it.
+pub(crate) struct Placed {
+    pub(crate) buffer: ID3D12Resource,
+    _heap: ID3D12Heap,
+    _view: View,
+}
+
+/// A view of a section, mapped by [`View::new`].
+struct View(*mut std::ffi::c_void);
+
+// SAFETY: a mapping of the process's, not of a thread's; nothing is read or written through it here.
+unsafe impl Send for View {}
+// SAFETY: as above.
+unsafe impl Sync for View {}
+
+impl View {
+    /// Bytes `[offset, offset + size)` of `section`, mapped where the host likes from 4 GiB up (what
+    /// lies below is kept for the title's 32-bit memory).
+    fn new(section: usize, offset: u64, size: u64) -> windows::core::Result<Self> {
+        use windows_sys::Win32::System::Memory::{
+            MEM_ADDRESS_REQUIREMENTS, MEM_EXTENDED_PARAMETER, MapViewOfFile3,
+            MemExtendedParameterAddressRequirements, PAGE_READWRITE,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut requirements = MEM_ADDRESS_REQUIREMENTS {
+            LowestStartingAddress: (1usize << 32) as *mut std::ffi::c_void,
+            HighestEndingAddress: std::ptr::null_mut(),
+            Alignment: 0,
+        };
+        let mut parameter = MEM_EXTENDED_PARAMETER::default();
+        parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
+        parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
+        // SAFETY: a new view of a live section; the parameter points at `requirements`.
+        let view = unsafe {
+            MapViewOfFile3(
+                section as *mut std::ffi::c_void,
+                GetCurrentProcess(),
+                std::ptr::null(),
+                offset,
+                size as usize,
+                0,
+                PAGE_READWRITE,
+                &mut parameter,
+                1,
+            )
+        };
+        if view.Value.is_null() {
+            return Err(windows::core::Error::from_thread());
+        }
+        Ok(Self(view.Value))
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Memory::{MEMORY_MAPPED_VIEW_ADDRESS, UnmapViewOfFile};
+        // SAFETY: a view of ours, mapped by `new`, and nothing over it is left ([`Placed`]).
+        unsafe { UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.0 }) };
+    }
 }
 
 /// The sections the runtime made while this module is on, by handle. The lock is never held while
@@ -100,7 +165,6 @@ pub fn section_made(handle: usize, size: u64, whole: bool) {
             Section {
                 size,
                 whole,
-                heap: None,
                 windows: HashMap::new(),
             },
         );
@@ -132,34 +196,35 @@ pub fn section_gone(handle: usize) {
 }
 
 fn let_go(section: Section) {
-    let buffers: Vec<ID3D12Resource> = section.windows.into_values().flatten().collect();
-    let heap = section.heap.flatten();
-    if heap.is_some() || !buffers.is_empty() {
-        crate::host::retire((buffers, heap));
+    let placed: Vec<Arc<Placed>> = section.windows.into_values().flatten().collect();
+    if !placed.is_empty() {
+        crate::host::retire(placed);
     }
 }
 
-/// Opens section `handle` as a heap of the host's (jaxe `inplace::open`, `From::Section`).
-pub(crate) fn open(device: &ID3D12Device, handle: usize) -> windows::core::Result<ID3D12Heap> {
-    // SAFETY: `handle` is a live section handle of this process (the caller's lock keeps it so).
-    unsafe {
-        device
-            .cast::<ID3D12Device3>()?
-            .OpenExistingHeapFromFileMapping(HANDLE(handle as *mut std::ffi::c_void))
-    }
-}
-
-/// A buffer of `size` bytes placed at `offset` of `heap`, readable by the copy queue from the common
-/// state (jaxe `inplace::place`; a heap opened from a section takes only cross-adapter resources).
-pub(crate) fn place(
+/// Opens bytes `[offset, offset + size)` of section `handle` to the card, readable by the copy queue
+/// from the common state (after jaxe's `inplace::open` and `place`; a heap over memory that exists
+/// takes only cross-adapter resources).
+pub(crate) fn open(
     device: &ID3D12Device,
-    heap: &ID3D12Heap,
+    handle: usize,
     offset: u64,
     size: u64,
-) -> windows::core::Result<ID3D12Resource> {
+) -> windows::core::Result<Placed> {
+    // (Not under Wine, where this has never been run: the ranges are copied.)
+    if crate::host::on_wine() {
+        return Err(windows::Win32::Foundation::E_NOTIMPL.into());
+    }
+    let view = View::new(handle, offset, size)?;
+    // SAFETY: `view` is mapped, and outlives the heap ([`Placed`]).
+    let heap: ID3D12Heap = unsafe {
+        device
+            .cast::<ID3D12Device3>()?
+            .OpenExistingHeapFromAddress(view.0)?
+    };
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-        Width: size.max(1),
+        Width: size,
         Height: 1,
         DepthOrArraySize: 1,
         MipLevels: 1,
@@ -171,19 +236,23 @@ pub(crate) fn place(
         Flags: D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER,
         ..Default::default()
     };
-    let mut placed: Option<ID3D12Resource> = None;
+    let mut buffer: Option<ID3D12Resource> = None;
     // SAFETY: a buffer description; `heap` is the host's.
     unsafe {
         device.CreatePlacedResource(
-            heap,
-            offset,
+            &heap,
+            0,
             &desc,
             D3D12_RESOURCE_STATE_COMMON,
             None,
-            &mut placed,
+            &mut buffer,
         )?
     };
-    placed.ok_or_else(windows::core::Error::empty)
+    Ok(Placed {
+        buffer: buffer.ok_or_else(windows::core::Error::empty)?,
+        _heap: heap,
+        _view: view,
+    })
 }
 
 /// Section bytes `[offset, offset + len)` of a section of `size` bytes, cut at [`WINDOW`]s: (window,
@@ -208,33 +277,31 @@ pub(crate) fn windows_of(
     })
 }
 
-/// One piece of a range to copy in place: `len` bytes of title memory at `at`, which `buffer` holds at
-/// `offset`.
+/// One piece of a range to copy in place: `len` bytes of title memory at `at`, which the buffer of
+/// `placed` holds at `offset`.
 pub(crate) struct Source {
     pub(crate) at: usize,
     pub(crate) len: u64,
-    pub(crate) buffer: ID3D12Resource,
+    pub(crate) placed: Arc<Placed>,
     pub(crate) offset: u64,
 }
 
 /// Why a range was copied as before ([`STATS`]).
 const NOT_SHOWN: usize = 0;
 const NOT_WHOLE: usize = 1;
-const HEAP_REFUSED: usize = 2;
-const PLACE_REFUSED: usize = 3;
-const NO_HOST: usize = 4;
+const REFUSED: usize = 2;
+const NO_HOST: usize = 3;
 /// Ranges copied in place and their bytes; ranges of the two events copied as before and their bytes.
-const IN_PLACE: usize = 5;
-const IN_PLACE_BYTES: usize = 6;
-const SNAPSHOT: usize = 7;
-const SNAPSHOT_BYTES: usize = 8;
-/// Heaps opened, buffers placed, sections let go (never reset).
-const HEAPS: usize = 9;
-const PLACED: usize = 10;
-const GONE: usize = 11;
+const IN_PLACE: usize = 4;
+const IN_PLACE_BYTES: usize = 5;
+const SNAPSHOT: usize = 6;
+const SNAPSHOT_BYTES: usize = 7;
+/// Windows opened, sections let go (never reset).
+const OPENED: usize = 8;
+const GONE: usize = 9;
 
-/// The counts, kept only with `TEMPO_PAR_EXTRA=1` (but for [`HEAPS`], [`PLACED`], [`GONE`], rare).
-static STATS: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+/// The counts, kept only with `TEMPO_PAR_EXTRA=1` (but for [`OPENED`], [`GONE`], rare).
+static STATS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
 
 #[inline]
 fn fallback(why: usize, len: usize) -> bool {
@@ -268,8 +335,8 @@ struct Last {
     stamp: (u64, u64),
     at: usize,
     len: usize,
-    buffer: ID3D12Resource,
-    /// Where `buffer` holds the byte at `at`.
+    placed: Arc<Placed>,
+    /// Where its buffer holds the byte at `at`.
     offset: u64,
 }
 
@@ -339,7 +406,7 @@ pub(crate) fn sources(at: usize, len: usize, out: &mut Vec<Source>) -> bool {
                 out.push(Source {
                     at,
                     len: len as u64,
-                    buffer: last.buffer.clone(),
+                    placed: last.placed.clone(),
                     offset: last.offset + (at - last.at) as u64,
                 });
                 true
@@ -363,37 +430,23 @@ pub(crate) fn sources(at: usize, len: usize, out: &mut Vec<Source>) -> bool {
                 out.clear();
                 return fallback(NOT_WHOLE, len);
             };
-            let heap = section.heap.get_or_insert_with(|| match open(&host.device, handle) {
-                Ok(heap) => {
-                    STATS[HEAPS].fetch_add(1, Ordering::Relaxed);
-                    Some(heap)
-                }
-                Err(error) => {
-                    refused_once("a section was not opened as a heap; its ranges are copied as before", handle, &error);
-                    None
-                }
-            });
-            let Some(heap) = heap.clone() else {
-                out.clear();
-                return fallback(HEAP_REFUSED, len);
-            };
             let mut title = a;
             for (w, off, bytes, window) in windows_of(offset, n as u64, section.size) {
-                let buffer = section.windows.entry(w).or_insert_with(|| match place(&host.device, &heap, w * WINDOW, window) {
-                    Ok(buffer) => {
-                        STATS[PLACED].fetch_add(1, Ordering::Relaxed);
-                        Some(buffer)
+                let placed = section.windows.entry(w).or_insert_with(|| match open(&host.device, handle, w * WINDOW, window) {
+                    Ok(placed) => {
+                        STATS[OPENED].fetch_add(1, Ordering::Relaxed);
+                        Some(Arc::new(placed))
                     }
                     Err(error) => {
-                        refused_once("a buffer was not placed in a section's heap; its ranges are copied as before", handle, &error);
+                        refused_once("a window of a section was not opened; its ranges are copied as before", handle, &error);
                         None
                     }
                 });
-                let Some(buffer) = buffer.clone() else {
+                let Some(placed) = placed.clone() else {
                     out.clear();
-                    return fallback(PLACE_REFUSED, len);
+                    return fallback(REFUSED, len);
                 };
-                out.push(Source { at: title, len: bytes, buffer, offset: off });
+                out.push(Source { at: title, len: bytes, placed, offset: off });
                 title += bytes as usize;
             }
             if title != a + n {
@@ -417,7 +470,7 @@ pub(crate) fn sources(at: usize, len: usize, out: &mut Vec<Source>) -> bool {
                     stamp,
                     at: start + (from - first) as usize,
                     len: (to - from) as usize,
-                    buffer: only.buffer.clone(),
+                    placed: only.placed.clone(),
                     offset: from - window,
                 };
                 // (A thread that is ending keeps none.)
@@ -442,13 +495,12 @@ pub(crate) fn line(frames: f64) {
     if mode() == Mode::Off || !crate::parwaits::extra() {
         return;
     }
-    let s: [f64; 9] = std::array::from_fn(|k| STATS[k].swap(0, Ordering::Relaxed) as f64 / frames);
-    let kept: [u64; 3] = [HEAPS, PLACED, GONE].map(|k| STATS[k].load(Ordering::Relaxed));
+    let s: [f64; 8] = std::array::from_fn(|k| STATS[k].swap(0, Ordering::Relaxed) as f64 / frames);
+    let kept: [u64; 2] = [OPENED, GONE].map(|k| STATS[k].load(Ordering::Relaxed));
     tracing::info!(
         "bandaid in place (TEMPO_INPLACE={:?}), a frame, cache write-backs and transient releases of the fed heap: in place {:.1} \
          ranges {:.0} KiB; copied as before {:.1} ranges {:.0} KiB, of them not shown by views {:.1}, not a section committed \
-         whole {:.1}, heap refused {:.1}, buffer refused {:.1}, no host {:.1}; so far {} heaps opened, {} buffers placed, {} \
-         sections let go",
+         whole {:.1}, refused by the host {:.1}, no host {:.1}; so far {} windows opened, {} sections let go",
         mode(),
         s[IN_PLACE],
         s[IN_PLACE_BYTES] / 1024.0,
@@ -456,23 +508,18 @@ pub(crate) fn line(frames: f64) {
         s[SNAPSHOT_BYTES] / 1024.0,
         s[NOT_SHOWN],
         s[NOT_WHOLE],
-        s[HEAP_REFUSED],
-        s[PLACE_REFUSED],
+        s[REFUSED],
         s[NO_HOST],
         kept[0],
         kept[1],
-        kept[2],
     );
 }
 
-/// `TEMPO_INPLACE=probe` (and `1`), at the fed heap's fill: the sections behind title memory `[start,
-/// end)` listed (handle, size, committed whole, the heap's bytes they show), each whole one opened and a
-/// buffer placed at its first window, with what the host answered; where views do not show the range,
+/// `TEMPO_INPLACE=probe`, at the fed heap's fill: the sections behind title memory `[start,
+/// end)` listed (handle, size, committed whole, the heap's bytes they show), and of each whole one the
+/// first window shown opened, with what the host answered; where views do not show the range,
 /// the kinds of memory there (`VirtualQuery`). Once, at the fill.
 pub(crate) fn probe_heap(device: &ID3D12Device, start: usize, end: usize) {
-    if mode() == Mode::Off {
-        return;
-    }
     let mut runs = Vec::new();
     let shown = crate::titleviews::runs(start, end - start, &mut runs);
     let reached = runs.last().map_or(start, |r| r.2 + r.3);
@@ -514,29 +561,21 @@ pub(crate) fn probe_heap(device: &ID3D12Device, start: usize, end: usize) {
         let answer = if !whole {
             "not committed whole: not opened".to_string()
         } else {
-            match open(device, handle) {
-                Err(error) => format!("OpenExistingHeapFromFileMapping refused: {error}"),
-                Ok(heap) => {
-                    // SAFETY: a heap of the host's.
-                    let d = unsafe { heap.GetDesc() };
-                    let w = (low / WINDOW) * WINDOW;
-                    let window = size.min(w + WINDOW) - w;
-                    let placed = match place(device, &heap, w, window) {
-                        Ok(buffer) => {
-                            // SAFETY: a buffer of the host's.
-                            let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-                            format!(
-                                "a buffer of {} KiB placed at {w:#x} (card address {gpu:#x})",
-                                window >> 10
-                            )
-                        }
-                        Err(error) => format!(
-                            "CreatePlacedResource of {} KiB at {w:#x} refused: {error}",
-                            window >> 10
-                        ),
-                    };
+            let w = (low / WINDOW) * WINDOW;
+            let window = size.min(w + WINDOW) - w;
+            match open(device, handle, w, window) {
+                Err(error) => {
                     format!(
-                        "opened (heap of {} KiB, type {}, page property {}, pool {}, flags {:#x}); {placed}",
+                        "a window of {} KiB at {w:#x} refused: {error}",
+                        window >> 10
+                    )
+                }
+                Ok(placed) => {
+                    // SAFETY: a heap and a buffer of the host's.
+                    let (d, gpu) =
+                        unsafe { (placed._heap.GetDesc(), placed.buffer.GetGPUVirtualAddress()) };
+                    format!(
+                        "a window at {w:#x} opened (heap of {} KiB, type {}, page property {}, pool {}, flags {:#x}; card address {gpu:#x})",
                         d.SizeInBytes >> 10,
                         d.Properties.Type.0,
                         d.Properties.CPUPageProperty.0,
@@ -611,13 +650,14 @@ mod tests {
         assert_eq!(windows_of(size, 10, size).count(), 0);
     }
 
-    /// The driver test (run by hand, `--ignored`): a section committed whole, opened as a heap, buffers
-    /// placed at its two windows, copied from on the copy queue into the card's memory and back; the
+    /// The driver test (run by hand, `--ignored`): a section committed whole, its two windows
+    /// opened, copied from on the copy queue into the card's memory and back; the
     /// bytes written into the section after the lists were recorded and before they ran are the ones
     /// that arrive (the copy reads in place, at its execution).
     #[test]
     #[ignore = "driver test: needs the card"]
     fn driver_copies_from_a_section_in_place() {
+        use windows::Win32::Foundation::HANDLE;
         use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
         use windows_sys::Win32::System::Memory::{
@@ -656,19 +696,20 @@ mod tests {
             .unwrap();
             let device = device.unwrap();
             let opened = std::time::Instant::now();
-            let heap = open(&device, handle as usize).expect("OpenExistingHeapFromFileMapping");
-            let d = heap.GetDesc();
+            let p0 = open(&device, handle as usize, 0, WINDOW).expect("window 0 opened");
+            let took = opened.elapsed();
+            let p1 =
+                open(&device, handle as usize, WINDOW, size - WINDOW).expect("window 1 opened");
+            let d = p0._heap.GetDesc();
             println!(
-                "heap opened in {:?}: {} KiB, type {}, page property {}, pool {}, flags {:#x}",
-                opened.elapsed(),
+                "window 0 opened in {took:?}: {} KiB, type {}, page property {}, pool {}, flags {:#x}",
                 d.SizeInBytes >> 10,
                 d.Properties.Type.0,
                 d.Properties.CPUPageProperty.0,
                 d.Properties.MemoryPoolPreference.0,
                 d.Flags.0
             );
-            let w0 = place(&device, &heap, 0, WINDOW).expect("placed at window 0");
-            let w1 = place(&device, &heap, WINDOW, size - WINDOW).expect("placed at window 1");
+            let (w0, w1) = (&p0.buffer, &p1.buffer);
 
             // The card's buffer and a readback buffer.
             let buffer = |kind: D3D12_HEAP_TYPE, len: u64, state: D3D12_RESOURCE_STATES| {
@@ -742,8 +783,8 @@ mod tests {
             let a = WINDOW - N - 4096;
             let b = 4096u64;
             let (_k1, first) = list_of(&|l| {
-                l.CopyBufferRegion(&card, 0, &w0, a, N);
-                l.CopyBufferRegion(&card, N, &w1, b, N);
+                l.CopyBufferRegion(&card, 0, w0, a, N);
+                l.CopyBufferRegion(&card, N, w1, b, N);
             });
             // Written after the recording, before the execution: these must arrive.
             for i in a as usize..(a + N) as usize {
@@ -773,9 +814,9 @@ mod tests {
             let (_k3, many) = list_of(&|l| {
                 for k in 0..64u64 {
                     let (src, off) = if k % 2 == 0 {
-                        (&w0, (k * 3_000_017) % (WINDOW - 65536))
+                        (w0, (k * 3_000_017) % (WINDOW - 65536))
                     } else {
-                        (&w1, (k * 300_007) % (size - WINDOW - 65536))
+                        (w1, (k * 300_007) % (size - WINDOW - 65536))
                     };
                     l.CopyBufferRegion(&card, k * 65536, src, off, 65536);
                 }
@@ -784,8 +825,10 @@ mod tests {
             println!("64 copies of 64 KiB in place in {took:?} (submit to fence)");
             assert!(device.GetDeviceRemovedReason().is_ok(), "device removed");
 
-            drop((w0, w1, heap));
+            // The title's own view goes first: the windows do not hold it, and are still open.
             UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: view.Value });
+            drop((p0, p1));
+            assert!(device.GetDeviceRemovedReason().is_ok(), "device removed");
             CloseHandle(handle);
         }
     }

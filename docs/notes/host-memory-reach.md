@@ -39,6 +39,34 @@ A reserved buffer whose tiles were mapped onto an opened heap (`UpdateTileMappin
 device at its first use ("the application made an invalid call"). One card address range over many
 opened heaps is not possible this way.
 
+## A section opened by its handle stays committed after the process ends
+
+`ID3D12Device3::OpenExistingHeapFromFileMapping` opens a section by its handle. On this Windows
+(11, 10.0.26300) the section's memory is then not given back when the process ends, whether or not
+the heap was let go first: it counts as committed until Windows starts again, and belongs to no
+process. CoinTosser's build says so of the same version of Windows, and that is where to look came from.
+
+Measured 2026-12-24 on the same PC, with a pagefile-backed section of 256 MiB (`SEC_COMMIT`)
+written whole by a process that then ended; the system's committed memory
+(`GetPerformanceInfo`) 2.5 s after its end, less before its start:
+
+| What the process did with the section | Still committed |
+|---|---|
+| nothing, or made a device only | -28 to +12 MB |
+| opened it by its handle, twice | +294 and +252 MB |
+| opened it by its handle and let the heap go before ending | +236 MB |
+| opened a view of it by address | -17 MB |
+| opened a second view of it by address, with a buffer placed over it | +5 MB |
+
+With the second view open, the first one could still be protected, written and unmapped, and what
+was written through it was seen through the second. The second view must be writable: over a view
+mapped for reading only the opening is refused (`E_INVALIDARG`).
+
+Opening one 256 MiB window took 67 ms (the pages are pinned, see above).
+
+Source: measured (a script making the calls above in a child process).
+Used by: `tempo_gpu::inplace`
+
 ## Speeds
 
 | Memory | Card reads | Card writes, 4-byte stores | Card writes, 16-byte stores | Copy to/from the card's memory | CPU writes | CPU reads |
