@@ -603,29 +603,42 @@ fn open_folder(path: &std::path::Path) {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.watch(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.whole(ui);
     }
 }
 
 impl App {
-    /// The whole window.
-    fn whole(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
+    /// What runs beside the window, looked at while it is minimized too: the game may ask to be
+    /// started again then.
+    fn watch(&mut self, ctx: &egui::Context) {
         if self.system.is_none() && self.tempo.is_file() {
-            self.system = Some(system::check(&self.tempo, &ctx));
+            self.system = Some(system::check(&self.tempo, ctx));
         }
-        self.game.poll();
+        let again = self.game.poll();
         let running = self.game.running();
         if std::mem::replace(&mut self.ran, running) && !running {
             self.reload_profiles();
         }
+        // Asked for in the game's own menu.
+        if again {
+            pages::play::start(self, ctx);
+        }
         self.precompile.poll();
         self.precompile_ended();
-        pages::updates::poll(self, &ctx);
+        pages::updates::poll(self, ctx);
         if self.game.running() || self.precompile.running() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
+    }
+
+    /// The whole window.
+    fn whole(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
         let before = self.choices.clone();
         egui::Panel::top("pages")
             .resizable(false)

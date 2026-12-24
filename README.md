@@ -286,7 +286,8 @@ Over the code base and the forks it carries, for the player:
 - **The same options in the game**: the settings menu (F10, or View and Menu together) in the
   launcher's look, over the game's picture blurred and paused, driven by pad, keyboard or mouse;
   LB and RB turn its pages. Most changes take effect at once, and the resolution changes while
-  the game runs.
+  the game runs; for the rest, *Restart the game*, under its pages, starts it again, and
+  *Close the game* ends it.
 - **Prompts of the device in use**: the menu's and the game's own button prompts follow what was
   last touched: an Xbox pad, a PlayStation pad or the keyboard's keys.
 - **Profiles in the game**: the game's account picker opens tempo's own, in the same look; a new

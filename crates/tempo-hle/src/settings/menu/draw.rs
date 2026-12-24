@@ -25,7 +25,7 @@ const PROMPTS: f32 = 56.0;
 /// The pages' column: its least width, and the most the longest page's name makes of it.
 const PAGES: f32 = 230.0;
 const PAGES_MOST: f32 = 300.0;
-const PAGE: f32 = 40.0;
+const PAGE: f32 = 38.0;
 /// Around the list.
 const AROUND: egui::Vec2 = vec2(16.0, 14.0);
 /// An option's band, a heading's and the room over it, the room in place of one, the further
@@ -97,8 +97,8 @@ pub(super) enum What {
         open: bool,
         text: String,
     },
-    /// Takes all the list speaks for.
-    All {
+    /// Done by a press: all the list speaks for taken, the game closed or started again.
+    Do {
         item: usize,
         text: &'static str,
     },
@@ -128,10 +128,9 @@ pub(super) struct View {
     /// Each tab's name and how many of its options are changed.
     pub tabs: Vec<(&'static str, usize)>,
     pub tab: usize,
-    /// The tab that stands apart from those before it.
-    pub apart: Option<usize>,
-    /// The tab's options are taken, not changed.
-    pub takes: bool,
+    /// The tabs that stand apart from those before them.
+    pub apart: [Option<usize>; 2],
+    pub prompts: Prompts,
     pub lines: Vec<Line>,
     /// What the cursor is on.
     pub at: usize,
@@ -140,6 +139,17 @@ pub(super) struct View {
     pub empty: Option<&'static str>,
     pub foot: Foot,
     pub device: Device,
+}
+
+/// What the tab's list is for, which the prompts go by.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Prompts {
+    /// Its options are changed.
+    Change,
+    /// They are taken as the computer speaks for them.
+    Take,
+    /// It holds one thing, done by a press.
+    Confirm,
 }
 
 /// What a click on the menu's picture does, by where it lands.
@@ -155,9 +165,10 @@ pub(super) enum Hit {
     /// The next value of an item's option, or the one before.
     Step(usize, bool),
     More,
-    /// What the computer speaks for of an item, and of all of them.
+    /// What the computer speaks for of an item.
     Take(usize),
-    All,
+    /// An item that is done by a press ([`What::Do`]).
+    Do(usize),
     /// A prompt: the actions it stands for.
     Act(u32),
 }
@@ -248,6 +259,25 @@ const TAKE_HINTS: [(Hint, u32); 2] = [
     HINTS[3],
 ];
 
+/// The prompts where one thing is done by a press.
+const CONFIRM_HINTS: [(Hint, u32); 2] = [
+    (
+        Hint {
+            pad: &[Button::A],
+            keys: &[Key::Named("Enter")],
+            what: key("menu.confirm"),
+        },
+        CONFIRM,
+    ),
+    (
+        Hint {
+            what: key("menu.cancel"),
+            ..HINTS[3].0
+        },
+        BACK,
+    ),
+];
+
 fn whole(ui: &mut egui::Ui, view: &View, hits: &mut Vec<(Rect, Hit)>) {
     let all = ui.max_rect();
     let painter = ui.painter();
@@ -307,10 +337,11 @@ fn whole(ui: &mut egui::Ui, view: &View, hits: &mut Vec<(Rect, Hit)>) {
     painter.galley(pos2(inner.left(), under), said, ink);
 
     // What the buttons or keys do, each one a click presses.
-    let prompted: &[(Hint, u32)] = match (view.takes, view.empty) {
-        (false, _) => &HINTS,
-        (true, None) => &TAKE_HINTS,
-        (true, Some(_)) => &TAKE_HINTS[1..],
+    let prompted: &[(Hint, u32)] = match (view.prompts, view.empty) {
+        (Prompts::Change, _) => &HINTS,
+        (Prompts::Take, None) => &TAKE_HINTS,
+        (Prompts::Take, Some(_)) => &TAKE_HINTS[1..],
+        (Prompts::Confirm, _) => &CONFIRM_HINTS,
     };
     let hints: Vec<Hint> = prompted.iter().map(|(h, _)| *h).collect();
     let left = prompts.left() + 28.0;
@@ -365,7 +396,7 @@ fn tabs(painter: &egui::Painter, place: Rect, view: &View, hits: &mut Vec<(Rect,
     turn(hits, y, false);
     y += TURN + 2.0;
     for (i, &(name, changed)) in view.tabs.iter().enumerate() {
-        if view.apart == Some(i) {
+        if view.apart.contains(&Some(i)) {
             painter.hline(
                 place.left() + 14.0..=place.right() - 14.0,
                 y + 8.0,
@@ -466,7 +497,7 @@ fn options(painter: &egui::Painter, place: Rect, view: &View, hits: &mut Vec<(Re
                 );
                 found.push((band, Hit::More));
             }
-            What::All { item, text } => {
+            What::Do { item, text } => {
                 let on = view.at == *item;
                 if on {
                     look::selected(&painter, band);
@@ -478,7 +509,7 @@ fn options(painter: &egui::Painter, place: Rect, view: &View, hits: &mut Vec<(Re
                     semibold(TEXT),
                     colour::AMBER,
                 );
-                found.push((band, Hit::All));
+                found.push((band, Hit::Do(*item)));
             }
             What::Option {
                 item,
@@ -634,10 +665,10 @@ pub(super) fn check_hits(view: &View) {
     for tab in 0..view.tabs.len() {
         assert!(has(Hit::Tab(tab)), "tab {tab}");
     }
-    let acts = if view.takes {
-        &[PREV_PAGE, NEXT_PAGE, CONFIRM, BACK][..]
-    } else {
+    let acts = if view.prompts == Prompts::Change {
         &[PREV_PAGE, NEXT_PAGE, CONFIRM, RESET_ONE, RESET_PAGE, BACK][..]
+    } else {
+        &[PREV_PAGE, NEXT_PAGE, CONFIRM, BACK][..]
     };
     for &act in acts {
         assert!(has(Hit::Act(act)), "{act:#x}");

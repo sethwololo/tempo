@@ -95,7 +95,10 @@ impl Window {
         root.native_pixels_per_point = Some(self.scale as f32);
         let (width, height) = (width * self.scale, height * self.scale);
         let app = &mut self.app;
-        let out = self.ctx.run_ui(input, |ui| app.whole(ui));
+        let out = self.ctx.run_ui(input, |ui| {
+            app.watch(ui.ctx());
+            app.whole(ui);
+        });
         let primitives = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         let mut pixels = vec![[0, 0, 0, 255]; (width * height) as usize];
         self.render.render(

@@ -11,6 +11,7 @@
 //!   directory.
 //! * [`vendor`]: where the vendors' runtimes go, and [`signature`]:
 //!   whether a vendor's file is validly signed.
+//! * [`restart`]: the game started again from its own menu, by the launcher or by itself.
 //! * [`replacements`]: the folder of our replacement shaders, and the file
 //!   that turns them off.
 //! * [`mods`]: the mods folder, what is on in it and the order its files load in.
@@ -27,6 +28,7 @@ pub mod pad;
 pub mod policy;
 pub mod profiles;
 pub mod replacements;
+pub mod restart;
 pub mod signature;
 pub use tempo_switch as switch;
 pub mod title;

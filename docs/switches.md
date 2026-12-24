@@ -395,3 +395,4 @@ reflections) as that variant.
 | Switch | What it is |
 |---|---|
 | `TEMPO_RELAUNCHED_FROM` | In a relaunched `tempo`: an inherited handle of the process it replaces. |
+| `TEMPO_BY_LAUNCHER=1` | Set by the launcher: it starts the game again when the F10 menu asks for it (`tempo_core::restart`). Without it the run starts itself again. |
