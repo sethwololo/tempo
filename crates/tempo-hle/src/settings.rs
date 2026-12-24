@@ -52,6 +52,8 @@ struct Opt {
     /// The title's own value as its blocks carry it where ours is not in
     /// them (read at its first apply for every option).
     title: Option<f64>,
+    /// The value the run started with, ours or the title's own (its first apply).
+    begun: Option<f64>,
     /// The environment's value, when a variable fixes the option: its text
     /// and the number.
     env: Option<(String, f64)>,
@@ -79,6 +81,12 @@ impl Opt {
         match self.def.when {
             // No hook of the condition of the settings manager's update.
             When::Now | When::Reset if !live && self.def.target.in_block() => When::Start,
+            // The title makes room for these shadows once, as it starts: turned on in a run that
+            // began with them off, they close it at its next frame reset
+            // (`docs/notes/title-settings.md`).
+            When::Now if self.def.key == "rt_local_shadows" && self.begun == Some(0.0) => {
+                When::Start
+            }
             // None of DLSS, FSR and XeSS is there, or no hook of the title's frame reset.
             When::Reset
                 if matches!(
@@ -510,6 +518,7 @@ pub fn load(path: PathBuf) {
             running: None,
             queued: None,
             title: None,
+            begun: None,
             env: env(def),
         })
         .collect();
@@ -999,6 +1008,9 @@ pub unsafe fn applying(block: *mut u8) {
             // SAFETY: the caller's block, writable.
             unsafe { put(block, o.def.target, to) };
             continue;
+        }
+        if first {
+            o.begun = Some(o.written().unwrap_or(was));
         }
         if (first || o.written().is_none()) && o.title != Some(was) {
             own.push(format!("{}={}", o.def.key, o.number(was)));

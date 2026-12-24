@@ -1116,6 +1116,7 @@ mod tests {
                     running: None,
                     queued: None,
                     title: None,
+                    begun: None,
                     env: None,
                 })
                 .collect(),
@@ -1174,6 +1175,19 @@ mod tests {
         act_on(&mut s, RESET_ONE);
         assert!(s.menu.note.is_some());
         let _ = std::fs::remove_file(&s.path);
+    }
+
+    #[test]
+    fn lamp_shadows_wait_for_the_next_start_only_in_a_run_that_began_without_them() {
+        for (begun, queued) in [(0.0, None), (2.0, Some(Some(1)))] {
+            let mut s = blank(&format!("lamps-{begun}"));
+            let o = place_of("rt_local_shadows").unwrap();
+            s.opts[o].begun = Some(begun);
+            change(&mut s, o, Some(1));
+            assert_eq!(wanted(&s, "rt_local_shadows"), Some("medium"));
+            assert_eq!(s.opts[o].queued, queued);
+            let _ = std::fs::remove_file(&s.path);
+        }
     }
 
     #[test]
