@@ -11,9 +11,22 @@ releases, and nothing reaches a network server on the game's behalf. This projec
 affiliated with or endorsed by the game's developer or publisher, or by the console's maker.
 
 <p align="center">
-  <img src="docs/screenshots/launcher-play.webp" alt="The launcher's Play page" width="49%">
-  <img src="docs/screenshots/launcher-settings.webp" alt="The launcher's Settings page" width="49%">
+  <img src="docs/screenshots/launcher-play.webp" alt="The launcher's Play page: the player, a large Play button and the settings changed most often" width="49%">
+  <img src="docs/screenshots/launcher-settings.webp" alt="The launcher's Settings page, open at the upscaler" width="49%">
 </p>
+
+## What you get
+
+- **One launcher**: choose the game, the player and the settings, and click Play. The same settings
+  open over the game with F10.
+- **DLSS, FSR and XeSS**, frame generation, NVIDIA Reflex and Ray Reconstruction.
+- **HDR** made by the game itself, with no add-on.
+- **Steadier ray-traced light and reflections** than the game's own, by default
+  ([Light and reflections](#light-and-reflections)).
+- **Advice for your PC**: *For this PC* lists the settings your card, processor and monitor ask
+  for, with the reason for each.
+- **Profiles**, each with its own saves, and **mods**, each with a switch.
+- In nine languages.
 
 ## What you need
 
@@ -36,10 +49,14 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
 5. **Choose the game**: on the *Play* page, click *Browse…* and pick the game's program in the
    folder of your copy. The launcher checks the game's version and your PC, and tells you if
    anything is missing.
-6. **Click Play.** The first start prepares the shaders while the game's menu shows; this takes a
-   few minutes, once. Later starts are quick.
+6. **Click Play.** The first start prepares the shaders while tempo's start screen shows how far it
+   is; this takes a few minutes, once. The controls wait until it is done. Later starts are quick.
 7. **In the game**, press **F10** (or *View* and *Menu* together on a controller) to open tempo's
    settings: graphics, upscaling, frame generation, controls and more. Most changes apply at once.
+
+<p align="center">
+  <img src="docs/screenshots/start-screen.webp" alt="tempo's start screen: the metronome, the name and the shaders' progress" width="70%">
+</p>
 
 Later versions come through the launcher: it says when one is out, and *System > Updates* puts it
 in ([Updates](#updates)).
@@ -57,7 +74,8 @@ profiles and settings are kept: they live in `%LOCALAPPDATA%\tempo`, not in temp
 
 ### If something goes wrong
 
-- **The first start is slow**: that is the shaders being prepared; wait for the menu to finish.
+- **The first start is slow**: that is the shaders being prepared; wait for the bar on the start screen
+  to fill.
 - **After a graphics driver update**, starts are slow again: under *System > Shaders*, prepare
   the shaders ahead before playing.
 - **The game crashes or shows errors**: try again with *Safe mode* on (on the *Play* page), which
@@ -90,6 +108,12 @@ The rest of this page is for those who want the details.
   *About* (the version and the desktop shortcut).
 - **Logs**: the run's output.
 
+<p align="center">
+  <img src="docs/screenshots/launcher-profiles.webp" alt="The launcher's Profiles page" width="32%">
+  <img src="docs/screenshots/launcher-mods.webp" alt="The launcher's Mods page" width="32%">
+  <img src="docs/screenshots/launcher-system.webp" alt="The launcher's System page" width="32%">
+</p>
+
 In the game, **F10** (or View and Menu together on a pad) opens the settings menu. The game's
 account picker opens tempo's own: pick a profile (the game opens with it next time too), or name
 a new one. A name or a text the game asks for is typed in the same box, on the keyboard or, with
@@ -106,6 +130,33 @@ review, and corrections are welcome. The logs and errors are in English.
 
 Everything the layer writes is under `%LOCALAPPDATA%\tempo`: `data` (saves, settings, profiles,
 logs) and `cache` (translated shaders and pipelines, which can always be made again).
+
+### Light and reflections
+
+The game traces few rays and spreads them over many frames. At the console's settings its own
+upscaler hides much of the noise that leaves; DLSS and DLAA show it. tempo changes the game's own
+denoisers so that they hold steadier at few rays, with any upscaler, and all of it is on by
+default:
+
+- Walls and far facades in indirect light flicker far less in their corners.
+- Glass shows all it reflects in its own light: no white, grainy double beside a character, and no
+  black patches at a window's edge.
+- The dark stains a lone ray left on polished floors are all but gone.
+- The ground behind someone who walks by, and what a cut brings into view, starts with
+  much less smoke and grain.
+
+Four options in *Settings > Light and reflections* go further, or back to the game's own:
+
+| Row | What it does |
+| --- | --- |
+| Reflection rays | *1 in 4 pixels* takes the grain out of glass at no cost we could measure; *1 a pixel* costs about 1.8 ms a frame on an RTX 4090 ([Performance](#performance)). |
+| Steady indirect light | *Long* averages the light over twice the frames: walls pulse less with DLSS and DLAA, and a light turned on or off takes longer to settle. |
+| Light in reflections | *Exact*, the default, or the game's own. |
+| Light cache | *Long* keeps the sun on far things seen in a reflection from a wide view. |
+
+What was measured, and how, is in [docs/notes/screen-probe-history.md](docs/notes/screen-probe-history.md),
+[docs/notes/glass-reflections.md](docs/notes/glass-reflections.md) and
+[docs/notes/rt-reflection-denoiser.md](docs/notes/rt-reflection-denoiser.md).
 
 ### HDR
 
@@ -218,6 +269,12 @@ Over the code base and the forks it carries, for the player:
   control its values call for (choices, sliders, lists), the default it falls back to named
   under it, and a reset for the option, the page or everything. The video memory limits say
   what they do in plain words.
+- **Advice from this PC**: *For this PC* names the options the card, the processor, the monitor or
+  the last minute played speak for another choice of, with why, and takes one or all when asked.
+- **A start screen of its own**: the metronome beats while the shaders are prepared, with the
+  count under it, over the game's plain account screen.
+- **Ray-traced light that holds steady** at the console's few rays, by changes to the game's own
+  denoisers ([Light and reflections](#light-and-reflections)).
 - **The same options in the game**: the settings menu (F10, or View and Menu together) in the
   launcher's look, over the game's picture blurred and paused, driven by pad, keyboard or mouse;
   LB and RB turn its pages. Most changes take effect at once, and the resolution changes while
