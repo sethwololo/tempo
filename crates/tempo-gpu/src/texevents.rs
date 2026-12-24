@@ -3445,7 +3445,7 @@ pub(crate) fn object_unmapped(resource: crate::object::This) {
             host: crate::resource::host_copy_made(resource),
         }]
     };
-    if feed(address, found, Fill::Unmap, &UNMAP_COUNTS, 0) == 0 {
+    if feed(address, found, Fill::Unmap, &UNMAP_COUNTS, 0, None) == 0 {
         add(UNMAP_NO_HOST, 1);
     }
 }
@@ -3597,7 +3597,7 @@ fn lock_written(resource: crate::object::This, mode: u8, flagged: bool, wrote: b
         desc,
         host: Some(host),
     };
-    feed(address, vec![t], Fill::Unmap, &LOCK_COUNTS, 0);
+    feed(address, vec![t], Fill::Unmap, &LOCK_COUNTS, 0, None);
 }
 
 /// The host copy `host` of texture `resource`, whose contents come from the
@@ -3633,7 +3633,7 @@ pub(crate) fn object_made(resource: crate::object::This, host: &Arc<crate::resou
         desc,
         host: Some(host.clone()),
     };
-    feed(memory as u64, vec![t], Fill::Made, &MADE_COUNTS, from);
+    feed(memory as u64, vec![t], Fill::Made, &MADE_COUNTS, from, None);
 }
 
 /// Where one class of event counts its uploads: textures uploaded, their
@@ -3687,6 +3687,10 @@ const LOCK_COUNTS: Counts = Counts {
 /// only their runs of the memory are read ([`runs`]; a texture whose slices
 /// are not the title's goes whole). The textures uploaded.
 ///
+/// `there` is the same memory in window A, where the caller knows it stays
+/// as it is until this returns: it is then detiled from where it is, with no
+/// copy of ours between.
+///
 /// A texture of `found` with no host copy and slots waiting for one
 /// (`crate::descriptor` `WAITING`) gets its copy here, once the statement is
 /// recorded and with no lock of the objects' held: its making fills it from
@@ -3698,9 +3702,10 @@ fn feed(
     fill: Fill,
     counts: &Counts,
     from: u32,
+    there: Option<usize>,
 ) -> usize {
     let mut unmade = Vec::new();
-    let uploaded = feed_made(address, found, fill, counts, from, &mut unmade);
+    let uploaded = feed_made(address, found, fill, counts, from, there, &mut unmade);
     for resource in unmade {
         if crate::resource::host_copy_stated(resource) {
             #[cfg(feature = "diagnostics")]
@@ -3718,6 +3723,7 @@ fn feed_made(
     fill: Fill,
     counts: &Counts,
     from: u32,
+    there: Option<usize>,
     unmade: &mut Vec<crate::object::This>,
 ) -> usize {
     let mut jobs = Vec::with_capacity(found.len());
@@ -3816,7 +3822,7 @@ fn feed_made(
     );
     let mut hash = None;
     let mut fed = Vec::with_capacity(jobs.len());
-    let ((), _missing) = with_runs(address, size, &runs, Reader::Object, |tiled| {
+    let upload = |tiled: &[u8]| {
         if check_on() {
             hash = Some(hash_runs(tiled, &runs));
         }
@@ -3865,7 +3871,17 @@ fn feed_made(
             });
             fed.push((resource, host));
         }
-    });
+    };
+    let _missing = match there.filter(|&at| crate::texture::committed(at as *const u8, size)) {
+        // SAFETY: committed memory, whole; its owner, the title's video
+        // player, is inside the call this is part of and has waited for the
+        // decoder that writes it, so it stays there and as it is.
+        Some(at) => {
+            upload(unsafe { std::slice::from_raw_parts(at as *const u8, size) });
+            0
+        }
+        None => with_runs(address, size, &runs, Reader::Object, upload).1,
+    };
     let uploaded = fed.len();
     if uploaded == 0 {
         stated(address, fill, from);
@@ -3942,8 +3958,8 @@ fn stated(address: u64, fill: Fill, from: u32) {
 /// (`tex_bink_writeback_frame_planes` 0x14532F140, at the end of
 /// `tex_bink_decode_frame` after the decode was waited for): `planes` are
 /// its present planes, (index in the set, pointer in window A). Each plane
-/// is read whole at its window-B address, where the title created its
-/// texture, and detiled into upload memory for every title texture there
+/// is read whole in window A, where the decoder wrote it, and detiled into
+/// upload memory for every title texture at its window-B address
 /// that has a host copy (the title's own object, and the textures placed
 /// views of its memory show); the copies go ahead of the next submission's
 /// lists ([`take_objects`]). No event is skipped as a repeat.
@@ -3986,7 +4002,8 @@ fn video_plane(address: u64, at: usize, plane: u32, set: u32) {
         }
         return;
     }
-    if feed(address, found, Fill::Video { plane, set }, &VIDEO_COUNTS, 0) > 0 {
+    let fill = Fill::Video { plane, set };
+    if feed(address, found, fill, &VIDEO_COUNTS, 0, Some(at)) > 0 {
         add(VIDEO_PLANES, 1);
     }
 }
