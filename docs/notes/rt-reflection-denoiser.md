@@ -330,9 +330,9 @@ With the reflections traced at full rate (the `rt_reflection_rays = full` row: o
 place (and `1069ceb574bc92ca` the glass's). Its history weight is `1 - 1/n`, `n` a count of
 frames per pixel: one more than the count the pixel's history holds, held to a most the constants
 give (at most 31), scaled down by how far the history's value is from the frame's, and at least 1.
-Where the frame traced no ray for the pixel (the view 40 dwords into its second table holds a
-negative value there) and a neighbour had one, the weight is 1 or 0.9 in its place, by a bit of
-the pixel's history.
+That is the weight where the view 40 dwords into its second table holds a negative value for the
+pixel and the pixel's own ray has a light; elsewhere it is 1 or 0.9, by a bit of the pixel's
+history.
 
 The most is one instruction, `v_min_i32 v12, v19, v12` at byte 0x1e54 of its code (8,768 bytes,
 FNV-1a `0xe827beb1db4ec962`): v19 the most, v12 the pixel's count plus one. An inline constant
@@ -445,7 +445,7 @@ takes the smoke with it: it is no shadow's and no indirect light's.
 The layer changes what goes into a history that is not full (none, or 1 to 6 frames), on surfaces
 rougher than 0.08 and where the reflections are traced at half the render size each way: the title's
 own rate, which leaves some of those rays out, and one ray to four pixels. At full size another
-program resolves them (`4031c6c05fa7ec48`), and it is left as it is.
+program resolves them, below.
 
 - 16 more rays are read, up to 16 pixels away, in pairs opposite each other. A pair counts where the
   pixel's depth is halfway between theirs, which holds on any plane however it leans, and each of them
@@ -477,6 +477,23 @@ the runs without them differ by.
 
 Tried and left out: the 5x5 mean alone with the even weights (fine 0.90, blotches 1.06 in the first
 row's run), and that mean for settled pixels too (0.90 and 1.19), which gives nothing more.
+
+At one ray a pixel, and under the ultra tier of global illumination, `4031c6c05fa7ec48` resolves them.
+There is no smoke then: each pixel has a ray, and each frame weighs as much as the others already.
+What the ground shows for its first 3 to 5 frames is a fine bright grain, the rays themselves. For the
+first 3 frames the layer puts the mean of 17 rays in place of the pixel's own: the pixel's and 16 up to
+14 pixels away over the count of frames, in pairs as above. The same walk by day, some 4 frames after
+the ground came into view: fine 1.75 the title's, 1.25 this; blotches 0.92 and 1.01, no better. At
+night both are the same, 0.36 and 0.34 fine.
+
+This program's count of frames falls wherever the light is not certain, in a settled view too, so what
+is done to a short history softens a still one: the fine relief of the floor and the walls loses 3% by
+day and about 1% at night. Tried and left out: doing it until the history is full (fine 1.16, relief 4
+to 5% softer), the first frame alone (nothing gained by 4 frames later), and leaving out the rays whose
+surface faces another way (fine 1.31, against 1.20 with them in the same run).
+
+What it costs is under what two like runs differ by: over the flight below, at one ray a pixel, a frame
+takes 19.83 ms with it (19.59 to 19.95, three runs) and 19.56 ms without (19.04 to 19.95, four runs).
 
 Source: observed — 2026-12-23, the program's listing (`tempo shader-info --disasm`) and a run with
 the resolve's reflection painted; measured — the same day, GeForce RTX 4090, 2560x1440, the character
