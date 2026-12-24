@@ -86,6 +86,7 @@ extern "system" fn launch_new_game(
     let command = relaunch_args(ours, current.as_os_str(), &exe, &args);
     super::lifecycle::end_title(
         "XLaunchNewGame",
+        0,
         Box::new(move || super::lifecycle::relaunch(command)),
     );
     loop {

@@ -421,7 +421,8 @@ fn button(app: &mut App, ui: &mut egui::Ui, there: bool, running: bool) {
     }
 }
 
-fn start(app: &mut App, ctx: &egui::Context) {
+/// Starts the game with what is chosen.
+pub fn start(app: &mut App, ctx: &egui::Context) {
     // A game chosen since the launcher started: its options of an earlier launcher.
     app.move_launch_options();
     let (Ok(data), Some(game)) = (&app.data, &app.choices.game) else {

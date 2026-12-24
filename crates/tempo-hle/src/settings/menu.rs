@@ -10,7 +10,8 @@
 //!
 //! It shows the pages of `tempo_game::settings` (which options are there goes by the others'
 //! choices, `settings::Now`) and two more: what this computer speaks for beside what is chosen
-//! (`settings::advice`), and every option away from its default. Left and
+//! (`settings::advice`), and every option away from its default; and two that hold no options:
+//! the game started again, with those of them that waited for it, and the game closed. Left and
 //! right change the option the cursor is on; what is chosen is written to the file at once,
 //! and given to the title at once or at its next start, except that a change the title makes
 //! its renderer's resources again for waits until the player stops changing it
@@ -36,7 +37,7 @@ use tempo_theme::text::{tr, tr_or, trf};
 
 use super::{Opt, Pick, QUEUED, State, state, wider_than_16_9};
 use crate::look::{self, Device};
-use draw::{Foot, Hit, Line, Value, View};
+use draw::{Foot, Hit, Line, Prompts, Value, View};
 
 /// The menu's actions, as bits of what is held.
 pub const UP: u32 = 1;
@@ -109,17 +110,24 @@ enum Tab {
     ThisPc,
     /// Every option away from its default, whatever its page.
     Changed,
+    /// The game closed and started again. No options: what it does, and [`Item::Leave`], so that
+    /// turning to it by the way or a click on its name does nothing yet.
+    Restart,
+    /// The game closed, in the same way.
+    Close,
 }
 
 /// The tabs, in the order the shoulders turn them.
-const TABS: [Tab; Page::ALL.len() + 2] = {
-    let mut tabs = [Tab::Changed; Page::ALL.len() + 2];
+const TABS: [Tab; Page::ALL.len() + 4] = {
+    let mut tabs = [Tab::Close; Page::ALL.len() + 4];
     let mut i = 0;
     while i < Page::ALL.len() {
         tabs[i] = Tab::Page(Page::ALL[i]);
         i += 1;
     }
     tabs[i] = Tab::ThisPc;
+    tabs[i + 1] = Tab::Changed;
+    tabs[i + 2] = Tab::Restart;
     tabs
 };
 
@@ -131,6 +139,8 @@ enum Item {
     More,
     /// Takes every choice this computer speaks for.
     All,
+    /// Closes the game, or starts it again: which, by the tab.
+    Leave,
 }
 
 impl Item {
@@ -140,6 +150,7 @@ impl Item {
             Item::Option(p) => p.setting.key,
             Item::More => "",
             Item::All => "all",
+            Item::Leave => "leave",
         }
     }
 }
@@ -184,6 +195,8 @@ pub(super) struct Menu {
     swallow: Option<Swallow>,
     /// A line for the next panel, in the place of when a change takes effect.
     note: Option<String>,
+    /// The game is to close, and with `true` to start again: nothing else is done any more.
+    leaving: Option<bool>,
     /// The device the menu was drawn for.
     device: Device,
     /// A PlayStation controller was connected as the menu opened.
@@ -283,6 +296,9 @@ fn items(s: &State, tab: usize) -> Vec<Item> {
         let options = advised.iter().map(|a| Item::Option(a.placed));
         return options.chain(all).collect();
     }
+    if matches!(TABS[tab], Tab::Restart | Tab::Close) {
+        return vec![Item::Leave];
+    }
     with_now(s, |now| match TABS[tab] {
         Tab::Page(page) => {
             let rows = now.page(page, s.menu.more[page as usize]);
@@ -290,7 +306,7 @@ fn items(s: &State, tab: usize) -> Vec<Item> {
             rows.into_iter().map(Item::Option).chain(more).collect()
         }
         Tab::Changed => now.all_changed().into_iter().map(Item::Option).collect(),
-        Tab::ThisPc => unreachable!("above"),
+        Tab::ThisPc | Tab::Restart | Tab::Close => unreachable!("above"),
     })
 }
 
@@ -307,8 +323,20 @@ fn under_cursor(s: &State) -> Option<usize> {
     let items = items(s, s.menu.tab);
     match items.get(cursor(s, s.menu.tab, &items))? {
         Item::Option(p) => place_of(p.setting.key),
-        Item::More | Item::All => None,
+        Item::More | Item::All | Item::Leave => None,
     }
+}
+
+/// The names of the options changed that this run does not follow until the game starts again.
+fn waiting_for_a_start(s: &State) -> Vec<&'static str> {
+    let waits = |o: &&Opt| {
+        o.def.place().is_some()
+            && o.env.is_none()
+            && o.wanted != o.running
+            && o.when(o.wanted, s.live) == When::Start
+    };
+    let opts = s.opts.iter().filter(waits);
+    opts.map(|o| o.def.label_in(tr_or)).collect()
 }
 
 /// The menu's share of a poll of the input: `held`, the actions held now,
@@ -388,8 +416,16 @@ pub fn input(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         if s.menu.open {
             show(s);
         }
+        leave_if_asked(s);
     }
     true
+}
+
+/// Closes the game, or starts it again, once the menu was told to and shows it.
+fn leave_if_asked(s: &State) {
+    if let Some(again) = s.menu.leaving {
+        crate::modules::lifecycle::leave(again);
+    }
 }
 
 /// After the menu closed: whether the title still gets nothing this poll (what closed it is
@@ -420,6 +456,10 @@ fn post_close_step(
 fn close(s: &mut State) {
     settle(s);
     s.menu.open = false;
+    // (the next press of A as it opens is not to be the one that closes the game)
+    if matches!(TABS[s.menu.tab], Tab::Restart | Tab::Close) {
+        s.menu.tab = 0;
+    }
     s.menu.repeat = None;
     s.menu.note = None;
     s.menu.reset_asked = None;
@@ -434,9 +474,12 @@ fn close(s: &mut State) {
 }
 
 fn act_on(s: &mut State, act: u32) {
+    if s.menu.leaving.is_some() {
+        return;
+    }
     s.menu.note = None;
     if act & RESET_PAGE != 0 {
-        if TABS[s.menu.tab] != Tab::ThisPc {
+        if matches!(TABS[s.menu.tab], Tab::Page(_) | Tab::Changed) {
             ask_reset(s);
         }
         return;
@@ -465,6 +508,16 @@ fn act_on(s: &mut State, act: u32) {
     match items.get(at) {
         Some(Item::More) if act & CONFIRM != 0 => show_more(s),
         Some(Item::All) if act & CONFIRM != 0 => take_all(s),
+        Some(Item::Leave) if act & CONFIRM != 0 => {
+            settle(s);
+            let again = TABS[tab] == Tab::Restart;
+            s.menu.leaving = Some(again);
+            s.menu.note = Some(if again {
+                tr("menu.restarting_the_game").to_owned()
+            } else {
+                tr("menu.closing_the_game").to_owned()
+            });
+        }
         Some(Item::Option(p)) if TABS[tab] == Tab::ThisPc => {
             if act & (RIGHT | CONFIRM) != 0 {
                 take(s, p.setting.key);
@@ -593,9 +646,7 @@ fn bands(tab: usize, items: &[Item]) -> Vec<Band> {
             Item::Option(p) => {
                 let (id, title) = match TABS[tab] {
                     Tab::Page(_) => (p.section.id, p.section.title_in(tr_or)),
-                    Tab::ThisPc | Tab::Changed => {
-                        (p.section.page.section(), p.section.page.name_in(tr_or))
-                    }
+                    _ => (p.section.page.section(), p.section.page.name_in(tr_or)),
                 };
                 if id != over {
                     over = id;
@@ -607,7 +658,7 @@ fn bands(tab: usize, items: &[Item]) -> Vec<Band> {
                 }
                 put(draw::ROW, 0.0, What::Item(i));
             }
-            Item::More | Item::All => put(draw::MORE, draw::OVER_MORE, What::Item(i)),
+            Item::More | Item::All | Item::Leave => put(draw::MORE, draw::OVER_MORE, What::Item(i)),
         }
     }
     bands
@@ -710,6 +761,8 @@ fn tab_name(tab: usize) -> &'static str {
         Tab::Page(page) => page.name_in(tr_or),
         Tab::ThisPc => tr("common.for_this_pc"),
         Tab::Changed => tr("common.changed"),
+        Tab::Restart => tr("menu.restart_the_game"),
+        Tab::Close => tr("menu.close_the_game"),
     }
 }
 
@@ -739,7 +792,7 @@ fn reset_tab(s: &mut State, tab: usize) {
         let here = s.opts[o].def.place().is_some_and(|p| match TABS[tab] {
             Tab::Page(page) => p.section.page == page,
             Tab::Changed => true,
-            Tab::ThisPc => false,
+            Tab::ThisPc | Tab::Restart | Tab::Close => false,
         });
         if here && s.opts[o].env.is_none() && s.opts[o].wanted.is_some() {
             change(s, o, None);
@@ -940,9 +993,17 @@ fn view(s: &State) -> View {
                             },
                         }
                     }
-                    Item::All => draw::What::All {
+                    Item::All => draw::What::Do {
                         item: i,
                         text: tr("advice.use_all"),
+                    },
+                    Item::Leave => draw::What::Do {
+                        item: i,
+                        text: if TABS[tab] == Tab::Restart {
+                            tr("menu.restart_now")
+                        } else {
+                            tr("menu.close_now")
+                        },
                     },
                     Item::Option(p) => draw::What::Option {
                         item: i,
@@ -972,6 +1033,17 @@ fn view(s: &State) -> View {
             .collect();
         foot.about = trf(a.why, &figures);
     }
+    let waiting = waiting_for_a_start(s);
+    match TABS[tab] {
+        Tab::Restart => {
+            tr("menu.the_game_closes_and_opens_again").clone_into(&mut foot.about);
+            if !waiting.is_empty() {
+                foot.line = trf("menu.options_that_change_with_it", &[&waiting.join(", ")]);
+            }
+        }
+        Tab::Close => tr("menu.the_game_closes").clone_into(&mut foot.about),
+        Tab::Page(_) | Tab::ThisPc | Tab::Changed => {}
+    }
     if let Some(note) = &s.menu.note {
         foot.line.clone_from(note);
         foot.wrong = false;
@@ -980,7 +1052,8 @@ fn view(s: &State) -> View {
         TABS.map(|tab| match tab {
             Tab::Page(page) => now.changed_on(page),
             Tab::Changed => now.all_changed().len(),
-            Tab::ThisPc => 0,
+            Tab::Restart => waiting.len(),
+            Tab::ThisPc | Tab::Close => 0,
         })
     });
     let counts = |t: usize| match TABS[t] {
@@ -990,8 +1063,12 @@ fn view(s: &State) -> View {
     View {
         tabs: (0..TABS.len()).map(|t| (tab_name(t), counts(t))).collect(),
         tab,
-        apart: TABS.iter().position(|&t| t == Tab::ThisPc),
-        takes: TABS[tab] == Tab::ThisPc,
+        apart: [Tab::ThisPc, Tab::Restart].map(|apart| TABS.iter().position(|&t| t == apart)),
+        prompts: match TABS[tab] {
+            Tab::Page(_) | Tab::Changed => Prompts::Change,
+            Tab::ThisPc => Prompts::Take,
+            Tab::Restart | Tab::Close => Prompts::Confirm,
+        },
         lines,
         at,
         scroll: s.menu.cursors[tab].scroll,
@@ -1023,6 +1100,9 @@ pub fn click(fx: f32, fy: f32) -> bool {
     if !s.menu.open {
         return false;
     }
+    if s.menu.leaving.is_some() {
+        return true;
+    }
     let Some((at, hit)) = overlay::menu_point(fx, fy).and_then(|p| Some((p, draw::hit(p)?))) else {
         return true;
     };
@@ -1040,7 +1120,10 @@ pub fn click(fx: f32, fy: f32) -> bool {
             settle(s);
             show_more(s);
         }
-        Hit::All => take_all(s),
+        Hit::Do(item) => {
+            onto(s, item);
+            act_on(s, CONFIRM);
+        }
         Hit::Take(item) => {
             let items = items(s, s.menu.tab);
             if let Some(Item::Option(p)) = items.get(item) {
@@ -1077,6 +1160,7 @@ pub fn click(fx: f32, fy: f32) -> bool {
         stand_on(s, &items, at);
         show(s);
     }
+    leave_if_asked(s);
     true
 }
 
@@ -1206,7 +1290,8 @@ mod tests {
         settle(&mut s);
         assert_eq!(wanted(&s, "upscaler"), Some("dlss"));
         // The list of what was changed has it, and putting it back takes it away.
-        turn_to(&mut s, TABS.len() - 1);
+        let changed = TABS.iter().position(|&t| t == Tab::Changed).unwrap();
+        turn_to(&mut s, changed);
         assert_eq!(keys(&s), ["upscaler"]);
         act_on(&mut s, RESET_ONE);
         settle(&mut s);
@@ -1258,6 +1343,46 @@ mod tests {
         assert_eq!(wanted(&s, "frame_rate"), Some("60"));
         assert!(keys(&s).is_empty());
         assert!(s.menu.note.is_some());
+        let _ = std::fs::remove_file(&s.path);
+    }
+
+    #[test]
+    fn the_game_is_closed_or_started_again_by_a_press_on_the_tab_that_says_so() {
+        for (tab, again) in [(Tab::Restart, true), (Tab::Close, false)] {
+            let mut s = blank("leave");
+            let at = TABS.iter().position(|&t| t == tab).unwrap();
+            // Going there and the keys that change options do nothing.
+            while s.menu.tab != at {
+                act_on(&mut s, PREV_PAGE);
+            }
+            for act in [LEFT, RIGHT, UP, DOWN, RESET_ONE, RESET_PAGE, RESET_PAGE] {
+                act_on(&mut s, act);
+            }
+            assert_eq!((s.menu.leaving, s.menu.tab), (None, at));
+            act_on(&mut s, CONFIRM);
+            assert_eq!(s.menu.leaving, Some(again));
+            assert_eq!(Some(view(&s).foot.line), s.menu.note);
+            // Nothing else is done after it.
+            act_on(&mut s, NEXT_PAGE);
+            assert_eq!(s.menu.tab, at);
+        }
+    }
+
+    #[test]
+    fn the_restart_names_the_options_that_wait_for_it() {
+        let mut s = blank("waiting");
+        let restart = TABS.iter().position(|&t| t == Tab::Restart).unwrap();
+        turn_to(&mut s, restart);
+        assert_eq!(
+            (view(&s).tabs[restart].1, view(&s).foot.line.as_str()),
+            (0, "")
+        );
+        let o = place_of("rt_local_shadows").unwrap();
+        s.opts[o].begun = Some(0.0);
+        change(&mut s, o, Some(1));
+        let seen = view(&s);
+        assert_eq!(seen.tabs[restart].1, 1);
+        assert!(seen.foot.line.contains(s.opts[o].def.label_in(tr_or)));
         let _ = std::fs::remove_file(&s.path);
     }
 

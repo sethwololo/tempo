@@ -268,7 +268,7 @@ extern "system" fn window_proc(
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize
         || message == wm::WM_CLOSE && hwnd_is_top_level(hwnd)
     {
-        end_title("window closed", Box::new(|| {}));
+        end_title("window closed", 0, Box::new(|| {}));
         return 0;
     }
     // Alt or F10 puts a window into menu mode: the system runs a modal menu
@@ -309,9 +309,32 @@ extern "system" fn window_proc(
     }
 }
 
+/// The menu's own end of the game: closed as by its window's button, and with `again` started
+/// again, by the launcher where it runs the game, else by this process.
+pub(crate) fn leave(again: bool) {
+    use tempo_core::restart;
+    if !again {
+        return end_title("closed from the menu", 0, Box::new(|| {}));
+    }
+    let by_launcher = restart::by_launcher();
+    end_title(
+        "restarted from the menu",
+        if by_launcher { restart::CODE } else { 0 },
+        Box::new(move || {
+            // The game is in front and its process is about to be gone: the next one's window may
+            // take its place ([`focus_once`]).
+            // SAFETY: a plain call.
+            unsafe { wm::AllowSetForegroundWindow(wm::ASFW_ANY) };
+            if !by_launcher {
+                relaunch(std::env::args_os().skip(1).collect());
+            }
+        }),
+    );
+}
+
 /// Suspends the title as the console does when it ends it, runs `then`
-/// (once), then ends the process. Returns at once; later calls do nothing.
-pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
+/// (once), then ends the process with `code`. Returns at once; later calls do nothing.
+pub(crate) fn end_title(why: &'static str, code: u32, then: Box<dyn FnOnce() + Send>) {
     static ENDING: AtomicBool = AtomicBool::new(false);
     if ENDING.swap(true, Ordering::SeqCst) {
         return;
@@ -327,7 +350,7 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
         if let Some(then) = then.take() {
             then();
         }
-        end();
+        end(code);
     };
     let late = finish.clone();
     // Not on the calling thread: titles hand the suspend to their window
@@ -350,8 +373,8 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
 /// of the process it replaces.
 const RELAUNCHED_FROM: &str = "TEMPO_RELAUNCHED_FROM";
 
-/// Starts `tempo` again with `args` (after the title has suspended); the
-/// new process waits until this one has ended.
+/// Starts `tempo` again with `args` (after the title has suspended), in the environment this
+/// one was given; the new process waits until this one has ended.
 pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
     use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
     let mut me: HANDLE = std::ptr::null_mut();
@@ -369,7 +392,11 @@ pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
     } != 0;
     let spawned = std::env::current_exe().and_then(|exe| {
         let mut command = std::process::Command::new(exe);
-        command.args(&args);
+        command
+            .args(&args)
+            .env_clear()
+            .envs(tempo_core::restart::environment())
+            .env_remove(RELAUNCHED_FROM);
         if duplicated {
             command.env(RELAUNCHED_FROM, (me as usize).to_string());
         }
@@ -402,7 +429,7 @@ pub fn wait_for_previous() {
     }
 }
 
-fn end() {
+fn end(code: u32) {
     // Updates the title submitted are written on a thread of ours
     // (`TEMPO_ASYNC_SAVES`): written before the process ends (Clancy bc43970).
     super::xgamesave::wait_for_writes_at_end();
@@ -412,7 +439,7 @@ fn end() {
     // Compiled host pipelines kept for the next run.
     tempo_gpu::pipeline::save_pipeline_cache();
     // SAFETY: ends this process, as the console ends a suspended title.
-    unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    unsafe { TerminateProcess(GetCurrentProcess(), code) };
 }
 
 pub(crate) fn module() -> HleModule {

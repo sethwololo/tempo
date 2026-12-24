@@ -31,6 +31,7 @@ pub struct Launch<'a> {
 pub fn command(launch: &Launch) -> Command {
     let mut cmd = Command::new(launch.tempo);
     cmd.arg("run").arg(launch.game).arg("--execute");
+    cmd.env(tempo_core::restart::BY_LAUNCHER, "1");
     // What the layer reads only at its start, from the title's settings file (the launcher's
     // Settings page and the game's menu write it).
     if let Some(path) = settings_file(launch.data, launch.game) {
@@ -198,11 +199,13 @@ impl Job {
         self.log.lock().unwrap().file = None;
     }
 
-    /// Notes the end of a run that ended.
-    pub fn poll(&mut self) {
+    /// Notes the end of a run that ended. True once for one that asks to be started again
+    /// ([`tempo_core::restart`]).
+    pub fn poll(&mut self) -> bool {
         let (State::Running { since }, Some(child)) = (&self.state, &mut self.child) else {
-            return;
+            return false;
         };
+        let mut again = false;
         match child.try_wait() {
             Ok(Some(status)) => {
                 self.state = if self.stopping {
@@ -210,8 +213,9 @@ impl Job {
                         after: since.elapsed(),
                     }
                 } else {
+                    again = status.code() == Some(tempo_core::restart::CODE as i32);
                     State::Ended {
-                        code: status.code(),
+                        code: status.code().filter(|_| !again),
                         after: since.elapsed(),
                     }
                 };
@@ -223,6 +227,7 @@ impl Job {
                 self.child = None;
             }
         }
+        again
     }
 
     /// Ends the run at once, as a crash would.
@@ -405,9 +410,43 @@ mod tests {
         let cmd = command(&launch);
         // The profile is the one in use: the run reads it from the list.
         assert_eq!(args(&cmd), ["run", r"C:\Games\title\game.exe", "--execute"]);
+        assert_eq!(
+            env(&cmd, tempo_core::restart::BY_LAUNCHER).as_deref(),
+            Some("1")
+        );
         assert_eq!(env(&cmd, "NO_COLOR").as_deref(), Some("1"));
         assert_eq!(env(&cmd, "TEMPO_UPSCALER"), None);
         assert_eq!(env(&cmd, "TEMPO_RESOLUTION"), None);
+    }
+
+    #[test]
+    fn a_run_that_asks_to_be_started_again_says_so_once() {
+        let data = std::env::temp_dir().join(format!("tempo-again-test-{}", std::process::id()));
+        for (code, asks) in [(tempo_core::restart::CODE, true), (0, false)] {
+            let mut cmd = Command::new("cmd.exe");
+            cmd.args(["/C", "exit", &code.to_string()]);
+            std::fs::create_dir_all(&data).unwrap();
+            piped(&mut cmd, &data);
+            let mut job = Job::default();
+            job.start(cmd, &data, "", &eframe::egui::Context::default());
+            let mut asked = 0;
+            while job.running() {
+                asked += usize::from(job.poll());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            asked += usize::from(job.poll());
+            assert_eq!(asked, usize::from(asks));
+            // It ended as it was to: no failure is said of it.
+            assert!(matches!(
+                job.state,
+                State::Ended {
+                    code: None | Some(0),
+                    ..
+                }
+            ));
+            job.close_log();
+        }
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

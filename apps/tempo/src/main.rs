@@ -379,6 +379,7 @@ fn dpi_aware() -> std::result::Result<(), std::io::Error> {
 }
 
 fn main() -> Result<()> {
+    tempo_core::restart::keep_environment();
     let dpi = dpi_aware();
     let cli = Cli::parse();
     let from_settings = match &cli.command {
