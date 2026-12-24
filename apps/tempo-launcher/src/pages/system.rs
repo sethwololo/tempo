@@ -18,7 +18,7 @@ use crate::App;
 use crate::pages::{caption, card, dim, switch, tabs, title};
 
 /// A tab of the page.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
     Shaders,
     Components,
@@ -107,7 +107,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     tabs(ui, &mut at, &labels);
     app.system_tab = shown[at.min(shown.len() - 1)];
     ui.add_space(12.0);
-    match app.system_tab {
+    // Each under an id of its own, as the launcher's pages are.
+    ui.push_id(app.system_tab, |ui| match app.system_tab {
         Tab::Shaders => super::shaders::ui(app, ui),
         Tab::Components => super::components::ui(app, ui),
         Tab::Computer => scrolled(ui, |ui| {
@@ -116,7 +117,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         Tab::Updates => scrolled(ui, |ui| super::updates::ui(app, ui)),
         Tab::About => scrolled(ui, |ui| about(app, ui)),
         Tab::Developer => scrolled(ui, |ui| card(ui, |ui| replacement_shaders(app, ui))),
-    }
+    });
 }
 
 fn scrolled(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {

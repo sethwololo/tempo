@@ -66,6 +66,17 @@ impl ModsPage {
     }
 }
 
+#[cfg(test)]
+impl ModsPage {
+    /// The page with the files of these mods shown (tests' pictures).
+    pub fn opened(names: &[&str]) -> ModsPage {
+        ModsPage {
+            open: names.iter().map(|n| n.to_lowercase()).collect(),
+            ..Default::default()
+        }
+    }
+}
+
 /// How the mods stand, in a few words: how many are on, or that none are loaded.
 pub fn standing(app: &mut App) -> String {
     let Ok(data) = &app.data else {

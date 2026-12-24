@@ -78,7 +78,7 @@ pub fn open_changed(app: &mut App) {
 }
 
 /// The columns at the sides, and how long a row takes to come or go, in seconds.
-const PAGES: f32 = 200.0;
+const PAGES: f32 = 216.0;
 const INFO: f32 = 270.0;
 const COMES: f32 = 0.18;
 /// A page's place in the column of them.

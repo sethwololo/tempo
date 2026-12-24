@@ -1342,6 +1342,9 @@ mod tests {
             turn_to(&mut s, tab);
             write(&mut s, format!("{tab:02}"), (1920, 1080));
         }
+        // The README's, at twice the size it is shown at.
+        page(&mut s, Page::Upscaling);
+        write(&mut s, "readme".to_owned(), (3200, 1800));
         turn_to(&mut s, TABS.iter().position(|&t| t == Tab::ThisPc).unwrap());
         s.menu.device = Device::Keys;
         let limit = place_of("frame_rate").unwrap();

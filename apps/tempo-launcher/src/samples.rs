@@ -18,7 +18,9 @@ struct Window {
     app: App,
     ctx: egui::Context,
     render: EguiSoftwareRender,
+    /// The window's size in points, and the pixels to a point.
     size: (u32, u32),
+    scale: u32,
     data: PathBuf,
     time: f64,
 }
@@ -34,6 +36,11 @@ impl Window {
     fn new(name: &str, settings: &str) -> Window {
         let data =
             std::env::temp_dir().join(format!("tempo-launcher-{name}-{}", std::process::id()));
+        Window::keeping(data, settings)
+    }
+
+    /// A window that keeps its files in `data`, made anew.
+    fn keeping(data: PathBuf, settings: &str) -> Window {
         let _ = std::fs::remove_dir_all(&data);
         let game = data.join("game").join("game.exe");
         std::fs::create_dir_all(game.parent().unwrap()).unwrap();
@@ -59,6 +66,7 @@ impl Window {
             ctx,
             render: EguiSoftwareRender::new(ColorFieldOrder::Rgba),
             size: (1120, 720),
+            scale: 1,
             data,
             time: 0.0,
         }
@@ -72,7 +80,7 @@ impl Window {
     fn frame(&mut self, events: Vec<Event>) -> Vec<[u8; 4]> {
         self.time += 0.25;
         let (width, height) = self.size;
-        let input = egui::RawInput {
+        let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(
                 Pos2::ZERO,
                 vec2(width as f32, height as f32),
@@ -82,6 +90,9 @@ impl Window {
             events,
             ..Default::default()
         };
+        let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        root.native_pixels_per_point = Some(self.scale as f32);
+        let (width, height) = (width * self.scale, height * self.scale);
         let app = &mut self.app;
         let out = self.ctx.run_ui(input, |ui| app.whole(ui));
         let primitives = self.ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -117,16 +128,35 @@ impl Window {
         self.frame(Vec::new())
     }
 
+    /// Turns what is under `at` down to its end with the wheel.
+    fn turn_down(&mut self, at: Pos2) {
+        self.point(at);
+        self.frame(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Page,
+            delta: vec2(0.0, -4.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        }]);
+        for _ in 0..8 {
+            self.rest();
+        }
+    }
+
     /// Writes the frame as it stands to `target/launcher-samples/<name>.ppm`.
     fn picture(&mut self, name: &str) {
-        let to =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/launcher-samples");
+        let to = samples_folder();
         std::fs::create_dir_all(&to).unwrap();
         let pixels = self.rest();
-        let mut ppm = format!("P6 {} {} 255\n", self.size.0, self.size.1).into_bytes();
+        let (width, height) = (self.size.0 * self.scale, self.size.1 * self.scale);
+        let mut ppm = format!("P6 {width} {height} 255\n").into_bytes();
         ppm.extend(pixels.iter().flat_map(|p| p[..3].to_vec()));
         std::fs::write(to.join(format!("{name}.ppm")), ppm).unwrap();
     }
+}
+
+/// Where the pictures are written.
+fn samples_folder() -> PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/launcher-samples")
 }
 
 /// A few options away from their defaults.
@@ -173,6 +203,31 @@ fn every_page_is_laid_out_in_the_least_window() {
         let painted = pixels.iter().filter(|p| **p != ground).count();
         assert!(painted > 5_000, "{} shows nothing", page.label());
     }
+}
+
+/// A page turned down leaves the others at their top.
+#[test]
+fn a_page_opens_at_its_top_whatever_another_was_turned_to() {
+    let mut w = Window::new("turned", "");
+    w.size = (980, 600);
+    let sizes = vec![(0, 0); 4];
+    w.app.shaders = crate::pages::shaders::ShadersPage::counted(sizes);
+    let at = pos2(490.0, 400.0);
+    w.point(at);
+    w.app.page = Page::System;
+    for _ in 0..8 {
+        w.rest();
+    }
+    let top = w.rest();
+    w.app.page = Page::Mods;
+    let mods = w.rest();
+    w.turn_down(at);
+    assert!(w.rest() != mods, "the page of the mods did not turn");
+    w.app.page = Page::System;
+    for _ in 0..8 {
+        w.rest();
+    }
+    assert!(w.rest() == top, "the System page opened turned down");
 }
 
 /// A profile is made on its page with a press and a name typed, and made the one the game opens
@@ -378,4 +433,98 @@ fn profile_samples() {
     let mut one = Window::new("profiles-one", CHANGED);
     one.app.page = Page::Profiles;
     one.picture("profiles-one");
+}
+
+/// The README's pictures, in English and at two pixels a point, written to
+/// `target/launcher-samples` as `readme-<name>.ppm`:
+/// `cargo test -p tempo-launcher readme_pictures -- --ignored`. The players, the mods and the
+/// sizes are invented. The data directory is a folder named as a player would write it, under a
+/// folder of the pictures' own, so the paths the pages show are nobody's; the run stands in that
+/// folder, so this test is run alone.
+#[test]
+#[ignore = "writes pictures to look at"]
+fn readme_pictures() {
+    use crate::pages::{mods::ModsPage, shaders::ShadersPage};
+    use crate::precompiled;
+    use tempo_core::profiles;
+    text::set(text::Language::En);
+    let stand = samples_folder().join("readme");
+    std::fs::create_dir_all(&stand).unwrap();
+    std::env::set_current_dir(&stand).unwrap();
+    let tempo = PathBuf::from(r"%LOCALAPPDATA%\tempo");
+    let settings = format!("{CHANGED}[launch]\nmods = on\n");
+    let mut w = Window::keeping(tempo.join("data"), &settings);
+    w.scale = 2;
+
+    for name in ["Nights", "Photo"] {
+        profiles::create(&w.data, name).unwrap();
+    }
+    let players = profiles::list(&w.data).unwrap();
+    let saves = w.app.title_folder().unwrap().join("saves");
+    for (player, bytes, minutes) in [
+        (0, 29_400_000, 72),
+        (1, 13_000_000, 1_583),
+        (2, 3_250_000, 4_417),
+    ] {
+        let folder = profiles::saves_folder(&saves, players[player].xuid);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = std::fs::File::create(folder.join("slot0.sav")).unwrap();
+        file.set_len(bytes).unwrap();
+        let then = std::time::SystemTime::now() - Duration::from_secs(minutes * 60);
+        file.set_modified(then).unwrap();
+    }
+    w.app.reload_profiles();
+
+    let mods = tempo_core::mods::folder(&w.data);
+    for (file, bytes) in [
+        (r"Longer Evenings\longer-evenings.dll", 412_000),
+        (r"Photo Tools\photo-tools.dll", 1_730_000),
+        (r"Photo Tools\frames.asi", 286_000),
+        (r"Photo Tools\grain.asi.off", 94_000),
+        (r"Quiet Radio.off\quiet-radio.dll", 158_000),
+        (r"Steady Camera\steady-camera.dll", 233_000),
+        (r"Taller Grass\taller-grass.dll", 301_000),
+    ] {
+        let path = mods.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(path).unwrap();
+        file.set_len(bytes).unwrap();
+    }
+
+    // The shaders as a precompile of a few hours ago left them.
+    let cache = tempo.join("cache");
+    let blobs = cache.join("pipelines").join("blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    std::fs::write(blobs.join("0"), "a pipeline").unwrap();
+    std::fs::write(cache.join("pipelines/created-pipelines.bin"), "a list").unwrap();
+    let facts = precompiled::facts(&w.app.tempo, &cache, w.app.driver().as_deref());
+    let mut made = precompiled::record(&facts, 8_508);
+    made.at -= 5 * 3600;
+    precompiled::save(&w.data, &made).unwrap();
+    w.app.cache = Some(cache);
+
+    w.picture("readme-play");
+    w.app.page = Page::Settings;
+    w.rest();
+    w.press(pos2(80.0, 144.0 + 38.0));
+    w.point(pos2(320.0, 104.0));
+    w.picture("readme-settings");
+    w.app.page = Page::Profiles;
+    w.picture("readme-profiles");
+    w.app.page = Page::System;
+    w.app.shaders = ShadersPage::counted(vec![
+        (1_310_000_000, 11_284),
+        (2_460_000_000, 8_508),
+        (117_000_000, 6),
+        (674_000_000, 1_120),
+    ]);
+    w.picture("readme-system");
+    w.app.page = Page::Mods;
+    w.app.mods = ModsPage::opened(&["Photo Tools"]);
+    w.rest();
+    // Turned down to the list.
+    w.turn_down(pos2(560.0, 400.0));
+    w.picture("readme-mods");
+    drop(w);
+    std::fs::remove_dir_all(&tempo).unwrap();
 }
