@@ -112,15 +112,28 @@ fn at(now: &Now, key: &str) -> &'static str {
         .map_or("", |p| now.choice(p.setting))
 }
 
-/// The card maker's own upscaler, over the title's.
-fn upscaler(now: &Now, machine: &Machine) -> Option<Advice> {
-    let (choice, name) = match machine.vendor {
+/// The upscaler of the card's own maker, by its choice of the `upscaler` option, where a run
+/// finds it here; and its name.
+fn makers_upscaler(machine: &Machine) -> Option<(&'static str, &'static str)> {
+    let own = match machine.vendor {
         NVIDIA if machine.card.contains("RTX") => ("dlss", "DLSS"),
         AMD => ("fsr", "FSR"),
         INTEL => ("xess", "XeSS"),
         _ => return None,
     };
-    if at(now, "upscaler") != "the game's" || !machine.upscalers.contains(&choice) {
+    machine.upscalers.contains(&own.0).then_some(own)
+}
+
+/// The upscaler a preset takes on this card, by its choice of the `upscaler` option; none where
+/// the title's own is the one to use.
+pub fn card_upscaler(machine: &Machine) -> Option<&'static str> {
+    makers_upscaler(machine).map(|(choice, _)| choice)
+}
+
+/// The card maker's own upscaler, over the title's.
+fn upscaler(now: &Now, machine: &Machine) -> Option<Advice> {
+    let (choice, name) = makers_upscaler(machine)?;
+    if at(now, "upscaler") != "the game's" {
         return None;
     }
     to(
