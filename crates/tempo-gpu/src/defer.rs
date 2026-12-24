@@ -1483,7 +1483,8 @@ pub(crate) fn tail(list: usize, slot: &Slot, notes: &mut Notes) -> bool {
 fn run_piece(list: usize, piece: &Piece) {
     let mut notes = std::mem::take(&mut *piece.notes.lock().unwrap_or_else(|e| e.into_inner()));
     let since = std::time::Instant::now();
-    if let Some(host) = crate::list::spare_list() {
+    let kind = crate::list::kind_of(list as crate::object::This);
+    if let Some(host) = crate::list::spare_list(kind) {
         let state = Mutex::new(crate::list::spare_state());
         let before = (
             REPLAYING.replace(list),

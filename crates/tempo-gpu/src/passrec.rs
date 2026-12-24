@@ -1759,7 +1759,7 @@ fn read_back(ring: &ID3D12Resource, reads: &[(u64, u64, PathBuf, Option<[u32; 5]
     };
     let mut saver = lock(&SAVER);
     if saver.is_none() {
-        let list = host.new_closed_list().ok();
+        let list = host.new_closed_list(false).ok();
         let staging = buffer(
             D3D12_HEAP_TYPE_READBACK,
             STAGING,

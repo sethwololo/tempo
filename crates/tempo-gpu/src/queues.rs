@@ -65,7 +65,7 @@
 //! they wait for has run.
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_COMMAND_LIST_TYPE, D3D12_COMMAND_LIST_TYPE_DIRECT,
+    D3D12_COMMAND_LIST_TYPE, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_DIRECT,
 };
 
 /// The host queue of the title's graphics queue, of the layer's own sends,
@@ -74,14 +74,71 @@ pub(crate) const GRAPHICS: usize = 0;
 /// The host queue of the title's compute queues.
 pub(crate) const COMPUTE: usize = 1;
 
-/// The type of host queue [`COMPUTE`]. A second direct queue takes the
-/// host lists as they are made (all direct) and every resource state the
-/// layer moves textures to. A compute queue (`D3D12_COMMAND_LIST_TYPE_COMPUTE`)
-/// would need the compute queues' host lists and their preludes made of
-/// that type, and no move to or from a state of the graphics stages
-/// (targets, depth, pixel-shader reads) on them. The waits between the
-/// queues are fence waits, which a compute queue takes as they are.
-pub(crate) const COMPUTE_TYPE: D3D12_COMMAND_LIST_TYPE = D3D12_COMMAND_LIST_TYPE_DIRECT;
+/// `TEMPO_COMPUTE_QUEUE=1`: host queue [`COMPUTE`] is a compute queue
+/// (`D3D12_COMMAND_LIST_TYPE_COMPUTE`), which the card runs beside the
+/// graphics queue; without it, a second direct queue, which takes the host
+/// lists as they are made (all direct) and every resource state the layer
+/// moves textures to. On a compute queue the host lists of the title's
+/// compute lists, their preludes and the lists behind them are of that
+/// type ([`list_kind`], `HostList::compute`), and no barrier on them names
+/// a stage, an access, a layout or a state of the graphics stages
+/// (`crate::barriers`, `HostList::own_use`). The waits between the queues
+/// are fence waits, which a compute queue takes as they are.
+///
+/// From vodka `crates/larp-gpu/src/queues.rs` (`LARP_ASYNC_COMPUTE`), as
+/// CoinTosser carries it.
+pub(crate) fn compute_lists() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        // (A submission waited for goes to the graphics queue, whatever its
+        // lists: `Host::execute`.)
+        let on = tempo_switch::flag!("TEMPO_COMPUTE_QUEUE") && !one() && crate::host::late();
+        if on {
+            tracing::info!("host queues: the title's compute queues run on a compute queue (TEMPO_COMPUTE_QUEUE=1)");
+        }
+        on
+    })
+}
+
+/// `TEMPO_QUEUE_ORDER=title`: a texture both queues name, one of them
+/// writing it by the title's commands, puts no wait of the layer's between
+/// them; the title's own fences order those, as on the console.
+pub(crate) fn title_orders() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = tempo_switch::word!("TEMPO_QUEUE_ORDER", ["title"]).is_some();
+        if on {
+            tracing::info!("host queues: the title's fences alone order the textures both queues use (TEMPO_QUEUE_ORDER=title)");
+        }
+        on
+    })
+}
+
+/// The type of host queue [`COMPUTE`] ([`compute_lists`]).
+pub(crate) fn compute_type() -> D3D12_COMMAND_LIST_TYPE {
+    if compute_lists() {
+        D3D12_COMMAND_LIST_TYPE_COMPUTE
+    } else {
+        D3D12_COMMAND_LIST_TYPE_DIRECT
+    }
+}
+
+/// Whether the host lists of a title list of `kind`
+/// (`D3D12_COMMAND_LIST_TYPE`: 2 compute) are compute lists
+/// (`HostList::compute`): the type of the host queue it runs on.
+pub(crate) fn compute_list(kind: u32) -> bool {
+    kind == 2 && compute_lists()
+}
+
+/// The kind of allocator (`crate::allocators`) of a host list that runs on
+/// [`COMPUTE`] (`compute`) or on [`GRAPHICS`].
+pub(crate) fn list_kind(compute: bool) -> usize {
+    if compute && compute_lists() {
+        crate::allocators::COMPUTE
+    } else {
+        crate::allocators::DIRECT
+    }
+}
 
 /// The title's queue kind (`D3D12_COMMAND_LIST_TYPE`: 2 compute) as the
 /// host queue its submissions run on.

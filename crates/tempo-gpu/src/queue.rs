@@ -316,6 +316,11 @@ pub(crate) fn batch_pending() -> bool {
     BATCH_PENDING.load(Ordering::Acquire)
 }
 
+/// The kind of the title's queue `this` (`D3D12_COMMAND_LIST_TYPE`).
+pub(crate) fn kind_of(this: This) -> u32 {
+    queue(this).kind
+}
+
 /// The execute of `lists` on `this` joins the batch if it may (true); else the batch is sent first (false: the
 /// caller goes on as without batches).
 fn batch_take(this: This, lists: &[This]) -> bool {
@@ -1020,7 +1025,8 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             // bandaid (`crate::heapahead`): the frame's pass over the heap's buffer views, made
             // ahead in a list of its own, goes first in the title's order when one of these lists
             // asked for it.
-            let ahead = crate::heapahead::before(lists).map(|list| (vec![list], vec![0]));
+            let ahead =
+                crate::heapahead::before(lists, queue(this).kind).map(|list| (vec![list], vec![0]));
             // bandaid (`crate::behind`): prepared and sent by the line's thread, behind this call.
             if crate::behind::on() {
                 if ahead.is_some() {

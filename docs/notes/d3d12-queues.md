@@ -176,3 +176,43 @@ object the title lets go is never in use. Running ahead is for later, measured.
 Source: public:
 https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion.
 Used by: `tempo_gpu::execute`, `tempo_gpu::record`, `tempo_gpu::queue::ExecuteCommandListsForFrame`.
+
+## The title's asynchronous compute on a compute queue of the host's: measured, and slower here than eight recording threads without it
+
+The title sends work to its compute queues only with its own five recording threads: the layer turns
+its asynchronous compute off to give it eight (`apps/tempo/src/subrender.rs`; the option
+`async_compute_enabled` does not turn it off). With five threads a frame has about 33 submissions
+instead of 9, 22 of them to compute queues.
+
+`TEMPO_COMPUTE_QUEUE=1` runs those on a host queue of the compute type. Its lists take no state of a
+draw (`OMSetRenderTargets` on one stops it from closing) and no barrier with a stage, an access or a
+layout only a graphics queue has. `TEMPO_QUEUE_ORDER=title` leaves the textures both queues use to the
+title's fences; without it the layer adds about 3 of the graphics queue's 8 waits a frame and 6 of the
+compute queue's 9.
+
+VIrage zones, 3840x2160, an RTX 4090 at 2,775 MHz and a Ryzen 7 9800X3D, 2026-12-24, frames a second
+(each number a run):
+
+| | jason-house | the same, render scale 1/1 | vice-city-downtown-1 |
+|---|---|---|---|
+| eight threads, no asynchronous compute (the default) | 62.2 | 44.6, 44.4 | 60.3, 59.4 |
+| five threads, a second graphics queue | 52.2, 52.1, 52.3 | | |
+| five threads, a compute queue, the title's order | 60.6, 59.8, 60.4 | 43.0, 42.8 | 55.5 |
+
+So the compute queue gives 15 % over the second graphics queue, which is the comparison other forks
+publish, and loses 3 to 8 % to the default. By the lists' timestamps in jason-house the compute queue
+takes 2.7 ms of work a frame and the graphics queue loses about 2, but the graphics queue's gaps grow
+from 2.4 to 3.9 to 4.3 ms: seven waits for the compute queue at about 0.2 ms each, and the more
+submissions. Downtown the title is also slower to submit with five threads (the card with nothing of
+ours 1.9 ms a frame, against 0.5). High priority for the compute queue changed nothing. Not tried: a
+card of another vendor, and eight threads with asynchronous compute (the title has twelve track slots
+for its contexts, and each thread would take two).
+
+One of the sixteen runs with the compute queue ended in an access violation as the scene appeared (a jump into
+the thread's own stack, below the title's code); not explained, and not seen in the runs without it.
+
+Source: observed: the runs above (`TEMPO_CARD_TIMES=1`, a diagnostics build's queue lines, D3D12's
+debug layer); public:
+https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html,
+https://learn.microsoft.com/en-us/windows/win32/direct3d12/user-mode-heap-synchronization.
+Used by: `tempo_gpu::queues::{compute_lists, title_orders}`, `tempo_gpu::barriers::compute`.

@@ -156,7 +156,7 @@ pub(crate) fn made_in_order(
         crate::list::recycle(vec![list], &[]);
     }
     let began = Instant::now();
-    let made = crate::list::spare_list().map(|list| {
+    let made = crate::list::spare_list(0).map(|list| {
         list.reset();
         if let Some(buffer) = host.strides_buffer() {
             list.keep(buffer);
@@ -248,7 +248,7 @@ fn make(heap: This) -> Option<Detached> {
     // (Alive: a reference is held, [`serves`].)
     let heap = crate::descriptor::heap(heap);
     let host = heap.host()?;
-    let list = crate::list::spare_list()?;
+    let list = crate::list::spare_list(0)?;
     list.reset();
     list.first_use(ASKED);
     if let Some(buffer) = host.strides_buffer() {
@@ -339,14 +339,18 @@ pub(crate) fn wants(lists: &[This]) -> bool {
         .any(|h| h.used(ASKED))
 }
 
-pub(crate) fn before(lists: &[This]) -> Option<Detached> {
-    before_hosts(lists.iter().flat_map(|&l| crate::list::host_lists_of(l)))
+pub(crate) fn before(lists: &[This], kind: u32) -> Option<Detached> {
+    before_hosts(
+        lists.iter().flat_map(|&l| crate::list::host_lists_of(l)),
+        kind,
+    )
 }
 
 /// [`before`] for the host lists of a submission, taken from the title's lists already
-/// (`crate::list::Late`).
+/// (`crate::list::Late`), to a title queue of `kind`.
 pub(crate) fn before_hosts<'a>(
     mut hosts: impl Iterator<Item = &'a crate::host::HostList>,
+    kind: u32,
 ) -> Option<Detached> {
     if !on() && !order() {
         return None;
@@ -377,6 +381,9 @@ pub(crate) fn before_hosts<'a>(
     let list = st.ready.take();
     if list.is_some() {
         STATS[SENT].fetch_add(1, Relaxed);
+    }
+    if crate::queues::compute_list(kind) {
+        return list.map(Detached::for_compute_queue);
     }
     list
 }

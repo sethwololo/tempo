@@ -72,7 +72,7 @@ impl Host {
             )?;
             Ok(CardWork {
                 sync: vec![list()?],
-                check: vec![list()?],
+                check: [vec![list()?], Vec::new()],
                 fetch: list()?,
                 root,
                 pso,
@@ -292,7 +292,7 @@ impl Host {
         if !copies.is_empty() {
             self.behind_copies(crate::queues::GRAPHICS);
         }
-        let mut used: Vec<(bool, Prelude)> = Vec::new();
+        let mut used: Vec<(Option<bool>, Prelude)> = Vec::new();
         if !dirty.is_empty() {
             let Some(sync) = work.sync.pop().or_else(|| self.own_pair()) else {
                 fail(format_args!(
@@ -402,7 +402,7 @@ impl Host {
                 ));
             }
             self.card_sent(crate::queues::GRAPHICS);
-            used.push((false, sync));
+            used.push((None, sync));
         }
         // Behind the send-up, in a list of their own (every buffer starts
         // it in the common state and is in one state there: a copy's
@@ -445,7 +445,7 @@ impl Host {
                 ));
             }
             self.card_sent(crate::queues::GRAPHICS);
-            used.push((false, sync));
+            used.push((None, sync));
         }
         // The copies' buffers live until the flight lands.
         let held: Vec<Arc<crate::shadow::Shadow>> =
@@ -499,7 +499,17 @@ impl Host {
         }
         work.taken = at;
         if plan.ranges.iter().any(|r| r.compared) {
-            let Some(check) = work.check.pop().or_else(|| self.own_pair()) else {
+            // (On the submission's own queue, behind its lists.)
+            let compute = runs.iter().any(|list| list.compute);
+            let kind = if compute {
+                D3D12_COMMAND_LIST_TYPE_COMPUTE
+            } else {
+                D3D12_COMMAND_LIST_TYPE_DIRECT
+            };
+            let Some(check) = work.check[usize::from(compute)]
+                .pop()
+                .or_else(|| self.own_pair_of(kind))
+            else {
                 fail(format_args!(
                     "no host list for the compare of host copies in the card's memory"
                 ));
@@ -616,7 +626,7 @@ impl Host {
                     "the compare of host copies in the card's memory could not be recorded ({e})"
                 )),
             }
-            plan.lists.push((true, check));
+            plan.lists.push((Some(compute), check));
         }
         work.out += 1;
         Some(plan)
@@ -643,10 +653,9 @@ impl Host {
             return;
         };
         for (check, list) in plan.lists {
-            if check {
-                work.check.push(list)
-            } else {
-                work.sync.push(list)
+            match check {
+                Some(compute) => work.check[usize::from(compute)].push(list),
+                None => work.sync.push(list),
             }
         }
         work.out = work.out.saturating_sub(1);
