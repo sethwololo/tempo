@@ -146,11 +146,10 @@ pub(crate) enum N {
     Unhandled,
 }
 const COUNTS: usize = 8;
-static COUNT: [crate::hotcount::Counter; COUNTS] =
-    [const { crate::hotcount::Counter::new() }; COUNTS];
+static COUNT: crate::hotcount::Counters<COUNTS> = crate::hotcount::Counters::new();
 
 pub(crate) fn add(n: N, by: u64) {
-    COUNT[n as usize].add(by);
+    COUNT.add(n as usize, by);
 }
 
 /// Half places looked at, by the format of their view (0: none, or not a
@@ -161,8 +160,8 @@ static FORMATS: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
 /// The diagnostics report's line.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report(frames: f64) {
-    let at = |n: N| COUNT[n as usize].get();
-    let per_frame = |n: N| COUNT[n as usize].take() as f64 / frames.max(1.0);
+    let at = |n: N| COUNT.get(n as usize);
+    let per_frame = |n: N| COUNT.take(n as usize) as f64 / frames.max(1.0);
     let formats: Vec<String> = FORMATS
         .iter()
         .enumerate()

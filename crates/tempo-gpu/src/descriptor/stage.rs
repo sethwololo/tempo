@@ -624,6 +624,8 @@ static BUFFER_SEQ: Apart<AtomicU64> = Apart(AtomicU64::new(0));
 /// the copies' table locked: it takes no lock a making holds while it
 /// finds a copy.
 pub(crate) fn changed(start: u64, end: u64) {
+    // (Before the counts below: a making that reads them new finds the copy anew too.)
+    crate::shadow::answers_moved(start, end);
     invalidate(start, end, true);
 }
 
@@ -1717,7 +1719,9 @@ fn take_kept(i: u32, generation: u32) -> Got {
         retire(Ended::Kept(old));
     }
     // Its resource released while it was made (`forgot` found its key
-    // not yet there): forgotten here.
+    // not yet there): forgotten here. (The key is seen by that release, or
+    // the release by this look: both sides have a fence between the two.)
+    std::sync::atomic::fence(SeqCst);
     if view_at(i, generation).is_none() && e.key.compare_exchange(new, 0, AcqRel, Relaxed).is_ok() {
         moved_now();
     }
@@ -2071,11 +2075,7 @@ pub(crate) fn carry(view: &View, i: u32, generation: u32) -> [u32; 5] {
         return [0; 5];
     };
     let entry = |place: u64| {
-        let r = Record {
-            i,
-            generation,
-            carried: [0; 5],
-        };
+        let r = Record::bare(i, generation);
         match named(u64::from(generation) << 32 | u64::from(i), place) {
             Some((entry, at)) => entry_words(&r, entry, at),
             None => [0; 5],
@@ -2107,15 +2107,7 @@ pub(crate) fn carry(view: &View, i: u32, generation: u32) -> [u32; 5] {
         match super::host::fed_bytes(resource, desc) {
             Ok((at, len)) => {
                 ways::add(Way::Bytes);
-                return bytes_words(
-                    &Record {
-                        i,
-                        generation,
-                        carried: [0; 5],
-                    },
-                    at,
-                    len,
-                );
+                return bytes_words(&Record::bare(i, generation), at, len);
             }
             Err(super::host::NotFed::Typed) => Way::Typed,
             Err(super::host::NotFed::Outside) => Way::Outside,
@@ -2134,11 +2126,7 @@ pub(crate) fn carry(view: &View, i: u32, generation: u32) -> [u32; 5] {
         count(N::Carried);
         #[cfg(feature = "diagnostics")]
         count(N::CarriedClass + memory_class(&m.heap, range));
-        let r = Record {
-            i,
-            generation,
-            carried: [0; 5],
-        };
+        let r = Record::bare(i, generation);
         carried_words(
             &r,
             &Carried {

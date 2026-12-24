@@ -693,7 +693,9 @@ pub(crate) fn bound(this: This) {
         return;
     }
     let p = pipeline(this);
-    if p.bound.swap(true, std::sync::atomic::Ordering::Relaxed) {
+    // (Read first: a swap at every bind writes the pipeline's line under the other threads that read it.)
+    use std::sync::atomic::Ordering::Relaxed;
+    if p.bound.load(Relaxed) || p.bound.swap(true, Relaxed) {
         return;
     }
     let frame = crate::frame::current();

@@ -166,6 +166,16 @@ pub(crate) struct Object {
     check: std::sync::Mutex<Option<(u64, Option<u64>)>>,
 }
 
+impl Drop for Object {
+    fn drop(&mut self) {
+        // (Released with a write lock still open.)
+        let left = u64::from(*self.open.get_mut());
+        if left > 0 {
+            OPEN_NOW.fetch_sub(left, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
 impl Object {
     /// A new object over `[start, start + len)` of `heap`, with the
     /// creator's bind and mem_flags; `by_api`: the API's creation inside
@@ -521,9 +531,18 @@ pub(crate) fn destination(at: usize, len: usize) {
 /// count ([`opened`]).
 static OPENED: AtomicU64 = AtomicU64::new(0);
 
+/// Write locks open on objects now ([`any_open`]).
+static OPEN_NOW: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a write lock is open on some object now: with none, no object's [`Object::lock_open`] has to be asked.
+pub(crate) fn any_open() -> bool {
+    OPEN_NOW.load(std::sync::atomic::Ordering::Acquire) != 0
+}
+
 /// A write lock (any mode but read) was opened on `object` (`tex_lock`
 /// returned true).
 pub(crate) fn lock_opened(object: &Object) {
+    OPEN_NOW.fetch_add(1, std::sync::atomic::Ordering::Release);
     object.open.fetch_add(1, Relaxed);
     OPENED.fetch_add(1, std::sync::atomic::Ordering::Release);
     object.events.fetch_add(1, Relaxed);
@@ -549,7 +568,9 @@ pub(crate) fn lock_closing(object: &Object) -> bool {
         .fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1))
         .is_ok();
     object.events.fetch_add(1, Relaxed);
-    if !seen {
+    if seen {
+        OPEN_NOW.fetch_sub(1, std::sync::atomic::Ordering::Release);
+    } else {
         add(CLOSES_UNSEEN, 1);
     }
     seen

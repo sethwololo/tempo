@@ -28,6 +28,7 @@
 //! the end of the translation (the title may release one before it submits
 //! the list, `crate::draw` `bind`).
 
+use crate::own::Biased;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -282,7 +283,9 @@ pub(crate) struct Slot {
     /// thread of the title's).
     pub(crate) runner: AtomicU32,
     pub(crate) phase: AtomicU8,
-    pub(crate) notes: Mutex<Notes>,
+    /// Written by the list's own thread at each of its calls; another thread takes them where it is about to write a
+    /// table their draws read ([`before_table_write`]).
+    pub(crate) notes: Biased<Notes>,
     /// The pieces cut off the recording so far ([`cut`]), in order, until the list's thread
     /// takes their host lists ([`take_pieces`]).
     pieces: Mutex<Vec<Arc<Piece>>>,
@@ -545,7 +548,9 @@ impl Slot {
             listed: std::sync::atomic::AtomicBool::new(false),
             phase: AtomicU8::new(DIRECT),
             runner: AtomicU32::new(0),
-            notes: Mutex::new(Notes::default()),
+            // SAFETY: the notes' owner is the one thread that has the list: the title's that records it, then, by its
+            // phase, the one that runs them.
+            notes: unsafe { Biased::new(Notes::default()) },
             pieces: Mutex::new(Vec::new()),
             pieces_out: AtomicU32::new(0),
             away: AtomicU32::new(0),
@@ -812,7 +817,6 @@ const C_WAIT_NS: usize = 5;
 const C_NOTES: usize = 6;
 const C_RUN_NS: usize = 7;
 const C_CAUGHT_NOTES: usize = 8;
-const C_MOST_RUN_NS: usize = 9;
 const C_EXEC_WAIT_NS: usize = 10;
 const C_PIECES: usize = 11;
 const C_PIECE_BY_WORKER: usize = 12;
@@ -841,7 +845,9 @@ const C_LATE_PIECES: usize = 28;
 const C_LATE_WAIT_NS: usize = 29;
 const C_LATE_BARRIERS: usize = 30;
 const C_LATE_BARRIER_NS: usize = 31;
-static COUNTS: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
+static COUNTS: crate::hotcount::Counters<32> = crate::hotcount::Counters::new();
+/// The longest run of a list or a piece since the last report, in nanoseconds.
+static MOST_RUN_NS: AtomicU64 = AtomicU64::new(0);
 
 /// The title wrote a descriptor slot's record (a view made in it); `again`: the slot named
 /// another view before. Counted.
@@ -909,7 +915,7 @@ pub(crate) fn before_table_write(i: u32) {
             if slot.phase.load(Ordering::Acquire) != NOTING {
                 continue;
             }
-            let mut n = locked(&slot.notes, L_NOTES);
+            let mut n = slot.notes.other();
             // (Not a list at its close: its notes are complete and go to the line whole.)
             if slot.phase.load(Ordering::Acquire) == NOTING
                 && n.pending.contains(&i)
@@ -943,13 +949,11 @@ pub(crate) fn before_table_write(i: u32) {
     add(C_TABLE_WAIT_NS, since.elapsed().as_nanos() as u64);
 }
 /// The locks of this module, for the count of the times one was not free ([`locked`]).
-pub(crate) const L_NOTES: usize = 0;
-const L_LISTS: usize = 1;
-const L_READY: usize = 2;
-const L_DONE: usize = 3;
-const L_PIECES: usize = 4;
-const LOCK_NAMES: [&str; 5] = [
-    "a list's notes",
+const L_LISTS: usize = 0;
+const L_READY: usize = 1;
+const L_DONE: usize = 2;
+const L_PIECES: usize = 3;
+const LOCK_NAMES: [&str; 4] = [
     "the table of lists",
     "the translating threads' line",
     "the done signal",
@@ -957,7 +961,7 @@ const LOCK_NAMES: [&str; 5] = [
 ];
 /// Per lock: times a thread of the title's found it held and the nanoseconds it stood for it,
 /// then the same for the translating threads.
-static LOCK_HELD: [[AtomicU64; 4]; 5] = [const { [const { AtomicU64::new(0) }; 4] }; 5];
+static LOCK_HELD: [[AtomicU64; 4]; 4] = [const { [const { AtomicU64::new(0) }; 4] }; 4];
 
 thread_local! {
     /// This is a translating thread.
@@ -1014,7 +1018,7 @@ fn stood<T>(lock: &Mutex<T>, which: usize) -> std::sync::MutexGuard<'_, T> {
 static WHY: Mutex<Vec<(&'static str, u64)>> = Mutex::new(Vec::new());
 
 fn add(i: usize, n: u64) {
-    COUNTS[i].fetch_add(n, Ordering::Relaxed);
+    COUNTS.add(i, n);
 }
 
 /// Starts the translating threads: `TEMPO_DEFER_WORKERS` of them (8), each
@@ -1506,7 +1510,7 @@ fn run_piece(list: usize, piece: &Piece) {
     add(C_NOTES, notes.notes.len() as u64);
     crate::parwaits::mark(crate::parwaits::M_NOTES, notes.notes.len() as u64);
     add(C_PIECE_NS, ns);
-    COUNTS[C_MOST_RUN_NS].fetch_max(ns, Ordering::Relaxed);
+    MOST_RUN_NS.fetch_max(ns, Ordering::Relaxed);
     for pin in notes.pins.drain(..) {
         crate::pipeline::unpin(pin as crate::object::This);
     }
@@ -1647,7 +1651,7 @@ pub(crate) fn late_gone(slot: &Slot) {
 /// Runs the notes of `list`, whose phase the caller set to [`RUNNING`].
 fn run(list: usize, slot: &Slot) {
     slot.runner.store(XLATE_NO.get(), Ordering::Release);
-    let mut notes = std::mem::take(&mut *locked(&slot.notes, L_NOTES));
+    let mut notes = std::mem::take(&mut *slot.notes.own());
     let before = REPLAYING.replace(list);
     let since = std::time::Instant::now();
     if crate::parwaits::extra() {
@@ -1670,7 +1674,7 @@ fn run(list: usize, slot: &Slot) {
     add(C_NOTES, notes.notes.len() as u64);
     crate::parwaits::mark(crate::parwaits::M_NOTES, notes.notes.len() as u64);
     add(C_RUN_NS, ns);
-    COUNTS[C_MOST_RUN_NS].fetch_max(ns, Ordering::Relaxed);
+    MOST_RUN_NS.fetch_max(ns, Ordering::Relaxed);
     for pin in notes.pins.drain(..) {
         crate::pipeline::unpin(pin as crate::object::This);
     }
@@ -1678,7 +1682,7 @@ fn run(list: usize, slot: &Slot) {
     notes.bound.clear();
     {
         // (Its vectors' memory goes back to the list for its next notes.)
-        let mut kept = locked(&slot.notes, L_NOTES);
+        let mut kept = slot.notes.own();
         if kept.notes.is_empty() && kept.pins.is_empty() {
             *kept = notes;
         }
@@ -1748,10 +1752,7 @@ pub(crate) fn settle(list: usize, slot: &Slot, why: &'static str, execute: bool)
                     let since = std::time::Instant::now();
                     if phase == NOTING {
                         add(C_CAUGHT_UP, 1);
-                        add(
-                            C_CAUGHT_NOTES,
-                            locked(&slot.notes, L_NOTES).notes.len() as u64,
-                        );
+                        add(C_CAUGHT_NOTES, slot.notes.own().notes.len() as u64);
                         let mut whys = WHY.lock().unwrap_or_else(|e| e.into_inner());
                         match whys.iter_mut().find(|w| w.0 == why) {
                             Some(w) => w.1 += 1,
@@ -1984,10 +1985,7 @@ pub(crate) fn report(frames: f64) {
             said.join("; ")
         );
     }
-    let c: Vec<f64> = COUNTS
-        .iter()
-        .map(|c| c.swap(0, Ordering::Relaxed) as f64)
-        .collect();
+    let c: [f64; 32] = std::array::from_fn(|i| COUNTS.take(i) as f64);
     let mut whys = std::mem::take(&mut *WHY.lock().unwrap_or_else(|e| e.into_inner()));
     whys.sort_by_key(|w| std::cmp::Reverse(w.1));
     let whys: Vec<String> = whys
@@ -2010,7 +2008,7 @@ pub(crate) fn report(frames: f64) {
         c[C_BY_WAITER] / frames,
         c[C_NOTES] / frames,
         c[C_RUN_NS] / 1e6 / frames,
-        c[C_MOST_RUN_NS] / 1e6,
+        MOST_RUN_NS.swap(0, Ordering::Relaxed) as f64 / 1e6,
         c[C_CAUGHT_UP] / frames,
         c[C_CAUGHT_NOTES] / frames,
         if whys.is_empty() {

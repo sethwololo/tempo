@@ -44,7 +44,7 @@
 //! indexed heaps keep what their first use copied.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
@@ -2380,6 +2380,11 @@ impl Shadow {
         self.uploaded.is_some()
     }
 
+    /// Whether it is, and a write lock on the object is open now.
+    pub(crate) fn uploaded_open(&self) -> bool {
+        self.uploaded.as_ref().is_some_and(|o| o.lock_open())
+    }
+
     /// Diagnostics (the bind path's repeat check, `crate::draw`): the buffer
     /// object this is the copy of.
     #[cfg(feature = "diagnostics")]
@@ -3921,11 +3926,14 @@ pub(crate) fn kept_report(frames: f64) {
     tracing::debug!(
         "the fed heap's copy found by address per frame: {:.0} by an answer the thread kept, {:.0} by the table \
          of title buffers; the table opened for a change {:.1} times a frame; copies made and let go, another \
-         thread's stored first or the buffer changed, {:.2} a frame",
+         thread's stored first or the buffer changed, {:.2} a frame; other copies found with no lock {:.0}, by the \
+         table {:.0}",
         n(0),
         n(1),
         opened.abs_diff(OPENED_SEEN.swap(opened, Ordering::Relaxed)) as f64 / frames,
-        LOST.swap(0, Ordering::Relaxed) as f64 / frames
+        LOST.swap(0, Ordering::Relaxed) as f64 / frames,
+        NEAR_ASKS[0].swap(0, Ordering::Relaxed) as f64 / frames,
+        NEAR_ASKS[1].swap(0, Ordering::Relaxed) as f64 / frames,
     );
 }
 
@@ -3953,6 +3961,105 @@ fn keep(answer: Kept) {
             kept[*next] = answer;
             *next = (*next + 1) % KEPT;
         }
+    });
+}
+
+/// How often an answer for addresses in each stretch of [`STRETCH`] bytes may have become another
+/// ([`answers_moved`]), stretches that hash alike together.
+static MOVED: [AtomicU32; 1 << 12] = [const { AtomicU32::new(0) }; 1 << 12];
+const STRETCH: u32 = 21;
+
+/// The count in [`MOVED`] of the stretch `address` is in.
+#[inline]
+fn moved_at(address: u64) -> &'static AtomicU32 {
+    &MOVED[((address >> STRETCH).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52) as usize]
+}
+
+/// The buffer that answers for addresses in `[start, end)`, or its copy, may be another from now on
+/// (`crate::descriptor::stage::changed`, which every change of the table is told to under its lock).
+pub(crate) fn answers_moved(start: u64, end: u64) {
+    if end <= start {
+        return;
+    }
+    let (first, last) = (start >> STRETCH, (end - 1) >> STRETCH);
+    if last - first >= MOVED.len() as u64 {
+        for count in &MOVED {
+            count.fetch_add(1, Ordering::Release);
+        }
+        return;
+    }
+    for stretch in first..=last {
+        moved_at(stretch << STRETCH).fetch_add(1, Ordering::Release);
+    }
+}
+
+/// An answer of [`lookup`] for a copy that is no fed heap's, as a thread keeps it ([`near_answer`]): every ask
+/// `[address, end)` with `from <= address < until` and `end <= self.end` finds it, as [`Kept`] says, while no change
+/// is told in the stretch the address lies in (`moved`, that of `from..until` the answer was given for): a buffer
+/// that would answer instead holds the address, so its change is told there.
+///
+/// It holds nothing: a copy the table let go is gone for the thread too.
+struct Near {
+    stretch: u64,
+    moved: u32,
+    from: u64,
+    until: u64,
+    end: u64,
+    copy: std::sync::Weak<Shadow>,
+}
+
+/// The places of a thread's [`Near`] answers, by address.
+const NEAR: usize = 1 << 11;
+
+thread_local! {
+    static NEAR_ANSWERS: std::cell::RefCell<Vec<Option<Near>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Asks answered by [`near_answer`], and those that went to the table (diagnostics builds).
+#[cfg(feature = "diagnostics")]
+static NEAR_ASKS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+
+#[inline]
+fn near_place(address: u64) -> usize {
+    const _: () = assert!(NEAR == 1 << 11);
+    ((address >> 8).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 53) as usize
+}
+
+/// The copy [`lookup`] would find for `[address, end)`, if the calling thread asked near there before and the table
+/// has not changed there since: with no lock and no walk of the table.
+fn near_answer(address: u64, end: u64) -> Option<Arc<Shadow>> {
+    let copy = NEAR_ANSWERS.with_borrow(|answers| {
+        let a = answers.get(near_place(address))?.as_ref()?;
+        (a.stretch == address >> STRETCH
+            && a.from <= address
+            && address < a.until
+            && end <= a.end
+            && a.moved == moved_at(address).load(Ordering::Acquire))
+        .then(|| a.copy.upgrade())
+        .flatten()
+    });
+    // (A buffer object that left its class gets a copy of another kind at its next ask of the table.)
+    let copy = copy.filter(|c| c.uploaded.as_ref().is_none_or(|o| o.in_class()));
+    #[cfg(feature = "diagnostics")]
+    NEAR_ASKS[usize::from(copy.is_none())].fetch_add(1, Ordering::Relaxed);
+    copy
+}
+
+/// The calling thread keeps the table's answer for `address`, given with the table's read lock held.
+fn keep_near(address: u64, from: u64, until: u64, end: u64, copy: &Arc<Shadow>) {
+    let answer = Near {
+        stretch: address >> STRETCH,
+        moved: moved_at(address).load(Ordering::Acquire),
+        from,
+        until,
+        end,
+        copy: Arc::downgrade(copy),
+    };
+    NEAR_ANSWERS.with_borrow_mut(|answers| {
+        if answers.is_empty() {
+            answers.resize_with(NEAR, || None);
+        }
+        answers[near_place(address)] = Some(answer);
     });
 }
 
@@ -4830,6 +4937,10 @@ pub(crate) fn found(address: u64, len: u64) -> Option<Found> {
             kept.retain(|k| k.opened == opened);
         }
     });
+    if let Some(copy) = near_answer(address, end) {
+        note_small(&copy);
+        return Some(Found::Shared(copy));
+    }
     lookup(address, len, end).map(Found::Shared)
 }
 
@@ -5301,6 +5412,7 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
                 match &entry.object {
                     // A buffer object in its class: its copy as made.
                     Some(object) if object.in_class() => {
+                        keep_near(address, from, until, entry.end, shadow);
                         waited_note(waited, shadow, address, end, false);
                         return Some(shadow.clone());
                     }
@@ -5308,6 +5420,9 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
                     // replaced (below), the mirrored copy.
                     Some(_) if shadow.uploaded.is_some() => {}
                     _ => {
+                        if !shadow.fed {
+                            keep_near(address, from, until, entry.end, shadow);
+                        }
                         note_small(shadow);
                         waited_note(waited, shadow, address, end, false);
                         return Some(shadow.clone());
