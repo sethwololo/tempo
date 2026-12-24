@@ -246,7 +246,7 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
         // The cache's name, and what it holds under it, wrapped: the row is as high as its
         // lines in the language in use.
         let gaps = 2.0 * ui.spacing().item_spacing.x;
-        let w_name = (ui.available_width() - 20.0 - gaps) * 0.60;
+        let w_name = (ui.available_width() - gaps) * 0.60;
         let about = ui
             .painter()
             .layout(
@@ -257,7 +257,10 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
             )
             .size()
             .y;
-        row(ui, i, (about + 30.0).max(60.0), |ui| {
+        let height = (about + 30.0).max(60.0);
+        // Over the name, so that it and the lines under it stand in the middle, as the button.
+        let over = (height - about - 21.0) / 2.0;
+        row(ui, height, |ui| {
             // (its size over its files, in one cell: side by side they have no room in a
             // narrow window)
             let gaps = 2.0 * ui.spacing().item_spacing.x;
@@ -266,6 +269,7 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
             cell(ui, w_name, |ui| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space(over);
                     ui.label(RichText::new(c.label()).color(colour::IVORY));
                     ui.add(
                         egui::Label::new(RichText::new(c.about()).size(12.5).color(colour::DIM))
@@ -278,12 +282,13 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
                     cell(ui, w_size, |ui| {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.add_space(over);
                             ui.label(
                                 RichText::new(format!("{:.2} GB", sizes[i].0 as f64 / 1e9))
                                     .monospace()
                                     .color(colour::IVORY),
                             );
-                            let files = trf("launcher.shaders.files", &[&thousands(sizes[i].1)]);
+                            let files = trf("common.files", &[&thousands(sizes[i].1)]);
                             let files = RichText::new(files).size(12.5).color(colour::DIM);
                             ui.add(egui::Label::new(files).truncate());
                         });
