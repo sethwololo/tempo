@@ -1,9 +1,10 @@
 //! System: what a player visits once in a while, in tabs. The shaders and
 //! their caches (`super::shaders`), the vendors' runtimes
 //! (`super::components`), this computer against what the layer needs
-//! (`crate::system`), tempo's updates (`super::updates`), the launcher itself (its version,
-//! the desktop shortcut), and, where the folder of replacement shaders holds any, the
-//! switch that turns them on (`tempo_core::replacements`).
+//! (`crate::system`), where tempo keeps its files (`super::folders`), tempo's updates
+//! (`super::updates`), the launcher itself (its version, the desktop shortcut), and, where the
+//! folder of replacement shaders holds any, the switch that turns them on
+//! (`tempo_core::replacements`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -23,6 +24,7 @@ pub enum Tab {
     Shaders,
     Components,
     Computer,
+    Folders,
     Updates,
     About,
     /// Shown only where the folder of replacement shaders holds any.
@@ -35,6 +37,7 @@ impl Tab {
             Tab::Shaders => tr("common.shaders"),
             Tab::Components => tr("launcher.system.components"),
             Tab::Computer => tr("launcher.system.this_computer"),
+            Tab::Folders => tr("launcher.system.folders"),
             Tab::Updates => tr("common.updates"),
             Tab::About => tr("launcher.system.about"),
             Tab::Developer => tr("launcher.system.developer"),
@@ -96,6 +99,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         Tab::Shaders,
         Tab::Components,
         Tab::Computer,
+        Tab::Folders,
         Tab::Updates,
         Tab::About,
     ];
@@ -114,6 +118,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         Tab::Computer => scrolled(ui, |ui| {
             card(ui, |ui| computer(app, ui, &ctx, false));
         }),
+        Tab::Folders => scrolled(ui, |ui| super::folders::ui(app, ui)),
         Tab::Updates => scrolled(ui, |ui| super::updates::ui(app, ui)),
         Tab::About => scrolled(ui, |ui| about(app, ui)),
         Tab::Developer => scrolled(ui, |ui| card(ui, |ui| replacement_shaders(app, ui))),
