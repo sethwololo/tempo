@@ -8,8 +8,9 @@
 //! changes to the tiers' values are not taken: the tiers stay the title's.
 //!
 //! Also this tree's own: when the reflections leave a full-size trace for a half-size one, their
-//! first pair of tile arrays gets back its own tiles, which the title left behind, and the least
-//! spacing of the screen probes is forgotten at each reset, as larp-frontier's full-res Q3 does
+//! first pair of tile arrays gets back its own tiles, which the title left behind (or is emptied,
+//! where the title started at full size and never made them), and the least spacing of the screen
+//! probes is forgotten at each reset, as larp-frontier's full-res Q3 does
 //! (`docs/notes/rt-quality-tiers.md`).
 //!
 //! What is this tree's own: a tier's row holds three fields that are 1 where the reflections
@@ -230,19 +231,23 @@ fn slot(first: u64, second: u64) -> Slot {
     }
 }
 
-/// The first array of each pair given back its own tiles where it holds the second's and its own
-/// are known, and its own kept where it holds them; how many slots were given back.
+/// The first array of each pair given back its own tiles where it holds the second's, or nothing
+/// where it never had its own, and its own kept where it holds them; how many slots were given
+/// back, and how many made empty.
 ///
 /// A full-size trace has the reset copy the second array's tiles into the first and leaves the
 /// first's own where they are, neither freed nor used. A half-size trace has it make the first's
 /// again from what the first holds, and given the second's it keeps them: both arrays would
 /// then name the same tiles at the half size, a grid of light squares over every reflection.
+/// A title that started with a full-size trace (the ultra tier in its settings) has made no
+/// tiles of the first's own: found empty, as at a start, the reset makes them.
 ///
 /// # Safety
-/// `base` is the image `p` is of, with the title's reset or teardown not yet past its entry.
-unsafe fn own_tiles(base: usize, p: &RtTiers) -> u32 {
-    let mut n = 0;
-    for (own, [a, b]) in OWN.iter().zip(p.tiles) {
+/// `base` is the image `tiles` ([`RtTiers::tiles`]) are of, with the title's reset or teardown not
+/// yet past its entry.
+unsafe fn own_tiles(base: usize, tiles: [[usize; 2]; 2]) -> [u32; 2] {
+    let mut n = [0; 2];
+    for (own, [a, b]) in OWN.iter().zip(tiles) {
         for (k, own) in own.iter().enumerate() {
             let at = base + a + k * 8;
             // SAFETY: the caller's: the build's tile arrays, three u64 each.
@@ -252,11 +257,9 @@ unsafe fn own_tiles(base: usize, p: &RtTiers) -> u32 {
                 Slot::Own(x) => own.store(x, Relaxed),
                 Slot::Shared(_) => {
                     let x = own.load(Relaxed);
-                    if x != 0 {
-                        // SAFETY: as above.
-                        unsafe { write(at, x) };
-                        n += 1;
-                    }
+                    // SAFETY: as above.
+                    unsafe { write(at, x) };
+                    n[usize::from(x == 0)] += 1;
                 }
             }
         }
@@ -298,11 +301,12 @@ unsafe extern "C" fn resetting(regs: *mut tempo_loader::callhook::Regs) {
         if SPACING_OK.load(Relaxed) {
             write(base + p.least_spacing, SPACING);
         }
-        let n = own_tiles(base, p);
-        if n > 0 && PUT_BACK.fetch_add(1, Relaxed) < 4 {
+        let [given_back, emptied] = own_tiles(base, p.tiles);
+        if given_back + emptied > 0 && PUT_BACK.fetch_add(1, Relaxed) < 4 {
             tracing::info!(
-                n,
-                "reflections: their first tile arrays held the second's after a full-size trace; given back their own"
+                given_back,
+                emptied,
+                "reflections: their first tile arrays held the second's after a full-size trace; given back their own, or emptied for the reset to make them"
             );
         }
     }
@@ -316,27 +320,14 @@ unsafe extern "C" fn tearing_down(_regs: *mut tempo_loader::callhook::Regs) {
         return;
     };
     // SAFETY: the build `install` checked; the title's thread at the teardown's entry.
-    unsafe { own_tiles(base, p) };
-    let mut cleared = 0;
-    for [a, b] in p.tiles {
-        for k in 0..3 {
-            // SAFETY: the build's tile arrays, three u64 each.
-            unsafe {
-                let x: u64 = read(base + a + k * 8);
-                if x != 0 && x == read::<u64>(base + b + k * 8) {
-                    write(base + a + k * 8, 0u64);
-                    cleared += 1;
-                }
-            }
-        }
-    }
+    let [_, emptied] = unsafe { own_tiles(base, p.tiles) };
     // What the teardown frees is no longer the first arrays' own.
     for own in OWN.iter().flatten() {
         own.store(0, Relaxed);
     }
-    if cleared > 0 && CLEARED.fetch_add(1, Relaxed) < 4 {
+    if emptied > 0 && CLEARED.fetch_add(1, Relaxed) < 4 {
         tracing::info!(
-            cleared,
+            emptied,
             "reflections: their teardown would have freed tiles two arrays share twice, and the first's own are not known; cleared in the first"
         );
     }
@@ -496,6 +487,46 @@ mod tests {
         assert_eq!(slot(0, 5), Slot::Empty);
         assert_eq!(slot(4, 5), Slot::Own(4));
         assert_eq!(slot(5, 5), Slot::Shared(5));
+    }
+
+    /// The tiles through the resets of a title that starts at a half-size trace and of one that
+    /// starts at a full-size one: at the half size the two arrays never name the same tile.
+    #[test]
+    fn the_arrays_name_different_tiles_at_the_half_size_wherever_the_title_started() {
+        // Two pairs of arrays of three, as `RtTiers::tiles` places them.
+        const TILES: [[usize; 2]; 2] = [[0, 64], [32, 96]];
+        let mut mem = [0u64; 16];
+        let base = mem.as_mut_ptr() as usize;
+        let at = |place: usize, k: usize| base + place + k * 8;
+        let mut made = 0;
+        // SAFETY: inside `mem`, which nothing else reads meanwhile.
+        let mut reset = |full: bool| unsafe {
+            let changed = own_tiles(base, TILES);
+            for [a, b] in TILES {
+                for k in 0..3 {
+                    for place in [b, a] {
+                        // The title's: the second's always made, the first's at the half size.
+                        if read::<u64>(at(place, k)) == 0 && (place == b || !full) {
+                            made += 1;
+                            write(at(place, k), made);
+                        }
+                    }
+                    if full {
+                        write(at(a, k), read::<u64>(at(b, k)));
+                    }
+                    let same = read::<u64>(at(a, k)) == read::<u64>(at(b, k));
+                    assert_eq!(same, full);
+                }
+            }
+            changed
+        };
+        // Started at full size: no tiles of the first's own to give back, then its own.
+        assert_eq!(reset(true), [0, 0]);
+        assert_eq!(reset(true), [0, 6]);
+        assert_eq!(reset(false), [0, 6]);
+        assert_eq!(reset(true), [0, 0]);
+        assert_eq!(reset(false), [6, 0]);
+        assert_eq!(reset(false), [0, 0]);
     }
 
     #[test]

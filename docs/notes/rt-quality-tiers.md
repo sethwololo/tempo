@@ -212,6 +212,13 @@ second's, the reset keeps them (the same six pointers stay after it) and the pic
 squares, through two changes to `ultra` and back. The teardown frees both arrays of each pair:
 given back the first's own there too, each tile is freed once.
 
+A title that starts at the ultra tier (the row at `ultra` in the settings, as the "Beyond the
+consoles" preset has it) has never made tiles of the first arrays' own: they were empty at its
+first reset, a full-size one, which put the second's there. There is nothing to give back, and at
+the first live change to a lower tier the squares come: on glass the reflection shows in one tile of
+each 2x2 alone, and tiles with other parts of the scene float over the rest. Made empty at the
+reset's entry, as they are at a start, the first arrays get tiles of their own from the reset.
+
 The i32 at `<exe>+0x6B4DC88` holds 32 when the title starts; the ultra tier makes it 8, and
 back at the medium tier it stays 8. The frame then keeps the cost of four of the global
 illumination's programs that the medium tier does not run (`8cb27ccf2d50c606`,
@@ -227,5 +234,8 @@ process this tree started) and the pictures; the reset's code read where it writ
 arrays (`<exe>+0x1EECDF0` to `<exe>+0x1EECE96`); the title's whole data section read at each
 state, and the card's time by program (`TEMPO_CARD_TIMES=1`, `TEMPO_CARD_MARKS=off`). That `<exe>+0x6B4DC88` is the probes' spacing
 and only ever shrinks: larp-frontier `crates/larp-hle/src/rtultra.rs`.
+The start at the ultra tier: 2026-12-24, the same card, 2560x1440 with DLSS quality and Ray
+Reconstruction, a hotel's balcony by its glass door, a script's camera, `ultra` to `high` from the
+F10 menu: the pictures before the change and after it, without and with the arrays emptied.
 Used by: `tempo_hle::rtrays` (`own_tiles`, `RtTiers::least_spacing`).
 
