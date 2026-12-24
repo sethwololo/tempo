@@ -159,6 +159,23 @@ Source: observed — 2026-12-21, on an RTX 4090, at 2560x1440 rendered at 1/1 wi
 upscaler, the scenes held by a VISE script.
 Used by: `tempo_game::settings::layout` (the options on no page).
 
+## The lights' ray-traced shadows turned on in a run that began without them close the title
+
+`rt_local_shadows` goes to the title's settings manager at once like its neighbours, and nothing
+happens until the title's next frame reset (any option with `When::Reset`, `local_shadow_quality`
+for one). Then the title reads address 0x34 at `<exe>+0x4EAB9B4` and ends. The title makes the pool
+of these shadows once, as it starts: one place where the row is off, 33 where it is on. A run that
+began with the row on takes every change of it, off and on again, through any number of resets.
+
+So in a run that began with it off, turning it on is kept for the next start.
+
+Source: observed — 2026-12-24, a hotel room by night with ten lamps, the row at its default at the
+start: `medium`, `high`, `ultra` from the F10 menu, then `local_shadow_quality` to `ultra`: the
+title closed at the reset (0xC0000005). The same without that last change ran on for a minute; runs
+that began at `medium` and `high` went through one to eight resets. The pool and its sizes:
+larp-frontier, as funk-larp's f4785db carries it (GPL-3.0-or-later), after sov87's larp-rt-ultra.
+Used by: `tempo_hle::settings` (`Opt::when`).
+
 ## The language is the player's, from the first start
 
 The title asks the system for the language of its texts, and keeps the one it had when the player's
