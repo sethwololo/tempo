@@ -2007,6 +2007,18 @@ pub fn on_every_report(report: fn()) {
     let _ = ON_EVERY_REPORT.set(report);
 }
 
+/// What else reports with each second's lines ([`each_second`]).
+static EACH_SECOND: Mutex<Vec<fn(f64)>> = Mutex::new(Vec::new());
+
+/// Has `report` called with each second's lines of the log, with how many
+/// frames it is about.
+pub fn each_second(report: fn(f64)) {
+    EACH_SECOND
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(report);
+}
+
 /// What each of the layer's threads that does a frame's work beside the
 /// title's threads calls first (`tempo-hle`'s placement: binds it where
 /// the title's threads run).
@@ -9874,6 +9886,9 @@ impl Meter {
         ]);
         crate::hostmem::second();
         crate::drivercache::second();
+        for report in EACH_SECOND.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            report(frames);
+        }
         crate::heapfeed::line(frames);
         copy_line(frames);
         presents_ahead_line();
