@@ -134,6 +134,17 @@ pub(crate) fn host_shader_unpromoted(container: &[u8]) -> Result<HostShader, Str
     translation(container, "shader-unpromoted.dxil", translate)
 }
 
+/// [`host_shader_quad_masked`]'s with no such binding either, for a pipeline
+/// whose stages do not fit one root signature together (`crate::pipeline`
+/// `Runs::QuadMaskedUnpromoted`): an entry of its own.
+pub(crate) fn host_shader_quad_masked_unpromoted(container: &[u8]) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| {
+        tempo_shader::emit::without_promotion(|| tempo_shader::emit::translate_quad_masked(c))
+            .map_err(|e| e.to_string())
+    };
+    translation(container, "shader-quad-mask-unpromoted.dxil", translate)
+}
+
 fn translation(
     container: &[u8],
     id: &'static str,

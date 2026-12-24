@@ -64,6 +64,9 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// The program, and its quad mask variant, with fewer bindings
+    /// ([`Shader::unpromoted`]).
+    unpromoted: [OnceLock<Option<Translated>>; 2],
     /// Part of the title's culling chain (`crate::cullfirst`, `TEMPO_CULL_FIRST`).
     pub(crate) cull: bool,
     /// One of the title's final composite programs (`crate::postfx`).
@@ -115,6 +118,7 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 container: bytes.to_vec(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
+                unpromoted: [const { OnceLock::new() }; 2],
                 cull: crate::cullfirst::of_container(stage, bytes),
                 composite: crate::postfx::is_composite(stage, &full.to_hex()[..16]),
                 shape: crate::start_screen::is_shape(stage, &full.to_hex()[..16]),
@@ -273,6 +277,39 @@ impl Shader {
         })
     }
 
+    /// The translation a stage of a host pipeline runs.
+    pub(crate) fn runs(&self, runs: Runs) -> Option<&Translated> {
+        match runs {
+            Runs::Program => self.translated(),
+            Runs::QuadMasked => self.quad_translated(),
+            Runs::Unpromoted => self.unpromoted(false),
+            Runs::QuadMaskedUnpromoted => self.unpromoted(true),
+        }
+    }
+
+    /// The program's translation with no table view or image read through a
+    /// binding of its own (with `quad`, its quad mask variant's), made on
+    /// first use: for a pipeline whose stages' bindings do not fit one root
+    /// signature together ([`Runs::fewer`]). None for a program that does not
+    /// translate and for a replacement, which has the one interface.
+    fn unpromoted(&self, quad: bool) -> Option<&Translated> {
+        timed(&self.unpromoted[usize::from(quad)], || {
+            if self.translated()?.replaced {
+                return None;
+            }
+            let form = if quad {
+                Form::QuadMaskedUnpromoted
+            } else {
+                Form::Unpromoted
+            };
+            translate(&self.container, form)
+                .inspect_err(|e| {
+                    tracing::warn!(hash = %self.hash, error = %e, "translation with fewer bindings: not made");
+                })
+                .ok()
+        })
+    }
+
     /// A pixel program's quad mask variant, made on first use: its translation
     /// that begins by killing the pixels the draw's quad sample mask leaves out
     /// and is depth-tested after it runs
@@ -399,6 +436,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         container: Vec::new(),
         translated,
         quad: OnceLock::new(),
+        unpromoted: [const { OnceLock::new() }; 2],
         cull: first.cull,
         composite: first.composite,
         shape: first.shape,
@@ -423,6 +461,33 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
     Some(native_half(host, programs))
 }
 
+/// Which translation of its program a stage of a host pipeline runs
+/// ([`Shader::runs`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Runs {
+    Program,
+    /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
+    QuadMasked,
+    /// A pixel program's translation with fewer bindings ([`Shader::unpromoted`]):
+    /// each stage is translated for its share of a root signature's 64 dwords
+    /// (`tempo_shader::emit::root_budget`), and a vertex program whose user data
+    /// alone takes more than its own leaves less than the pixel program's.
+    Unpromoted,
+    /// The same of its quad mask variant.
+    QuadMaskedUnpromoted,
+}
+
+impl Runs {
+    /// The same program with fewer bindings, if it has a translation that takes fewer.
+    fn fewer(self) -> Option<Runs> {
+        match self {
+            Runs::Program => Some(Runs::Unpromoted),
+            Runs::QuadMasked => Some(Runs::QuadMaskedUnpromoted),
+            Runs::Unpromoted | Runs::QuadMaskedUnpromoted => None,
+        }
+    }
+}
+
 /// Which translation of a container [`translate`] makes.
 #[derive(Clone, Copy)]
 enum Form {
@@ -433,8 +498,10 @@ enum Form {
     QuadMasked,
     /// The translation with no table view or image read through a binding of
     /// its own (`tempo_shader::emit::without_promotion`): the interface a
-    /// replacement was made against.
+    /// replacement was made against, and the one of [`Runs::Unpromoted`].
     Unpromoted,
+    /// The quad mask variant made so ([`Runs::QuadMaskedUnpromoted`]).
+    QuadMaskedUnpromoted,
     /// A program's Ray Reconstruction variant
     /// (`tempo_shader::emit::translate_rr_variant`).
     RayReconstruction,
@@ -454,6 +521,9 @@ fn translate(container: &[u8], form: Form) -> Result<Translated, String> {
         Form::Plain => crate::shader_cache::host_shader(container)?,
         Form::QuadMasked => crate::shader_cache::host_shader_quad_masked(container)?,
         Form::Unpromoted => crate::shader_cache::host_shader_unpromoted(container)?,
+        Form::QuadMaskedUnpromoted => {
+            crate::shader_cache::host_shader_quad_masked_unpromoted(container)?
+        }
         Form::RayReconstruction => crate::shader_cache::host_shader_rr_variant(container)?,
     };
     Ok(native_half(host, programs))
@@ -723,6 +793,7 @@ pub(crate) fn rr_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
             container: program.container.clone(),
             translated,
             quad: OnceLock::new(),
+            unpromoted: [const { OnceLock::new() }; 2],
             cull: program.cull,
             composite: program.composite,
             shape: program.shape,

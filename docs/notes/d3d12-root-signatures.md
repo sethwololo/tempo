@@ -29,3 +29,19 @@ https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-d3d12serializ
 https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_root_signature_flags,
 https://learn.microsoft.com/en-us/windows/win32/api/d3dcommon/nn-d3dcommon-id3d10blob.
 Used by: `tempo_gpu::root::{D3D12SerializeVersionedRootSignature, CreateRootSignature, decode}`.
+
+## Two stages translated each for its share may still pass a root signature's 64 dwords
+
+A root signature holds at most 64 dwords: a root constant takes one, a root descriptor two, a
+descriptor table one. The translator gives a graphics pipeline's pixel stage 36 of them and its
+vertex or mesh stage 28 (`tempo_shader::emit::root_budget`), and views of tables take bindings of
+their own (promoted bindings) only while the stage stays inside its share. A vertex program can take
+more than its share by what it reads alone: seven of the title's take 31. With a pixel program of 35
+the pair is 66, and `CreateRootSignature` refuses it (`E_INVALIDARG`; the serializer does not). Such
+a pipeline's pixel stage runs its translation with no promoted binding.
+
+Source: public:
+https://learn.microsoft.com/en-us/windows/win32/direct3d12/root-signature-limits; observed on
+2026-12-24: the nine refusals of a run and each stage's dwords in the log; in a club full of people
+some 60 of 7,700 draws a frame were dropped for them, and none is with the change.
+Used by: `tempo_gpu::pipeline::Runs`.
