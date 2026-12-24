@@ -2122,6 +2122,31 @@ struct Loading {
     /// upload and exchange (its texture is in its resting state from then).
     unsent: Option<Unsent>,
     sent: bool,
+    /// The start of its memory as placed, for a texture one row high
+    /// ([`rows_start`]): what [`memory_start`] is asked for.
+    start: Option<Box<[u8]>>,
+}
+
+/// The bytes of the table of rows the title reads itself at the start of a
+/// loaded texture's memory (`apps/tempo` `mips.rs` `rows_from_memory`), in a
+/// texture `width` wide: `width >> (8 - (width & 7))` rows of `0x100 >>
+/// (width & 7)` dwords.
+pub fn rows_bytes(width: u32) -> usize {
+    let k = width & 7;
+    4 * (width >> (8 - k)) as usize * (0x100u32 >> k) as usize
+}
+
+/// That table's bytes out of a loaded texture's memory `bytes`, kept on this
+/// side for a texture one row high, as every texture the title read so was:
+/// it asks for them up to 2 s after the place, when the texture is the
+/// card's alone, and read back from there its thread stood 6 to 10 ms behind
+/// the graphics queue (docs/notes/long-frames-driving.md).
+fn rows_start((width, height): (u32, u32), bytes: &[u8]) -> Option<Box<[u8]>> {
+    let len = rows_bytes(width);
+    if height != 1 || len == 0 {
+        return None;
+    }
+    bytes.get(..len).map(Into::into)
 }
 
 /// A loaded handle's upload memory, kept until its upload is on the queue.
@@ -2187,6 +2212,7 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
             objects: 0,
             unsent: None,
             sent: false,
+            start: None,
         })),
     };
     let mut ops = Vec::new();
@@ -2197,6 +2223,10 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
             // by the storage read before the place.
             let bytes =
                 unsafe { std::slice::from_raw_parts(l.memory as *const u8, l.size as usize) };
+            if let Some(loading) = record.loaded.as_mut() {
+                let desc = &shape.layout().desc;
+                loading.start = rows_start((desc.width, desc.height), bytes);
+            }
             let mips = shape.layout().desc.mips;
             let d = detile(
                 shape,
@@ -2625,14 +2655,25 @@ pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
 /// The first `len` bytes of loaded handle `handle`'s memory as the title
 /// placed them (fewer where the texture is smaller), for title code that
 /// reads a texture's memory itself, with no layout object (`apps/tempo`
-/// `mips.rs` `rows_from_memory`): the plain images ([`level_image`]) of the
-/// levels that begin there, each put back by the layout the bytes came in
+/// `mips.rs` `rows_from_memory`): the bytes kept at the place
+/// ([`rows_start`]), else the plain images ([`level_image`]) of the levels
+/// that begin there, each put back by the layout the bytes came in
 /// (`tempo_formats::texture::Layout::tile`). What the layout leaves
 /// between levels is zero. None, with the premise said: not a live loaded
 /// handle, a level's image not to be had, a layout with no address for an
 /// element.
 pub fn memory_start(handle: u64, len: usize) -> Option<Vec<u8>> {
     let _zone = tempo_tracy::zone!("mips: a loaded texture's memory rebuilt");
+    // (Not with a resource object: the title's lists may have changed the
+    // texture, and `level_image` says so.)
+    let kept = with_mips(|m| {
+        let l = record(m, handle).ok()?.loaded.as_ref()?;
+        let start = l.start.as_ref().filter(|_| l.objects == 0)?;
+        Some(start.get(..len)?.to_vec())
+    });
+    if kept.is_some() {
+        return kept;
+    }
     let layout = with_mips(|m| match record(m, handle) {
         Ok(r) if r.loaded.is_some() => r.shown.as_ref().map(|(_, shape, _)| shape.layout().clone()),
         _ => None,
@@ -3142,5 +3183,25 @@ pub(crate) fn line(frames: f64) {
             "mip handles: premises found wrong since the start (each said once): {}",
             all.join("; ")
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_texture_one_row_high_keeps_its_rows() {
+        // 2048 wide: 8 rows of 256 dwords; 129 wide: one row of 128.
+        assert_eq!(rows_bytes(2048), 8 * 256 * 4);
+        assert_eq!(rows_bytes(129), 128 * 4);
+        assert_eq!(rows_bytes(64), 0);
+        let memory: Vec<u8> = (0..1024).map(|i| i as u8).collect();
+        assert_eq!(rows_start((256, 1), &memory).unwrap()[..], memory[..]);
+        assert_eq!(rows_start((129, 1), &memory).unwrap()[..], memory[..512]);
+        assert!(rows_start((256, 256), &memory).is_none());
+        assert!(rows_start((64, 1), &memory).is_none());
+        // Fewer bytes than the rows take: rebuilt when asked for.
+        assert!(rows_start((2048, 1), &memory).is_none());
     }
 }

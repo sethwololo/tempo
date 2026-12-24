@@ -2753,8 +2753,8 @@ const ROW_END: u32 = 0xFFFF_BBFF;
 /// the texture's memory field (+0x18), linearly, with no layout object:
 /// `width >> (8 - (width & 7))` rows of `0x100 >> (width & 7)` dwords, each
 /// up to the first [`ROW_END`]. A loaded texture's field holds a handle, and
-/// the bytes are the layer's rebuilding of the memory's start as it was
-/// placed (`layer::memory_start`, kept by handle); any other texture is
+/// the bytes are the memory's start as it was placed
+/// (`layer::memory_start`, kept by handle); any other texture is
 /// read where its memory is, as the title does. (A tracked texture's field
 /// is 0 on the console too, and the title passes over it.)
 extern "system" fn rows_from_memory(object: u64) {
@@ -2834,7 +2834,7 @@ extern "system" fn rows_from_memory(object: u64) {
         // layer, by its handle.
         let memory = get::<u64>(tex + 0x18);
         let placed = if layer::is_loaded(memory) {
-            Some(rows_memory(memory, 4 * rows as usize * row_len as usize))
+            Some(rows_memory(memory, layer::rows_bytes(width)))
         } else if layer::is_handle(memory) {
             unreached(
                 0x1_4404_D956,
