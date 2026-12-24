@@ -337,7 +337,8 @@ Also on by default, each with a way to turn it off:
   (2cf1ff7), a `controls.ini` that is not UTF-8 (db2e75e), and the seat and
   weapon reads behind them.
 - **larpcity/larp's DualSense work** (Mert Bak and contributors, after lobomfz/VIctory-xmem#273; GPL-3.0-or-later): PS5 adaptive triggers and strength, the R2 vehicle notch, the PS5 rumble curve, the title's light bar (also on a DualShock 4), USB haptics, the touchpad and the release on connect, disconnect and exit.
-- **jaxe** (GPL-3.0): the in-place copy method (`TEMPO_INPLACE`).
+- **jaxe** (GPL-3.0): the in-place copy method (`TEMPO_INPLACE`; since 0.6.0 the memory is opened by address,
+  after CoinTosser).
 - **[Opus](https://opus-codec.org/)** by Xiph.Org and its contributors
   (BSD-3-Clause): libopus 1.5.2, in `third-party/opus-1.5.2`.
 - **[libdeflate](https://github.com/ebiggers/libdeflate)** by Eric Biggers
