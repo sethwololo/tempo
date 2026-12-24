@@ -98,6 +98,17 @@ pub struct ShadersPage {
     was_clearing: bool,
 }
 
+#[cfg(test)]
+impl ShadersPage {
+    /// The page with its caches counted already (tests' pictures).
+    pub fn counted(sizes: Vec<(u64, u64)>) -> ShadersPage {
+        ShadersPage {
+            sizes: Some(Arc::new(OnceLock::from(sizes))),
+            ..Default::default()
+        }
+    }
+}
+
 /// Counts the caches' sizes on a thread: the pipelines are tens of
 /// thousands of files.
 fn count(cache: &Path, ctx: &egui::Context) -> Arc<OnceLock<Sizes>> {

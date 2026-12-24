@@ -132,7 +132,7 @@ fn message_box(text: &str) {
     };
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Page {
     Play,
     Settings,
@@ -656,14 +656,15 @@ impl App {
                     );
                     return;
                 }
-                match self.page {
+                // Each under an id of its own: how far one was scrolled is not where another opens.
+                ui.push_id(self.page, |ui| match self.page {
                     Page::Play => pages::play::ui(self, ui),
                     Page::Profiles => pages::profiles::ui(self, ui),
                     Page::Settings => pages::settings::ui(self, ui),
                     Page::Mods => pages::mods::ui(self, ui),
                     Page::System => pages::system::ui(self, ui),
                     Page::Logs => pages::logs::ui(self, ui),
-                }
+                });
             });
         if self.choices != before {
             if let Ok(data) = &self.data

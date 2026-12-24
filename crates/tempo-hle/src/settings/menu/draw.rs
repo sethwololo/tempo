@@ -492,7 +492,7 @@ fn options(painter: &egui::Painter, place: Rect, view: &View, hits: &mut Vec<(Re
                 if *child {
                     painter.vline(
                         row.left() - 8.0,
-                        row.top() - 4.0..=row.bottom() - 4.0,
+                        row.y_range(),
                         Stroke::new(2.0_f32, colour::LINE_STRONG),
                     );
                 }

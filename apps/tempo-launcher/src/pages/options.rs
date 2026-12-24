@@ -290,7 +290,7 @@ pub fn row(ui: &mut egui::Ui, o: &Options, p: &Placed, look: Look) -> Did {
     if look.child {
         ui.painter().vline(
             row.left(),
-            row.top() - 4.0..=row.bottom() - 4.0,
+            row.y_range(),
             Stroke::new(2.0_f32, colour::LINE_STRONG),
         );
     }
