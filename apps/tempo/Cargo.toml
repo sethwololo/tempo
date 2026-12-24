@@ -2,7 +2,7 @@
 name = "tempo"
 description = "Command-line front end: inspect, census, convert, run."
 # Its own, not the workspace's: CONTRIBUTING.md, "Versions and releases".
-version = "0.6.1"
+version = "0.6.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
