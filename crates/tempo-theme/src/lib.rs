@@ -281,8 +281,9 @@ pub fn metronome(painter: &egui::Painter, rect: Rect, time: f64) {
     painter.extend(mark_shapes(rect, lean_at(time)));
 }
 
-/// The needle's lean at `time`.
-fn lean_at(time: f64) -> f32 {
+/// The needle's lean at `time` of its beat, in radians from upright: for the start screen, which
+/// draws the metronome on the card.
+pub fn lean_at(time: f64) -> f32 {
     LEAN * (time / BEAT * std::f64::consts::PI).sin() as f32
 }
 

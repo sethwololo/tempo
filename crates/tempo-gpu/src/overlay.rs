@@ -535,7 +535,7 @@ fn cell_font(ui: &egui::Ui) -> f32 {
 }
 
 /// Where a laid-out line's baseline is, below its top.
-fn baseline(galley: &egui::Galley) -> f32 {
+pub(crate) fn baseline(galley: &egui::Galley) -> f32 {
     galley
         .rows
         .first()

@@ -3817,6 +3817,61 @@ impl State {
         }
     }
 
+    /// After an indexed draw of [`crate::start_screen::INDICES`] from `first` recorded into
+    /// `list`: where it painted the ground of the title's start screen, tempo's own over it
+    /// (`crate::start_screen`), before the title writes there.
+    fn after_start_ground(&mut self, list: &HostList, first: u32, base: i32) {
+        if !crate::start_screen::on() || !self.paints_start_ground(first, base) {
+            return;
+        }
+        let Some(record) = self.target_views.first().copied() else {
+            return;
+        };
+        let Some(target) = crate::resource::host_resource(record.resource) else {
+            return;
+        };
+        if crate::start_screen::record(list, target, record.desc()) {
+            self.after_foreign(list);
+        }
+    }
+
+    /// Whether an indexed draw of that many, from `first`, paints the start screen's ground: by
+    /// its program, its vertices and its place, read from title memory.
+    fn paints_start_ground(&self, first: u32, base: i32) -> bool {
+        use crate::start_screen::{INDICES, VERTEX, VERTICES};
+        let Some(pipeline) = crate::pipeline::host_pipeline(self.pipeline as This) else {
+            return false;
+        };
+        let (index, vertex) = (self.index, self.vertex[0]);
+        if !pipeline.stages.iter().any(|s| s.shader.shape)
+            || index.format != 57 // R16_UINT
+            || vertex.stride as usize != VERTEX
+        {
+            return false;
+        }
+        let mut indices = [0u8; INDICES as usize * 2];
+        let from = index.address + u64::from(first) * 2;
+        if !crate::host::read_into(from as *const u8, &mut indices) {
+            return false;
+        }
+        let Some(lowest) = crate::start_screen::lowest(&indices) else {
+            return false;
+        };
+        let Some(from) = (i64::from(base) + i64::from(lowest))
+            .checked_mul(VERTEX as i64)
+            .and_then(|past| vertex.address.checked_add_signed(past))
+        else {
+            return false;
+        };
+        let mut vertices = [0u8; VERTICES * VERTEX];
+        crate::host::read_into(from as *const u8, &mut vertices)
+            && crate::start_screen::is_ground(&vertices)
+            && pipeline
+                .stages
+                .iter()
+                .any(|s| self.any_constants(s, crate::start_screen::covers))
+    }
+
     pub(crate) fn after_foreign(&mut self, list: &HostList) {
         self.set_again(list);
     }
@@ -6988,6 +7043,35 @@ impl State {
             .find(|&r| crate::tonemap::is_table(r))
     }
 
+    /// Whether `found` finds what it looks for in the first `N` bytes of one of the constant
+    /// buffers `stage` of the bound pipeline reads through its tables.
+    fn any_constants<const N: usize>(
+        &self,
+        stage: &crate::pipeline::host::Stage,
+        mut found: impl FnMut(&[u8; N]) -> bool,
+    ) -> bool {
+        let roots = self.roots_ref(false);
+        stage
+            .translated()
+            .used
+            .iter()
+            .filter(|u| u.root == RootType::Table && u.kind == ResourceType::Cbv)
+            .any(|u| {
+                let Some(&Root::Table(table)) = roots.get(usize::from(u.slot)) else {
+                    return false;
+                };
+                let Some(View::Constant(address, size)) =
+                    crate::descriptor::view(table + u64::from(u.table_offset_dwords) * 4)
+                else {
+                    return false;
+                };
+                let mut bytes = [0u8; N];
+                size as usize >= N
+                    && crate::host::read_into(address as *const u8, &mut bytes)
+                    && found(&bytes)
+            })
+    }
+
     /// At a draw with the layer's tone mapper asked for: where the bound
     /// pipeline is the title's HDR blit, the gain it gives the picture after
     /// the tone-map table is read from its constants for the layer's next
@@ -7005,35 +7089,13 @@ impl State {
         else {
             return;
         };
-        let roots = self.roots_ref(false);
-        for u in stage
-            .translated()
-            .used
-            .iter()
-            .filter(|u| u.root == RootType::Table && u.kind == ResourceType::Cbv)
-        {
-            let Some(&Root::Table(table)) = roots.get(usize::from(u.slot)) else {
-                continue;
-            };
-            let Some(View::Constant(address, size)) =
-                crate::descriptor::view(table + u64::from(u.table_offset_dwords) * 4)
-            else {
-                continue;
-            };
-            let mut bytes = [0u8; ROWS * 16];
-            if (size as usize) < bytes.len()
-                || !crate::host::read_into(address as *const u8, &mut bytes)
-            {
-                continue;
-            }
+        self.any_constants(stage, |bytes: &[u8; ROWS * 16]| {
             let at = |row: usize, column: usize| {
                 let i = row * 16 + column * 4;
                 f32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]])
             };
-            if crate::tonemap::blit_constants(at(5, 1), at(8, 3), at(9, 1)) {
-                return;
-            }
-        }
+            crate::tonemap::blit_constants(at(5, 1), at(8, 3), at(9, 1))
+        });
     }
 
     fn roots_ref(&self, compute: bool) -> &Vec<Root> {
@@ -8974,6 +9036,9 @@ impl State {
             self.note_views(list, false, None);
             DRAWN.fetch_add(1, Ordering::Relaxed);
             self.after_composite(list);
+            if indices == crate::start_screen::INDICES && instances == 1 {
+                self.after_start_ground(list, first, base);
+            }
         }
         self.queried(list, ran);
         if !ran {
