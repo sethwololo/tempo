@@ -90,6 +90,8 @@ use windows::core::Interface;
 
 use crate::host::HostList;
 
+mod compute;
+
 // D3D12_BARRIER_SYNC bits.
 pub(crate) const SYNC_NONE: u32 = 0;
 pub(crate) const SYNC_ALL: u32 = 0x1;
@@ -1314,6 +1316,13 @@ const _: () = assert!(size_of::<Buffer>() == size_of::<D3D12_BUFFER_BARRIER>());
 
 /// One `Barrier` call of the buffer barriers `barriers` (not empty).
 fn record_buffers(list: &HostList, barriers: &[Buffer]) {
+    let theirs: Vec<Buffer>;
+    let barriers = if list.compute {
+        theirs = barriers.iter().map(compute::buffer).collect();
+        &theirs[..]
+    } else {
+        barriers
+    };
     let group = D3D12_BARRIER_GROUP {
         Type: D3D12_BARRIER_TYPE_BUFFER,
         NumBarriers: barriers.len() as u32,
@@ -1627,8 +1636,20 @@ impl Batch {
 }
 
 /// One `Barrier` call of the global barriers `globals` and the texture
-/// barriers `textures` (not both empty), a group of each kind there is.
+/// barriers `textures` (not both empty), a group of each kind there is; on
+/// a compute list as it takes them ([`compute`]).
 fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
+    let (their_globals, their_textures): (Vec<Global>, Vec<Texture>);
+    // SAFETY: a live list.
+    let on_compute = crate::queues::compute_lists()
+        && unsafe { list7.GetType() } == crate::queues::compute_type();
+    let (globals, textures) = if on_compute {
+        their_globals = globals.iter().map(compute::global).collect();
+        their_textures = textures.iter().map(compute::texture).collect();
+        (&their_globals[..], &their_textures[..])
+    } else {
+        (globals, textures)
+    };
     let runs = transition_runs(textures);
     let textures = runs.as_ref();
     let mut groups = [

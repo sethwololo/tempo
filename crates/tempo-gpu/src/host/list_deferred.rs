@@ -95,9 +95,13 @@ impl HostList {
             } else {
                 // As before: every read state a shader's buffer takes, and
                 // the barrier between unordered accesses before the copy.
-                let constants = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-                    | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-                    | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                let constants = D3D12_RESOURCE_STATES(
+                    (D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+                        | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+                        | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                        .0
+                        & self.states(),
+                );
                 if *readable {
                     self.list.ResourceBarrier(&[transition(
                         buffer,
@@ -312,7 +316,7 @@ impl HostList {
     ) -> Option<ID3D12CommandList> {
         let list = self
             .behind
-            .get_or_init(|| host().and_then(|h| h.prelude_list()))
+            .get_or_init(|| host().and_then(|h| h.prelude_list(self.compute)))
             .as_ref()?;
         // SAFETY: as above; the caller records commands on live objects.
         let recorded = unsafe {

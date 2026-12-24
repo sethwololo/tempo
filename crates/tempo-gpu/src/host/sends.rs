@@ -24,9 +24,17 @@ impl Host {
     /// submission has finished, or a new one. [`keep_small`] keeps it once
     /// it is closed and sent.
     pub(super) fn small_list(&self) -> Option<Small> {
+        self.small_list_for(false)
+    }
+
+    /// [`Host::small_list`] for the host queue of the title's compute
+    /// queues (`compute`) or the graphics queue.
+    fn small_list_for(&self, compute: bool) -> Option<Small> {
+        let kind = crate::queues::list_kind(compute);
+        let pool = &SMALL_LISTS[usize::from(kind == crate::allocators::COMPUTE)];
         let finished = FINISHED.load(Ordering::Acquire);
         let (leases, kept) = {
-            let mut pool = SMALL_LISTS.lock().unwrap_or_else(|e| e.into_inner());
+            let mut pool = pool.lock().unwrap_or_else(|e| e.into_inner());
             // Those whose submission has finished give their allocators back.
             let leases =
                 completed_leases(pool.iter_mut().map(|(n, lease, ..)| (*n, lease)), finished);
@@ -44,10 +52,9 @@ impl Host {
                 drop(held);
                 list
             }
-            None => self.closed_list(crate::allocators::DIRECT)?,
+            None => self.closed_list(kind)?,
         };
-        match crate::submitzones::host(|| crate::allocators::open(crate::allocators::DIRECT, &list))
-        {
+        match crate::submitzones::host(|| crate::allocators::open(kind, &list)) {
             Ok(lease) => Some((lease, list)),
             Err(e) => {
                 tracing::warn!(error = %e, "submissions: a list sent ahead of one did not open");
@@ -62,8 +69,9 @@ impl Host {
     /// until submission `number` has finished, so that no list is sent
     /// again while it may be on the card. `None` where no list could be
     /// had, the wait not be recorded or the list not be closed.
-    pub(super) fn sync_list(&self, number: u64) -> Option<ID3D12CommandList> {
-        let (lease, list) = self.small_list()?;
+    /// Sent to host queue `queue`, with the submission's lists.
+    pub(super) fn sync_list(&self, number: u64, queue: usize) -> Option<ID3D12CommandList> {
+        let (lease, list) = self.small_list_for(queue == crate::queues::COMPUTE)?;
         crate::cardzones::layer(
             &list,
             false,

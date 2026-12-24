@@ -110,6 +110,8 @@ start.
 | `TEMPO_DLSS_REACTIVE_MASK=0` | DLSS is not given the title's reactive mask (the mask FSR is given: where the picture follows the current frame). |
 | `TEMPO_DSTORAGE_CACHE_GB` | The most decoded DirectStorage data kept across runs (default 256). |
 | `TEMPO_STALL_S` | Seconds without a frame before a stall is reported (default 20; 0: never). |
+| `TEMPO_COMPUTE_QUEUE=1` | The title's compute submissions run on a compute queue of the host's, beside the graphics queue, instead of on a second graphics queue. The title sends any only with its own five recording threads (`TEMPO_SUBRENDER_WORKERS=5`). Slower here than the eight threads without it ([docs/notes/d3d12-queues.md](notes/d3d12-queues.md)). |
+| `TEMPO_QUEUE_ORDER=title` | A texture both of the title's queues use, one of them writing it, puts no wait of the layer's between them: the title's fences order those, as on the console. |
 | `TEMPO_ONE_QUEUE=1` | The title's compute submissions run on the graphics queue, in order, to tell whether a fault needs two queues. |
 | `TEMPO_MNK_BINDINGS` | A `bindings.ini` that maps mouse and keyboard to the pad. |
 | `TEMPO_INPUT_SCRIPT` | A script of timed pad input played on slot 0, for runs nobody plays. |

@@ -3921,6 +3921,10 @@ impl State {
         // bandaid: the host list has none of what was sent before.
         self.fixed.forget();
         self.ei_last = None;
+        // The rest is a draw's: a compute queue's list has no call for it.
+        if list.compute {
+            return;
+        }
         if self.topology_set {
             self.set_topology(list, self.topology);
         }

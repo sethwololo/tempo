@@ -163,6 +163,48 @@ impl HostList {
         }
     }
 
+    /// The legacy states a barrier of the list may name: all, or on a
+    /// compute list those a compute queue has (`D3D12_RESOURCE_STATES`:
+    /// not the targets, the depth, the resolves, the index buffer or the
+    /// pixel shader's reads).
+    pub(super) fn states(&self) -> i32 {
+        const COMPUTE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
+            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER.0
+                | D3D12_RESOURCE_STATE_UNORDERED_ACCESS.0
+                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0
+                | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT.0
+                | D3D12_RESOURCE_STATE_COPY_DEST.0
+                | D3D12_RESOURCE_STATE_COPY_SOURCE.0
+                | D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE.0,
+        );
+        if self.compute { COMPUTE.0 } else { !0 }
+    }
+
+    /// The state of a buffer every read of the list takes
+    /// (`D3D12_RESOURCE_STATE_GENERIC_READ`, as far as [`Self::states`]
+    /// goes).
+    pub(super) fn read_state(&self) -> D3D12_RESOURCE_STATES {
+        D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_GENERIC_READ.0 & self.states())
+    }
+
+    /// The barrier that takes a texture of the layer's own from state
+    /// `from` to `to`, where the list's queue sees two states in them.
+    fn own_move(
+        &self,
+        texture: &ID3D12Resource,
+        from: u32,
+        to: u32,
+    ) -> Option<D3D12_RESOURCE_BARRIER> {
+        let [from, to] = [from, to].map(|s| s as i32 & self.states());
+        (from != to).then(|| {
+            transition(
+                texture,
+                D3D12_RESOURCE_STATES(from),
+                D3D12_RESOURCE_STATES(to),
+            )
+        })
+    }
+
     /// A texture of the layer's own (`crate::resource::HostTexture::rest`)
     /// is about to be used in this list in a way that needs legacy state
     /// `wanted`: moved there from the state the list has it in, its resting
@@ -186,13 +228,10 @@ impl HostList {
             }
             from
         };
-        let barrier = transition(
-            &copy.texture,
-            D3D12_RESOURCE_STATES(from as i32),
-            D3D12_RESOURCE_STATES(to as i32),
-        );
-        // SAFETY: an open list and a live texture.
-        unsafe { self.list.ResourceBarrier(&[barrier]) };
+        if let Some(barrier) = self.own_move(&copy.texture, from, to) {
+            // SAFETY: an open list and a live texture.
+            unsafe { self.list.ResourceBarrier(&[barrier]) };
+        }
     }
 
     /// Before the close: every texture of the layer's own the list has out
@@ -201,14 +240,7 @@ impl HostList {
         let away = std::mem::take(&mut *self.away.lock().unwrap_or_else(|e| e.into_inner()));
         let barriers: Vec<D3D12_RESOURCE_BARRIER> = away
             .iter()
-            .filter_map(|(copy, state)| {
-                let rest = copy.rest()?;
-                Some(transition(
-                    &copy.texture,
-                    D3D12_RESOURCE_STATES(*state as i32),
-                    D3D12_RESOURCE_STATES(rest as i32),
-                ))
-            })
+            .filter_map(|(copy, state)| self.own_move(&copy.texture, *state, copy.rest()?))
             .collect();
         if !barriers.is_empty() {
             // SAFETY: an open list and live textures (`away`).
@@ -307,6 +339,18 @@ impl HostList {
         #[cfg(feature = "diagnostics")]
         crate::barriers::stats::add(crate::barriers::stats::TWINS_OUT, 1);
         let Some(plane) = &twin.plane else { return };
+        if self.compute {
+            // (A pass that draws: a compute list has none. The plane keeps
+            // what it had.)
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                tracing::warn!(
+                    "depth twins: a compute list gives a depth texture what shaders wrote to its twin, which takes a \
+                     draw: left out (said once)"
+                )
+            });
+            return;
+        }
         crate::query::outside(self, || {
             let [write, back] = crate::barriers::depth_written(depth);
             crate::barriers::record_textures(&self.list, &[write]);

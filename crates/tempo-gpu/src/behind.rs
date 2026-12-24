@@ -368,8 +368,10 @@ fn serve() {
                 let head = match late {
                     Some(late) => {
                         let (taken, order) = late.resolve();
-                        let ahead =
-                            crate::heapahead::before_hosts(taken.iter().map(|list| list.host()));
+                        let ahead = crate::heapahead::before_hosts(
+                            taken.iter().map(|list| list.host()),
+                            crate::queue::kind_of(queue as This),
+                        );
                         if let Some(ahead) = ahead {
                             crate::queue::line_submit(
                                 queue as This,
