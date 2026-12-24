@@ -169,6 +169,7 @@ pub(crate) mod hudless;
 mod mvfg;
 pub mod skodar;
 mod stall;
+mod start_screen;
 pub mod streamed;
 pub mod streamline;
 pub mod tablefill;

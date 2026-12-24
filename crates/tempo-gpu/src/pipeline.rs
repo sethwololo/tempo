@@ -68,6 +68,8 @@ pub(crate) struct Shader {
     pub(crate) cull: bool,
     /// One of the title's final composite programs (`crate::postfx`).
     pub(crate) composite: bool,
+    /// The interface's program for plain shapes (`crate::start_screen`).
+    pub(crate) shape: bool,
 }
 
 impl std::fmt::Debug for Shader {
@@ -115,6 +117,7 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 quad: OnceLock::new(),
                 cull: crate::cullfirst::of_container(stage, bytes),
                 composite: crate::postfx::is_composite(stage, &full.to_hex()[..16]),
+                shape: crate::start_screen::is_shape(stage, &full.to_hex()[..16]),
             })
         })
         .clone()
@@ -398,6 +401,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         quad: OnceLock::new(),
         cull: first.cull,
         composite: first.composite,
+        shape: first.shape,
     }))
 }
 
@@ -721,6 +725,7 @@ pub(crate) fn rr_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
             quad: OnceLock::new(),
             cull: program.cull,
             composite: program.composite,
+            shape: program.shape,
         });
         Some(make::shared(make::Pending::rr_of(&p.host, shader)))
     });

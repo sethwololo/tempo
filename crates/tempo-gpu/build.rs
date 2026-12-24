@@ -143,6 +143,20 @@ const PROGRAMS: &[Program] = &[
         &[],
     ),
     (
+        "start_screen.vs",
+        "hlsl/start_screen.hlsl",
+        "vs",
+        "vs_6_0",
+        &[],
+    ),
+    (
+        "start_screen.ps",
+        "hlsl/start_screen.hlsl",
+        "ps",
+        "ps_6_0",
+        &[],
+    ),
+    (
         "overlay_backdrop.vs",
         "hlsl/overlay_backdrop.hlsl",
         "vs",

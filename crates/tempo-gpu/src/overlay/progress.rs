@@ -6,6 +6,9 @@
 //! (`tempo_theme::easter_egg`) its loop stands in the metronome's place,
 //! framed by a one-pixel line. Painted with egui at the performance
 //! overlay's scale ([`super::corner_scale`], [`super::perf::OWN`]).
+//!
+//! While tempo's start screen shows, which has a metronome of its own, the progress is said
+//! there (`crate::start_screen`) and the corner is left empty, unless the easter egg is on.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -64,6 +67,15 @@ pub(crate) fn moving(since: Duration) -> (Moving, Duration) {
 /// Shows `made` of `of` from the next present on, with `beside` beside them.
 pub(crate) fn show(made: u64, of: u64, beside: Moving) {
     let held = crate::pipeline::holding_input();
+    let on_screen = matches!(beside, Moving::Needle(_)).then_some(crate::start_screen::Progress {
+        made,
+        of,
+        held,
+    });
+    if crate::start_screen::say(on_screen) && on_screen.is_some() {
+        super::hide_top_right();
+        return;
+    }
     super::show_in_top_right(Arc::new(move |width, height| {
         let scale = super::corner_scale(height) * super::perf::OWN;
         paint(made, of, held, beside, scale, width)
@@ -72,11 +84,12 @@ pub(crate) fn show(made: u64, of: u64, beside: Moving) {
 
 /// Shows no progress from the next present on.
 pub(crate) fn hide() {
+    crate::start_screen::say(None);
     super::hide_top_right();
 }
 
 /// `1234567` as `1,234,567`.
-fn thousands(n: u64) -> String {
+pub(crate) fn thousands(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
