@@ -1,7 +1,7 @@
 //! What the title's denoisers take for a pixel whose history is short: one that came into view a
 //! few frames ago, behind someone who walks or after a cut.
 //!
-//! Two temporal resolves are given more to go by there, as [`Code`] of theirs, off with
+//! Three temporal resolves are given more to go by there, as [`Code`] of theirs, off with
 //! `TEMPO_RT_YOUNG_LIGHT=title`:
 //!
 //! - The global illumination's screen probes' (`34fb51b8a0312e82`): the light of the frame, which
@@ -12,6 +12,9 @@
 //!   until the history is full it is that mean that goes into it, each frame for as much as the
 //!   others, where the title gives a pixel's own ray an eighth from the fourth frame on
 //!   ([`reflections`]; `docs/notes/rt-reflection-denoiser.md`).
+//! - The same reflections' at one ray a pixel (`4031c6c05fa7ec48`, which the ultra tier of global
+//!   illumination runs too): the pixel's own ray becomes the mean of 17 on the same plane and as
+//!   rough, for the first three frames, each time from less far ([`full_reflections`]).
 //!
 //! A pixel whose history is full is the title's own.
 //!
@@ -42,7 +45,10 @@ pub(super) fn entries() -> &'static [Code] {
             words: p.words.leak(), // (once)
             every_host: true,
         };
-        probes.chain(reflections).map(entry).collect()
+        let full = full_reflections()
+            .into_iter()
+            .map(|p| (8768, 0xe827_beb1_db4e_c962, p));
+        probes.chain(reflections).chain(full).map(entry).collect()
     });
     &ENTRIES
 }
@@ -116,6 +122,9 @@ impl Asm {
     }
     fn float(&mut self, to: u8, a: Operand) {
         self.vop1(0x05, to, a);
+    }
+    fn int(&mut self, to: u8, a: u8) {
+        self.vop1(0x08, to, V(a));
     }
     fn rcp(&mut self, to: u8, a: u8) {
         self.vop1(0x2A, to, V(a));
@@ -402,6 +411,70 @@ fn probes() -> Vec<Place> {
     ]
 }
 
+/// The registers a ray read around the pixel goes through.
+struct Ray {
+    /// Its light, red, green and blue; then how bright it is, and what the title's curve makes of
+    /// that.
+    light: u8,
+    /// Whether it counts, 1 or 0.
+    counts: u8,
+    /// How far off the middle its pair's depths are, squared, and how far they may be.
+    off: u8,
+    limit: u8,
+    /// How much less or more rough its surface is, squared.
+    rough: u8,
+    /// 1.
+    one: u8,
+    /// The sum of the lights under the curve, and how many they are.
+    sums: u8,
+}
+
+impl Ray {
+    /// Adds the ray where it is on the pixel's plane, of a surface as rough, and has a light (and
+    /// where its cell has a ray at all: the register that is -1 where not).
+    fn add(&self, a: &mut Asm, exposure: Operand, curve: Operand, cell: Option<u8>) {
+        let &Ray {
+            light, counts, one, ..
+        } = self;
+        let (bright, weight) = (light + 3, light + 4);
+        for i in light..light + 3 {
+            a.mul(i, exposure, i);
+        }
+        brightness(a, bright, light);
+        a.mov(weight, F(1.0));
+        a.fmac(weight, curve, bright);
+        a.rcp(weight, weight);
+        a.gt(V(self.limit), self.off);
+        a.where_vcc(counts, one);
+        a.gt(F(0.0025), self.rough);
+        a.where_vcc(counts, counts);
+        a.lt(F(0.0), bright);
+        a.where_vcc(counts, counts);
+        if let Some(cell) = cell {
+            a.ne_uint(I(-1), cell);
+            a.where_vcc(counts, counts);
+        }
+        a.add(self.sums + 3, V(counts), self.sums + 3);
+        a.mul(weight, V(weight), counts);
+        for i in 0..3 {
+            a.fmac(self.sums + i, V(weight), light + i);
+        }
+    }
+
+    /// The sums from red, green and blue to brightness and two of colour, into `to`.
+    fn split(&self, a: &mut Asm, to: [u8; 3]) {
+        let [bright, first, second] = to;
+        let (red, green, blue) = (self.sums, self.sums + 1, self.sums + 2);
+        a.add(first, V(red), blue);
+        a.mul(first, F(0.25), first);
+        a.mul(second, F(0.5), green);
+        a.add(bright, V(first), second);
+        a.sub(second, V(second), first);
+        a.sub(first, V(red), blue);
+        a.mul(first, F(0.5), first);
+    }
+}
+
 /// The opaque reflections' resolve at one ray to four pixels: `v[2:3]` is the pixel, v9 how rough
 /// it is, v11, v8 and v12 the mean of the rays around it (its brightness and two of colour), v32
 /// whether it has a history and v23 that history's word, with its frames from bit 10.
@@ -424,6 +497,15 @@ fn reflections() -> Vec<Place> {
     const LIGHT: u8 = 24;
     const SURFACE: u8 = 32;
     const DEPTH: u8 = 44;
+    let ray = Ray {
+        light: 58,
+        counts: 63,
+        off: 38,
+        limit: 36,
+        rough: 47,
+        one: 48,
+        sums: 40,
+    };
     // the depth, while the table's address is at hand
     let mut a = Asm::default();
     a.texture(8, 72, 0x100); // (the title's)
@@ -490,40 +572,13 @@ fn reflections() -> Vec<Place> {
                 a.add_int(axis, V(axis), 57);
             }
             a.image(58, 7, 54, LIGHT);
-            for i in 58..61 {
-                a.mul(i, S(12), i);
-            }
-            brightness(&mut a, 61, 58);
-            a.mov(62, F(1.0));
-            a.fmac(62, S(76), 61);
-            a.rcp(62, 62);
-            // it counts on the pixel's plane, as rough, and with a light
-            a.gt(V(36), 38);
-            a.where_vcc(63, 48);
-            a.gt(F(0.0025), 47);
-            a.where_vcc(63, 63);
-            a.lt(F(0.0), 61);
-            a.where_vcc(63, 63);
-            a.ne_uint(I(-1), 56);
-            a.where_vcc(63, 63);
-            a.add(43, V(63), 43);
-            a.mul(62, V(62), 63);
-            for i in 0..3 {
-                a.fmac(40 + i, V(62), 58 + i);
-            }
+            ray.add(&mut a, S(12), S(76), Some(56));
         }
     }
     a.mov(44, F(WINDOW));
     a.add(44, V(43), 44);
     a.rcp(44, 44);
-    // from red, green and blue to brightness and two of colour
-    a.add(45, V(40), 42);
-    a.mul(45, F(0.25), 45);
-    a.mul(46, F(0.5), 41);
-    a.add(49, V(45), 46);
-    a.sub(46, V(46), 45);
-    a.sub(45, V(40), 42);
-    a.mul(45, F(0.5), 45);
+    ray.split(&mut a, [49, 45, 46]);
     for (mean, sum) in [(11, 49), (8, 45), (12, 46)] {
         a.fmac(sum, F(WINDOW), mean);
         a.mul(mean, V(44), sum);
@@ -554,5 +609,135 @@ fn reflections() -> Vec<Place> {
         place(0x1800, 0x1808, depth),
         place(0x1B4C, 0x1B54, mean),
         place(0x1C6C, 0x1C78, weight),
+    ]
+}
+
+/// The opaque reflections' resolve at one ray a pixel (`4031c6c05fa7ec48`): `v[2:3]` is the pixel, v6,
+/// v7 and v0 its own ray (its brightness and two of colour), v17, v20 and v16 what goes out, v9 how
+/// many frames are in it, s[4:5] and s[76:77] the tables, s[60:63] the view's constants, s[64:67] the
+/// exposure's.
+fn full_reflections() -> Vec<Place> {
+    /// In pixels, for the first frame; over the count of frames after it.
+    const PAIRS: [(f32, f32); 8] = [
+        (2.0, 1.0),
+        (-1.0, 3.0),
+        (5.0, -2.0),
+        (4.0, 6.0),
+        (-8.0, 2.0),
+        (2.0, -10.0),
+        (12.0, 6.0),
+        (-7.0, 12.0),
+    ];
+    /// The first frame the pixel's own ray is alone in again. (This program's count falls wherever
+    /// the light is not certain, settled or not: what comes later would soften a still view.)
+    const OWN_FROM: i32 = 4;
+    const DEPTH: u8 = 80;
+    const LIGHT: u8 = 88;
+    const SURFACE: u8 = 96;
+    /// What the frame weighs in what goes out.
+    const FRAME: u8 = 56;
+    /// How many frames a full history has.
+    const FULL: u8 = 57;
+    let ray = Ray {
+        light: 80,
+        counts: 85,
+        off: 76,
+        limit: 64,
+        rough: 78,
+        one: 70,
+        sums: 66,
+    };
+    // the depth, while the table's address is at hand
+    let mut a = Asm::default();
+    a.texture(8, 4, 0x700); // (the title's)
+    a.texture(DEPTH, 4, 0xBC0);
+    let depth = a.words;
+
+    // with no history the frame is all there is
+    let mut a = Asm::default();
+    a.mov(9, I(1)); // (the title's)
+    a.mov(FRAME, F(1.0));
+    a.mov(FULL, I(OWN_FROM));
+    let none = a.words;
+
+    // (the title's mix, but for v0, which keeps the pixel's own ray)
+    let mut a = Asm::default();
+    a.words.extend([0xD54B_0010, 0x0402_170D]); // v_fma_f32 v16, v13, v11, v0
+    a.words.extend([0xD54B_0014, 0x041E_190D]); // v_fma_f32 v20, v13, v12, v7
+    a.sub(FRAME, F(1.0), 13);
+    a.mov(FULL, V(19));
+    let mix = a.words;
+
+    let mut a = Asm::default();
+    a.mov_mask(EXEC, 16); // (the title's)
+    a.mov_mask(78, EXEC);
+    a.mov_mask(104, VCC);
+    a.only_gt_int(I(OWN_FROM), 9);
+    a.only_gt_int(V(FULL), 9);
+    a.texture(SURFACE, 76, 0x180);
+    a.image(62, 8, 2, SURFACE);
+    a.only_lt(F(0.08), 62); // (nothing like a mirror)
+    a.skip_if_none();
+    a.texture(LIGHT, 76, 0xC0);
+    a.constant(16, 64, 0);
+    a.float(61, V(9));
+    a.rcp(61, 61);
+    a.image(63, 1, 2, DEPTH);
+    a.mov(ray.one, F(1.0));
+    // (v64 is how far off the middle of two depths may be, squared; v65 twice the pixel's)
+    a.sub(64, V(63), ray.one);
+    a.mul(64, F(0.003), 64);
+    a.mul(64, V(64), 64);
+    a.add(65, V(63), 63);
+    for sum in ray.sums..ray.sums + 4 {
+        a.mov(sum, F(0.0));
+    }
+    for (x, y) in PAIRS {
+        a.mul(86, F(x), 61);
+        a.mul(87, F(y), 61);
+        a.int(86, 86);
+        a.int(87, 87);
+        a.add_int(72, V(86), 2);
+        a.add_int(73, V(87), 3);
+        a.sub_int(74, V(2), 86);
+        a.sub_int(75, V(3), 87);
+        a.image(76, 1, 72, DEPTH);
+        a.image(77, 1, 74, DEPTH);
+        a.add(76, V(76), 77);
+        a.sub(76, V(76), 65);
+        a.mul(76, V(76), 76);
+        for pixel in [72, 74] {
+            a.image(78, 8, pixel, SURFACE);
+            a.image(ray.light, 7, pixel, LIGHT);
+            a.sub(78, V(78), 62);
+            a.mul(78, V(78), 78);
+            ray.add(&mut a, S(16), V(55), None);
+        }
+    }
+    let mean = [80, 81, 82];
+    ray.split(&mut a, mean);
+    // with the pixel's own ray, where it has a light
+    a.lt(F(0.0), 6);
+    a.where_vcc(ray.counts, ray.one);
+    a.add(69, V(ray.counts), 69);
+    a.max(69, F(0.001), 69);
+    a.rcp(69, 69);
+    for ((mean, own), out) in mean.into_iter().zip([6, 7, 0]).zip([17, 20, 16]) {
+        a.fmac(mean, V(ray.counts), own);
+        a.mul(mean, V(69), mean);
+        a.sub(mean, V(mean), own);
+        a.fmac(out, V(FRAME), mean);
+    }
+    a.end();
+    a.mov_mask(EXEC, 78);
+    a.mov_mask(VCC, 104);
+    let out = a.words;
+
+    let place = |from, to, words| Place { from, to, words };
+    vec![
+        place(0x105C, 0x1064, depth),
+        place(0x1C64, 0x1C68, none),
+        place(0x1EAC, 0x1EBC, mix),
+        place(0x1EBC, 0x1EC0, out),
     ]
 }
