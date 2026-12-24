@@ -68,3 +68,30 @@ Source: observed — 2026-12-16, the "driver shader cache" lines of the runs of 
 sizes at their look) and, in the last three, the files' names in the probe's line; the files' sizes
 and creation times in `%LOCALAPPDATA%\NVIDIA\DXCache`.
 Used by: `tempo_gpu::drivercache::warm` (its line names the files and says when none is a gigabyte).
+
+## Windows keeps the finished half of each pipeline per path of the program: tempo in a new folder has one start 38 s longer
+
+Our cached blobs are not all a pipeline needs to be made fast. The driver gives the code it
+finished to Windows, which keeps it in a folder of its own for each path of the executable
+(`%LOCALAPPDATA%\D3DSCache\<number>`). A copy of the program in another folder, as a new version
+unpacked beside the old one is, begins with none, and so does any program after a disk clean-up
+took that folder; the blobs are ours, by our own path, and are still there.
+
+The start covers it. It makes every pipeline an earlier run drew with, and keeps them, before the
+title gets its input (`crate::pipeline::make`, `queue_listed`), so what is missing is made there and
+not in play. One binary and one cache of ours, 8,521 pipelines, from the program's start to the
+line "every queued one is made":
+
+| the program's folder | seconds |
+|---|---|
+| used before | 12.4 |
+| new, first start | 50.4 |
+| new, second start | 12.2 |
+
+The new folder's file was 422 MB after the two runs. A test that presses keys at fixed times has to
+allow for the first start: the keys come before the title listens.
+
+Source: measured — 2026-12-24, an RTX card with driver blobs on disk, three runs of one binary, the
+`pipelines:` lines and the folder's files. That the finished code is Windows' and goes by the
+program's path: CoinTosser's `docs/PC_RENDER.md`, "Pipelines before play", as the lead.
+Used by: nothing yet; the start (`tempo_gpu::pipeline::make`) covers it as it is.
