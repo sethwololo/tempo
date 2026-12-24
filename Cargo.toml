@@ -42,9 +42,8 @@ egui_flex = "0.6"
 rfd = "0.18"
 # The launcher's icon put in its executable, a Windows resource (MIT).
 embed-resource = "3.0"
-# The easter egg's animation, a GIF (MIT OR Apache-2.0); eframe already
-# builds it.
-image = { version = "0.25", default-features = false, features = ["gif"] }
+# The canvas of a test's pictures (MIT OR Apache-2.0); eframe already builds it.
+image = { version = "0.25", default-features = false }
 # The launcher's downloads of the vendors' runtimes (MIT OR Apache-2.0),
 # over Windows' own TLS and certificate store.
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }

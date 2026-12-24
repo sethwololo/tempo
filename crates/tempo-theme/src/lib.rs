@@ -5,10 +5,6 @@
 //! points, and the mark (a metronome, `assets/tempo-logo.svg`), drawn with egui's shapes,
 //! which beats while shaders are made ([`metronome`]).
 //!
-//! The easter egg ([`easter_egg`]) is an animation shown while shaders are
-//! being made, by the launcher and over the game, when the launcher's
-//! toggle asks for it.
-//!
 //! The fonts are in `fonts/`, each with its licence (SIL Open Font
 //! License 1.1). Behind them, for the characters they lack, are Windows'
 //! own fonts for the scripts of the languages the texts are written in
@@ -19,7 +15,6 @@ use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
 use egui::{Shape, Stroke, TextStyle, vec2};
 
 pub mod controls;
-pub mod easter_egg;
 pub mod text;
 
 /// The colours: a ground, a panel on it and what is raised on the panel, each lighter than the

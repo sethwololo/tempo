@@ -15,7 +15,6 @@ tracing.workspace = true
 tempo-core.workspace = true
 egui.workspace = true
 egui_software_backend.workspace = true
-image.workspace = true
 tempo-theme.workspace = true
 tempo-tracy.workspace = true
 anyhow.workspace = true
@@ -35,6 +34,9 @@ windows = { workspace = true, features = [
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+image.workspace = true
 
 # D3D12 Memory Allocator (`d3d12ma/`, `build.rs`).
 [build-dependencies]

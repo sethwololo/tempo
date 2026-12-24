@@ -32,8 +32,6 @@ const QUICK: [&str; 7] = [
 #[derive(Default)]
 pub struct Play {
     check: Option<Check>,
-    /// The easter egg's loop, made once it is first shown.
-    clip: Option<crate::clip::Clip>,
     /// How high the two halves were when last laid out: each stands in the middle.
     heights: [f32; 2],
     /// Play was pressed with the player to be asked who plays: the question is open.
@@ -317,27 +315,16 @@ fn asking(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// The precompile under way: the metronome (or the easter egg's loop), how many shaders are
-/// made of how many, and the way to stop it.
+/// The precompile under way: the metronome, how many shaders are made of how many, and the way
+/// to stop it.
 fn progress(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let made = super::shaders::progress_now(app);
-    let egg = app.choices.easter_egg;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 20.0;
-        if egg {
-            let clip = app
-                .play
-                .clip
-                .get_or_insert_with(|| crate::clip::Clip::load(&ctx));
-            ui.allocate_ui(vec2(150.0, 88.0), |ui| {
-                clip.show(ui, 88.0, colour::LINE_STRONG)
-            });
-        } else {
-            let (place, _) = ui.allocate_exact_size(vec2(74.0, 88.0), egui::Sense::hover());
-            tempo_theme::metronome(ui.painter(), place, ui.input(|i| i.time));
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
-        }
+        let (place, _) = ui.allocate_exact_size(vec2(74.0, 88.0), egui::Sense::hover());
+        tempo_theme::metronome(ui.painter(), place, ui.input(|i| i.time));
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
         ui.vertical(|ui| {
             ui.set_width(ui.available_width().min(336.0));
             ui.spacing_mut().item_spacing.y = 9.0;
@@ -447,7 +434,6 @@ fn start(app: &mut App, ctx: &egui::Context) {
     let launch = Launch {
         tempo: &app.tempo,
         game,
-        choices: &app.choices,
         data,
     };
     // The page stays: the run's output is on the Logs page.

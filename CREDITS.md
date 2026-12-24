@@ -63,8 +63,3 @@ Font License 1.1, which lets them be bundled with software under any licence.
 |---|---|---|
 | [bcpack-rs](https://github.com/Ahmet-Dedeler/bcpack-rs), pinned in `Cargo.toml` | MIT OR Apache-2.0 | Decodes BCPack (`crates/tempo-formats/src/bcpack.rs`). Its rANS layer is a port of Microsoft's public silicon-rans; by its own documentation, part of its BC1 tables and ranks come from the table file VIctory shipped and from a reference decoder. Nothing of it is copied into this repository: it is a Cargo dependency, which is the exception CLAUDE.md (Provenance) records. |
 
-## Art
-
-| What | Where |
-|---|---|
-| The easter egg's animation (the launcher and the shader progress), a 3D animation made with AI by the port's community | `crates/tempo-theme/assets/easter-egg.gif` |

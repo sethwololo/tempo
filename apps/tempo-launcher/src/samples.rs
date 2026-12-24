@@ -467,11 +467,7 @@ fn a_folder_is_moved_from_its_page_and_the_launcher_goes_on() {
     std::fs::create_dir_all(cache.join("shaders")).unwrap();
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(cache.join("shaders/one"), "a shader").unwrap();
-    std::fs::write(
-        data.join("launcher.ini"),
-        "easter_egg = on\ncheck_updates = off\n",
-    )
-    .unwrap();
+    std::fs::write(data.join("launcher.ini"), "check_updates = off\n").unwrap();
     text::set(text::Language::En);
     w.app = App::new();
     assert_eq!(w.app.cache.as_ref(), Some(&cache));
@@ -503,7 +499,7 @@ fn a_folder_is_moved_from_its_page_and_the_launcher_goes_on() {
     assert!(!cache.exists());
     go(&mut w, Folder::Data, &data, &far.join("data"));
     assert_eq!(w.app.data, Ok(far.join("data")));
-    assert!(w.app.choices.easter_egg && !data.exists());
+    assert!(!w.app.choices.check_updates && !data.exists());
     assert!(w.app.page == Page::System && w.app.system_tab == Tab::Folders);
     // Back at its default, the file names it no more.
     go(&mut w, Folder::Cache, &far.join("cache"), &cache);
