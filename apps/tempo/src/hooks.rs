@@ -1858,11 +1858,13 @@ static PICK_MODE: AtomicUsize = AtomicUsize::new(0);
 static UPSCALER_CAPS: AtomicUsize = AtomicUsize::new(0);
 
 /// In place of `frame_upscaler_pick_mode() -> u32`: the function itself,
-/// then where it picked the title's own upscaler (6) on a device that is
-/// not a Series S, FidelityFX (7) under the same condition on the caps as
-/// its Series S branch (0x40), read after the call (it fills them on first
-/// use), while the settings have DLSS or FSR as the title last took them
-/// (`tempo_gpu::dlss` `answers`). FidelityFX is then answered by that.
+/// then FidelityFX (7) where one of ours answers it (DLSS, FSR or XeSS, as
+/// the title last took the settings: `tempo_gpu::dlss` `answers`) and the
+/// title's own temporal upscaler (6) where none does. The title picks 7 by
+/// itself only as a Series S, under a condition on its caps (0x40) that is
+/// kept here for the others, read after the call (it fills them on first
+/// use). A 7 nobody answers has no render size, and the title stops at the
+/// first texture it makes of it.
 extern "system" fn upscaler_mode_picked() -> u32 {
     // SAFETY: what the detour stored before this could be reached: the
     // function as it was, which takes nothing and returns the mode in eax.
@@ -1871,13 +1873,11 @@ extern "system" fn upscaler_mode_picked() -> u32 {
     let picked = original();
     // SAFETY: the title's global, a byte in its mapped image.
     let caps = unsafe { (UPSCALER_CAPS.load(Ordering::Relaxed) as *const u8).read_volatile() };
-    let answered = if UPSCALER_OWN.load(Ordering::Relaxed) {
-        // No DLSS or FSR ([`upscaler_own`]): the title's own temporal upscaler.
-        if picked == 7 { 6 } else { picked }
-    } else if picked == 6 && caps & 0x40 != 0 && tempo_hle::dlss::answers() {
-        7
-    } else {
-        picked
+    let ours = !UPSCALER_OWN.load(Ordering::Relaxed) && tempo_hle::dlss::answers();
+    let answered = match picked {
+        6 if ours && caps & 0x40 != 0 => 7,
+        7 if !ours => 6,
+        _ => picked,
     };
     tempo_hle::dlss::mode_picked(picked, answered);
     answered

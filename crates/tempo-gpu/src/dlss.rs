@@ -1140,7 +1140,7 @@ pub fn mode_picked(picked: u32, answered: u32) {
         tracing::debug!(
             picked,
             answered,
-            "upscaler: the title's mode pick answered with FidelityFX in place of its own, run by DLSS or FSR"
+            "upscaler: the title's pick (6 its own, 7 FidelityFX) answered with the other"
         );
     }
     FORCED.fetch_add(u64::from(picked != answered), Relaxed);
