@@ -25,13 +25,21 @@ So on a Series X with an output of 3840x2160 the title renders at 2560x1440 at e
 and its upscaler gives 2560x1440 as well: it smooths edges over time and makes no pixels, and the
 picture is brought to 3840x2160 after it. In the title's settings the mode is 0 (1/1) as they come.
 
+As a Series S the title picks FidelityFX (7) by itself. The console's library for it is not run, so
+where none of the layer's upscalers is chosen the pick is answered with the title's own (6): at an
+output of 1920x1080 it renders at 1280x720 and its upscaler gives 1920x1080 (seen 2026-12-24 in
+VIrage's jason-house zone, to its end). Left at 7, the layer had no render size to give and gave the
+grid's least, 16x16, and the title stopped at the first texture it makes at half of that
+(`+0x16471C6`).
+
 Nothing else reads the two ratios: the rest of the title takes the two sizes from the globals they
 are written to. The scaling mode is in the list of fields whose change makes the title reset the
 frame (`+0x22448C0`), but writing 0 over its 0 is no change, so the layer asks for the reset itself.
 
 Source: observed — 2026-12-21, the functions named, disassembled; the sizes the two entries were
 asked for and gave, logged by the layer (`render size` in the log) at an output of 3840x2160.
-Used by: `tempo_game::hooks::UpscalerMode`, `tempo_gpu::dlss::ask_own_scale`.
+Used by: `tempo_game::hooks::UpscalerMode`, `tempo_gpu::dlss::ask_own_scale`, `apps/tempo`
+`upscaler_mode_picked`.
 
 ## The title's own upscaler works at other ratios, up to the output's size
 
