@@ -11,6 +11,9 @@ cbuffer C : register(b0) {
     float3 ivory;
     float pad1;
     float3 amber;
+    float pad2;
+    float2 corner;   // where the title's interface is drawn in the target: its left and top,
+    float2 part;     // and its size as a part of the target's
 };
 StructuredBuffer<uint> words : register(t0);
 
@@ -25,9 +28,17 @@ float box(float2 p, float2 c, float2 h) {
     return max(d.x, d.y);
 }
 
+// The words' picture at a texel, nothing outside it.
+float4 word(int2 at) {
+    if (any(at < 0) || any(at >= extent)) return 0;
+    uint v = words[at.y * extent.x + at.x];
+    return float4(v & 255, (v >> 8) & 255, (v >> 16) & 255, v >> 24) / 255.0;
+}
+
 float4 ps(float4 pos : SV_Position) : SV_Target {
+    float2 here = (pos.xy - corner) / part;
     // The mark's own units (`tempo_theme::mark`: assets/tempo-logo.svg), its middle at 100, 100.
-    float2 p = (pos.xy - middle) / unit + 100.0;
+    float2 p = (here - middle) / unit + 100.0;
     // The body: a line 4 wide along the edge of 46,165 86,35 114,35 154,165, its corners sharp.
     float side = dot(float2(abs(p.x - 100.0) - 54.0, p.y - 165.0), normalize(float2(130.0, -40.0)));
     float body = abs(max(side, max(p.y - 165.0, 35.0 - p.y))) - 2.0;
@@ -42,11 +53,12 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     float3 colour = lerp(ground, ivory, saturate(0.5 - min(body, staff) * unit));
     colour = lerp(colour, amber, saturate(0.5 - needle * unit));
 
-    int2 at = int2(pos.xy) - origin;
-    if (all(at >= 0) && all(at < extent)) {
-        uint v = words[at.y * extent.x + at.x];
-        float3 over = float3(v & 255, (v >> 8) & 255, (v >> 16) & 255) / 255.0;
-        colour = over + colour * (1.0 - (v >> 24) / 255.0);
-    }
+    // Between the four texels round it: the texel itself where the interface has the whole target.
+    float2 from = here - 0.5 - origin;
+    int2 at = int2(floor(from));
+    float2 past = from - at;
+    float4 over = lerp(lerp(word(at), word(at + int2(1, 0)), past.x),
+                       lerp(word(at + int2(0, 1)), word(at + int2(1, 1)), past.x), past.y);
+    colour = over.rgb + colour * (1.0 - over.a);
     return float4(colour, 1.0);
 }

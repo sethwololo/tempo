@@ -3830,7 +3830,8 @@ impl State {
         let Some(target) = crate::resource::host_resource(record.resource) else {
             return;
         };
-        if crate::start_screen::record(list, target, record.desc()) {
+        let within = self.hud_viewport();
+        if crate::start_screen::record(list, target, record.desc(), within) {
             self.after_foreign(list);
         }
     }
