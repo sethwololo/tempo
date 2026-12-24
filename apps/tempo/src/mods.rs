@@ -102,11 +102,12 @@ pub fn load() {
             );
             loaded.push(format!("{} (by {})", name(&asi), name(&host)));
         }
-        Event::Skipped(dll) => {
-            tracing::info!(path = %dll.display(), "mod not loaded: a file of its name is loaded already");
+        Event::Skipped { file, by } => {
+            tracing::info!(path = %file.display(), by = %by.display(), "mod not loaded: a later mod's file of its name is");
             println!(
-                "mod            {} not loaded: a file of its name is loaded already",
-                name(&dll)
+                "mod            {} not loaded: {} is, from later in the order",
+                name(&file),
+                name(&by)
             );
         }
     });

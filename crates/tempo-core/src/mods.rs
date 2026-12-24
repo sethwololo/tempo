@@ -11,7 +11,8 @@
 //!
 //! The mods in folders load in the order of [`ORDER`], a file of their names in the mods folder
 //! that the launcher writes ([`move_package`]); one it does not name loads after those it does,
-//! by name. The order says whose copy of a file two mods both bring is the one loaded.
+//! by name. Of a file two mods both bring, the later one's copy is the one loaded, as mod
+//! managers have it; the loose files come before every mod.
 //!
 //! A file or a mod's folder is turned off by a second ending, `.off` (`menu.asi.off`), as other
 //! layers' launchers do it; `.disabled` is read as off too.
@@ -20,7 +21,7 @@
 //! `apps/larp/src/mods.rs` (github.com/larpcity/larp: `load_folders`, by gamingwithhomie, and
 //! `ASI_HOSTS`, by VicO).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// The folder's name under the data directory.
@@ -285,64 +286,75 @@ pub enum Event {
     /// An `.asi` beside a plugin host that loaded: the host loads it. Loaded here as well, it
     /// would run twice, or fail with error 126 when it sorts before the host DLL it imports.
     LeftToHost { asi: PathBuf, host: PathBuf },
-    /// Not loaded: a file of its name was taken from an earlier folder.
-    Skipped(PathBuf),
+    /// Not loaded: a later folder's file of its name is, `by`.
+    Skipped { file: PathBuf, by: PathBuf },
 }
 
 /// Loads the mods of `folders` (each one's `.dll` and `.asi` files that are on, the folders in
 /// the order of [`to_load`]) with `load`, by file name within a folder, and tells `event` what
-/// happened to each. A file name already seen in an earlier folder is skipped: two mods that
-/// each bring the plugin host load it once, and the later one's plugins find it loaded. In a
-/// folder with a plugin host that is loaded from it, the `.asi` files wait for the host's
-/// result: left to the host once it has loaded, else loaded after it, as without a host.
+/// happened to each.
+///
+/// Of a file name that several folders hold, the last folder's copy is the one loaded: a mod wins
+/// over those before it, and over the loose files. A `.dll` that wins is loaded before what is
+/// left of the first folder that held one of its name, whose files may need it: two mods that each
+/// bring the plugin host load the later one's, and the earlier one's plugins find it loaded.
+///
+/// In a folder whose plugin host is the one loaded, the `.asi` files wait for its result: left to
+/// the host once it has loaded, else loaded after it, as without a host.
 pub fn load(
-    folders: Vec<Vec<PathBuf>>,
+    mut folders: Vec<Vec<PathBuf>>,
     mut load: impl FnMut(&Path) -> Result<(), u32>,
     mut event: impl FnMut(Event),
 ) {
-    let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut load_one = |path: PathBuf, event: &mut dyn FnMut(Event)| -> bool {
-        match load(&path) {
-            Ok(()) => {
-                event(Event::Loaded(path));
-                true
-            }
-            Err(code) => {
-                event(Event::Failed(path, code));
-                false
-            }
-        }
+    let lower = |p: &Path| {
+        let name = p.file_name().unwrap_or_default();
+        name.to_string_lossy().to_lowercase()
     };
-    for mut files in folders {
+    let is_asi = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("asi"));
+    for files in &mut folders {
         files.sort();
-        let host = files
-            .iter()
-            .find(|p| is_host(p) && lower(p).is_some_and(|n| !seen.contains(&n)))
-            .cloned();
-        let mut waiting: Vec<PathBuf> = Vec::new();
-        let mut host_loaded = false;
-        for path in files {
-            let Some(name) = lower(&path) else { continue };
-            if !seen.insert(name) {
-                event(Event::Skipped(path));
-                continue;
+    }
+    let named = folders.iter().flatten().map(|p| (lower(p), p.clone()));
+    let wins: HashMap<String, PathBuf> = named.collect();
+    // Each file loaded so far, and whether it did.
+    let mut done: HashMap<PathBuf, bool> = HashMap::new();
+    let mut load_one = |path: &Path, event: &mut dyn FnMut(Event)| -> bool {
+        *done.entry(path.to_owned()).or_insert_with(|| {
+            let result = load(path);
+            event(match result {
+                Ok(()) => Event::Loaded(path.to_owned()),
+                Err(code) => Event::Failed(path.to_owned(), code),
+            });
+            result.is_ok()
+        })
+    };
+    for files in folders {
+        let (own, lost): (Vec<_>, Vec<_>) = files.into_iter().partition(|p| wins[&lower(p)] == *p);
+        for path in lost {
+            let by = &wins[&lower(&path)];
+            if !is_asi(by) {
+                load_one(by, &mut event);
             }
-            let asi = path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("asi"));
-            if host.is_some() && asi {
-                waiting.push(path);
-            } else if host.as_ref() == Some(&path) {
-                host_loaded = load_one(path, &mut event);
-            } else {
+            event(Event::Skipped {
+                file: path,
+                by: by.clone(),
+            });
+        }
+        let host = own.iter().find(|p| is_host(p));
+        let host_loaded = host.is_some_and(|host| {
+            // (what comes before it by name still does)
+            for path in own.iter().take_while(|p| *p != host).filter(|p| !is_asi(p)) {
                 load_one(path, &mut event);
             }
+            load_one(host, &mut event)
+        });
+        for path in own.iter().filter(|p| host.is_none() || !is_asi(p)) {
+            load_one(path, &mut event);
         }
-        for asi in waiting {
-            match &host {
+        for asi in own.iter().filter(|p| host.is_some() && is_asi(p)) {
+            match host {
                 Some(host) if host_loaded => event(Event::LeftToHost {
-                    asi,
+                    asi: asi.clone(),
                     host: host.clone(),
                 }),
                 _ => {
@@ -414,9 +426,13 @@ mod tests {
     }
 
     #[test]
-    fn a_name_loads_once_and_a_later_folder_s_plugins_find_the_host_loaded() {
-        // Two mods that each bring the host: the second one's is skipped, and its plugin is
-        // loaded here, since no host of its folder loads it.
+    fn a_name_loads_once_from_the_last_folder_and_an_earlier_one_s_plugins_find_it_loaded() {
+        let skipped = |file: &str, by: &str| Event::Skipped {
+            file: file.into(),
+            by: by.into(),
+        };
+        // Two mods that each bring the host: the first one's is skipped, and its plugin is
+        // loaded here, after the other's host, since no host of its folder loads it.
         assert_eq!(
             run_folders(
                 &[
@@ -426,14 +442,34 @@ mod tests {
                 &[]
             ),
             [
-                Event::Loaded("a/mods/ViceHook.dll".into()),
-                Event::LeftToHost {
-                    asi: "a/mods/menu.asi".into(),
-                    host: "a/mods/ViceHook.dll".into()
-                },
-                Event::Skipped("b/ViceHook.dll".into()),
-                Event::Loaded("b/other.asi".into()),
+                Event::Loaded("b/ViceHook.dll".into()),
+                skipped("a/mods/ViceHook.dll", "b/ViceHook.dll"),
+                Event::Loaded("a/mods/menu.asi".into()),
                 Event::Loaded("b/tool.dll".into()),
+                Event::LeftToHost {
+                    asi: "b/other.asi".into(),
+                    host: "b/ViceHook.dll".into()
+                },
+            ]
+        );
+        // The loose files lose to any mod's, in any case of letters; a plugin that wins loads in
+        // its own mod's turn, and a file that wins and fails has no other tried in its place.
+        assert_eq!(
+            run_folders(
+                &[
+                    &["lib.dll", "menu.asi", "z.asi"],
+                    &["a/first.dll"],
+                    &["b/LIB.dll", "b/Menu.asi"],
+                ],
+                &["LIB.dll"]
+            ),
+            [
+                Event::Failed("b/LIB.dll".into(), 126),
+                skipped("lib.dll", "b/LIB.dll"),
+                skipped("menu.asi", "b/Menu.asi"),
+                Event::Loaded("z.asi".into()),
+                Event::Loaded("a/first.dll".into()),
+                Event::Loaded("b/Menu.asi".into()),
             ]
         );
         // A plugin in a folder of its own, after the host's folder.

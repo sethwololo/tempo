@@ -32,6 +32,8 @@ pub mod colour {
     pub const GROUND: Color32 = Color32::from_rgb(0x0D, 0x0D, 0x0C);
     /// A panel on the ground.
     pub const PANEL: Color32 = Color32::from_rgb(0x1B, 0x1A, 0x17);
+    /// Every other row of a list on a panel.
+    pub const STRIPE: Color32 = Color32::from_rgb(0x23, 0x22, 0x1D);
     /// The row or the page the player is on, a key's cap.
     pub const RAISED: Color32 = Color32::from_rgb(0x2A, 0x28, 0x22);
     /// Around a panel, and around what can be changed.

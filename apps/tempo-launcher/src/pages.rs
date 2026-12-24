@@ -244,19 +244,13 @@ pub fn dim(ui: &mut egui::Ui, text: &str) {
     prose(ui, text, 14.5, colour::DIM);
 }
 
-/// A row `height` points high across the whole width, every other one
-/// (`n` odd) on a stripe; `add` lays its cells out left to right.
-pub fn row<R>(ui: &mut egui::Ui, n: usize, height: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// A row `height` points high across the whole width; `add` lays its cells out left to right.
+pub fn row<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    if n % 2 == 1 {
-        ui.painter()
-            .rect_filled(rect, tempo_theme::RADIUS, colour::PANEL);
-    }
-    let inner = rect.shrink2(egui::vec2(10.0, 0.0));
     let mut cells = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(inner)
+            .max_rect(rect)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     add(&mut cells)

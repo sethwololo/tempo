@@ -16,7 +16,7 @@ use tempo_theme::colour;
 use tempo_theme::text::{tr, trf};
 
 use super::options::{Options, option};
-use super::{caption, card, dim, row, switch, title};
+use super::{caption, card, dim, switch, title};
 use crate::App;
 
 /// What the page keeps between frames.
@@ -210,15 +210,14 @@ fn part(m: &Mod, host: Option<&Mod>) -> String {
     }
 }
 
-/// A mod's files as its row says them: the first few, and how many more.
-fn named<'a>(files: impl Iterator<Item = &'a Mod>) -> String {
-    const SHOWN: usize = 3;
+/// A mod's files as its row says them, by name or, past two, how many they are; and all their
+/// names, a line each, for the pointer over their number.
+fn named<'a>(files: impl Iterator<Item = &'a Mod>) -> (String, String) {
     let names: Vec<&str> = files.map(|m| &*m.name).collect();
-    let mut said = names[..names.len().min(SHOWN)].join(", ");
-    if names.len() > SHOWN {
-        said.push_str(&format!(" +{}", names.len() - SHOWN));
+    match names.len() {
+        0..=2 => (names.join(", "), String::new()),
+        several => (trf("common.files", &[&several]), names.join("\n")),
     }
-    said
 }
 
 /// The mods that are on and bring a plugin host, by name: more than one hook the same game.
@@ -270,7 +269,7 @@ fn arrow(ui: &mut egui::Ui, up: bool, enabled: bool) -> egui::Response {
     };
     if enabled && response.hovered() {
         ui.painter()
-            .rect_filled(rect, tempo_theme::RADIUS, colour::PANEL);
+            .rect_filled(rect, tempo_theme::RADIUS, colour::RAISED);
     }
     let to = egui::vec2(0.0, if up { -1.0 } else { 1.0 });
     head(ui, rect.center(), to, 5.0, tone);
@@ -284,50 +283,152 @@ struct Row<'a> {
     about: &'a str,
     /// Said beside the name: a mod's files, or what a file is to its plugin host.
     said: &'a str,
+    /// The names of the files `said` counts; empty where it says them itself.
+    names: &'a str,
     bytes: u64,
     /// Whether it reads as one that loads: a file of a mod turned off does not.
     lit: bool,
     /// Its switch as it stands; none for the row of several loose files, which has no folder
     /// to turn off.
     switch: Option<bool>,
+    /// Its place in the order the mods load in, from 1; none for a file of the mod above it.
+    place: Option<usize>,
     /// Whether it can move up and down in the order; none for what has no place in it.
     moves: Option<(bool, bool)>,
     /// Whether its files are shown under it; none for a row that has none to show.
     open: Option<bool>,
-    /// A file of the mod above it.
-    child: bool,
+    /// A file of the mod above it, and whether it is the first and the last of them.
+    child: Option<(bool, bool)>,
 }
+
+/// A mod's row's height.
+const HIGH: f32 = 42.0;
+
+/// The height of a file's row, which stands closer to its mod's and the other files'.
+const FILE_HIGH: f32 = 28.0;
+
+/// Under a mod's last file, which leaves its switch as far from the next mod's ground as a
+/// mod's own is.
+const FOOT: f32 = (HIGH - FILE_HIGH) / 2.0;
+
+/// Between a row's ground and what stands in it, at either side, and as much from where a mod's
+/// name starts to where its files' do.
+const INSET: f32 = 14.0;
+
+/// Between the pieces before a name.
+const APART: f32 = 6.0;
+
+/// The width of a mod's place in the order, before its name.
+const PLACE: f32 = 18.0;
 
 /// The width of the mark before a mod's name that says whether its files are shown.
 const FOLD: f32 = 16.0;
 
-/// Draws one row of the list; what was done to it.
+/// The height of the line over the rows that says what each column is.
+const HEADER: f32 = 32.0;
+
+/// Between two columns.
+const GAP: f32 = 12.0;
+
+/// The width of the columns past the names: the files take a part of the whole, and the size, the
+/// arrows and the switch what they need.
+fn columns(whole: f32) -> [f32; 4] {
+    let part = (whole * 0.32).floor();
+    [part, 72.0, 56.0, tempo_theme::controls::SWITCH.x]
+}
+
+/// What each column is, over the rows, and the line that parts them.
+fn header(ui: &mut egui::Ui) {
+    let size_of = egui::vec2(ui.available_width(), HEADER);
+    let (rect, _) = ui.allocate_exact_size(size_of, egui::Sense::hover());
+    let say = |x: f32, text: &str| {
+        let at = egui::pos2(x, rect.center().y);
+        let font = egui::FontId::proportional(12.5);
+        ui.painter()
+            .text(at, egui::Align2::LEFT_CENTER, text, font, colour::DIM);
+    };
+    let left = rect.left() + INSET;
+    say(left, "#");
+    say(left + PLACE + APART + FOLD + APART, tr("launcher.mods.mod"));
+    let mut x = rect.right() - INSET;
+    let names = [
+        tr("launcher.mods.files"),
+        tr("launcher.mods.size"),
+        tr("launcher.mods.order"),
+        tr("launcher.mods.on"),
+    ];
+    for (width, name) in columns(rect.width()).into_iter().zip(names).rev() {
+        x -= width;
+        say(x, name);
+        x -= GAP;
+    }
+    let under = rect.bottom() - 0.5;
+    let line = egui::Stroke::new(1.0_f32, colour::LINE);
+    ui.painter().hline(rect.x_range(), under, line);
+}
+
+/// The ground of a row of the `n`th mod, every other mod's on a stripe with its files. A file is
+/// tied to the mod by a line down from the mark that says it is open and a step to the file.
+fn ground(ui: &egui::Ui, row: egui::Rect, n: usize, child: Option<(bool, bool)>) {
+    let painter = ui.painter();
+    if n % 2 == 1 {
+        painter.rect_filled(row, 0.0, colour::STRIPE);
+    }
+    let Some((first, last)) = child else { return };
+    let mark = row.left() + INSET + PLACE + APART + FOLD / 2.0;
+    let name = mark + FOLD / 2.0 + APART + INSET;
+    let line = egui::Stroke::new(1.5_f32, colour::LINE_STRONG);
+    let (middle, end) = (row.top() + FILE_HIGH / 2.0, row.bottom());
+    let start = row.top() - if first { HIGH / 2.0 - 9.0 } else { 0.0 };
+    painter.vline(mark, start..=if last { middle } else { end }, line);
+    painter.hline(mark..=name - APART, middle, line);
+}
+
+/// Draws one row of the list, of the `n`th mod; what was done to it.
 fn line(ui: &mut egui::Ui, n: usize, r: &Row, running: bool) -> Option<Did> {
+    let (high, foot) = match r.child {
+        Some((_, last)) => (FILE_HIGH, if last { FOOT } else { 0.0 }),
+        None => (HIGH, 0.0),
+    };
+    let size_of = egui::vec2(ui.available_width(), high);
+    let (rect, _) = ui.allocate_exact_size(size_of, egui::Sense::hover());
+    ground(ui, rect.with_max_y(rect.bottom() + foot), n, r.child);
     // The name takes the room the rest leaves, and the rest keeps its width from one row to
     // the next.
-    let w_switch = tempo_theme::controls::SWITCH.x + 4.0;
-    let w_part = (ui.available_width() * 0.32).floor();
+    let [w_part, w_size, w_moves, w_switch] = columns(rect.width());
     let mut asked = None;
-    row(ui, n, if r.child { 34.0 } else { 40.0 }, |ui| {
+    let inner = rect.shrink2(egui::vec2(INSET, 0.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         Flex::horizontal()
             .w_full()
-            .gap(egui::vec2(12.0, 0.0))
+            .h_full()
+            .gap(egui::vec2(GAP, 0.0))
             .align_items(FlexAlign::Center)
             .show(ui, |flex| {
                 // Text goes in with `add_ui`, which lays it from the cell's left: a widget
                 // added as one is centred in its cell.
                 flex.add_ui(item().grow(1.0).basis(60.0), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = APART;
                     ui.horizontal(|ui| {
-                        // A file stands under its mod's name, past the mark.
-                        if r.child {
-                            ui.add_space(FOLD + 6.0);
+                        let size = egui::vec2(PLACE, 22.0);
+                        let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                        if let Some(place) = r.place {
+                            ui.painter().text(
+                                at.left_center(),
+                                egui::Align2::LEFT_CENTER,
+                                place,
+                                egui::FontId::monospace(13.0),
+                                colour::DIM,
+                            );
                         }
                         let sense = match r.open {
                             Some(_) => egui::Sense::click(),
                             None => egui::Sense::hover(),
                         };
                         let (mark, pressed) = ui.allocate_exact_size(egui::vec2(FOLD, 22.0), sense);
+                        if r.child.is_some() {
+                            ui.add_space(INSET);
+                        }
                         let tone = if r.lit { colour::IVORY } else { colour::DIM };
                         let name = RichText::new(r.name).color(tone);
                         let name = ui
@@ -352,12 +453,15 @@ fn line(ui: &mut egui::Ui, n: usize, r: &Row, running: bool) -> Option<Did> {
                 });
                 flex.add_ui(item().basis(w_part), |ui| {
                     let said = RichText::new(r.said).color(colour::DIM);
-                    ui.add(egui::Label::new(said).truncate());
+                    let said = ui.add(egui::Label::new(said).truncate());
+                    if !r.names.is_empty() {
+                        said.on_hover_text(r.names);
+                    }
                 });
-                flex.add_ui(item().basis(64.0), |ui| {
+                flex.add_ui(item().basis(w_size), |ui| {
                     ui.label(RichText::new(size(r.bytes)).color(colour::DIM));
                 });
-                flex.add_ui(item().basis(48.0), |ui| {
+                flex.add_ui(item().basis(w_moves), |ui| {
                     let Some((up, down)) = r.moves else { return };
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.horizontal(|ui| {
@@ -386,38 +490,120 @@ fn line(ui: &mut egui::Ui, n: usize, r: &Row, running: bool) -> Option<Did> {
                 });
             });
     });
+    ui.add_space(foot);
     asked
 }
 
-/// The rows of the files of one folder of a mod, under the mod's own: each with its switch,
-/// and dim while the mod (`on`) is off.
+/// The rows of the files of the `n`th mod, those of each of its folders, under the mod's own: each
+/// with its switch, and dim while the mod (`on`) is off.
 fn under<'a>(
     ui: &mut egui::Ui,
-    n: &mut usize,
-    files: &'a [Mod],
+    n: usize,
+    folders: &[&'a [Mod]],
     on: bool,
     running: bool,
     asked: &mut Option<Asked<'a>>,
 ) {
-    let host = mods::host(files);
-    for m in files {
+    let several: usize = folders.iter().map(|files| files.len()).sum();
+    let files = folders
+        .iter()
+        .flat_map(|files| files.iter().map(|m| (m, mods::host(files))));
+    for (i, (m, host)) in files.enumerate() {
         let (about, said) = (m.path.display().to_string(), part(m, host));
         let r = Row {
             name: &m.name,
             about: &about,
             said: &said,
+            names: "",
             bytes: m.size,
             lit: on && m.on,
             switch: Some(m.on),
+            place: None,
             moves: None,
             open: None,
-            child: true,
+            child: Some((i == 0, i + 1 == several)),
         };
-        if let Some(Did::Switch(to)) = line(ui, *n, &r, running) {
+        if let Some(Did::Switch(to)) = line(ui, n, &r, running) {
             *asked = Some(Asked::File(m, to));
         }
-        *n += 1;
     }
+}
+
+/// The rows of the list; what was asked in one of them, and the row whose files are to be shown
+/// or no longer.
+fn rows<'a>(
+    ui: &mut egui::Ui,
+    folder: &Path,
+    packages: &'a [Package],
+    loose: &'a [Mod],
+    open_ones: &BTreeSet<String>,
+    running: bool,
+) -> (Option<Asked<'a>>, Option<String>) {
+    let (mut asked, mut fold) = (None, None);
+    // The loose files load first, and stand under one row; then the mods from the top down. One
+    // turned off keeps its place, so turning it on moves no other's.
+    // A row opens to its files where it has more than one, or one that is off in a mod that
+    // is on.
+    if let [first, ..] = loose {
+        let several = loose.len() > 1;
+        let open = several.then(|| open_ones.contains(""));
+        let about = folder.display().to_string();
+        let (said, names) = named(loose.iter());
+        let r = Row {
+            name: tr("launcher.mods.loose_files"),
+            about: &about,
+            said: &said,
+            names: &names,
+            bytes: loose.iter().map(|m| m.size).sum(),
+            lit: loose.iter().any(|m| m.on),
+            switch: (!several).then_some(first.on),
+            place: Some(1),
+            moves: None,
+            open,
+            child: None,
+        };
+        match line(ui, 1, &r, running) {
+            Some(Did::Switch(to)) => asked = Some(Asked::File(first, to)),
+            Some(Did::Fold) => fold = Some(String::new()),
+            _ => {}
+        }
+        if open == Some(true) {
+            under(ui, 1, &[loose], true, running, &mut asked);
+        }
+    }
+    let before = 1 + usize::from(!loose.is_empty());
+    for (at, p) in packages.iter().enumerate() {
+        let key = p.name.to_lowercase();
+        let opens = p.files().count() > 1 || p.files().any(|m| !m.on);
+        let open = opens.then(|| open_ones.contains(&key));
+        let about = p.path.display().to_string();
+        let (said, names) = named(p.files());
+        let r = Row {
+            name: &p.name,
+            about: &about,
+            said: &said,
+            names: &names,
+            bytes: p.files().map(|m| m.size).sum(),
+            lit: p.on,
+            switch: Some(p.on),
+            place: Some(before + at),
+            moves: Some((at > 0, at + 1 < packages.len())),
+            open,
+            child: None,
+        };
+        let n = before + at;
+        match line(ui, n, &r, running) {
+            Some(Did::Switch(to)) => asked = Some(Asked::Folder(p, to)),
+            Some(Did::Move(up)) => asked = Some(Asked::Move(p, up)),
+            Some(Did::Fold) => fold = Some(key),
+            None => {}
+        }
+        if open == Some(true) {
+            let folders: Vec<&[Mod]> = p.folders.iter().map(Vec::as_slice).collect();
+            under(ui, n, &folders, p.on, running, &mut asked);
+        }
+    }
+    (asked, fold)
 }
 
 /// The folder's mods: a row for the loose files, then one for each mod in a folder of its own,
@@ -454,63 +640,19 @@ fn files(
         ui.add(egui::Label::new(RichText::new(said).color(colour::ERROR)).wrap());
         ui.add_space(6.0);
     }
-    let (mut asked, mut fold, mut n) = (None, None, 0);
-    // The loose files load first, and stand under one row; then the mods from the top down.
-    // A row opens to its files where it has more than one, or one that is off in a mod that
-    // is on.
-    if let [first, ..] = &loose[..] {
-        let several = loose.len() > 1;
-        let open = several.then(|| app.mods.open.contains(""));
-        let (about, said) = (folder.display().to_string(), named(loose.iter()));
-        let r = Row {
-            name: tr("launcher.mods.loose_files"),
-            about: &about,
-            said: &said,
-            bytes: loose.iter().map(|m| m.size).sum(),
-            lit: loose.iter().any(|m| m.on),
-            switch: (!several).then_some(first.on),
-            moves: None,
-            open,
-            child: false,
-        };
-        match line(ui, n, &r, running) {
-            Some(Did::Switch(to)) => asked = Some(Asked::File(first, to)),
-            Some(Did::Fold) => fold = Some(String::new()),
-            _ => {}
-        }
-        n += 1;
-        if open == Some(true) {
-            under(ui, &mut n, loose, true, running, &mut asked);
-        }
-    }
-    for (at, p) in packages.iter().enumerate() {
-        let key = p.name.to_lowercase();
-        let opens = p.files().count() > 1 || p.files().any(|m| !m.on);
-        let open = opens.then(|| app.mods.open.contains(&key));
-        let (about, said) = (p.path.display().to_string(), named(p.files()));
-        let r = Row {
-            name: &p.name,
-            about: &about,
-            said: &said,
-            bytes: p.files().map(|m| m.size).sum(),
-            lit: p.on,
-            switch: Some(p.on),
-            moves: Some((at > 0, at + 1 < packages.len())),
-            open,
-            child: false,
-        };
-        match line(ui, n, &r, running) {
-            Some(Did::Switch(to)) => asked = Some(Asked::Folder(p, to)),
-            Some(Did::Move(up)) => asked = Some(Asked::Move(p, up)),
-            Some(Did::Fold) => fold = Some(key),
-            None => {}
-        }
-        n += 1;
-        if open == Some(true) {
-            for files in &p.folders {
-                under(ui, &mut n, files, p.on, running, &mut asked);
-            }
-        }
+    let (mut asked, mut fold) = (None, None);
+    if !(packages.is_empty() && loose.is_empty()) {
+        egui::Frame::new()
+            .stroke(egui::Stroke::new(1.0_f32, colour::LINE))
+            .corner_radius(tempo_theme::RADIUS)
+            .show(ui, |ui| {
+                // (one piece: each stripe meets the next, and the line down a mod's files is
+                // whole)
+                ui.spacing_mut().item_spacing.y = 0.0;
+                header(ui);
+                let open = &app.mods.open;
+                (asked, fold) = rows(ui, folder, packages, loose, open, running);
+            });
     }
     if let Some(key) = fold
         && !app.mods.open.remove(&key)
@@ -530,8 +672,8 @@ fn files(
         ui.add_space(6.0);
         ui.add(egui::Label::new(RichText::new(why).color(colour::ERROR)).wrap());
     }
-    if packages.len() > 1 {
-        ui.add_space(8.0);
+    if usize::from(!loose.is_empty()) + packages.len() > 1 {
+        ui.add_space(14.0);
         dim(ui, tr("launcher.mods.the_mods_load_from_the_top"));
     }
     ui.add_space(8.0);
@@ -571,13 +713,18 @@ mod tests {
     }
 
     #[test]
-    fn a_mod_s_files_are_said_by_the_first_few() {
+    fn a_mod_s_files_are_named_up_to_two_and_counted_past_them() {
+        let two = folder("a", true, &["a.dll", "b.asi"]);
         assert_eq!(
-            named(folder("a", true, &["a.dll", "b.asi"]).files()),
-            "a.dll, b.asi"
+            named(two.files()),
+            ("a.dll, b.asi".to_owned(), String::new())
         );
-        let many = folder("a", true, &["a.dll", "b.asi", "c.asi", "d.asi", "e.asi"]);
-        assert_eq!(named(many.files()), "a.dll, b.asi, c.asi +2");
+        let many = folder("a", true, &["a.dll", "b.asi", "c.asi"]);
+        let said = trf("common.files", &[&3]);
+        assert_eq!(
+            named(many.files()),
+            (said, "a.dll\nb.asi\nc.asi".to_owned())
+        );
     }
 
     #[test]
