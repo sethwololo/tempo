@@ -1,5 +1,6 @@
 //! The title's job workers on a PC: a worker that finds no job looks on for a
-//! moment before it sleeps (`TEMPO_JOB_LOOK`, off by default).
+//! moment before it sleeps (`TEMPO_JOB_LOOK`, on by default from 12 logical
+//! processors on).
 //!
 //! The title cuts a frame's work into thousands of small jobs, which the
 //! workers of its two pools take out of queues. A worker that finds none
@@ -11,6 +12,12 @@
 //! microseconds first counts as awake meanwhile, so nobody wakes another
 //! for what it will find. The switch is read at each use, so `TEMPO_AB` can
 //! alternate it.
+//!
+//! Looking takes processor time from the title's other threads. Measured on
+//! an 8-core PC, on and off in turn (2026-12-24): the mean frame is 0.49 ms
+//! shorter with its 16 logical processors, 0.33 ms shorter with 12 of them
+//! and 0.82 ms longer with 8, so with fewer than 12 a worker sleeps at once,
+//! as the title has it.
 //!
 //! After CoinTosser (`crates/hustler-pc/src/engine/jobs.rs`;
 //! GPL-3.0-or-later).
@@ -50,6 +57,9 @@ struct Queue {
 }
 const _: () = assert!(size_of::<Queue>() == 0x6008);
 
+/// The logical processors from which looking on is a gain (see above).
+const ENOUGH_PROCESSORS: usize = 12;
+
 impl Pool {
     fn queues(&self) -> &[Queue] {
         if self.queues.is_null() || !(0..16).contains(&self.last) {
@@ -76,6 +86,8 @@ struct Places {
     a_microsecond: f64,
     /// How many may at the same time.
     at_once: u32,
+    /// Whether the process has [`ENOUGH_PROCESSORS`].
+    enough: bool,
 }
 
 /// How many look on now (on a line of its own: all of the workers write it).
@@ -141,7 +153,7 @@ unsafe extern "system" fn next(pool: *const Pool) -> usize {
     // A pool with one worker has work now and then: that one sleeps.
     // SAFETY: the pool this was called with.
     let pool = unsafe { &*pool };
-    if job != 0 || pool.count <= 1 || !tempo_switch::flag!("TEMPO_JOB_LOOK") {
+    if job != 0 || pool.count <= 1 || !looks(places.enough) {
         return job;
     }
     let job = if LOOKING.0.fetch_add(1, Relaxed) < places.at_once {
@@ -155,6 +167,16 @@ unsafe extern "system" fn next(pool: *const Pool) -> usize {
 }
 
 type Take = unsafe extern "system" fn(*const Pool) -> usize;
+
+/// Whether a worker looks on: what the switch says, else whether the process
+/// has `enough` processors.
+fn looks(enough: bool) -> bool {
+    if enough {
+        tempo_switch::flag!("TEMPO_JOB_LOOK", on)
+    } else {
+        tempo_switch::flag!("TEMPO_JOB_LOOK")
+    }
+}
 
 /// There was nothing in `pool`: looks there and in its second one until
 /// there is something, or the time is over (nought).
@@ -242,6 +264,7 @@ fn place(w: &JobWorkers, base: usize) -> Result<(), String> {
         most: (f64::from(micros) * a_microsecond) as u64,
         a_microsecond,
         at_once: tempo_switch::number!("TEMPO_JOB_LOOK_MOST", u32).unwrap_or(64),
+        enough: tempo_gpu::cpus::usable() >= ENOUGH_PROCESSORS,
     });
     // SAFETY: the table is for this exact image (its hash), mapped at `base`,
     // and no title code runs yet; `next` takes and gives what the function

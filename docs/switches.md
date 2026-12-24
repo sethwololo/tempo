@@ -282,7 +282,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_STORAGE_SPLIT=1` | Storage workers stay on the slow cores for reads nobody waits on. |
 | `TEMPO_STORAGE_WAKE=1` | The title's sleep while it polls a pending storage request is taken by the layer and ends when the request does. |
 | `TEMPO_SYNC=spin[:<us>]` | A title thread about to block on an event or semaphore the title signals spins first. |
-| `TEMPO_JOB_LOOK=1` | One of the title's job workers that finds no job looks on for `TEMPO_JOB_LOOK_US` (30) microseconds before it sleeps, `TEMPO_JOB_LOOK_MOST` (all) of them at the same time (`apps/tempo/src/jobs.rs`). The mean frame is shorter with 12 and 16 logical processors (0.33 and 0.49 ms) and longer with 8 (0.82 ms). |
+| `TEMPO_JOB_LOOK=0` / `=1` | One of the title's job workers that finds no job sleeps at once, or looks on for `TEMPO_JOB_LOOK_US` (30) microseconds first, `TEMPO_JOB_LOOK_MOST` (all) of them at the same time (`apps/tempo/src/jobs.rs`). Unset, it looks on where the process has 12 logical processors or more: the mean frame is shorter with 12 and 16 of them (0.33 and 0.49 ms) and longer with 8 (0.82 ms). |
 | `TEMPO_PATCH_WAITS=1` | A console wait another thread replaced while this one ran it goes on into the replacement. |
 
 ### Sound
