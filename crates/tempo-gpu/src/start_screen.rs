@@ -276,6 +276,8 @@ struct Constants {
     ground: [f32; 4],
     ivory: [f32; 4],
     amber: [f32; 4],
+    corner: [f32; 2],
+    part: [f32; 2],
 }
 
 const CONSTANTS: u32 = (size_of::<Constants>() / 4) as u32;
@@ -297,9 +299,13 @@ fn constants(width: u32, height: u32, (words, mark): ((u32, u32), f32), time: f6
         lean: tempo_theme::lean_at(time),
         origin: [left, (top + WORDS_Y * scale).round() as i32],
         extent: [words.0 as i32, words.1 as i32],
-        ground: display(colour::GROUND),
+        // Black, not the look's ground: what is beside the interface on an output of another
+        // shape is black, and so are the frames before and after the screen.
+        ground: display(Color32::BLACK),
         ivory: display(colour::IVORY),
         amber: display(colour::AMBER),
+        corner: [0.0; 2],
+        part: [1.0; 2],
     }
 }
 
@@ -398,11 +404,14 @@ impl Pass {
 
 /// The title's ground of its screen was drawn into `target` (the host texture of its first target, viewed
 /// as `view`), in `list`: tempo's screen is recorded over it. True if it was: the
-/// caller sets the title's state again (`crate::draw::State::after_foreign`).
+/// caller sets the title's state again (`crate::draw::State::after_foreign`). `within`: the part of
+/// the target the title's interface is drawn into where the layer narrows it
+/// (`crate::hud_layout`), which ours is narrowed to with it, the ground over all of the target.
 pub(crate) fn record(
     list: &HostList,
     target: &ID3D12Resource,
     view: Option<D3D12_RENDER_TARGET_VIEW_DESC>,
+    within: Option<D3D12_VIEWPORT>,
 ) -> bool {
     let Some(host) = crate::host::host().filter(|_| on()) else {
         return false;
@@ -431,7 +440,11 @@ pub(crate) fn record(
         return false;
     };
     let now = clock();
-    let constants = constants(width, height, (size, mark), now.as_secs_f64());
+    let mut constants = constants(width, height, (size, mark), now.as_secs_f64());
+    if let Some(v) = within {
+        constants.corner = [v.TopLeftX, v.TopLeftY];
+        constants.part = [v.Width / width as f32, v.Height / height as f32];
+    }
     let rtv = host.rtv(0, Some(target), view.as_ref());
     crate::cardzones::own(list, "layer: tempo's start screen");
     #[cfg(feature = "diagnostics")]
@@ -572,5 +585,63 @@ mod tests {
                 .zip(&said.pixels)
                 .all(|(a, b)| near(a, b))
         );
+    }
+
+    /// The screen in English with its needle to the right, written to `target/overlay-samples`
+    /// to be looked at: `cargo test -p tempo-gpu start_screen_sample -- --ignored`. The pixels
+    /// are worked out here as `hlsl/start_screen.hlsl` does on the card.
+    #[test]
+    #[ignore = "writes pictures to look at"]
+    fn start_screen_sample() {
+        let to =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/overlay-samples");
+        std::fs::create_dir_all(&to).expect("the folder");
+        let before = tempo_theme::text::language();
+        tempo_theme::text::set(tempo_theme::text::Language::En);
+        let (width, height) = (3840, 2160);
+        let progress = Progress {
+            made: 5_274,
+            of: 8_508,
+            held: true,
+        };
+        let (words, mark) = paint(Some(progress), scale_of(width, height));
+        tempo_theme::text::set(before);
+        let size = (words.width, words.height);
+        let c = constants(width, height, (size, mark), 0.0);
+        let lean = (0..100)
+            .map(|t| tempo_theme::lean_at(f64::from(t) * 0.05))
+            .fold(0.0, f32::max);
+        let shape = |x: f32, y: f32, (cx, cy): (f32, f32), (hx, hy): (f32, f32)| {
+            ((x - cx).abs() - hx).max((y - cy).abs() - hy)
+        };
+        let mut file = format!("P6 {width} {height} 255\n").into_bytes();
+        for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
+            let along = |at: u32, middle: f32| (at as f32 + 0.5 - middle) / c.unit + 100.0;
+            let (px, py) = (along(x, c.middle[0]), along(y, c.middle[1]));
+            let slope = 130.0_f32.hypot(40.0);
+            let side = (((px - 100.0).abs() - 54.0) * 130.0 - (py - 165.0) * 40.0) / slope;
+            let body = side.max((py - 165.0).max(35.0 - py)).abs() - 2.0;
+            let staff = shape(px, py, (100.0, 88.5), (0.75, 42.5));
+            let (sin, cos) = lean.sin_cos();
+            let (qx, qy) = (px - 100.0, py - 135.0);
+            let (qx, qy) = (qx * cos + qy * sin, qy * cos - qx * sin);
+            let needle = shape(qx, qy, (0.0, -51.45), (2.5, 51.45)).min(qx.hypot(qy) - 7.0);
+            let part = |distance: f32| (0.5 - distance * c.unit).clamp(0.0, 1.0);
+            let (white, amber) = (part(body.min(staff)), part(needle));
+            let at = (x as i32 - c.origin[0], y as i32 - c.origin[1]);
+            let inside = (0..c.extent[0]).contains(&at.0) && (0..c.extent[1]).contains(&at.1);
+            let over = if inside {
+                words.pixels[(at.1 * c.extent[0] + at.0) as usize]
+            } else {
+                [0; 4]
+            };
+            for i in 0..3 {
+                let v = c.ground[i] + (c.ivory[i] - c.ground[i]) * white;
+                let v = (v + (c.amber[i] - v) * amber) * 255.0;
+                let v = f32::from(over[i]) + v * (1.0 - f32::from(over[3]) / 255.0);
+                file.push(v.round() as u8);
+            }
+        }
+        std::fs::write(to.join("start-screen.ppm"), file).expect("the picture");
     }
 }
