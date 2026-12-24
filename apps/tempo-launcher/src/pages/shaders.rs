@@ -98,6 +98,14 @@ pub struct ShadersPage {
     was_clearing: bool,
 }
 
+impl ShadersPage {
+    /// A cache is being cleared.
+    pub fn clearing(&self) -> bool {
+        let clearing = self.clearing.as_ref();
+        clearing.is_some_and(|(_, done)| done.get().is_none())
+    }
+}
+
 #[cfg(test)]
 impl ShadersPage {
     /// The page with its caches counted already (tests' pictures).
@@ -319,6 +327,9 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
         );
         if ui.small_button(tr("common.open_its_folder")).clicked() {
             crate::open_folder(cache);
+        }
+        if ui.small_button(tr("launcher.folders.change")).clicked() {
+            app.system_tab = super::system::Tab::Folders;
         }
     });
 }

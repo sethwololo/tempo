@@ -200,6 +200,11 @@ impl Job {
         Ok(())
     }
 
+    /// Closes the file of the last run's log, so its folder can be moved.
+    pub fn close_log(&self) {
+        self.log.lock().unwrap().file = None;
+    }
+
     /// Notes the end of a run that ended.
     pub fn poll(&mut self) {
         let (State::Running { since }, Some(child)) = (&self.state, &mut self.child) else {

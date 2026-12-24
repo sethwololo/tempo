@@ -2,6 +2,7 @@
 //! headings, tabs, the switch, links, a toolbar's chips and rows across the whole width.
 
 pub mod components;
+pub mod folders;
 pub mod logs;
 pub mod mods;
 pub mod options;

@@ -15,8 +15,8 @@ looks like a slip, and with what became of it where it was a switch once (`tempo
 
 | Switch | What it is |
 |---|---|
-| `TEMPO_DATA_DIR` | What the title writes and keeps: saves, settings, profiles, the launcher's choices and logs. Default `%LOCALAPPDATA%\tempo\data`. |
-| `TEMPO_CACHE_DIR` | What the layer derives and can make again: shader translations, pipelines, prepared programs, decoded DirectStorage data. Default `%LOCALAPPDATA%\tempo\cache`. |
+| `TEMPO_DATA_DIR` | What the title writes and keeps: saves, settings, profiles, the launcher's choices and logs. Default: the folder chosen in the launcher (*System > Folders*, kept in `%LOCALAPPDATA%\tempo\folders.ini`), else `%LOCALAPPDATA%\tempo\data`. |
+| `TEMPO_CACHE_DIR` | What the layer derives and can make again: shader translations, pipelines, prepared programs, decoded DirectStorage data. Default: as above, else `%LOCALAPPDATA%\tempo\cache`. |
 | `TEMPO_GAME_DIR` | The title's folder, for the commands that take none on the command line. |
 | `TEMPO_STREAMLINE_DIR` | NVIDIA Streamline's files, in place of `streamline\` beside `tempo.exe` (`tempo_core::vendor`). |
 | `TEMPO_DLSS_PATH` | The DLSS model's folder, in place of `dlss\` beside `tempo.exe`. |

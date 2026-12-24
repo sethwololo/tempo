@@ -70,7 +70,8 @@ launcher's *System* page, under *Components*.
 ### Updating
 
 Download the new release and extract it over the old folder (or into a new one). Your saves,
-profiles and settings are kept: they live in `%LOCALAPPDATA%\tempo`, not in tempo's folder.
+profiles and settings are kept: they live in `%LOCALAPPDATA%\tempo`, or where you moved them
+([The launcher](#the-launcher)), not in tempo's folder.
 
 ### If something goes wrong
 
@@ -104,8 +105,9 @@ The rest of this page is for those who want the details.
 - **Mods**: the mods folder and the native mods in it, each with its switch (below).
 - **System**: *Shaders* (the caches and the precompile: the pipelines earlier runs used, made
   ahead after a driver update or a cleared cache), *Components* (the vendors' runtimes the layer
-  loads but does not ship, below), *This computer* (against what the layer needs), *Updates* and
-  *About* (the version and the desktop shortcut).
+  loads but does not ship, below), *This computer* (against what the layer needs), *Folders*
+  (where the cache and your saves are, below), *Updates* and *About* (the version and the desktop
+  shortcut).
 - **Logs**: the run's output.
 
 <p align="center">
@@ -129,7 +131,9 @@ review, and corrections are welcome. The logs and errors are in English.
 </p>
 
 Everything the layer writes is under `%LOCALAPPDATA%\tempo`: `data` (saves, settings, profiles,
-logs) and `cache` (translated shaders and pipelines, which can always be made again).
+logs, mods) and `cache` (translated shaders, pipelines and decoded game data, which can always be
+made again). *System > Folders* puts either in another folder or on another drive and moves what is
+there. The graphics driver's own shader cache stays where the driver keeps it.
 
 ### Light and reflections
 

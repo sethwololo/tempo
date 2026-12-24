@@ -1,6 +1,7 @@
 //! Shared plumbing for every tempo crate and tool.
 //!
 //! * [`config`]: where the user's files live (never inside the repository).
+//! * [`folders`]: where the player put the folders the layer writes in.
 //! * [`policy`]: the runtime half of rule #1, refusing to write
 //!   game-derived data into the source tree.
 //! * [`logging`]: one tracing setup for all binaries.
@@ -19,6 +20,7 @@
 //!   174ff25).
 
 pub mod config;
+pub mod folders;
 pub mod logging;
 pub mod mods;
 pub mod pad;

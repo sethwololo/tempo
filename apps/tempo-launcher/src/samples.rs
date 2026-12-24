@@ -445,6 +445,107 @@ fn launcher_samples() {
     profile_samples();
 }
 
+/// A folder is moved from its page, and the launcher goes on with it there: `cargo test -p
+/// tempo-launcher a_folder_is_moved -- --ignored`, alone, as it says for its process where tempo's
+/// folders are.
+#[test]
+#[ignore = "changes the environment of its process"]
+fn a_folder_is_moved_from_its_page_and_the_launcher_goes_on() {
+    use crate::pages::{folders::FoldersPage, system::Tab};
+    use tempo_core::folders::{Folder, Said, find};
+    let mut w = Window::new("moved", "");
+    let local = w.data.join("local");
+    // SAFETY: this test is run alone: no other thread reads the environment.
+    unsafe {
+        std::env::set_var("LOCALAPPDATA", &local);
+        for folder in Folder::ALL {
+            std::env::remove_var(folder.variable());
+        }
+    }
+    let shader = |cache: &std::path::Path| std::fs::read(cache.join("shaders/one")).ok();
+    let (cache, data) = (local.join("tempo/cache"), local.join("tempo/data"));
+    std::fs::create_dir_all(cache.join("shaders")).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(cache.join("shaders/one"), "a shader").unwrap();
+    std::fs::write(
+        data.join("launcher.ini"),
+        "easter_egg = on\ncheck_updates = off\n",
+    )
+    .unwrap();
+    text::set(text::Language::En);
+    w.app = App::new();
+    assert_eq!(w.app.cache.as_ref(), Some(&cache));
+    // "Move the files" is the first button of the question.
+    let go = |w: &mut Window, folder: Folder, from: &std::path::Path, to: &std::path::Path| {
+        w.app.system = Some(Arc::new(OnceLock::new()));
+        (w.app.page, w.app.system_tab) = (Page::System, Tab::Folders);
+        w.app.folders = FoldersPage::asking(folder, from, to, false);
+        w.rest();
+        for y in (300..490).step_by(12) {
+            w.press(pos2(360.0, y as f32));
+        }
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(20));
+            w.rest();
+        }
+    };
+    let far = w.data.join("far");
+    go(&mut w, Folder::Cache, &cache, &far.join("cache"));
+    assert_eq!(
+        find(Folder::Cache).unwrap(),
+        (far.join("cache"), Said::Player)
+    );
+    assert_eq!(w.app.cache, Some(far.join("cache")));
+    assert_eq!(
+        shader(&far.join("cache")).as_deref(),
+        Some(&b"a shader"[..])
+    );
+    assert!(!cache.exists());
+    go(&mut w, Folder::Data, &data, &far.join("data"));
+    assert_eq!(w.app.data, Ok(far.join("data")));
+    assert!(w.app.choices.easter_egg && !data.exists());
+    assert!(w.app.page == Page::System && w.app.system_tab == Tab::Folders);
+    // Back at its default, the file names it no more.
+    go(&mut w, Folder::Cache, &far.join("cache"), &cache);
+    assert_eq!(find(Folder::Cache).unwrap(), (cache.clone(), Said::Default));
+    assert!(shader(&cache).is_some());
+}
+
+/// The Folders tab and what it asks, in every language: `cargo test -p tempo-launcher
+/// folder_samples -- --ignored`. The folders shown are this computer's.
+#[test]
+#[ignore = "writes pictures to look at"]
+fn folder_samples() {
+    use crate::pages::{folders::FoldersPage, system::Tab};
+    use tempo_core::folders::Folder;
+    let was = text::language();
+    let mut w = Window::new("folders", "");
+    w.size = (980, 600);
+    w.app.page = Page::System;
+    w.app.system_tab = Tab::Folders;
+    let (from, to) = (r"C:\Users\Player\AppData\Local\tempo", r"D:\Games\tempo");
+    let [from, to] = [from, to].map(PathBuf::from);
+    for language in text::Language::ALL {
+        text::set(language);
+        let name = |what: &str| format!("folders-{}-{what}", language.code());
+        w.app.folders = FoldersPage::default();
+        w.picture(&name("tab"));
+        for used in [false, true] {
+            let (folder, at) = match used {
+                false => (Folder::Cache, "cache"),
+                true => (Folder::Data, "data"),
+            };
+            w.app.folders = FoldersPage::asking(folder, &from.join(at), &to.join(at), used);
+            w.picture(&name(at));
+        }
+    }
+    w.app.folders = FoldersPage::default();
+    text::set(text::Language::En);
+    w.app.data = Err(r"the data folder chosen in the launcher, D:\Games\tempo\data, is not there: The system cannot find the path specified. (os error 3)".into());
+    w.picture("folders-en-not-there");
+    text::set(was);
+}
+
 /// The settings file with `preset` taken on a card with DLSS.
 fn taken(preset: Preset) -> String {
     let mut file = tempo_game::settings::file::File::parse("");

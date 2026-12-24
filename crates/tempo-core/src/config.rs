@@ -1,10 +1,11 @@
 //! Where the user's files live: each from its environment variable, else
-//! the default.
+//! where the player put it ([`crate::folders`]), else the default.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use crate::folders::{self, Folder, Said};
 use crate::policy::ensure_outside_repo;
 
 #[derive(Debug, Default, Clone)]
@@ -21,19 +22,14 @@ pub struct Config {
 }
 
 impl Config {
-    /// Loads configuration from the environment.
+    /// Loads configuration from the environment and the player's choice of folders.
     pub fn load() -> Result<Self> {
-        let env_path = |k: &str| {
-            std::env::var_os(k)
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        };
-        let cache_dir = env_path("TEMPO_CACHE_DIR").map_or_else(|| default_dir("cache"), Ok)?;
-        let data_dir = env_path("TEMPO_DATA_DIR").map_or_else(|| default_dir("data"), Ok)?;
         Ok(Config {
-            game_dir: env_path("TEMPO_GAME_DIR"),
-            cache_dir,
-            data_dir,
+            game_dir: std::env::var_os("TEMPO_GAME_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+            cache_dir: there(Folder::Cache)?,
+            data_dir: there(Folder::Data)?,
         })
     }
 
@@ -55,12 +51,18 @@ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// `%LOCALAPPDATA%/tempo/<name>` (elsewhere the XDG or home cache).
-fn default_dir(name: &str) -> Result<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .context("cannot determine a user directory; set TEMPO_CACHE_DIR and TEMPO_DATA_DIR")?;
-    Ok(base.join("tempo").join(name))
+/// Where `folder` is. One the player chose that cannot be had (its drive is not there) is an
+/// error: with the default in its place, the player's saves would seem gone.
+fn there(folder: Folder) -> Result<PathBuf> {
+    let (dir, said) = folders::find(folder)?;
+    if said == Said::Player {
+        std::fs::create_dir_all(&dir).with_context(|| {
+            format!(
+                "the {} folder chosen in the launcher, {}, is not there",
+                folder.name(),
+                dir.display()
+            )
+        })?;
+    }
+    Ok(dir)
 }

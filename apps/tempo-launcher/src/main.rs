@@ -12,6 +12,7 @@
 mod choices;
 mod clip;
 mod components;
+mod folders;
 mod jobs;
 mod pads;
 mod pages;
@@ -84,14 +85,15 @@ fn main() -> eframe::Result {
 /// message box before the launcher ends: with no console, it would
 /// otherwise end with nothing said.
 fn keep_panics() {
-    let file = tempo_core::Config::load()
-        .map(|cfg| cfg.data_dir.join("logs"))
-        .or_else(|_| std::env::current_exe().map(|exe| exe.with_file_name("logs")))
-        .map(|dir| dir.join("launcher-crash.log"))
-        .ok();
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         before(info);
+        // (looked for now: the player may have moved it)
+        let file = tempo_core::Config::load()
+            .map(|cfg| cfg.data_dir.join("logs"))
+            .or_else(|_| std::env::current_exe().map(|exe| exe.with_file_name("logs")))
+            .map(|dir| dir.join("launcher-crash.log"))
+            .ok();
         let thread = std::thread::current();
         let text = format!(
             "{} launcher: panic on thread {:?}: {info}\n{}\n",
@@ -209,6 +211,7 @@ pub struct App {
     system_page: pages::system::SystemPage,
     shaders: pages::shaders::ShadersPage,
     components: pages::components::ComponentsPage,
+    folders: pages::folders::FoldersPage,
     updates: pages::updates::UpdatesPage,
     /// The cache directory, if there is one.
     cache: Option<PathBuf>,
@@ -266,6 +269,7 @@ impl App {
             system_page: Default::default(),
             shaders: Default::default(),
             components: Default::default(),
+            folders: Default::default(),
             updates: pages::updates::UpdatesPage::started_with(std::env::args()),
             cache,
             system: None,
@@ -657,6 +661,10 @@ impl App {
                         ui.visuals().error_fg_color,
                         trf("launcher.main.no_data_directory", &[why]),
                     );
+                    ui.add_space(12.0);
+                    egui::ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .show(ui, |ui| pages::folders::ui(self, ui));
                     return;
                 }
                 // Each under an id of its own: how far one was scrolled is not where another opens.
@@ -681,6 +689,7 @@ impl App {
                 self.reload_profiles();
             }
         }
+        pages::folders::over(self, &ctx);
         self.closing(&ctx);
     }
 }
