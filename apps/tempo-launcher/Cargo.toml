@@ -1,7 +1,8 @@
 [package]
 name = "tempo-launcher"
 description = "The launcher: the game, the player and the options, and a run of tempo with its log."
-version.workspace = true
+# Its own, not the workspace's: CONTRIBUTING.md, "Versions and releases".
+version = "0.6.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
