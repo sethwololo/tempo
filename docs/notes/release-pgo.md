@@ -20,8 +20,9 @@ with most of its time where the CPU limits the frame:
   and the map;
 - the settings most players use: what sits behind an option (ray reconstruction, frame
   generation, HDR) counts only if it is on;
-- with the shader cache warm, so that the first translation of every program does not outweigh
-  the frames (a reasoning from how the counts are weighed, not a measurement).
+- with the shaders made already, so that the first translation of every program does not outweigh
+  the frames. The first start after a change of version or of driver makes them all again: that
+  start is not the session (see "A session that made its shaders" below).
 
 Five to ten minutes are enough. The game runs slower while it counts. The counts come from the
 card the session ran on: paths taken only on another vendor's card stay cold.
@@ -49,6 +50,33 @@ therefore adds the whole file a second time:
 
 What other threads count between the write and the zeroing is lost: a few microseconds of every
 15 seconds.
+
+## A session that made its shaders counted the translator, and the build with it did not end
+
+Source: measured, 2026-12-24, the package of 0.6.0 at `eb665a2`, 16 logical processors.
+Used by: `scripts/dist.ps1` (`Build-Tempo`, `-Pgo`)
+
+The session of 0.6.0 was played right after the change of version, so every shader was made again
+while it counted: 36 % of all the block counts were the shader translator's (`tempo_shader`).
+
+| the last step, for `tempo.exe` alone | time |
+|---|---|
+| 0.5.0: the `dist` profile (whole-program `fat`, one unit), the counts of a session with the shaders made | 2 min 15 s |
+| 0.6.0: the same profile, every count | stopped after 25 min |
+| 0.6.0: the same profile, without the translator's counts | stopped after 6 min |
+| 0.6.0: `thin`, 16 units, without the translator's counts | 1 min 18 s |
+
+So the script leaves the translator's counts out (`llvm-profdata merge --no-function=tempo_shader`),
+warns when they were more than a tenth of the session's, and builds `tempo.exe` with `thin` over 16
+units. The launcher keeps the `dist` profile. What `thin` costs in frames against `fat` was not
+measured.
+
+The counting build is cut in the same 16 units: the counts name a function private to its unit by
+the unit too (`tempo_gpu.<hash>-cgu.0;<function>`), so one counted in another cut finds no counts.
+(The session of 0.6.0 was counted with one unit and used with 16.)
+
+`tempo.exe` is built for AVX2 and FMA (`-Ctarget-feature=+avx2,+fma`): a processor without them
+does not run the title either, whose own code uses both. What it gives was not measured.
 
 ## What it gives
 
