@@ -49,6 +49,20 @@ title's own upscaler unless said, the game standing still; runs `rs64` to `rs75`
   differences of the median between presents, from window 28 on, were −0.014 to +0.042 ms, with
   zero inside their median's interval (−0.008 to +0.022).
 
+## Short windows
+
+With the cap out of the way, a scene that moves by itself (a city street with traffic and people)
+drifts by more in a quartet of 5-second windows than a small change is worth. Windows of 1.2 s with
+0.2 s not counted (`TEMPO_AB=<switch>:1.2:0.2`) put 22 to 24 quartets into two minutes. Measured
+2026-12-24 in a city view at 1920x1080, 70 to 85 frames a second, the process held to 12 logical
+processors: in seven runs of eleven the interval of the mean between presents was 0.07 to 0.5 ms
+from end to end, and that of the processor time a frame, which says little in long windows, 3 to
+7 ms; in the other four they were 1.0 to 1.4 ms and 8 to 21 ms (the scene itself moved more). Two
+runs with 3 s windows, 1 s not counted, had 11 quartets in the same time and 0.7 and 1.2 ms.
+
+0.2 s are 15 frames there: enough for a switch that changes what the threads do within a frame,
+not for one that changes what a cache or a pool holds.
+
 ## The rule
 
 The effect is the median of the quartets' paired differences, and it clears zero when zero is

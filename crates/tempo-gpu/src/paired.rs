@@ -1,4 +1,4 @@
-//! A paired measurement inside one run: `TEMPO_AB=<switch>[:seconds]` alternates an on/off switch
+//! A paired measurement inside one run: `TEMPO_AB=<switch>[:seconds[:settle]]` alternates an on/off switch
 //! while the layer runs and says what each stretch of frames cost, so the two sides of a change are
 //! measured in the same run, minutes apart at most, instead of in two runs.
 //!
@@ -8,7 +8,7 @@
 //! windows of one view stayed within 0.05 to 0.2 ms of one another. A change worth 0.3 ms cannot be
 //! told from nothing across runs and can inside one.
 //!
-//! How: the run is cut into windows of `seconds` (5 unless said, 2 at least), counted from the first
+//! How: the run is cut into windows of `seconds` (5 unless said, half a one at least), counted from the first
 //! presented frame. The switch is held ([`tempo_switch::hold`]) off or on for each window in the order
 //! off, on, on, off, then on, off, off, on, and so on ([`arm`]): the four windows of a quartet give one
 //! paired difference in which a steady drift cancels, and the two orders take turns so neither side
@@ -38,7 +38,7 @@
 
 use std::time::{Duration, Instant};
 
-/// The part of each window not counted, from its start.
+/// The part of each window not counted, from its start, unless said.
 pub const SETTLE: Duration = Duration::from_secs(1);
 
 /// Whether the switch is on in window `n`: off, on, on, off in the even quartets and on, off, off,
@@ -48,21 +48,36 @@ pub fn arm(n: u64) -> bool {
     inner != ((n / 4) % 2 == 1)
 }
 
-/// What `TEMPO_AB` asks: the switch and the window's length. `None` with a warning for a value
-/// that names no switch.
-fn asked(text: &str) -> Option<(String, Duration)> {
-    let (name, seconds) = match text.split_once(':') {
-        Some((name, seconds)) => (name.trim(), seconds.trim().parse::<u64>().ok()),
-        None => (text.trim(), Some(5)),
+/// What `TEMPO_AB` asks: the switch, the window's length and the part of it not counted. `None`
+/// with a warning for a value that names no switch.
+fn asked(text: &str) -> Option<(String, Duration, Duration)> {
+    let mut parts = text.split(':').map(str::trim);
+    let name = parts.next().unwrap_or_default();
+    let mut seconds = |unless: Duration, least: f64| match parts.next() {
+        Some(said) => {
+            let said = said
+                .parse::<f64>()
+                .ok()
+                .filter(|s| (0.0..=3600.0).contains(s))?;
+            Some(Duration::from_secs_f64(said.max(least)))
+        }
+        None => Some(unless),
     };
+    let length = seconds(Duration::from_secs(5), 0.5);
+    let settle = seconds(SETTLE.min(length.unwrap_or(SETTLE) / 2), 0.0);
+    let whole = parts.next().is_none();
     let named = name.starts_with("TEMPO_")
         && name
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
-    match (named, seconds) {
-        (true, Some(seconds)) => Some((name.to_owned(), Duration::from_secs(seconds.max(2)))),
+    match (named && whole, length, settle) {
+        (true, Some(length), Some(settle)) if settle < length => {
+            Some((name.to_owned(), length, settle))
+        }
         _ => {
-            tracing::warn!("TEMPO_AB: {text:?} is not <switch>[:seconds]; no paired measurement");
+            tracing::warn!(
+                "TEMPO_AB: {text:?} is not <switch>[:seconds[:settle]]; no paired measurement"
+            );
             None
         }
     }
@@ -207,6 +222,7 @@ fn process_us() -> u64 {
 pub(crate) struct Paired {
     switch: String,
     length: Duration,
+    settle: Duration,
     /// The window under way: its number, when it began, and, once its first second has passed,
     /// when counting began and the counters then.
     index: u64,
@@ -219,20 +235,21 @@ pub(crate) struct Paired {
 impl Paired {
     /// The measurement `TEMPO_AB` asks for, if it asks for one.
     pub(crate) fn from_switch() -> Option<Paired> {
-        let (switch, length) = asked(tempo_switch::text!("TEMPO_AB")?)?;
+        let (switch, length, settle) = asked(tempo_switch::text!("TEMPO_AB")?)?;
         tracing::info!(
             "paired measurement (TEMPO_AB): {switch} alternates every {} s from the first frame (off, on, on, off, \
              then on, off, off, on), the first {} s of each window not counted",
-            length.as_secs(),
-            SETTLE.as_secs()
+            length.as_secs_f64(),
+            settle.as_secs_f64()
         );
-        Some(Paired::new(switch, length))
+        Some(Paired::new(switch, length, settle))
     }
 
-    fn new(switch: String, length: Duration) -> Paired {
+    fn new(switch: String, length: Duration, settle: Duration) -> Paired {
         Paired {
             switch,
             length,
+            settle,
             index: 0,
             began: None,
             counting: None,
@@ -265,8 +282,8 @@ impl Paired {
             return None;
         };
         match self.counting {
-            // The frame that crosses the first second is the mark: counting starts after it.
-            None if now - began >= SETTLE => self.counting = Some((now, counts())),
+            // The frame that crosses the settling time is the mark: counting starts after it.
+            None if now - began >= self.settle => self.counting = Some((now, counts())),
             None => {}
             Some(_) => {
                 if let Some(took) = took {
@@ -351,24 +368,24 @@ mod tests {
     }
 
     #[test]
-    fn what_the_switch_asks_is_a_name_and_a_length_of_two_seconds_at_least() {
-        let s = Duration::from_secs;
-        assert_eq!(
-            asked("TEMPO_TEST_X"),
-            Some(("TEMPO_TEST_X".to_owned(), s(5)))
-        );
+    fn what_the_switch_asks_is_a_name_a_length_and_what_is_not_counted() {
+        let s = Duration::from_secs_f64;
+        let x = |length, settle| Some(("TEMPO_TEST_X".to_owned(), s(length), s(settle)));
+        assert_eq!(asked("TEMPO_TEST_X"), x(5.0, 1.0));
         assert_eq!(
             asked(" TEMPO_TEST_X_2 : 8 "),
-            Some(("TEMPO_TEST_X_2".to_owned(), s(8)))
+            Some(("TEMPO_TEST_X_2".to_owned(), s(8.0), s(1.0)))
         );
-        assert_eq!(
-            asked("TEMPO_TEST_X:1"),
-            Some(("TEMPO_TEST_X".to_owned(), s(2)))
-        );
+        assert_eq!(asked("TEMPO_TEST_X:1"), x(1.0, 0.5));
+        assert_eq!(asked("TEMPO_TEST_X:1.2:0.2"), x(1.2, 0.2));
+        assert_eq!(asked("TEMPO_TEST_X:0"), x(0.5, 0.25));
         for bad in [
             "x",
             "TEMPO_TEST_X:",
             "TEMPO_TEST_X:fast",
+            "TEMPO_TEST_X:-1",
+            "TEMPO_TEST_X:2:2",
+            "TEMPO_TEST_X:5:1:1",
             "TEMPO_x",
             "OTHER_X",
             ":5",
@@ -415,7 +432,7 @@ mod tests {
     /// first second, between the counters taken at its two ends.
     #[test]
     fn a_window_counts_the_frames_after_its_first_second_and_the_next_begins_where_it_ends() {
-        let mut paired = Paired::new("TEMPO_TEST_X".to_owned(), Duration::from_secs(2));
+        let mut paired = Paired::new("TEMPO_TEST_X".to_owned(), Duration::from_secs(2), SETTLE);
         let start = Instant::now();
         let tick = Duration::from_millis(10);
         // The counters as a function of the frame: 20 ms of processor time and 7 draws a frame.
@@ -453,7 +470,7 @@ mod tests {
 
     #[test]
     fn a_window_with_no_frame_after_its_first_second_has_no_line() {
-        let mut paired = Paired::new("TEMPO_TEST_X".to_owned(), Duration::from_secs(2));
+        let mut paired = Paired::new("TEMPO_TEST_X".to_owned(), Duration::from_secs(2), SETTLE);
         let start = Instant::now();
         let s = Duration::from_secs;
         assert_eq!(paired.step(start, None, Counts::default), None);
