@@ -1521,7 +1521,7 @@ fn transition_runs(textures: &[Texture]) -> std::borrow::Cow<'_, [Texture]> {
         }
         runs.push(next);
     }
-    crate::host::BARRIER_BATCHES[1].add((textures.len() - runs.len()) as u64);
+    crate::host::BARRIER_BATCHES.add(1, (textures.len() - runs.len()) as u64);
     Cow::Owned(runs)
 }
 
@@ -1752,7 +1752,7 @@ fn title_call(
             let had = !b.is_empty();
             if b.try_merge(&read.kept, &read.textures) {
                 if had && !(read.kept.is_empty() && read.textures.is_empty()) {
-                    crate::host::BARRIER_BATCHES[0].add(1);
+                    crate::host::BARRIER_BATCHES.add(0, 1);
                 }
             } else {
                 b.flush(list);

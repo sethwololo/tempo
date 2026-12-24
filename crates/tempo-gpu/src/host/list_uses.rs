@@ -56,7 +56,7 @@ impl HostList {
         let write = wanted & WRITE_STATES != 0;
         let class = use_class(wanted);
         let (before, _new) = {
-            let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+            let mut named = self.named.lock();
             let n = named
                 .entry(std::sync::Arc::as_ptr(copy) as usize)
                 .or_insert_with(|| Named::of(copy));
@@ -116,7 +116,7 @@ impl HostList {
         &self,
         copy: &std::sync::Arc<crate::resource::HostTexture>,
     ) -> Option<u32> {
-        let named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+        let named = self.named.lock();
         named
             .get(&(std::sync::Arc::as_ptr(copy) as usize))
             .map(|n| n.last)
@@ -145,28 +145,20 @@ impl HostList {
         written: bool,
     ) {
         {
-            let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+            let mut named = self.named.lock();
             named
                 .entry(std::sync::Arc::as_ptr(copy) as usize)
                 .or_insert_with(|| Named::of(copy))
                 .write |= written;
         }
-        self.entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((copy.clone(), sub, layout));
+        self.entries.lock().push((copy.clone(), sub, layout));
     }
 
     /// The list is submitted, in the title's order: its textures are in
     /// the layouts its barriers leave them in
     /// (`crate::resource::HostTexture::stated`).
     pub(super) fn layouts_submitted(&self) {
-        for (copy, sub, layout) in self
-            .entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-        {
+        for (copy, sub, layout) in self.entries.lock().iter() {
             copy.stated(*sub, *layout);
         }
     }
@@ -265,7 +257,7 @@ impl HostList {
         }
         self.holds_twin(twin);
         if !colour {
-            let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+            let mut named = self.named.lock();
             named
                 .entry(std::sync::Arc::as_ptr(depth) as usize)
                 .or_insert_with(|| Named::of(depth))

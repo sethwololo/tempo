@@ -659,8 +659,8 @@ impl View {
 /// without the address: as many as the title has kinds of textures and
 /// sizes of buffers, however often it moves them).
 struct Views {
-    /// Each entry's view and generation.
-    list: Vec<(View, u32)>,
+    /// How many entries there are ([`ENTRIES`]).
+    len: u32,
     index: std::collections::BTreeMap<View, u32>,
     /// Entries naming each resource.
     by_resource: std::collections::BTreeMap<usize, Vec<u32>>,
@@ -675,8 +675,110 @@ struct Views {
     shapes: usize,
 }
 
+/// An entry of the table: its generation (0 before its first view) and its view. Written under [`VIEWS`]' lock and
+/// read with none ([`Entry::view`]): every draw's tables read thousands of them, and the lock was one line of memory
+/// all the translating threads passed between them.
+struct Entry {
+    generation: std::sync::atomic::AtomicU32,
+    view: std::cell::UnsafeCell<std::mem::MaybeUninit<View>>,
+}
+
+// SAFETY: `view` is written under the views' lock, only while no record names the entry's generation, and what a reader
+// without the lock copies of it counts only if the generation is still the record's after the copy.
+unsafe impl Sync for Entry {}
+
+// (A copy of a view's bytes is the view, and one thrown away frees nothing.)
+const _: () = assert!(!std::mem::needs_drop::<View>());
+
+/// The entries, in pages made as their numbers reach them.
+static ENTRIES: [std::sync::OnceLock<Box<[Entry]>>; ENTRY_PAGES] =
+    [const { std::sync::OnceLock::new() }; ENTRY_PAGES];
+const ENTRY_PAGES: usize = 1 << 13;
+const ENTRY_PAGE: usize = 1 << 11;
+
+impl Entry {
+    /// Entry `i`, once its page is made.
+    #[inline]
+    fn at(i: u32) -> Option<&'static Entry> {
+        let i = i as usize;
+        ENTRIES.get(i / ENTRY_PAGE)?.get()?.get(i % ENTRY_PAGE)
+    }
+
+    /// Entry `i`, its page made. The table's bounds are 16 million entries: views of live resources, samplers and the
+    /// kept ownerless ones are some hundred thousand.
+    fn made(i: u32) -> &'static Entry {
+        let i = i as usize;
+        assert!(
+            i < ENTRY_PAGES * ENTRY_PAGE,
+            "descriptor views: more than {} table entries",
+            ENTRY_PAGES * ENTRY_PAGE
+        );
+        let page = ENTRIES[i / ENTRY_PAGE].get_or_init(|| {
+            (0..ENTRY_PAGE)
+                .map(|_| Entry {
+                    generation: std::sync::atomic::AtomicU32::new(0),
+                    view: std::cell::UnsafeCell::new(std::mem::MaybeUninit::uninit()),
+                })
+                .collect()
+        });
+        &page[i % ENTRY_PAGE]
+    }
+
+    fn generation(&self) -> u32 {
+        self.generation.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// The entry's view, if its generation is `generation`.
+    #[inline]
+    fn view(&self, generation: u32) -> Option<View> {
+        use std::sync::atomic::{Ordering, fence};
+        if generation == 0 || self.generation() != generation {
+            return None;
+        }
+        // SAFETY: a copy of the bytes, which may be torn by a writer: it is a view only if the generation stands.
+        let copy = unsafe { self.view.get().read_volatile() };
+        fence(Ordering::Acquire);
+        // SAFETY: the generation was `generation` before the copy and is after it: the entry held its one view of that
+        // generation, whole, all along ([`Entry::end`] comes before a next view's bytes).
+        (self.generation.load(Ordering::Relaxed) == generation)
+            .then(|| unsafe { copy.assume_init() })
+    }
+
+    /// The entry's view and generation, as they are: for the holder of [`VIEWS`]' lock.
+    fn held(&self, _views: &Views) -> Option<(View, u32)> {
+        let generation = self.generation();
+        Some((self.view(generation)?, generation))
+    }
+
+    /// The entry's view goes: no record of `generation` finds it from here on. Under [`VIEWS`]' lock.
+    fn end(&self, _views: &mut Views, generation: u32) {
+        use std::sync::atomic::{Ordering, fence};
+        // (Below the bits that say a record is no table entry.)
+        self.generation
+            .store(((generation + 1) & GENERATIONS).max(1), Ordering::Release);
+        // Before the next view's bytes, and before what the caller looks up of the staged views made of the entry
+        // (`stage::forgot`; the other side, the look after a making, has its own in `stage::take_kept`).
+        fence(Ordering::SeqCst);
+    }
+
+    /// A view for a new entry or one that ended, whose generation no record names yet: the generation. Under
+    /// [`VIEWS`]' lock.
+    fn begin(&self, _views: &mut Views, view: View) -> u32 {
+        use std::sync::atomic::Ordering;
+        // SAFETY: the lock is held, so this is the one writer; no reader takes these bytes for a view (as above).
+        unsafe {
+            self.view
+                .get()
+                .write_volatile(std::mem::MaybeUninit::new(view))
+        };
+        let generation = self.generation.load(Ordering::Relaxed).max(1);
+        self.generation.store(generation, Ordering::Release);
+        generation
+    }
+}
+
 static VIEWS: std::sync::Mutex<Views> = std::sync::Mutex::new(Views {
-    list: Vec::new(),
+    len: 0,
     index: std::collections::BTreeMap::new(),
     by_resource: std::collections::BTreeMap::new(),
     free: Vec::new(),
@@ -1060,39 +1162,31 @@ impl Views {
     /// frame, so telling the heap pass to remake them would null a slot
     /// the title has not replaced yet.
     fn free_ownerless(&mut self, i: u32, generation: u32) {
-        let Some((view, current)) = self.list.get(i as usize).cloned() else {
+        let Some((entry, view)) = Entry::at(i).and_then(|e| Some((e, e.view(generation)?))) else {
             return;
         };
-        if current != generation || self.index.get(&view) != Some(&i) {
+        if self.index.get(&view) != Some(&i) {
             return;
         }
         self.index.remove(&view);
-        self.list[i as usize].1 = ((generation + 1) & GENERATIONS).max(1);
+        entry.end(self, generation);
         self.free.push(i);
     }
 
     fn entry_made(&mut self, view: View) -> [u32; 2] {
-        let i = match self.index.get(&view) {
-            Some(&i) => i,
-            None => {
-                let i = match self.free.pop() {
-                    Some(i) => {
-                        self.list[i as usize].0 = view.clone();
-                        i
-                    }
-                    None => {
-                        self.list.push((view.clone(), 1));
-                        self.list.len() as u32 - 1
-                    }
-                };
-                for r in view.resources().into_iter().filter(|&r| r != 0) {
-                    self.by_resource.entry(r).or_default().push(i);
-                }
-                self.index.insert(view, i);
-                i
-            }
-        };
-        [i, self.list[i as usize].1]
+        if let Some(&i) = self.index.get(&view) {
+            return [i, Entry::made(i).generation()];
+        }
+        let i = self.free.pop().unwrap_or_else(|| {
+            self.len += 1;
+            self.len - 1
+        });
+        let generation = Entry::made(i).begin(self, view.clone());
+        for r in view.resources().into_iter().filter(|&r| r != 0) {
+            self.by_resource.entry(r).or_default().push(i);
+        }
+        self.index.insert(view, i);
+        [i, generation]
     }
 }
 
@@ -1142,7 +1236,7 @@ pub(crate) fn views_kept() -> [u64; 8] {
     let each = size_of::<(View, u32)>() as u64;
     let shape = size_of::<Shape>() as u64;
     let (mut constants, mut placed) = (0, 0);
-    for (view, _) in &views.list {
+    for (view, _) in (0..views.len).filter_map(|i| Entry::at(i)?.held(&views)) {
         match view {
             View::Constant(..) => constants += 1,
             View::Placed(..) => placed += 1,
@@ -1150,9 +1244,9 @@ pub(crate) fn views_kept() -> [u64; 8] {
         }
     }
     [
-        views.list.len() as u64,
+        u64::from(views.len),
         views.free.len() as u64,
-        views.list.capacity() as u64 * each
+        u64::from(views.len).next_multiple_of(ENTRY_PAGE as u64) * each
             + views.index.len() as u64 * each * 3 / 2
             + views.shapes.next_multiple_of(SHAPE_PAGE) as u64 * shape
             // (The index: a page for each shape until all its pages are touched.)
@@ -1457,7 +1551,13 @@ pub(crate) fn writing(handle: u64) -> Writing {
 /// generation; 8: a view's whole record), never parts of two writes
 /// ([`Stripe`]).
 pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
-    crate::noteprobe::read_record(false, handle as usize, 4 * N);
+    read_whole(handle, 4 * N, || read_words::<N>(handle))
+}
+
+/// What `read` reads of the `bytes` first bytes of the record at `handle`, never parts of two writes ([`Stripe`]).
+#[inline]
+fn read_whole<R>(handle: u64, bytes: usize, read: impl Fn() -> R) -> R {
+    crate::noteprobe::read_record(false, handle as usize, bytes);
     use std::sync::atomic::{Ordering, fence};
     let stripe = stripe(handle);
     #[cfg(feature = "diagnostics")]
@@ -1465,7 +1565,7 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
     loop {
         let before = stripe.load(Ordering::Acquire);
         if before.is_multiple_of(STRIPE_DONE) {
-            let words = read_words::<N>(handle);
+            let words = read();
             // The words are read before the stripe is read again.
             fence(Ordering::Acquire);
             if stripe.load(Ordering::Relaxed) == before {
@@ -1481,6 +1581,25 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
             again = true;
         }
         std::hint::spin_loop();
+    }
+}
+
+/// The 32 bytes of the slot at `handle`, by loads as wide as the build copies 32 bytes with: what copies them next takes
+/// them from the store before at once. (Built word by word and copied whole right after, a record cost the copy a
+/// stand of some 15 cycles for the stores to reach the cache, at each of 40,000 entries a frame.)
+#[inline]
+fn read_slot(handle: u64) -> [u32; 8] {
+    // SAFETY: the handle is a slot of a view heap, 32 bytes; a load of any alignment.
+    #[cfg(target_feature = "avx")]
+    unsafe {
+        std::mem::transmute(core::arch::x86_64::_mm256_loadu_si256(handle as *const _))
+    }
+    // SAFETY: as above.
+    #[cfg(not(target_feature = "avx"))]
+    unsafe {
+        use core::arch::x86_64::_mm_loadu_si128;
+        let half = |k: u64| _mm_loadu_si128((handle + 16 * k) as *const _);
+        std::mem::transmute([half(0), half(1)])
     }
 }
 
@@ -1608,15 +1727,18 @@ pub(crate) fn forget(resource: usize) {
     // after a count names no view this release ended at or before it.
     let mut ended = ENDED.lock().unwrap_or_else(|e| e.into_inner());
     for i in entries {
-        let (view, generation) = views.list[i as usize].clone();
+        let Some((entry, (view, generation))) =
+            Entry::at(i).and_then(|e| Some((e, e.held(&views)?)))
+        else {
+            continue;
+        };
         // Entries freed through a view's other resource may hold another
         // view by now.
         if views.index.get(&view) != Some(&i) || !view.resources().contains(&resource) {
             continue;
         }
         views.index.remove(&view);
-        // (Below the bits that say a record is no table entry.)
-        views.list[i as usize].1 = ((generation + 1) & GENERATIONS).max(1);
+        entry.end(&mut views, generation);
         // The view's other resource (a counter) keeps a stale entry, which
         // `forget` of that resource skips.
         views.free.push(i);
@@ -1628,8 +1750,8 @@ pub(crate) fn forget(resource: usize) {
             ENDED_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
             i,
         ));
-        // Under the lock: a staged view made of the entry after this asks
-        // for its generation and finds the new one.
+        // After the end above: a staged view made of the entry after this
+        // asks for its generation and finds the new one.
         stage::forgot(i, generation);
     }
 }
@@ -1638,11 +1760,7 @@ pub(crate) fn forget(resource: usize) {
 /// whole, or the view of entry `i` if `generation` is still its own.
 fn view_at(i: u32, generation: u32) -> Option<View> {
     match generation >> KIND_SHIFT {
-        0 => {
-            let views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
-            let (view, current) = views.list.get(i as usize)?;
-            (*current == generation).then(|| view.clone())
-        }
+        0 => Entry::at(i)?.view(generation),
         CONSTANT => Some(constant_of(i, generation)),
         PLACED | MIP => placed_of(i, generation),
         _ => None,
@@ -1704,11 +1822,37 @@ pub(crate) fn placed_address(i: u32, generation: u32) -> Option<u64> {
 /// name without a lookup; zero for any other view. The title's table fill copies a slot's
 /// 32 bytes whole (`descriptor_table_fill`) and its device calls copy slots
 /// whole ([`copy_simple`]); bytes 12 to 32 are the layer's alone.
+///
+/// Laid out as the slot is, and `None` of it a slot of zeros: it is moved as it was read ([`read_slot`]).
 #[derive(Clone, Copy)]
+#[repr(C)]
 pub(crate) struct Record {
+    /// [`VIEW_TAG`].
+    tag: std::num::NonZeroU32,
     pub(crate) i: u32,
     pub(crate) generation: u32,
     pub(crate) carried: [u32; 5],
+}
+const _: () = assert!(size_of::<Option<Record>>() == 32);
+
+impl Record {
+    /// The record of the view `i` and `generation` name, with nothing carried.
+    pub(crate) fn bare(i: u32, generation: u32) -> Record {
+        const TAG: std::num::NonZeroU32 = std::num::NonZeroU32::new(VIEW_TAG).unwrap();
+        Record {
+            tag: TAG,
+            i,
+            generation,
+            carried: [0; 5],
+        }
+    }
+
+    /// The record a slot's words are, if they begin with a view's tag.
+    #[inline]
+    fn of(slot: [u32; 8]) -> Option<Record> {
+        // SAFETY: the same words in the same places; the first is the tag, which is not 0.
+        (slot[0] == VIEW_TAG).then(|| unsafe { std::mem::transmute::<[u32; 8], Record>(slot) })
+    }
 }
 
 /// The record at `handle` (a slot of a view heap), if it names a view that
@@ -1724,12 +1868,8 @@ pub(crate) fn may_carry_bytes(r: &[u64; 4]) -> bool {
 pub(crate) fn staged_record(handle: u64) -> Option<Record> {
     // (The handle is a view's descriptor slot the title passes back, 32
     // bytes.)
-    let [tag, i, generation, a, b, c, d, e] = read_record::<8>(handle);
-    (tag == VIEW_TAG && generation >> KIND_SHIFT != CONSTANT).then_some(Record {
-        i,
-        generation,
-        carried: [a, b, c, d, e],
-    })
+    Record::of(read_whole(handle, 32, || read_slot(handle)))
+        .filter(|r| r.generation >> KIND_SHIFT != CONSTANT)
 }
 
 /// A description of `N` words, if the title passes one.

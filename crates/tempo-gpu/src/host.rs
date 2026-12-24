@@ -21,6 +21,7 @@ use windows::core::{Interface, PCWSTR, w};
 
 use crate::askwhy::{Ask, Who};
 use crate::hostmem::Pool;
+use crate::own::Own;
 
 // `Host`'s methods by what they do, each a child module (`host/`) with an `impl` block of its own.
 mod card;
@@ -2700,23 +2701,6 @@ fn enhanced_barriers(device: &ID3D12Device) -> windows::core::Result<()> {
         })
 }
 
-/// Places of a list's `held_lately` there are; [`held_lately_places`] of them are used.
-const HELD_LATELY: usize = 32;
-
-/// bandaid (`TEMPO_HELD_LATELY=32`, off by default: 8, today's): the places of a list's `held_lately` used, read once.
-/// More places let more of the copies a list holds be asked again with no lock (root views, vertex buffers and the
-/// heap pass ask at their every use).
-fn held_lately_places() -> usize {
-    static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| {
-        let n = if std::env::var("TEMPO_HELD_LATELY").is_ok_and(|v| v.trim() == "32") { HELD_LATELY } else { 8 };
-        if n != 8 {
-            tracing::info!("host lists: {n} copies held lately asked again with no lock, not 8 (TEMPO_HELD_LATELY=32)");
-        }
-        n
-    })
-}
-
 /// A host command list, recorded from allocators of the threads that open
 /// it (`crate::allocators`).
 pub(crate) struct HostList {
@@ -2729,15 +2713,10 @@ pub(crate) struct HostList {
     /// runtime without it.
     pub(crate) list9: Option<ID3D12GraphicsCommandList9>,
     /// Work for submission time, in recorded order.
-    deferred: Mutex<Deferred>,
-    /// Copies the list holds (`Deferred::copies_held`), each at the place
-    /// its address falls on, 0 for none: [`HostList::hold_copy`] of one of
-    /// them returns with no lock. Written with `deferred` locked, and
-    /// emptied with it ([`HostList::clear`]), so a copy found here is held.
-    held_lately: [std::sync::atomic::AtomicUsize; HELD_LATELY],
+    deferred: Own<Deferred>,
     /// Upload memory for data the list's draws make (expanded vertices),
     /// reused after a reset.
-    scratch: Mutex<Scratch>,
+    scratch: Own<Scratch>,
     /// The title textures the list names, by host copy: by a use of a
     /// command of the title's ([`HostList::uses`]) or by a barrier of the
     /// title's ([`HostList::stated`]). The list moves none of them itself
@@ -2745,12 +2724,12 @@ pub(crate) struct HostList {
     /// between the host queues ([`Touch`]). Holding the copies keeps every
     /// texture the list names alive until it is reset, even if the title
     /// releases the resource first.
-    named: Mutex<FastMap<usize, Named>>,
+    named: Own<FastMap<usize, Named>>,
     /// The layouts the list's title barriers leave their textures in, in
     /// recorded order: host copy, subresource range, host layout. Applied
     /// to the textures when the list is submitted
     /// ([`HostList::layouts_submitted`]).
-    entries: Mutex<Vec<(std::sync::Arc<crate::resource::HostTexture>, [u32; 6], u32)>>,
+    entries: Own<Vec<(std::sync::Arc<crate::resource::HostTexture>, [u32; 6], u32)>>,
     /// The textures of the layer's own that the list has out of their
     /// resting state now, each with the state it is in
     /// ([`HostList::own_use`]): back there before the list closes.
@@ -2783,7 +2762,7 @@ pub(crate) struct HostList {
     /// list's is `None` once given back: it holds nothing to run then.
     leases: Mutex<[Option<crate::allocators::Lease>; 3]>,
     /// The pipelines the list binds, for reports of slow submissions.
-    pipelines: Mutex<std::collections::BTreeSet<String>>,
+    pipelines: Own<Vec<std::sync::Arc<str>>>,
     /// The work its indirect executions may still do (`indirect`): a
     /// shader-writable word, zeroed when the list is submitted, and after
     /// it what the clamp notes about mesh records. In memory the CPU maps.
@@ -4119,6 +4098,12 @@ enum Step {
     Exact(std::sync::Arc<crate::shadow::Shadow>, usize, usize, Ask),
 }
 
+/// Host copies a list holds as one: the pass over the heap's buffer views
+/// names thousands of them a frame, nearly all the same as the frame before
+/// (`crate::draw::State::heap_pass`), which keeps them in such groups and
+/// makes a group anew only when one of its copies changes.
+pub(crate) type HeldGroup = std::sync::Arc<Vec<std::sync::Arc<crate::shadow::Shadow>>>;
+
 /// What a list does on the CPU when it is submitted: copies between host
 /// memory regions (title buffers, upload buffers and buffer copies), and
 /// the upload buffers its GPU commands read, kept until the list is reset.
@@ -4139,6 +4124,11 @@ struct Deferred {
     /// Host copies whose card buffer is the layer's that the list's commands
     /// read or write, each once, by pointer ([`HostList::hold_copy`]).
     copies_held: FastMap<usize, std::sync::Arc<crate::shadow::Shadow>>,
+    /// Some of them, each at the place its address falls on, 0 for none: one
+    /// asked again ([`HostList::hold_copy`]) is found with no look at the map.
+    held_lately: [usize; 32],
+    /// Host copies held many at a time ([`HostList::hold_groups`]), apart from `copies_held`.
+    groups_held: Vec<HeldGroup>,
     /// What else the list's commands need alive until it has run: a DLSS
     /// feature it evaluated (`crate::dlss`).
     held: Vec<Box<dyn std::any::Any + Send>>,
@@ -4218,6 +4208,8 @@ impl Deferred {
             kept,
             kept_ids,
             copies_held,
+            held_lately,
+            groups_held,
             held,
             refreshed,
             textures,
@@ -4245,6 +4237,8 @@ impl Deferred {
         kept.reuse();
         kept_ids.reuse();
         copies_held.reuse();
+        *held_lately = Default::default();
+        groups_held.reuse();
         held.reuse();
         refreshed.reuse();
         textures.reuse();
@@ -4870,8 +4864,11 @@ struct Touch {
     /// the card copies of [`refresh_late`]).
     steps: FastMap<usize, Vec<(usize, usize)>>,
     /// Copies of memory the GPU owns and buffer objects the lists name
-    /// (read or written: not told apart).
-    held: FastSet<usize>,
+    /// (read or written: not told apart), a copy as often as lists name it,
+    /// and those they hold by groups. Few ask ([`Touch::names`]): not a set,
+    /// which some 6,000 copies a frame were put into for nothing.
+    held: Vec<usize>,
+    groups: Vec<HeldGroup>,
     /// The host copies the compare in the card's memory reads.
     card: FastSet<usize>,
     /// The host copies the fills of [`fill_late`] read in the preludes.
@@ -4906,7 +4903,7 @@ impl Touch {
         for list in runs {
             t.rt_read |= list.rt_read.load(Ordering::Relaxed);
             t.rt_write |= list.rt_write.load(Ordering::Relaxed);
-            for (&key, n) in list.named.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            for (&key, n) in list.named.lock().iter() {
                 t.textures
                     .entry(key)
                     .or_insert(TexUse {
@@ -4935,9 +4932,8 @@ impl Touch {
                         _ => {}
                     }
                 }
-                for &key in deferred.copies_held.keys() {
-                    t.held.insert(key);
-                }
+                t.held.extend(deferred.copies_held.keys());
+                t.groups.extend_from_slice(&deferred.groups_held);
             }
             for (shadow, address, len) in list
                 .card_declared
@@ -5006,9 +5002,17 @@ impl Touch {
         t
     }
 
-    /// Whether the submission names host copy `shadow` at all.
+    /// The host copies in `held` and `groups`, by pointer.
+    fn held(&self) -> impl Iterator<Item = usize> + '_ {
+        let grouped = self.groups.iter().flat_map(|g| g.iter());
+        (self.held.iter().copied()).chain(grouped.map(|s| std::sync::Arc::as_ptr(s) as usize))
+    }
+
+    /// Whether the submission names host copy `shadow` at all. (Looks at
+    /// every copy held, for the few that ask: a readback object's bytes
+    /// going up, and the counts of a diagnostics build.)
     fn names(&self, shadow: usize) -> bool {
-        self.held.contains(&shadow)
+        self.held().any(|k| k == shadow)
             || self.reads.contains_key(&shadow)
             || self.writes.contains_key(&shadow)
             || self.steps.contains_key(&shadow)
@@ -5029,7 +5033,7 @@ struct Shared {
     textures: bool,
     ranges: bool,
     /// Both name a copy of memory the GPU owns or a buffer object (reads
-    /// and writes not told apart).
+    /// and writes not told apart). Looked for in a diagnostics build only.
     held: bool,
 }
 
@@ -5095,7 +5099,20 @@ fn meet(a: &Touch, b: &Touch) -> Shared {
     if (a.rt_write && (b.rt_read || b.rt_write)) || (b.rt_write && a.rt_read) {
         s.order = true;
     }
-    s.held = a.held.iter().any(|k| b.names(*k)) || b.held.iter().any(|k| a.names(*k));
+    #[cfg(feature = "diagnostics")]
+    {
+        let named = |x: &Touch| -> FastSet<usize> {
+            (x.held())
+                .chain(x.reads.keys().copied())
+                .chain(x.writes.keys().copied())
+                .chain(x.steps.keys().copied())
+                .chain(x.card.iter().copied())
+                .chain(x.fills.iter().copied())
+                .collect()
+        };
+        let (of_a, of_b) = (named(a), named(b));
+        s.held = a.held().any(|k| of_b.contains(&k)) || b.held().any(|k| of_a.contains(&k));
+    }
     s
 }
 
@@ -5514,7 +5531,8 @@ static FILL_LATE: [std::sync::atomic::AtomicU64; 6] =
 /// Since the last frame-rate line: tables' constant views in the fed
 /// graphics heap read where they are, in the heap view
 /// (`crate::draw`'s `table_constants`).
-pub(crate) static CONSTANTS_IN_PLACE: crate::hotcount::Counter = crate::hotcount::Counter::new();
+pub(crate) static CONSTANTS_IN_PLACE: crate::hotcount::Counters<1> =
+    crate::hotcount::Counters::new();
 /// Since the last frame-rate line: binds of tables' constant views read
 /// through root CBVs of their own (`crate::draw` `promoted_constants`): in
 /// the fed graphics heap where they are; on the card where they are; read
@@ -5526,21 +5544,18 @@ pub(crate) static CONSTANTS_IN_PLACE: crate::hotcount::Counter = crate::hotcount
 /// read as constants (`crate::draw` `promoted_buffer`): with no host copy
 /// (zeros); in their copy where they are; copied on the card; with no room
 /// to copy (zeros).
-pub(crate) static PROMOTED_CONSTANTS: [crate::hotcount::Counter; 13] =
-    [const { crate::hotcount::Counter::new() }; 13];
+pub(crate) static PROMOTED_CONSTANTS: crate::hotcount::Counters<13> =
+    crate::hotcount::Counters::new();
 /// Tables' images read through one-view tables of their own (`crate::draw`
 /// `listed_slot`): bound at the slot of their list's word; at the title's
 /// null slot.
-pub(crate) static PROMOTED_IMAGES: [crate::hotcount::Counter; 2] =
-    [const { crate::hotcount::Counter::new() }; 2];
+pub(crate) static PROMOTED_IMAGES: crate::hotcount::Counters<2> = crate::hotcount::Counters::new();
 /// Likewise for tables' texture UAVs.
-pub(crate) static PROMOTED_UAVS: [crate::hotcount::Counter; 2] =
-    [const { crate::hotcount::Counter::new() }; 2];
+pub(crate) static PROMOTED_UAVS: crate::hotcount::Counters<2> = crate::hotcount::Counters::new();
 /// The title's barrier calls recorded in the `Barrier` call of the calls
 /// before them, and texture transitions joined into a neighbour's range
 /// (`crate::barriers` `title_run`, `transition_runs`).
-pub(crate) static BARRIER_BATCHES: [crate::hotcount::Counter; 2] =
-    [const { crate::hotcount::Counter::new() }; 2];
+pub(crate) static BARRIER_BATCHES: crate::hotcount::Counters<2> = crate::hotcount::Counters::new();
 /// Constant views whose bytes are in a buffer on the card
 /// (`crate::draw` `table_constants`, `root_view`). Tables' views of what
 /// flights write: bound where they are, copied for not lying on 256 bytes,
@@ -5552,8 +5567,7 @@ pub(crate) static BARRIER_BATCHES: [crate::hotcount::Counter; 2] =
 /// not copied, so in neither count of copies), and those still copied on
 /// the card: of a piece a program was declared to write, with no scratch
 /// memory.
-pub(crate) static CARD_CONSTANTS: [crate::hotcount::Counter; 12] =
-    [const { crate::hotcount::Counter::new() }; 12];
+pub(crate) static CARD_CONSTANTS: crate::hotcount::Counters<12> = crate::hotcount::Counters::new();
 
 /// Whether a title buffer copy (`Step::Copy`) whose source bytes a
 /// flight's shaders write is done on the card in queue order instead of
@@ -6155,14 +6169,7 @@ fn say_blocked_copy(
         .filter(|&&(_, a, b)| a < src + len && src < b || a < dst + len && dst < b)
         .map(|&(o, a, b)| format!("{a:#x}..{b:#x} by {o:#x}"))
         .collect();
-    let pipelines: Vec<String> = list
-        .pipelines
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .take(4)
-        .cloned()
-        .collect();
+    let pipelines: Vec<_> = list.pipelines_used().into_iter().take(4).collect();
     tracing::debug!(
         dst = format_args!("{dst:#x}"),
         src = format_args!("{src:#x}"),
@@ -7075,10 +7082,7 @@ fn relay_hand_back(back: &[Declared]) {
 /// root CBVs of their own were bound since the last one
 /// ([`PROMOTED_CONSTANTS`]).
 fn promoted_line(frames: f64) {
-    let p: Vec<f64> = PROMOTED_CONSTANTS
-        .iter()
-        .map(|c| c.take() as f64 / frames)
-        .collect();
+    let p: [f64; 13] = std::array::from_fn(|i| PROMOTED_CONSTANTS.take(i) as f64 / frames);
     tracing::debug!(
         "  tables' views bound as root CBVs of their own, a frame: {:.1} in the fed graphics heap \
          where they are, {:.1} on the card where they are, {:.1} from a piece's system copy, {:.1} copied on \
@@ -7100,17 +7104,17 @@ fn promoted_line(frames: f64) {
         p[11],
         p[12],
     );
-    let [bound, null] = PROMOTED_IMAGES.each_ref().map(|c| c.take() as f64 / frames);
+    let [bound, null] = [0, 1].map(|i| PROMOTED_IMAGES.take(i) as f64 / frames);
     tracing::debug!(
         "  tables' images bound as one-view tables of their own, a frame: {bound:.1}, {null:.1} of them at the \
          null slot"
     );
-    let [bound, null] = PROMOTED_UAVS.each_ref().map(|c| c.take() as f64 / frames);
+    let [bound, null] = [0, 1].map(|i| PROMOTED_UAVS.take(i) as f64 / frames);
     tracing::debug!(
         "  tables' texture UAVs bound as one-view tables of their own, a frame: {bound:.1}, {null:.1} of them at \
          the null slot"
     );
-    let [calls, joined] = BARRIER_BATCHES.each_ref().map(|c| c.take() as f64 / frames);
+    let [calls, joined] = [0, 1].map(|i| BARRIER_BATCHES.take(i) as f64 / frames);
     tracing::debug!(
         "  title barrier calls recorded with the calls before them, a frame: {calls:.1}; texture transitions \
          joined into a neighbour's range: {joined:.1}"
@@ -7231,12 +7235,9 @@ fn late_line(frames: f64) {
         );
         tracing::debug!(
             "  tables' constant views in the fed graphics heap, read in the heap view with no copy: {:.1} a frame",
-            CONSTANTS_IN_PLACE.take() as f64 / frames,
+            CONSTANTS_IN_PLACE.take(0) as f64 / frames,
         );
-        let c: Vec<f64> = CARD_CONSTANTS
-            .iter()
-            .map(|c| c.take() as f64 / frames)
-            .collect();
+        let c: [f64; 12] = std::array::from_fn(|i| CARD_CONSTANTS.take(i) as f64 / frames);
         tracing::debug!(
             "  constant views of bytes in a buffer on the card, a frame: tables' views of what flights write {:.1} \
              bound where they are, {:.1} copied on the card for not lying on 256 bytes, {:.1} for the view's room; \
@@ -7795,15 +7796,25 @@ impl Host {
             crate::passes::watch(&list);
             let list7 = list.cast::<ID3D12GraphicsCommandList7>()?;
             let list9 = list.cast::<ID3D12GraphicsCommandList9>().ok();
+            // SAFETY: a host list is recorded by one thread, then read by the one that submits it, then emptied by
+            // the one that lands it, each handed it by the one before under a lock (the title's list, the line).
+            let (deferred, scratch, named, entries, pipelines) = unsafe {
+                (
+                    Own::new(Deferred::default()),
+                    Own::new(Scratch::default()),
+                    Own::new(FastMap::default()),
+                    Own::new(Vec::new()),
+                    Own::new(Vec::new()),
+                )
+            };
             Ok(HostList {
                 list,
                 list7,
                 list9,
-                deferred: Mutex::default(),
-                held_lately: Default::default(),
-                scratch: Mutex::default(),
-                named: Mutex::default(),
-                entries: Mutex::default(),
+                deferred,
+                scratch,
+                named,
+                entries,
                 away: Mutex::default(),
                 twins: Mutex::default(),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
@@ -7812,7 +7823,7 @@ impl Host {
                 prelude,
                 behind: OnceLock::new(),
                 leases: Mutex::new([lease, None, None]),
-                pipelines: Mutex::default(),
+                pipelines,
                 budget: OnceLock::new(),
                 card_budget: OnceLock::new(),
                 indirect_args: Mutex::default(),
@@ -8196,26 +8207,17 @@ impl HostList {
         {
             let mut deferred = self.deferred();
             deferred.clear();
-            for held in &self.held_lately {
-                held.store(0, Ordering::Relaxed);
-            }
         }
         #[cfg(feature = "diagnostics")]
         crate::texlevels::reset(std::ptr::from_ref(self) as usize);
         crate::query::reset(self);
         self.zones.reset();
-        self.named.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.named.lock().clear();
+        self.entries.lock().clear();
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pass_state.store(false, Ordering::Relaxed);
-        self.pipelines
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.pipelines.lock().clear();
         self.card_reads
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -8235,7 +8237,7 @@ impl HostList {
         }
         self.notes.lock().unwrap_or_else(|e| e.into_inner()).clear();
         {
-            let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+            let mut scratch = self.scratch.lock();
             (scratch.current, scratch.used) = (0, 0);
             // Every submission of the list has run: nothing reads its
             // scratch memory any more, and the next list to ask takes it.
@@ -8436,12 +8438,7 @@ impl HostList {
             return None;
         }
         let mut layout = copy.layouts().first()?.1;
-        for (held, _sub, stated) in self
-            .entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-        {
+        for (held, _sub, stated) in self.entries.lock().iter() {
             if std::sync::Arc::ptr_eq(held, copy) {
                 layout = *stated;
             }
@@ -8460,6 +8457,7 @@ impl HostList {
                 && deferred.uploads.is_empty()
                 && deferred.kept.is_empty()
                 && deferred.copies_held.is_empty()
+                && deferred.groups_held.is_empty()
                 && deferred.held.is_empty()
                 && deferred.textures.is_empty()
                 && deferred.writes.is_empty()
@@ -8469,18 +8467,18 @@ impl HostList {
                 return false;
             }
         }
-        self.named
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty()
+        self.named.lock().is_empty()
     }
 
-    /// Notes a pipeline the list binds.
-    pub(crate) fn used_pipeline(&self, name: &str) {
-        let mut pipelines = self.pipelines.lock().unwrap_or_else(|e| e.into_inner());
-        if !pipelines.contains(name) {
-            pipelines.insert(name.to_owned());
-        }
+    /// Notes a pipeline the list binds (its caller asks once per list for most:
+    /// one named again is put in again).
+    pub(crate) fn used_pipeline(&self, name: &std::sync::Arc<str>) {
+        self.pipelines.lock().push(name.clone());
+    }
+
+    /// The pipelines the list bound, by name.
+    pub(crate) fn pipelines_used(&self) -> std::collections::BTreeSet<std::sync::Arc<str>> {
+        self.pipelines.lock().iter().cloned().collect()
     }
 }
 
@@ -8980,11 +8978,7 @@ fn say_flights(flights: &[&Flight], what: &str, noted: usize, error: bool) {
             let Some(list) = f.lists.get(n).map(crate::list::Detached::host) else {
                 continue;
             };
-            let pipelines = list
-                .pipelines
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
+            let pipelines = list.pipelines_used();
             #[cfg(feature = "diagnostics")]
             let notes = list.notes.lock().unwrap_or_else(|e| e.into_inner());
             #[cfg(feature = "diagnostics")]

@@ -1497,11 +1497,11 @@ fn piece_constants(list: &HostList, address: u64, size: u32) -> Option<Constants
         u64::from(size),
         crate::pieces::Reader::Constants,
     ) else {
-        crate::host::CARD_CONSTANTS[10].add(1);
+        crate::host::CARD_CONSTANTS.add(10, 1);
         return None;
     };
     let Some((buffer, offset, _, to)) = list.scratch_view(u64::from(size)) else {
-        crate::host::CARD_CONSTANTS[11].add(1);
+        crate::host::CARD_CONSTANTS.add(11, 1);
         return None;
     };
     // SAFETY: `size` bytes of the list's scratch memory, which it holds
@@ -1556,7 +1556,7 @@ fn table_constants(
                 u64::from(size),
                 Ask::sized(Who::TableCbv, u64::from(size)),
             );
-            crate::host::CONSTANTS_IN_PLACE.add(1);
+            crate::host::CONSTANTS_IN_PLACE.add(0, 1);
             #[cfg(feature = "diagnostics")]
             drawstat::add(
                 drawstat::CONSTANTS_OFF_256,
@@ -1601,28 +1601,28 @@ fn table_constants(
         let gpu = shadow.gpu(address);
         let reason = if !gpu.is_multiple_of(256) {
             if address.is_multiple_of(256) {
-                crate::host::CARD_CONSTANTS[7].add(1);
+                crate::host::CARD_CONSTANTS.add(7, 1);
             }
             // Inside a piece: its system copy's bytes, read on the CPU with
             // no copy on the card where no program writes the piece
             // ([`piece_constants`]).
             if shadow.pieces_buffer() {
-                crate::host::CARD_CONSTANTS[8].add(1);
+                crate::host::CARD_CONSTANTS.add(8, 1);
                 if let Some(at) = piece_constants(list, address, size) {
-                    crate::host::CARD_CONSTANTS[9].add(1);
+                    crate::host::CARD_CONSTANTS.add(9, 1);
                     return Some(at);
                 }
             }
-            crate::host::CARD_CONSTANTS[which + 1].add(1);
+            crate::host::CARD_CONSTANTS.add(which + 1, 1);
             "not on 256 bytes of the host buffer"
         } else if shadow.room(address) < u64::from(size).next_multiple_of(256) {
-            crate::host::CARD_CONSTANTS[which + 2].add(1);
+            crate::host::CARD_CONSTANTS.add(which + 2, 1);
             "no room for the view in the host buffer"
         } else if let Some(offset) = shadow
             .offset_in(address)
             .filter(|at| at.is_multiple_of(256))
         {
-            crate::host::CARD_CONSTANTS[which].add(1);
+            crate::host::CARD_CONSTANTS.add(which, 1);
             return Some(Constants::At(shadow.buffer.clone(), offset));
         } else {
             "not on 256 bytes of the host buffer's own bytes"
@@ -1693,11 +1693,11 @@ fn program_of(pipeline: usize, t: &crate::pipeline::Translated) -> String {
 }
 
 /// Draws recorded on the host GPU since the last frame line.
-static DRAWN: AtomicU64 = AtomicU64::new(0);
+static DRAWN: crate::hotcount::Counters<1> = crate::hotcount::Counters::new();
 
 /// Draws run on the host so far.
 pub(crate) fn drawn() -> u64 {
-    DRAWN.load(Ordering::Relaxed)
+    DRAWN.get(0)
 }
 
 /// The draws traced since the last present (diagnostics builds, with
@@ -1867,9 +1867,21 @@ struct Picks {
     /// spans out from every slot at every pass was most of the pass (some
     /// 80,000 slots for 6,400 copies, each hashed into a map made anew).
     spans: crate::host::FastMap<usize, Span>,
+    /// The copies of `spans`, each in the group its address falls in ([`Picks::group`]): what the pass's
+    /// list holds of them, a group at a time. A group a list still holds is made anew at a change, so the
+    /// list keeps the copies it was given.
+    groups: Vec<crate::host::HeldGroup>,
+    /// Those of `spans` whose copy a pass asks for more than holding it: it is brought up to date
+    /// (not [`crate::shadow::Shadow::only_held`]).
+    asked: crate::host::FastSet<usize>,
+    /// Those that are buffer objects' copies: a pass asks them only while a write lock is open on some object.
+    objects: crate::host::FastSet<usize>,
     /// The slots whose view reads a copy.
     views: u32,
 }
+
+/// The groups of [`Picks`]' copies.
+const PICK_GROUPS: usize = 256;
 
 /// The views of [`Picks`]' slots that read one host copy: where they begin
 /// and end in title memory, each with the number of views there. The span
@@ -1929,6 +1941,12 @@ impl Picks {
         }
     }
 
+    /// The group of `groups` the copy at `key` is in.
+    fn group(key: usize) -> usize {
+        const _: () = assert!(PICK_GROUPS == 1 << 8);
+        ((key as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize
+    }
+
     fn take(&mut self, slot: u32) -> Option<Picked> {
         let was = self.slots.remove(&slot)?;
         if let Some(entry) = was.entry {
@@ -1947,6 +1965,12 @@ impl Picks {
                 }
                 if span.from.is_empty() {
                     self.spans.remove(&key);
+                    self.asked.remove(&key);
+                    self.objects.remove(&key);
+                    let group = std::sync::Arc::make_mut(&mut self.groups[Self::group(key)]);
+                    if let Some(at) = group.iter().position(|s| std::sync::Arc::ptr_eq(s, shadow)) {
+                        group.swap_remove(at);
+                    }
                 }
                 self.views -= 1;
             }
@@ -1965,14 +1989,23 @@ impl Picks {
             self.by_entry.insert((entry, slot));
         }
         if let Some((shadow, from, to)) = &picked.copy {
-            let span = self
-                .spans
-                .entry(std::sync::Arc::as_ptr(shadow) as usize)
-                .or_insert_with(|| Span {
+            let key = std::sync::Arc::as_ptr(shadow) as usize;
+            let span = self.spans.entry(key).or_insert_with(|| {
+                if self.groups.is_empty() {
+                    self.groups.resize_with(PICK_GROUPS, Default::default);
+                }
+                std::sync::Arc::make_mut(&mut self.groups[Self::group(key)]).push(shadow.clone());
+                if !shadow.only_held() {
+                    self.asked.insert(key);
+                } else if shadow.uploaded() {
+                    self.objects.insert(key);
+                }
+                Span {
                     shadow: shadow.clone(),
                     from: Default::default(),
                     to: Default::default(),
-                });
+                }
+            });
             *span.from.entry(*from).or_default() += 1;
             *span.to.entry(*to).or_default() += 1;
             self.views += 1;
@@ -2031,10 +2064,10 @@ fn dropped(pipeline: usize) {
 }
 
 /// Dispatches run on the host so far.
-static DISPATCHED: AtomicU64 = AtomicU64::new(0);
+static DISPATCHED: crate::hotcount::Counters<1> = crate::hotcount::Counters::new();
 
 pub(crate) fn dispatched() -> u64 {
-    DISPATCHED.load(Ordering::Relaxed)
+    DISPATCHED.get(0)
 }
 
 /// Whether root view register `slot` is one of a table's views the shader
@@ -2083,7 +2116,7 @@ fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Optio
     if shadow.owned() {
         shadow.refresh(list, address, len, ask);
         if let Some(gpu) = list.card_constants(&shadow, address, len) {
-            crate::host::CARD_CONSTANTS[6].add(1);
+            crate::host::CARD_CONSTANTS.add(6, 1);
             return Some(gpu);
         }
         crate::regions::refused(
@@ -2148,7 +2181,7 @@ fn promoted_constants(
     let (reach, early) = (place.reach, place.early);
     use crate::host::PROMOTED_CONSTANTS as COUNT;
     if address == 0 || size == 0 {
-        COUNT[5].add(1);
+        COUNT.add(5, 1);
         return crate::shadow::zeros().map(|gpu| (gpu, 0));
     }
     let need = u64::from(reach.max(16)).next_multiple_of(256);
@@ -2161,15 +2194,15 @@ fn promoted_constants(
     {
         if let Some(at) = promoted_at(&shadow, address, need, early) {
             shadow.refresh(list, address, size, ask());
-            COUNT[0].add(1);
+            COUNT.add(0, 1);
             return Some(at);
         }
-        COUNT[if shadow.room(address) < need { 7 } else { 6 }].add(1);
+        COUNT.add(if shadow.room(address) < need { 7 } else { 6 }, 1);
     }
     let on_card = |shadow: &std::sync::Arc<crate::shadow::Shadow>| {
         shadow.refresh(list, address, size, ask());
         if let Some(at) = promoted_at(shadow, address, need, early) {
-            COUNT[1].add(1);
+            COUNT.add(1, 1);
             return Some(at);
         }
         if shadow.pieces_buffer()
@@ -2183,7 +2216,7 @@ fn promoted_constants(
             let (bytes, past) = into.split_at_mut(size as usize);
             if crate::host::read_title(from as *const u8, bytes) {
                 past.fill(0);
-                COUNT[2].add(1);
+                COUNT.add(2, 1);
                 return Some((gpu, 0));
             }
         }
@@ -2192,7 +2225,7 @@ fn promoted_constants(
         if len.next_multiple_of(256) < need {
             return None;
         }
-        COUNT[3].add(1);
+        COUNT.add(3, 1);
         list.card_constants(shadow, address, len)
             .map(|gpu| (gpu, 0))
     };
@@ -2223,7 +2256,7 @@ fn promoted_constants(
     // (filled once a list: each fill reads the bytes at its submission)
     let key = (address, size as u32, need as u32);
     if let Some(&gpu) = fills.get(&key) {
-        COUNT[8].add(1);
+        COUNT.add(8, 1);
         return Some((gpu, 0));
     }
     let (gpu, to) = list.scratch(need)?;
@@ -2237,7 +2270,7 @@ fn promoted_constants(
         size as usize,
         crate::host::StepFrom::FillTable,
     );
-    COUNT[4].add(1);
+    COUNT.add(4, 1);
     Some((gpu, 0))
 }
 
@@ -2256,7 +2289,7 @@ fn promoted_buffer(
     let (reach, early) = (place.reach, place.early);
     use crate::host::PROMOTED_CONSTANTS as COUNT;
     let Some((shadow, address, len)) = crate::descriptor::host::buffer_copy(view) else {
-        COUNT[9].add(1);
+        COUNT.add(9, 1);
         return None;
     };
     let need = u64::from(reach.max(16)).next_multiple_of(256);
@@ -2268,15 +2301,15 @@ fn promoted_buffer(
         shadow.refresh(list, address, asked, ask);
     }
     if let Some(at) = promoted_at(&shadow, address, need, early) {
-        COUNT[10].add(1);
+        COUNT.add(10, 1);
         return Some(at);
     }
     let copied = need.min(shadow.left(address));
     if copied.next_multiple_of(256) < need {
-        COUNT[12].add(1);
+        COUNT.add(12, 1);
         return None;
     }
-    COUNT[11].add(1);
+    COUNT.add(11, 1);
     list.card_constants(&shadow, address, copied)
         .map(|gpu| (gpu, 0))
 }
@@ -4636,7 +4669,7 @@ impl State {
                 ] {
                     for place in places {
                         let index = self.listed_slot(compute, place.slot, place.entry, heap);
-                        count[usize::from(index == heap.title_null())].add(1);
+                        count.add(usize::from(index == heap.title_null()), 1);
                         out.push((place.register, heap.gpu_handle(index).ptr));
                     }
                 }
@@ -5569,23 +5602,31 @@ impl State {
         crate::parwaits::heap_looks(&looks);
         // bandaid: how long the looks at the slots took, apart from the asks below.
         let looked = started.elapsed();
-        // Per host copy, the span its picked views cover ([`Picks`]' own).
+        // Every copy the views read is held by the list. Asked more are only those the list brings up to
+        // date, and the buffer objects' while a write lock is open on one (their use is noted then,
+        // `Shadow::owned_use`). A diagnostics build asks all, for its checks of the asks.
         let views = picks.views;
-        let spans: Vec<(std::sync::Arc<crate::shadow::Shadow>, u64, u64)> = picks
-            .spans
-            .values()
-            .filter_map(|span| {
-                Some((
-                    span.shadow.clone(),
-                    *span.from.keys().next()?,
-                    *span.to.keys().next_back()?,
-                ))
-            })
-            .collect();
-        drop(kept);
+        list.hold_groups(picks.groups.iter().filter(|g| !g.is_empty()));
+        let spans: Vec<(&std::sync::Arc<crate::shadow::Shadow>, u64, u64)> = {
+            let covered =
+                |span: &'_ Span| Some((*span.from.keys().next()?, *span.to.keys().next_back()?));
+            let of = |key: &usize| {
+                let span = picks.spans.get(key)?;
+                let (from, to) = covered(span)?;
+                Some((&span.shadow, from, to))
+            };
+            if cfg!(feature = "diagnostics") {
+                picks.spans.keys().filter_map(of).collect()
+            } else {
+                let open = crate::bufobj::any_open().then_some(&picks.objects);
+                let open = open.into_iter().flatten().filter(|&key| {
+                    (picks.spans.get(key)).is_some_and(|span| span.shadow.uploaded_open())
+                });
+                picks.asked.iter().chain(open).filter_map(of).collect()
+            }
+        };
         // bandaid (H0): the two parts after the looks, timed.
         let gathered = started.elapsed();
-        let bytes: u64 = spans.iter().map(|s| s.2 - s.1).sum();
         // Memory that is not write-watched is copied whole by every refresh.
         // It was once refreshed only every 120 frames (unmapped pages read
         // one by one cost 14 GB a frame in one run, before they were
@@ -5618,24 +5659,29 @@ impl State {
                 Ask::sized(Who::HeapViews, to - from),
             );
         }
+        let copies = picks.spans.len();
         crate::parwaits::heap_spans(
             gathered.saturating_sub(looked),
             started.elapsed().saturating_sub(gathered),
         );
         HEAP_PASS_VIEWS[0].fetch_add(slots.len() as u64, Ordering::Relaxed);
-        HEAP_PASS_VIEWS[1].fetch_add(spans.len() as u64, Ordering::Relaxed);
+        HEAP_PASS_VIEWS[1].fetch_add(copies as u64, Ordering::Relaxed);
         HEAP_BUFFER_PASSES.fetch_add(1, Ordering::Relaxed);
         HEAP_BUFFER_MICROS.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
-        crate::parwaits::heap_pass(started.elapsed(), looked, slots.len(), spans.len());
+        crate::parwaits::heap_pass(started.elapsed(), looked, slots.len(), copies);
         static LOGGED: AtomicU64 = AtomicU64::new(0);
         // The first pass and every growth of the set by half.
         let seen = LOGGED.load(Ordering::Relaxed);
         if u64::from(views) > seen + seen / 2 {
             LOGGED.store(u64::from(views), Ordering::Relaxed);
+            let bytes: u64 = (picks.spans.values())
+                .filter_map(|s| Some(s.to.keys().next_back()? - s.from.keys().next()?))
+                .sum();
             tracing::debug!(
                 slots = slots.len(),
                 views,
-                copies = spans.len(),
+                copies,
+                asked = spans.len(),
                 mb = bytes >> 20,
                 ms = started.elapsed().as_millis(),
                 "buffer views picked by index: those of the heap made ready"
@@ -5906,7 +5952,7 @@ impl State {
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
-        DISPATCHED.fetch_add(1, Ordering::Relaxed);
+        DISPATCHED.add(0, 1);
         self.rr_outliers(list, p);
         // The title's bake of its HDR tone-map table: the layer's over it
         // where the row asks (`crate::tonemap`).
@@ -6930,7 +6976,7 @@ impl State {
                     self.cells_after(list, cells);
                     #[cfg(feature = "diagnostics")]
                     self.note_views(list, false, None);
-                    DRAWN.fetch_add(1, Ordering::Relaxed);
+                    DRAWN.add(0, 1);
                     true
                 }
                 Err(_) => false,
@@ -8834,7 +8880,7 @@ impl State {
             self.cells_after(list, cells);
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
-            DRAWN.fetch_add(1, Ordering::Relaxed);
+            DRAWN.add(0, 1);
             self.after_composite(list);
         }
         self.queried(list, ran);
@@ -9035,7 +9081,7 @@ impl State {
             self.cells_after(list, cells);
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
-            DRAWN.fetch_add(1, Ordering::Relaxed);
+            DRAWN.add(0, 1);
             self.after_composite(list);
             if indices == crate::start_screen::INDICES && instances == 1 {
                 self.after_start_ground(list, first, base);
@@ -9365,10 +9411,10 @@ impl State {
             }),
         );
         if kind == DISPATCH {
-            DISPATCHED.fetch_add(1, Ordering::Relaxed);
+            DISPATCHED.add(0, 1);
             self.rr_outliers(list, p);
         } else {
-            DRAWN.fetch_add(1, Ordering::Relaxed);
+            DRAWN.add(0, 1);
         }
         true
     }

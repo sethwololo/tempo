@@ -272,9 +272,9 @@ Every change is behind its switch; "on" means a plain `tempo run` turns it on (b
 | Overlay | The performance panel is drawn on a thread of its own | `TEMPO_OVERLAY_THREAD` | on |
 | Input | The mouse is read on a thread of its own | `TEMPO_MOUSE_THREAD` | on |
 | Copies | The fed heap's queue is split by 64 KiB stripes into shards with a lock each, so announcing threads stop waiting on one lock | `TEMPO_HEAPFEED_SHARDS=<2..16>` | off: measured, the waiting moves to other locks and processor time rises; no faster frames |
-| Recording | A host list remembers the last 32 copies it holds, not 8, so more repeat holds take no lock | `TEMPO_HELD_LATELY=32` | off: measured only together with the shards, no gain shown |
-| Recording | Owned-memory and heap-range checks answer the common cases with no lock | `TEMPO_REGIONS_FAST=1` | off: measured only together with the shards, no gain shown |
-| Recording | Counters bumped at every view are kept per thread and summed at the report | `TEMPO_HOT_COUNTERS=split` | off: measured only together with the shards, no gain shown |
+| Recording | A host list remembers the last 32 copies it holds, not 8, so more repeat holds take no lock | none since 2026-12-24 | folded in: the hold takes no lock at all (`crates/tempo-gpu/src/own.rs`) |
+| Recording | Owned-memory and heap-range checks answer the common cases with no lock | none since 2026-12-24 | folded in: the only way |
+| Recording | Counters bumped at every view are kept per thread and summed at the report | none since 2026-12-24 | folded in: every hot counter of the draws is one (`hotcount.rs`) |
 | Storage | Requests read beside their destination reuse each storage thread's buffers instead of fresh zeroed ones | `TEMPO_DSTORAGE_SCRATCH=1` | off: measured only together with the shards, no gain shown |
 | Storage | BCPack is decoded with AVX2 lanes where the processor has them (byte-identical output, scalar elsewhere) | `TEMPO_BCPACK_AVX2=1` | off: measured only together with the shards, no gain shown |
 

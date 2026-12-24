@@ -372,23 +372,6 @@ impl OwnedFast {
         (self.seq.load(Relaxed) == s1).then_some(snap)
     }
 }
-/// bandaid (`TEMPO_REGIONS_FAST=1`, off by default): the checks of owned memory ([`owned`], [`touches_owned`],
-/// [`touches_taken`]) settle their common cases from [`OWNED_FAST`] with no lock, and the checks of the title's heaps
-/// ([`in_wc_heap`], [`meets_wc_heap`], [`in_coherent`], [`in_committed_heap`]) read [`RangeSet`]s with no lock (after
-/// DelusionFix 1.7.0, 470320b and 72d090b, after Thanos-Tempo 5.5.1). Off: each takes its table's read lock, as
-/// before. The lock-free tables are kept either way (written where the locked ones are, which is rare). Read once.
-fn regions_fast() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_REGIONS_FAST");
-        if on {
-            tracing::info!(
-                "regions: owned-memory and heap-range checks without a lock (TEMPO_REGIONS_FAST=1)"
-            );
-        }
-        on
-    })
-}
 
 /// Whether [`OWNED`] holds any range (asked first by [`owned`] and
 /// [`touches_owned`], which draws and copies call).
@@ -463,7 +446,7 @@ impl<const INLINE: usize> RangeSet<INLINE> {
     }
 
     /// Every range, in the order added.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "diagnostics"))]
     fn ranges(&self) -> Vec<(usize, usize)> {
         let count = self.count.load(Acquire);
         let mut all: Vec<(usize, usize)> = self.slots[..count.min(INLINE)]
@@ -563,57 +546,28 @@ const HEAP_INLINE: usize = 8;
 const WC_HEAP: (u32, u64, u32) = (0x2000_3000, 0x283, 0x2404);
 
 /// The write-combined heap's reservations.
-static WC_HEAPS: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
-/// Whether [`WC_HEAPS`] holds any range.
-static ANY_WC_HEAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// [`WC_HEAPS`] again, asked with no lock ([`regions_fast`]).
-static WC_HEAPS_FAST: RangeSet<HEAP_INLINE> = RangeSet::new();
+static WC_HEAPS: RangeSet<HEAP_INLINE> = RangeSet::new();
 
 /// Whether all of `[at, at + len)` lies in the write-combined heap's
 /// reservation; a `len` of 0 asks about the byte at `at`.
 pub(crate) fn in_wc_heap(at: usize, len: usize) -> bool {
-    if regions_fast() {
-        return WC_HEAPS_FAST.contains(at, len);
-    }
-    if !ANY_WC_HEAP.load(Relaxed) {
-        return false;
-    }
-    let end = at.saturating_add(len.max(1));
-    WC_HEAPS
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|&(base, n)| base <= at && end <= base + n)
+    WC_HEAPS.contains(at, len)
 }
 
 /// Whether any of `[at, at + len)` lies in the write-combined heap.
 pub(crate) fn meets_wc_heap(at: usize, len: usize) -> bool {
-    if regions_fast() {
-        return WC_HEAPS_FAST.meets(at, len);
-    }
-    if !ANY_WC_HEAP.load(Relaxed) {
-        return false;
-    }
-    let end = at.saturating_add(len.max(1));
-    WC_HEAPS
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|&(base, n)| base < end && at < base + n)
+    WC_HEAPS.meets(at, len)
 }
 
 /// The parts of `[from, to)` in the write-combined heap, in order.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn wc_heap_parts(from: usize, to: usize) -> Vec<(usize, usize)> {
-    if !ANY_WC_HEAP.load(Relaxed) || from >= to {
+    if from >= to {
         return Vec::new();
     }
-    let mut parts: Vec<(usize, usize)> = WC_HEAPS
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .filter(|&&(base, n)| base < to && from < base + n)
-        .map(|&(base, n)| (from.max(base), to.min(base + n)))
+    let mut parts: Vec<(usize, usize)> = (WC_HEAPS.ranges().into_iter())
+        .filter(|&(base, end)| base < to && from < end)
+        .map(|(base, end)| (from.max(base), to.min(end)))
         .collect();
     parts.sort_unstable();
     parts
@@ -631,13 +585,9 @@ fn wc_heap(base: usize, len: usize, kind: u32, flags: u64, protect: u32) {
     if (kind, flags, protect) != WC_HEAP {
         return;
     }
-    let mut heaps = WC_HEAPS.write().unwrap_or_else(|e| e.into_inner());
-    if heaps.iter().any(|&(b, n)| b <= base && base + len <= b + n) {
+    if !WC_HEAPS.add(base, len) {
         return;
     }
-    heaps.push((base, len));
-    WC_HEAPS_FAST.add(base, len);
-    ANY_WC_HEAP.store(true, Relaxed);
     tracing::debug!(
         base = format_args!("{base:#x}"),
         len = format_args!("{len:#x}"),
@@ -652,27 +602,12 @@ fn wc_heap(base: usize, len: usize, kind: u32, flags: u64, protect: u32) {
 const GPU_COHERENT: u32 = 0x2_0000;
 
 /// The reservations whose protection carries [`GPU_COHERENT`].
-static COHERENT: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
-/// Whether [`COHERENT`] holds any range.
-static ANY_COHERENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// [`COHERENT`] again, asked with no lock ([`regions_fast`]).
-static COHERENT_FAST: RangeSet<HEAP_INLINE> = RangeSet::new();
+static COHERENT: RangeSet<HEAP_INLINE> = RangeSet::new();
 
 /// Whether all of `[at, at + len)` lies in one reservation labelled GPU
 /// coherent; a `len` of 0 asks about the byte at `at`.
 pub(crate) fn in_coherent(at: usize, len: usize) -> bool {
-    if regions_fast() {
-        return COHERENT_FAST.contains(at, len);
-    }
-    if !ANY_COHERENT.load(Relaxed) {
-        return false;
-    }
-    let end = at.saturating_add(len.max(1));
-    COHERENT
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|&(base, n)| base <= at && end <= base + n)
+    COHERENT.contains(at, len)
 }
 
 /// A reservation of `[base, base + len)` with protection `protect`: noted
@@ -681,13 +616,7 @@ fn coherent(base: usize, len: usize, protect: u32) {
     if protect & GPU_COHERENT == 0 {
         return;
     }
-    let mut all = COHERENT.write().unwrap_or_else(|e| e.into_inner());
-    if all.iter().any(|&(b, n)| b <= base && base + len <= b + n) {
-        return;
-    }
-    all.push((base, len));
-    COHERENT_FAST.add(base, len);
-    ANY_COHERENT.store(true, Relaxed);
+    COHERENT.add(base, len);
 }
 
 /// The title's heaps committed at their reservation: the write-combined
@@ -699,28 +628,13 @@ fn coherent(base: usize, len: usize, protect: u32) {
 /// bytes are readable for the run (`crate::safecopy::read`). The
 /// write-combined heap committed as it is used (`crate::wcdemand`) stays
 /// one of them: a read outside a live allocation commits its page.
-static COMMITTED: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
-/// Whether [`COMMITTED`] holds any range.
-static ANY_COMMITTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// [`COMMITTED`] again, asked with no lock ([`regions_fast`]).
-static COMMITTED_FAST: RangeSet<HEAP_INLINE> = RangeSet::new();
+static COMMITTED: RangeSet<HEAP_INLINE> = RangeSet::new();
 
 /// Whether all of `[at, at + len)` lies in one of the title's heaps
 /// committed at their reservation; a `len` of 0 asks about the byte at
 /// `at`.
 pub(crate) fn in_committed_heap(at: usize, len: usize) -> bool {
-    if regions_fast() {
-        return COMMITTED_FAST.contains(at, len);
-    }
-    if !ANY_COMMITTED.load(Relaxed) {
-        return false;
-    }
-    let end = at.saturating_add(len.max(1));
-    COMMITTED
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|&(base, n)| base <= at && end <= base + n)
+    COMMITTED.contains(at, len)
 }
 
 /// A reservation of `[base, base + len)` with these arguments: noted if it
@@ -733,13 +647,7 @@ fn committed_heap(base: usize, len: usize, kind: u32, flags: u64, protect: u32) 
     if !heap || kind & MEM_COMMIT == 0 || protect & 0xff != PAGE_READWRITE {
         return;
     }
-    let mut all = COMMITTED.write().unwrap_or_else(|e| e.into_inner());
-    if all.iter().any(|&(b, n)| b <= base && base + len <= b + n) {
-        return;
-    }
-    all.push((base, len));
-    COMMITTED_FAST.add(base, len);
-    ANY_COMMITTED.store(true, Relaxed);
+    COMMITTED.add(base, len);
 }
 
 /// Whether all of `[at, at + len)` is memory the GPU owns;
@@ -749,9 +657,7 @@ pub(crate) fn owned(at: usize, len: usize) -> bool {
         return false;
     }
     let end = at.saturating_add(len.max(1));
-    if regions_fast()
-        && let Some(known) = OWNED_FAST.snapshot().and_then(|s| s.owned(at, end))
-    {
+    if let Some(known) = OWNED_FAST.snapshot().and_then(|s| s.owned(at, end)) {
         return known;
     }
     owned_map()
@@ -766,9 +672,7 @@ pub(crate) fn touches_owned(at: usize, len: usize) -> bool {
         return false;
     }
     let end = at.saturating_add(len.max(1));
-    if regions_fast()
-        && let Some(known) = OWNED_FAST.snapshot().and_then(|s| s.touches(at, end))
-    {
+    if let Some(known) = OWNED_FAST.snapshot().and_then(|s| s.touches(at, end)) {
         return known;
     }
     meeting(&owned_map(), at, end).next().is_some()
@@ -783,9 +687,7 @@ pub(crate) fn touches_taken(at: usize, len: usize) -> bool {
         return false;
     }
     let end = at.saturating_add(len.max(1));
-    if regions_fast()
-        && let Some(known) = OWNED_FAST.snapshot().and_then(|s| s.touches_taken(at, end))
-    {
+    if let Some(known) = OWNED_FAST.snapshot().and_then(|s| s.touches_taken(at, end)) {
         return known;
     }
     meeting(&owned_map(), at, end).any(|r| r.2 == Owner::Taken)

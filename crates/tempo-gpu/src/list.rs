@@ -213,7 +213,7 @@ pub(crate) fn host_parts(this: This) -> Vec<usize> {
 /// written down (from its reset to its close, or to the first call that is
 /// not written down).
 #[inline]
-fn noting<'a>(this: This) -> Option<std::sync::MutexGuard<'a, crate::defer::Notes>> {
+fn noting<'a>(this: This) -> Option<crate::own::BiasedGuard<'a, crate::defer::Notes>> {
     if this.is_null() {
         return None;
     }
@@ -223,13 +223,13 @@ fn noting<'a>(this: This) -> Option<std::sync::MutexGuard<'a, crate::defer::Note
     // a barrier or a copy, are the notes' own, and with pieces the list may be noting still.)
     (slot.phase.load(std::sync::atomic::Ordering::Relaxed) == crate::defer::NOTING
         && !crate::defer::replaying())
-    .then(|| crate::defer::locked(&slot.notes, crate::defer::L_NOTES))
+    .then(|| slot.notes.own())
 }
 
 /// bandaid (`crate::defer`): a draw was written down; after `TEMPO_DEFER_PIECE` of them the
 /// notes so far go to the translating threads as a piece of their own.
 #[inline]
-fn drew(this: This, mut n: std::sync::MutexGuard<'_, crate::defer::Notes>) {
+fn drew(this: This, mut n: crate::own::BiasedGuard<'_, crate::defer::Notes>) {
     n.worked();
     n.draws += 1;
     if crate::defer::tail_on() {
@@ -1754,7 +1754,7 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         // SAFETY: the title passes one of our lists.
         let slot = &unsafe { &*this.cast::<List>() }.defer;
         crate::defer::listed(this as usize, slot);
-        let mut n = crate::defer::locked(&slot.notes, crate::defer::L_NOTES);
+        let mut n = slot.notes.own();
         n.clear();
         let pipeline = n.pin(pipeline);
         n.notes.push(crate::defer::Note::Reset(pipeline));
@@ -3696,7 +3696,7 @@ fn count_draw() {
     if crate::defer::replaying() {
         return;
     }
-    DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    DRAWS.add(0, 1);
     crate::framewaits::happened(crate::framewaits::Then::Draw);
 }
 
@@ -3769,7 +3769,7 @@ extern "system" fn execute_indirect(
     if ran {
         return;
     }
-    INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    INDIRECT.add(0, 1);
     static SEEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if !seen.contains(&(signature as usize)) {
@@ -3787,23 +3787,22 @@ extern "system" fn execute_indirect(
 
 /// Indirect executions dropped since the last call.
 pub(crate) fn take_indirect() -> u64 {
-    INDIRECT.swap(0, std::sync::atomic::Ordering::Relaxed)
+    INDIRECT.take(0)
 }
-static INDIRECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDIRECT: crate::hotcount::Counters<1> = crate::hotcount::Counters::new();
 fn count_dispatch() {
     if crate::defer::replaying() {
         return;
     }
-    DISPATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    DISPATCHES.add(0, 1);
 }
-static DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DISPATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAWS: crate::hotcount::Counters<1> = crate::hotcount::Counters::new();
+static DISPATCHES: crate::hotcount::Counters<1> = crate::hotcount::Counters::new();
 
 /// Draws (any kind, mesh and indirect included) and compute dispatches
 /// recorded since the last call.
 pub(crate) fn take_counts() -> (u64, u64) {
-    use std::sync::atomic::Ordering::Relaxed;
-    (DRAWS.swap(0, Relaxed), DISPATCHES.swap(0, Relaxed))
+    (DRAWS.take(0), DISPATCHES.take(0))
 }
 
 /// A GPU wait for a memory value: the list's commands after it run when

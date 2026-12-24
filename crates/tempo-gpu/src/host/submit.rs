@@ -1272,11 +1272,7 @@ impl Host {
                                 "host submission: not finished after 5 s; its lists follow"
                             );
                             for (n, run) in held.iter().enumerate() {
-                                let pipelines = run
-                                    .pipelines
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .clone();
+                                let pipelines = run.pipelines_used();
                                 let notes = run.notes.lock().unwrap_or_else(|e| e.into_inner());
                                 tracing::warn!(
                                     "  unfinished list {n}: {} commands, pipelines {pipelines:?}",
@@ -1385,29 +1381,15 @@ impl Host {
         crate::reflex::waited_for_card(gpu.as_micros() as u64);
         #[cfg(feature = "diagnostics")]
         crate::copystat::card_waited(gpu.as_micros() as u64, || {
-            let pipelines: std::collections::BTreeSet<String> = runs
-                .iter()
-                .flat_map(|l| {
-                    l.pipelines
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone()
-                })
-                .collect();
+            let pipelines: std::collections::BTreeSet<_> =
+                runs.iter().flat_map(|l| l.pipelines_used()).collect();
             let text = format!("{} lists, pipelines {pipelines:?}", runs.len());
             text.chars().take(1200).collect()
         });
         // The host resets a device whose submission runs for about 2 s.
         if gpu > std::time::Duration::from_millis(250) {
-            let pipelines: std::collections::BTreeSet<String> = runs
-                .iter()
-                .flat_map(|l| {
-                    l.pipelines
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone()
-                })
-                .collect();
+            let pipelines: std::collections::BTreeSet<_> =
+                runs.iter().flat_map(|l| l.pipelines_used()).collect();
             tracing::warn!(
                 ms = gpu.as_millis(),
                 lists = runs.len(),
@@ -1420,11 +1402,7 @@ impl Host {
             // Flights sent ahead were settled before this submission was
             // sent: the card stood in one of these lists.
             for (n, run) in runs.iter().enumerate() {
-                let pipelines = run
-                    .pipelines
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
+                let pipelines = run.pipelines_used();
                 tracing::error!(
                     "the submission at the removal, list {n} of {}: pipelines {pipelines:?}",
                     runs.len()

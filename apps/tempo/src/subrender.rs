@@ -43,8 +43,9 @@
 //! After the arrays are moved, a step that fails leaves the title's count
 //! at five: the moved arrays alone change nothing it does.
 
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{OnceLock, RwLock};
 
 use tempo_game::subrender::{Act, By, Fill, Subrender, Table};
 
@@ -107,50 +108,84 @@ impl Live {
 }
 
 /// The pointers a texture's state record would hold for the queue slots
-/// behind the build's five (two for each: `first_use_rec`, `worker_xrec`),
-/// by the record's address. A record's cells are never taken away: the
-/// title clears a record it allocates, and so are they then.
-static TRACK: std::sync::RwLock<
-    Option<std::collections::HashMap<usize, &'static [std::sync::atomic::AtomicU64; 6]>>,
-> = std::sync::RwLock::new(None);
+/// behind the build's five (two for each: `first_use_rec`, `worker_xrec`).
+type Cells = [AtomicU64; 6];
+
+/// A record's cells in [`TRACK`], on a line of memory of their own.
+#[repr(align(64))]
+struct Tracked {
+    /// The record's address; 0 for a free place.
+    record: AtomicUsize,
+    cells: Cells,
+}
+
+/// The cells by the record's address: at the place the address hashes to or
+/// one of the [`TRACK_STEPS`] after it. The title's recording threads ask at
+/// every texture they name, so the table is read with no lock; a place is
+/// taken once ([`TRACK_MORE`]' lock) and never given back: the title clears a
+/// record it allocates, and so are its cells then.
+static TRACK: [Tracked; TRACK_PLACES] = [const {
+    Tracked {
+        record: AtomicUsize::new(0),
+        cells: [const { AtomicU64::new(0) }; 6],
+    }
+}; TRACK_PLACES];
+const TRACK_PLACES: usize = 1 << 16;
+const TRACK_STEPS: usize = 32;
+
+/// The cells of the records that found no place in [`TRACK`].
+static TRACK_MORE: RwLock<Option<HashMap<usize, &'static Cells>>> = RwLock::new(None);
+
+/// The places record `record` may have in [`TRACK`].
+fn track_places(record: usize) -> impl Iterator<Item = &'static Tracked> {
+    let first = (record as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 48;
+    const _: () = assert!(TRACK_PLACES == 1 << 16);
+    (0..TRACK_STEPS).map(move |k| &TRACK[(first as usize + k) % TRACK_PLACES])
+}
+
+/// The cells of record `record`, if it has any.
+fn tracked(record: usize) -> Option<&'static Cells> {
+    for place in track_places(record) {
+        match place.record.load(Ordering::Acquire) {
+            0 => return None,
+            at if at == record => return Some(&place.cells),
+            _ => {}
+        }
+    }
+    let more = TRACK_MORE.read().unwrap_or_else(|e| e.into_inner());
+    more.as_ref()?.get(&record).copied()
+}
+
+/// The cells of record `record`, which had none.
+#[cold]
+fn track_new(record: usize) -> &'static Cells {
+    let mut more = TRACK_MORE.write().unwrap_or_else(|e| e.into_inner());
+    // (Another thread may have given it some since the caller looked.)
+    for place in track_places(record) {
+        let at = place.record.load(Ordering::Relaxed);
+        if at == 0 {
+            place.record.store(record, Ordering::Release);
+        }
+        if at == 0 || at == record {
+            return &place.cells;
+        }
+    }
+    more.get_or_insert_with(Default::default)
+        .entry(record)
+        .or_insert_with(|| Box::leak(Box::default()))
+}
 
 /// Where record `entry` keeps pointer `kind` (0, 1) of queue slot `slot`
 /// (5 to 7).
-extern "C" fn track_cell(
-    entry: usize,
-    slot: usize,
-    kind: usize,
-) -> *const std::sync::atomic::AtomicU64 {
+extern "C" fn track_cell(entry: usize, slot: usize, kind: usize) -> *const AtomicU64 {
     let at = ((slot - BUILT) * 2 + kind).min(5);
-    if let Some(cells) = TRACK
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|map| map.get(&entry))
-    {
-        return &cells[at];
-    }
-    let mut map = TRACK.write().unwrap_or_else(|e| e.into_inner());
-    let cells = *map
-        .get_or_insert_with(Default::default)
-        .entry(entry)
-        .or_insert_with(|| {
-            Box::leak(Box::new(
-                [const { std::sync::atomic::AtomicU64::new(0) }; 6],
-            ))
-        });
-    &cells[at]
+    &tracked(entry).unwrap_or_else(|| track_new(entry))[at]
 }
 
 /// After the title cleared a record it just allocated (`entry`).
 fn track_made(entry: usize, _: usize) {
-    if let Some(cells) = TRACK
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|map| map.get(&entry))
-    {
-        for cell in cells.iter() {
+    if let Some(cells) = tracked(entry) {
+        for cell in cells {
             cell.store(0, Ordering::Relaxed);
         }
     }
@@ -1055,5 +1090,29 @@ mod asked_tests {
         assert_eq!(asked_with(Some("9"), 8, Some(8)), None);
         assert_eq!(asked_with(Some("4"), 8, None), None);
         assert_eq!(asked_with(Some("eight"), 8, None), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_record_keeps_cells_of_its_own() {
+        // More records than the table has places: the last ones are kept beside it.
+        let records = || (1..TRACK_PLACES + 1000).map(|k| k * 0x60);
+        for record in records() {
+            assert!(tracked(record).is_none());
+            track_new(record)[0].store(record as u64, Ordering::Relaxed);
+        }
+        for record in records() {
+            let cells = tracked(record).expect("its cells");
+            assert_eq!(cells[0].load(Ordering::Relaxed), record as u64);
+        }
+        track_made(0x60, 0);
+        assert_eq!(
+            tracked(0x60).expect("its cells")[0].load(Ordering::Relaxed),
+            0
+        );
     }
 }

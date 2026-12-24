@@ -3,8 +3,9 @@
 use super::*;
 
 impl HostList {
-    pub(super) fn deferred(&self) -> std::sync::MutexGuard<'_, Deferred> {
-        self.deferred.lock().unwrap_or_else(|e| e.into_inner())
+    #[track_caller]
+    pub(super) fn deferred(&self) -> crate::own::Owned<'_, Deferred> {
+        self.deferred.lock()
     }
 
     /// Copies `len` bytes from `src` to `dst` when the list is submitted.
@@ -175,7 +176,7 @@ impl HostList {
     /// The scratch chunk of this list in a GPU upload heap that holds
     /// `[dst, dst + len)`, and the offset there ([`fill_late`]).
     pub(super) fn fill_chunk(&self, dst: usize, len: usize) -> Option<(ID3D12Resource, u64)> {
-        let s = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        let s = self.scratch.lock();
         s.chunks
             .iter()
             .find(|(c, size)| c.card && c.data <= dst && dst + len <= c.data + *size as usize)
@@ -457,7 +458,7 @@ impl HostList {
             windows::core::InterfaceRef::from_raw(std::ptr::NonNull::new_unchecked(buffer.as_raw()))
         };
         let host = host()?;
-        let mut s = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = self.scratch.lock();
         let len = len.max(1).next_multiple_of(256);
         if len > SCRATCH_CHUNK {
             let (buffer, data) = scratch_buffer(host, len)?;
@@ -493,7 +494,7 @@ impl HostList {
     /// The bytes of scratch chunks the list holds now (after a reset:
     /// none).
     pub(crate) fn scratch_kept(&self) -> u64 {
-        let scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        let scratch = self.scratch.lock();
         scratch.chunks.iter().map(|c| c.1).sum()
     }
 
@@ -746,27 +747,25 @@ impl HostList {
     /// `crate::shadow::Shadow::only_held`) until the list is reset, once
     /// however often it is asked: the copy holds its buffer, and the
     /// submission's plan counts it as read by the list. Whether this was
-    /// the list's first hold of it. A copy asked again while it is at its
-    /// place in `held_lately` takes no lock (a table's entries ask once per
-    /// list and view, `crate::draw`'s `Seen`; root views, vertex buffers
-    /// and the heap pass ask at their every use).
+    /// the list's first hold of it. (A table's entries ask once per list and
+    /// view, `crate::draw`'s `Seen`; root views and vertex buffers ask at
+    /// their every use.)
     pub(crate) fn hold_copy(&self, shadow: &std::sync::Arc<crate::shadow::Shadow>) -> bool {
         let copy = std::sync::Arc::as_ptr(shadow) as usize;
+        let mut deferred = self.deferred();
         // (A copy is its own line of memory at least: the bits above 6.)
-        let lately = &self.held_lately[(copy >> 6) % held_lately_places()];
-        let first = if lately.load(Ordering::Relaxed) == copy {
+        let place = (copy >> 6) % deferred.held_lately.len();
+        let first = if deferred.held_lately[place] == copy {
             false
         } else {
-            let mut deferred = self.deferred();
-            let first = match deferred.copies_held.entry(copy) {
+            deferred.held_lately[place] = copy;
+            match deferred.copies_held.entry(copy) {
                 std::collections::hash_map::Entry::Vacant(v) => {
                     v.insert(shadow.clone());
                     true
                 }
                 std::collections::hash_map::Entry::Occupied(_) => false,
-            };
-            lately.store(copy, Ordering::Relaxed);
-            first
+            }
         };
         #[cfg(feature = "diagnostics")]
         {
@@ -783,12 +782,20 @@ impl HostList {
         first
     }
 
+    /// As [`HostList::hold_copy`] of every copy of `groups`, for one lock and a count of each group.
+    pub(crate) fn hold_groups<'a>(&self, groups: impl Iterator<Item = &'a HeldGroup>) {
+        self.deferred().groups_held.extend(groups.cloned());
+    }
+
     /// Diagnostics (the repeat check): whether the list holds `shadow`.
     #[cfg(feature = "diagnostics")]
     pub(crate) fn holds_copy(&self, shadow: &std::sync::Arc<crate::shadow::Shadow>) -> bool {
-        self.deferred()
+        let deferred = self.deferred();
+        deferred
             .copies_held
             .contains_key(&(std::sync::Arc::as_ptr(shadow) as usize))
+            || (deferred.groups_held.iter())
+                .any(|g| g.iter().any(|s| std::sync::Arc::ptr_eq(s, shadow)))
     }
 
     /// Keeps `object` alive until the list is reset.
