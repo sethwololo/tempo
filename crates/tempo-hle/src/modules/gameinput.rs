@@ -1833,7 +1833,7 @@ mod host {
 
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
+        GetAsyncKeyState, GetFocus, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
     };
     use windows_sys::Win32::UI::Input::XboxController::{
         XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
@@ -2025,7 +2025,8 @@ mod host {
     /// about all 244 keys every 8 ms.
     static HELD: [std::sync::atomic::AtomicU64; 4] =
         [const { std::sync::atomic::AtomicU64::new(0) }; 4];
-    /// A key message has reached the window procedure: [`HELD`] is in use.
+    /// The key messages reach the window procedure: [`HELD`] is in use. Known from the first one,
+    /// or before any from the window having the keyboard ([`learn_keyboard`]).
     static KEY_MESSAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     fn set_held(vk: u8, down: bool) {
@@ -2041,6 +2042,31 @@ mod host {
         for word in &HELD {
             word.store(0, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// From the window procedure of `hwnd`, on its thread: once this window has the keyboard, every
+    /// key message comes to this procedure, so the poll need not ask Windows about each key. A
+    /// player with a pad only sends none, and was asked for every key at every poll
+    /// (docs/notes/time-in-the-kernel.md). The keys already down are asked once.
+    pub(crate) fn learn_keyboard(hwnd: *mut std::ffi::c_void) {
+        use std::sync::atomic::Ordering::Relaxed;
+        // SAFETY: a plain query of this thread's focus.
+        if KEY_MESSAGES.load(Relaxed) || hwnd.is_null() || unsafe { GetFocus() } != hwnd {
+            return;
+        }
+        for vk in asked_keys() {
+            set_held(vk, true);
+        }
+        KEY_MESSAGES.store(true, Relaxed);
+    }
+
+    /// The keys that Windows says are down, each asked: left and right modifiers only, as devices
+    /// report them, and no mouse buttons (below 0x08).
+    fn asked_keys() -> impl Iterator<Item = u8> {
+        (0x08..=0xFE_u8)
+            .filter(|vk| !(0x10..=0x12).contains(vk))
+            // SAFETY: plain queries.
+            .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
     }
 
     /// From the window procedure (`mnk::window_message`, any window of ours or
@@ -2100,31 +2126,23 @@ mod host {
     /// held without it too (a script posts them while another window is in
     /// front; Windows is never asked about the keys then).
     pub(super) fn keys() -> Vec<KeyState> {
-        let mut down = Vec::new();
         let posted = !focused()
             && KEY_MESSAGES.load(std::sync::atomic::Ordering::Relaxed)
             && tempo_switch::flag!("TEMPO_KEYS_POSTED");
-        if focused() || posted {
-            // Left/right modifier keys only, as devices report them; no
-            // mouse buttons (below 0x08).
-            let held: Vec<u8> = if KEY_MESSAGES.load(std::sync::atomic::Ordering::Relaxed) {
-                let words: [u64; 4] =
-                    std::array::from_fn(|i| HELD[i].load(std::sync::atomic::Ordering::Relaxed));
-                (0x08..=0xFE_u8)
-                    .filter(|vk| !(0x10..=0x12).contains(vk))
-                    .filter(|&vk| words[usize::from(vk >> 6)] & (1 << (vk & 63)) != 0)
-                    .collect()
-            } else {
-                // No key message yet (no window procedure of ours sees the keys):
-                // every key asked, as before.
-                (0x08..=0xFE_u8)
-                    .filter(|vk| !(0x10..=0x12).contains(vk) && !down.contains(vk))
-                    // SAFETY: plain queries.
-                    .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
-                    .collect()
-            };
-            down.extend(held);
+        if !focused() && !posted {
+            return Vec::new();
         }
+        let down: Vec<u8> = if KEY_MESSAGES.load(std::sync::atomic::Ordering::Relaxed) {
+            let words: [u64; 4] =
+                std::array::from_fn(|i| HELD[i].load(std::sync::atomic::Ordering::Relaxed));
+            (0x08..=0xFE_u8)
+                .filter(|vk| !(0x10..=0x12).contains(vk))
+                .filter(|&vk| words[usize::from(vk >> 6)] & (1 << (vk & 63)) != 0)
+                .collect()
+        } else {
+            // No window procedure of ours is known to see the keys yet.
+            asked_keys().collect()
+        };
         down.into_iter()
             .map(|vk| KeyState {
                 // SAFETY: plain query.

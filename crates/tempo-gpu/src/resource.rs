@@ -1586,8 +1586,15 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             Backing::Address(at) if !r.host.placed.load(Relaxed) => at as usize,
             _ => 0,
         };
-        let Some((texture, casts)) = host_texture(&r.desc, layout, clear, Some(&r.host.casts), at)
-        else {
+        // Filled whole below (`object_made`), before anything reads it: it
+        // needs no zeroed memory.
+        let filled = fills(&r.desc)
+            && r.desc.sample_count <= 1
+            && clear.is_null()
+            && r.host.evented.load(Relaxed)
+            && crate::texevents::fills_at_making(this);
+        let host = host_texture(&r.desc, layout, clear, Some(&r.host.casts), at, filled);
+        let Some((texture, casts)) = host else {
             r.host.refused.store(true, Relaxed);
             return None;
         };
@@ -2305,13 +2312,16 @@ fn host_desc(desc: &ResourceDesc) -> ResourceDesc {
 /// memory is the layer's own, placed in a heap in legacy state `state`.
 /// `at`: the address of a title's object at an address (0: none): one in
 /// the alias pool is placed in the pool's heap where its host copies share
-/// memory (`crate::poolheap`), else and otherwise committed.
+/// memory (`crate::poolheap`). `filled`: its making fills the whole
+/// texture ahead of its first use, so it may take a piece of a heap that
+/// another texture used (`crate::texheap`). Else and otherwise committed.
 fn host_texture(
     desc: &ResourceDesc,
     state: u32,
     clear: *const c_void,
     title: Option<&[u32]>,
     at: usize,
+    filled: bool,
 ) -> Option<(
     windows::Win32::Graphics::Direct3D12::ID3D12Resource,
     Box<[u32]>,
@@ -2372,7 +2382,11 @@ fn host_texture(
             d.flags,
             crate::host::texture_state(state),
         ) as i32);
-        let texture = crate::texheap::texture(host, (&raw const d).cast(), state)?;
+        let texture = crate::texheap::texture(
+            host,
+            (&raw const d).cast(),
+            crate::texheap::As::State(state),
+        )?;
         name(&texture, false);
         crate::host::note_texture(what, &texture);
         return Some((texture, Box::default()));
@@ -2444,6 +2458,14 @@ fn host_texture(
                         );
                     });
                 }
+            }
+        }
+        if filled {
+            let _zone = tempo_tracy::zone!("host texture: a title's, placed in a heap");
+            let made_as = crate::texheap::As::Layout(device, state as i32, &formats);
+            if let Some(t) = crate::texheap::texture(host, &raw const plain, made_as) {
+                pooled.set(true);
+                return Ok(Some(t));
             }
         }
         let _zone = tempo_tracy::zone!("host texture: CreateCommittedResource3");
@@ -3251,7 +3273,7 @@ pub(crate) fn placed_host_texture(
     const COPY_DEST: u32 = 0x400;
     // SAFETY: 56 bytes in the description's layout.
     let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
-    host_texture(&d, COPY_DEST, std::ptr::null(), None, 0).map(|(t, _)| t)
+    host_texture(&d, COPY_DEST, std::ptr::null(), None, 0, false).map(|(t, _)| t)
 }
 
 /// Textures the title placed in its own memory and views without a

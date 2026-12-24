@@ -1,5 +1,5 @@
-//! Host textures for the textures the title places, cut from heaps that
-//! stay.
+//! Host textures for the textures the title places, and for the texture
+//! objects it fills itself, cut from heaps that stay.
 //!
 //! A committed texture is an allocation of the graphics kernel's on
 //! Microsoft's runtime, and the title places textures by the thousand a
@@ -7,6 +7,11 @@
 //! 150 s at 0.31 ms each on the title's render thread, 72% of the time of
 //! its long frames. A texture placed in a heap that
 //! is there already asks the kernel for nothing.
+//!
+//! The title also makes some of its texture objects again nearly every
+//! frame and fills them by a Map: a palette of 256x1, some 65 a second. Each
+//! was a committed texture, 1.5 ms of the title's thread to make, against
+//! 0.04 ms placed here (docs/notes/time-in-the-kernel.md).
 //!
 //! The heaps and their pieces are D3D12 Memory Allocator's (`d3d12ma/`,
 //! built by `build.rs`), behind the functions here: heaps of [`BLOCK`]
@@ -41,8 +46,10 @@ use std::ffi::c_void;
 use std::sync::OnceLock;
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_RESOURCE_DESC, D3D12_RESOURCE_STATES, ID3D12Resource,
+    D3D12_RESOURCE_DESC, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATES, ID3D12Device10,
+    ID3D12Resource,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter, IDXGIFactory4,
 };
@@ -60,6 +67,10 @@ unsafe extern "C" {
         device: *mut c_void,
         desc: *const D3D12_RESOURCE_DESC,
         state: i32,
+        device10: *mut c_void,
+        layout: i32,
+        count: u32,
+        casts: *const DXGI_FORMAT,
         grow: i32,
         texture: *mut *mut c_void,
         bytes: *mut u64,
@@ -213,28 +224,49 @@ fn make_allocator(host: &crate::host::Host) -> Option<Allocator> {
     }
 }
 
-/// A host texture of `desc` (the host's layout) in `state`, placed in a
-/// piece of a heap of the allocator's (module comment: whether one may be
-/// made for it). `None`, said once, if the allocator or the host refuses
-/// it.
+/// How a texture is made in its piece.
+#[derive(Clone, Copy)]
+pub(crate) enum As<'a> {
+    /// In a legacy state: the layer's own, for the textures the title places.
+    State(D3D12_RESOURCE_STATES),
+    /// In a barrier layout, castable to the formats given: a texture object
+    /// of the title's.
+    Layout(&'a ID3D12Device10, i32, &'a [DXGI_FORMAT]),
+}
+
+/// A host texture of `desc` (the host's layout), made as `how` says and
+/// placed in a piece of a heap of the allocator's (module comment: whether
+/// one may be made for it). `None`, said once, if the allocator or the host
+/// refuses it.
 #[track_caller]
 pub(crate) fn texture(
     host: &crate::host::Host,
     desc: *const D3D12_RESOURCE_DESC,
-    state: D3D12_RESOURCE_STATES,
+    made_as: As,
 ) -> Option<ID3D12Resource> {
     let allocator = allocator(host)?;
     let mut texture = std::ptr::null_mut();
     let (mut bytes, mut how, mut saved) = (0u64, 0u32, 0u64);
     let grow = crate::cardmem::may_grow(BLOCK);
-    // SAFETY: the allocator and the device are live; `desc` is a whole
-    // description the caller holds; the out pointers are ours.
+    let (state, device10, layout, casts): (_, _, _, &[DXGI_FORMAT]) = match made_as {
+        As::State(state) => (state, std::ptr::null_mut(), 0, &[]),
+        As::Layout(device, layout, casts) => {
+            (D3D12_RESOURCE_STATE_COMMON, device.as_raw(), layout, casts)
+        }
+    };
+    // SAFETY: the allocator and the devices are live; `desc` is a whole
+    // description and `casts` a list the caller holds; the out pointers are
+    // ours.
     let made = unsafe {
         tempo_d3d12ma_texture(
             allocator.0,
             host.device.as_raw(),
             desc,
             state.0,
+            device10,
+            layout,
+            casts.len() as u32,
+            casts.as_ptr(),
             grow.into(),
             &mut texture,
             &mut bytes,
@@ -248,7 +280,7 @@ pub(crate) fn texture(
             tracing::error!(
                 error = %windows::core::Error::from(made),
                 bytes,
-                "placed textures: a host texture could not be placed in a heap: none is made (said once)"
+                "placed textures: a host texture could not be placed in a heap (said once)"
             );
         });
         return None;

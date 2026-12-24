@@ -3600,6 +3600,26 @@ fn lock_written(resource: crate::object::This, mode: u8, flagged: bool, wrote: b
     feed(address, vec![t], Fill::Unmap, &LOCK_COUNTS, 0, None);
 }
 
+/// Whether a host copy of texture `resource` made now is filled whole by
+/// [`object_made`], so that nothing it held before can show: an event of
+/// the title's told all of its memory written, the host wrote none of it,
+/// and its one plane goes up from there.
+pub(crate) fn fills_at_making(resource: crate::object::This) -> bool {
+    if crate::texture::host_wrote(resource as usize) {
+        return false;
+    }
+    let Some((memory, desc)) = crate::resource::texture_memory(resource) else {
+        return false;
+    };
+    let told = with_objects(|o| {
+        o.filled
+            .get(&(memory as u64))
+            .is_some_and(|p| p.told && p.from == 0)
+    });
+    told && crate::resource::texture_layout(&desc)
+        .is_some_and(|t| t.planes.len() == 1 && !t.planes[0].layout.desc.swizzle.xor())
+}
+
 /// The host copy `host` of texture `resource`, whose contents come from the
 /// title's events, was just made (`crate::resource` `hosted`, under its
 /// lock): it is filled whole from the texture's memory, which holds what
