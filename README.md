@@ -92,8 +92,10 @@ The rest of this page is for those who want the details.
 ## The launcher
 
 - **Play**: the game's program (its build is checked against the ones the layer knows), the
-  player, what the run starts with where it is not the usual, anything this computer lacks of
-  what the layer needs, how the shaders stand, then Play.
+  player, a preset for the whole picture and the settings changed most often, anything this
+  computer lacks of what the layer needs, how the shaders stand, then Play. The presets are
+  *Series S*, *Series X* (where tempo starts), *PS5 Pro*, *Performance* and *Beyond consoles*;
+  taking one keeps your own choices under *Custom*, a press away.
 - **Settings**: ten pages by subject (display, upscaling, picture, textures, shadows, light and
   reflections, world, controls, the game, tempo itself), with a search; each option says what it
   does and its default, and can be reset, and one that only matters with another's choice shows
@@ -202,7 +204,7 @@ notes, and nothing is downloaded until you click *Update*: its package is then d
 this project's releases, checked against the SHA-256 GitHub publishes for it, opened in the cache
 folder, and put in the place of the programs. The launcher starts again, and the version replaced
 is kept for *Roll back*. Settings, saves, caches and components are left as they are (the shaders
-are made again, as after any update).
+are made again where the update changes how they are translated).
 
 The programs are not signed: the hash shows that the download arrived whole, not who made it.
 `tempo.exe` itself never uses the network.

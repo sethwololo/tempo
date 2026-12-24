@@ -118,7 +118,13 @@ Versions follow [semantic versioning](https://semver.org): `MAJOR.MINOR.PATCH`.
 
 A release is cut from `develop`:
 
-1. On `develop`, set `version` under `[workspace.package]` in `Cargo.toml`, and commit.
+1. On `develop`, set `version` under `[workspace.package]` in `Cargo.toml`, and commit. Where the
+   shader translator is as it was (`crates/tempo-shader` and `crates/tempo-gpu/src/shader_cache.rs`
+   unchanged), set it instead in `apps/tempo/Cargo.toml` and `apps/tempo-launcher/Cargo.toml` alone:
+   the crates' version is in the key of every translated shader kept on disk and in the names a
+   played session's counts go by, so a new one there has every player's shaders made again and the
+   session played again. The next release that changes the translator gives both programs the
+   workspace's version back.
 2. Fast-forward `main` to `develop` (`git switch main`, `git merge --ff-only develop`).
 3. Build the package here, with the counts of a played session
    ([docs/notes/release-pgo.md](docs/notes/release-pgo.md) says what to play and why):

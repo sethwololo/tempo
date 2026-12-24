@@ -124,7 +124,10 @@ if ($Pgo) {
     $programs = (Join-Path $root "target\package\$target\dist\tempo.exe"), 'target\dist\tempo-launcher.exe'
 }
 
-$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+# The two programs' own version, which may be past the crates' (CONTRIBUTING.md, "Versions and
+# releases").
+$version = (cargo pkgid -p tempo-launcher) -replace '^.*[@#]', ''
+if (((cargo pkgid -p tempo) -replace '^.*[@#]', '') -ne $version) { throw 'tempo and tempo-launcher are not of one version' }
 $name = "tempo-$version"
 $out = Join-Path $root "target\dist\$name"
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }

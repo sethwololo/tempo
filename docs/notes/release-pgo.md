@@ -21,8 +21,8 @@ with most of its time where the CPU limits the frame:
 - the settings most players use: what sits behind an option (ray reconstruction, frame
   generation, HDR) counts only if it is on;
 - with the shaders made already, so that the first translation of every program does not outweigh
-  the frames. The first start after a change of version or of driver makes them all again: that
-  start is not the session (see "A session that made its shaders" below).
+  the frames. The first start after a change of the crates' version or of driver makes them all
+  again: that start is not the session (see "A session that made its shaders" below).
 
 Five to ten minutes are enough. The game runs slower while it counts. The counts come from the
 card the session ran on: paths taken only on another vendor's card stay cold.
@@ -101,3 +101,13 @@ With the `release` profile (thin whole-program optimization) and counts that the
 had weighed towards the process's start, the same comparison had given, hours earlier, 49.0 and
 50.1 fps against 47.2 and 48.1, and 832 and 795 ns a note against 931 and 881. The two
 comparisons were not run side by side, so they say nothing of one profile against the other.
+
+## The counts go by names that hold the crates' version
+
+Source: observed, 2026-12-24, the counts of 0.6.0's session (`llvm-profdata show --all-functions`).
+Used by: CONTRIBUTING.md, "Versions and releases"
+
+A function's name in the counts holds a hash of its crate (`Cs7SzQFMOmcnB_9tempo_gpu`), which Cargo
+makes from the package's version among others. A release that changes the version of every crate has
+no use for an earlier session's counts; one that changes only the two programs' keeps all but
+`tempo`'s own, 0.75 % of them in that session.
