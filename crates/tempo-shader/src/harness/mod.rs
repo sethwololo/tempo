@@ -1,7 +1,8 @@
 //! Programs of a few instructions run two ways and compared: by the reference interpreter
 //! (`crate::gfx10::exec`) and by whatever else runs them ([`instructions::Runs`]): a translation
 //! on a card. The instructions' models, the cases that probe each one, a small assembler, the
-//! layout of a case's inputs and outputs in memory, and a compute dispatch's waves.
+//! layout of a case's inputs and outputs in memory, and a compute dispatch's waves. Apart from
+//! those, ours: a program that reads through each kind of binding ([`bindings`]).
 //!
 //! Left out of the port: `corpus.rs` (the title's programs through PengVIn's SPIR-V translator),
 //! `silicon/program.rs` (whole-program fixtures for its card runner, tied to its translator's
@@ -12,6 +13,7 @@
 //! `crates/pengvin-shader/src/harness/mod.rs` at its bd66bed.
 
 pub mod asm;
+pub mod bindings;
 pub mod dispatch;
 pub mod generate;
 pub mod instructions;

@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+pub(crate) mod elements;
 pub mod opt;
 mod pairs;
 

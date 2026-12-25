@@ -116,6 +116,17 @@ impl<'a> Lower<'a> {
             }
             _ => None,
         };
+        // In the renderer form, a table's buffer view read as constants
+        // through a root SRV of its own ([`Self::plan_promoted`]).
+        if let Some(base) = constant
+            && let Some(h) = self.promoted_buffer(src, base.saturating_add(4 * count))
+        {
+            let read = self.raw_dwords(h, addr, None, count);
+            for (k, x) in read.into_iter().enumerate() {
+                self.write(inst, Reg::S(code + k as u8), x, None);
+            }
+            return Ok(());
+        }
         // A table's constant view, or buffer view read as constants, that
         // the stage reads through a root CBV of its own
         // ([`Self::plan_promoted`]): its rows as a constant buffer's, from the
@@ -1260,7 +1271,12 @@ impl<'a> Lower<'a> {
         }
         if props != (11, 0) {
             self.note_slot(src);
-            return index;
+            // (a raw buffer's word holds its shift; no other view has one)
+            return if renderer::on() && props.0 & 0xff == 11 && self.through_tables(src, false) {
+                self.word_slot(index)
+            } else {
+                index
+            };
         }
         if self.through_tables(src, false) {
             self.in_heap(index).1
@@ -1341,7 +1357,9 @@ impl<'a> Lower<'a> {
     /// [`super::super::shader::BYTES_IN_HEAP`]); the heap slot of the raw view to
     /// read them through, the heap view's then and else the word; and the
     /// byte at which they begin in the heap view (the low 28 bits, in units
-    /// of 16 bytes), which means nothing otherwise.
+    /// of 16 bytes), which means nothing otherwise. In the renderer form the
+    /// word also holds the bytes from there to the buffer's start
+    /// ([`Self::word_bytes`]), left out of all three.
     pub(super) fn in_heap(&mut self, entry: V) -> (V, V, V) {
         let c = self.cur;
         let zero = self.s.m.i32(0);
@@ -1349,11 +1367,34 @@ impl<'a> Lower<'a> {
         let flag = self.s.m.bin(c, Bin::LShr, entry, top);
         let in_heap = self.s.m.cmp(c, pred::NE, flag, zero);
         let heap_view = self.s.m.i32(super::super::shader::heap_view_slot());
-        let slot = self.s.m.select(c, in_heap, heap_view, entry);
+        let named = if renderer::on() {
+            self.word_slot(entry)
+        } else {
+            entry
+        };
+        let slot = self.s.m.select(c, in_heap, heap_view, named);
         // (The shift drops the flag: offsets are below 2^32 bytes.)
         let four = self.s.m.i32(4);
         let offset = self.s.m.bin(c, Bin::Shl, entry, four);
         (in_heap, slot, offset)
+    }
+
+    /// The heap slot a list's word names in the renderer form, in the current
+    /// block: the word without its other bits ([`renderer::list_word_of_view`]).
+    fn word_slot(&mut self, word: V) -> V {
+        let place = self.s.m.i32(renderer::WORD_PLACE);
+        self.s.m.bin(self.cur, Bin::And, word, place)
+    }
+
+    /// The bytes (0, 4, 8 or 12) from what a list's word names to the buffer's
+    /// start in the renderer form, in the current block
+    /// ([`renderer::list_word_of_view`], [`renderer::list_word_of_arena`]).
+    fn word_bytes(&mut self, word: V) -> V {
+        let c = self.cur;
+        let (right, mask) = renderer::WORD_BYTES;
+        let (right, mask) = (self.s.m.i32(right), self.s.m.i32(mask));
+        let moved = self.s.m.bin(c, Bin::LShr, word, right);
+        self.s.m.bin(c, Bin::And, moved, mask)
     }
 
     /// Whether a descriptor `src` picks from is loaded through a root
@@ -1740,6 +1781,20 @@ impl<'a> Lower<'a> {
             return self.shift_at(index);
         }
         let (in_heap, _, offset) = self.in_heap(index);
+        if renderer::on() {
+            // The word says it, unless the program chose between a table's
+            // view and one it picks from the heap, which has no word.
+            let bytes = self.word_bytes(index);
+            let zero = self.s.m.i32(0);
+            let start = self.s.m.select(self.cur, in_heap, offset, zero);
+            let shift = self.s.m.bin(self.cur, Bin::Add, start, bytes);
+            if self.through_tables(src, true) {
+                return shift;
+            }
+            let slot = self.word_slot(index);
+            let picked = self.shift_at(slot);
+            return self.s.m.select(self.cur, in_heap, shift, picked);
+        }
         let shift = self.shift_at(index);
         self.s.m.select(self.cur, in_heap, offset, shift)
     }

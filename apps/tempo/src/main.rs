@@ -17,6 +17,7 @@ mod mips;
 mod mods;
 mod occlusion;
 mod paired;
+mod pairs;
 mod pieces;
 mod population;
 mod precompile;
@@ -162,10 +163,26 @@ enum Command {
         /// of the title's ray-traced reflections) as that variant.
         #[arg(long)]
         rr_variant: bool,
+        /// Translate the form our own renderer binds (docs/notes/native-renderer.md), not
+        /// the layer's.
+        #[arg(long)]
+        renderer: bool,
         /// Translate nothing: count the programs' instructions by name and modifiers (the
         /// programs that hold each, and how many times).
         #[arg(long)]
         mnemonics: bool,
+    },
+    /// Translate the stages of pipelines together, as our own renderer does
+    /// (docs/notes/native-renderer.md), and check that they fit.
+    Pairs {
+        /// A line for each pipeline: the hash of its vertex or mesh program's container, then
+        /// that of its pixel program's (or `-` for none).
+        list: PathBuf,
+        /// Files and folders with the containers.
+        paths: Vec<PathBuf>,
+        /// Also create each host D3D12 pipeline.
+        #[arg(long)]
+        pipelines: bool,
     },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run(RunArgs),
@@ -486,6 +503,7 @@ fn main() -> Result<()> {
             record,
             against,
             rr_variant,
+            renderer,
             mnemonics,
         } => {
             // `TEMPO_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
@@ -504,10 +522,16 @@ fn main() -> Result<()> {
                 record,
                 against,
                 rr_variant,
+                renderer,
                 mnemonics,
             };
             translate::run(paths, asked)
         }
+        Command::Pairs {
+            list,
+            paths,
+            pipelines,
+        } => pairs::run(&list, paths, pipelines),
         Command::Run(args) => run_title(args, None),
         Command::Benchmark { exe, scenes } => run_title(
             RunArgs {

@@ -117,6 +117,17 @@ pub const PROMOTED_UAV_BASE: u8 = 128;
 /// Past 8 a stage's UAVs would need the 64-UAV feature.
 pub const PROMOTED_UAV_MOST: u8 = 8;
 
+/// The first register of the root SRVs the renderer form reads tables' buffer
+/// views through when the code reads them as constants
+/// ([`super::HostShader::promoted_buffers`]): `t<PROMOTED_BUFFER_BASE + k>` in
+/// [`ROOT_CBV_SPACE`], bound to the card address of the view's bytes. Between
+/// the promoted images ([`PROMOTED_IMAGE_BASE`]) and the slots of ours above
+/// ([`super::sites::SLOT_RTAS`] and on).
+pub const PROMOTED_BUFFER_BASE: u8 = 160;
+
+/// The most buffer views a stage reads so ([`PROMOTED_BUFFER_BASE`]).
+pub const PROMOTED_BUFFER_MOST: u8 = 14;
+
 /// The bit of a constant view's dword in a table's list ([`SLOT_TABLES`])
 /// that says its constants lie in title memory the card reads in place.
 pub const CONSTANTS_IN_HEAP: u32 = 1 << 31;
@@ -365,6 +376,9 @@ pub fn set_view_heap_limit(null_slot: u32) {
 
 /// See [`VIEW_LIMIT`]: the null slot shaders translated now clamp view indices to (0: none).
 pub fn view_heap_limit() -> u32 {
+    if super::renderer::on() {
+        return super::renderer::HEAP_VIEWS - 1;
+    }
     VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -381,6 +395,9 @@ pub fn set_view_title_limit(null_slot: u32) {
 
 /// See [`TITLE_LIMIT`].
 pub fn view_title_limit() -> u32 {
+    if super::renderer::on() {
+        return super::renderer::ENGINE_VIEWS;
+    }
     TITLE_LIMIT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -910,7 +927,7 @@ impl Shader {
         props: (u32, u32),
     ) -> V {
         // a view index past the host heap (`set_view_heap_limit`) reads its null slot instead
-        let limit = VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
+        let limit = view_heap_limit();
         // (as `dx.op.binary` UMin: a compare and select emitted here made the bitcode invalid)
         let index = if !sampler && limit != 0 {
             let null = self.m.i32(limit);
@@ -1037,6 +1054,8 @@ impl Shader {
 
     /// The finished container.
     pub fn finish(mut self) -> Vec<u8> {
+        // (before anything below names an element by its place)
+        super::renderer::leave_out_unread(&mut self);
         let ud_size = (self.user_data * 4).next_multiple_of(16);
         self.fix_user_data_size(ud_size);
         // The clean-up, before anything is declared about the code: a

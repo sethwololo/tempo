@@ -39,21 +39,33 @@ card.
 ## Fifty of the mesh programs of play are past it, these three among them
 
 Over the mesh programs saved from play with ray tracing (6,685 containers), the validator refuses
-50 with the same message, the three above among them. The other 47 are not measured yet: their
-lane counts, their components a vertex, and how far past the limit each is. The three are the
-ones a run binds up to the first screen, which is why they were seen first; whatever is decided
-for them has to hold for the 50.
+50 with the same message, the three above among them. All 50 run 128 lanes and hand nothing on per
+primitive; a vertex has 65 to 69 components (33 of them 66), so each is 1 to 5 past the 64 that fit.
 
 Source: observed — `tempo translate --validate --list` over those containers, 2026-12-11
-(6,685 emitted, 6,635 validated, 50 refused).
+(6,685 emitted, 6,635 validated, 50 refused); the components from the output signatures of their
+translations, 2026-12-25.
 
-## Ways under the limit
+## All fifty fit without the values their pixel program does not read
 
-Ways to bring them under the limit, none tried, and what each depends on:
+The pipelines a run has made pair those 50 with pixel programs in 85 ways, and in each the pixel
+program reads 64 components or fewer of what the mesh program hands on. So a translation of the mesh
+program for the pixel program it draws with, without the elements that one does not read, fits. Whole
+elements are enough: none has to be shortened. A pair draws nothing different, as nothing read the
+values left out.
 
-- leave out the components no pixel program drawn with them reads. It changes nothing a draw
-  uses, and whether 2 to 4 components are unread can be settled offline, from the inputs of the
-  pixel programs of their pipelines. Not looked at yet;
+The renderer form does this (`docs/notes/native-renderer.md`, "The shaders' form"). The layer does
+not: there a mesh program has one translation for all its pipelines, and NVIDIA's driver takes it.
+
+Source: observed — the 85 pairs from the recorded pipelines of earlier runs, translated together by
+`tempo pairs --pipelines`, 2026-12-25: all validate, and an RTX 4090 makes all 85 pipelines. 900 other
+mesh pairs and 900 vertex pairs, taken at random, fit too.
+Used by: `tempo_shader::emit::renderer` (`hands_on_too_much`, `for_reader`).
+
+## Other ways under the limit
+
+None tried, and what each depends on:
+
 - declare fewer vertices: the size counts the declared maximum in steps of 32, and 96 vertices
   take 66 or 68 components. That holds only if no draw of theirs writes more than 96, which is
   not known;

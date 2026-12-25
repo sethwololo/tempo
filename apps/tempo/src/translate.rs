@@ -267,12 +267,17 @@ pub struct Asked {
     /// Programs that have a Ray Reconstruction variant are translated as it
     /// (`emit::translate_rr_variant`).
     pub rr_variant: bool,
+    /// Every program is translated as the renderer form
+    /// (`emit::as_renderer_form`).
+    pub renderer: bool,
     /// Count the programs' instructions by name, and translate none.
     pub mnemonics: bool,
 }
 
 /// [`Asked::rr_variant`], for every worker.
 static RR_VARIANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// [`Asked::renderer`], for every worker.
+static RENDERER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// [`Asked::mnemonics`], for every worker.
 static MNEMONICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -285,9 +290,11 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         record,
         against,
         rr_variant,
+        renderer,
         mnemonics,
     } = asked;
     RR_VARIANT.store(rr_variant, std::sync::atomic::Ordering::Relaxed);
+    RENDERER.store(renderer, std::sync::atomic::Ordering::Relaxed);
     MNEMONICS.store(mnemonics, std::sync::atomic::Ordering::Relaxed);
     let recording = record.is_some() || against.is_some();
     // Read first: a file that cannot be read stops the run before its minutes are spent.
@@ -742,7 +749,7 @@ fn open_source<'a>(source: &'a Source<'a>) -> Opened<'a> {
 
 /// `work` on `threads` threads (no more than `items`), each with a state of its own made by
 /// `state` and taking the next of the indices `0..items` until none is left; the states.
-fn spread<S: Send>(
+pub(crate) fn spread<S: Send>(
     threads: usize,
     items: usize,
     state: impl Fn() -> S + Sync,
@@ -853,12 +860,13 @@ fn translate_programs(
         }
         let key = format!("{hash} {i} {:?}", p.stage);
         let mut one = t.fresh();
-        if RR_VARIANT.load(std::sync::atomic::Ordering::Relaxed) {
-            emit::as_rr_variant(|| {
-                translate_program(container, hash, &p, example, &mut one, checks)
-            });
-        } else {
-            translate_program(container, hash, &p, example, &mut one, checks);
+        let mut translate = || translate_program(container, hash, &p, example, &mut one, checks);
+        let rr = RR_VARIANT.load(std::sync::atomic::Ordering::Relaxed);
+        match (rr, RENDERER.load(std::sync::atomic::Ordering::Relaxed)) {
+            (false, false) => translate(),
+            (true, false) => emit::as_rr_variant(translate),
+            (false, true) => emit::as_renderer_form(translate),
+            (true, true) => emit::as_renderer_form(|| emit::as_rr_variant(translate)),
         }
         if t.recording {
             t.record.push((key, Outcome::of(&one)));

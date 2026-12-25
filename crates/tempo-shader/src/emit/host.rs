@@ -644,6 +644,7 @@ fn stub(pixel: bool, outputs: Vec<SigElement>) -> HostShader {
         promoted_cbvs: Vec::new(),
         promoted_images: Vec::new(),
         promoted_uavs: Vec::new(),
+        promoted_buffers: Vec::new(),
         form: Default::default(),
     }
 }

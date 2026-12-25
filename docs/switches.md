@@ -385,7 +385,9 @@ Its flags `--record <file>` and `--against <file>` write each program's outcome 
 DXIL, or why it was not emitted) and compare a run with an earlier record: a change that should
 not change the translation, run over a census, lists no program. `--rr-variant` translates the
 programs that have a Ray Reconstruction variant (the temporal resolve of the title's ray-traced
-reflections) as that variant.
+reflections) as that variant. `--renderer` translates the form the native renderer binds
+([notes/native-renderer.md](notes/native-renderer.md)), and `tempo pairs <list> <folder>` the stages
+of whole pipelines in that form, to check that they fit each other.
 
 | Switch | What it changes |
 |---|---|

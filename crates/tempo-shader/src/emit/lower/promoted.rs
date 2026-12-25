@@ -35,11 +35,50 @@
 //! the heap slot the UAV's word names. Unlike vodka's, which copies the
 //! descriptors into a table of the stage's, the table points at the slot the
 //! list names: the same view, so nothing new about when it is written.
+//!
+//! In the renderer form ([`super::super::renderer`]) constants begin on 256
+//! bytes, so no binding begins early, and a buffer view read as constants is
+//! read from a root SRV (`t<PROMOTED_BUFFER_BASE + k>`) bound to its bytes'
+//! address, which may begin on any dword.
 
 use super::*;
 
 /// Promoted places by table place (root parameter, entry).
 pub(super) type Places<T> = BTreeMap<(u8, u32), T>;
+
+/// What [`Lower::plan_promoted`] chose.
+#[derive(Default)]
+pub(super) struct Plan {
+    /// Views read through root CBVs: register and reach.
+    pub(super) cbvs: Places<(u8, u32)>,
+    /// Images read through one-view tables: register.
+    pub(super) images: Places<u8>,
+    /// Texture UAVs used through one-view tables: register and the view
+    /// properties of their uses.
+    pub(super) uavs: Places<(u8, (u32, u32))>,
+    /// Buffer views read through root SRVs (the renderer form's): register
+    /// and reach.
+    pub(super) buffers: Places<(u8, u32)>,
+}
+
+/// What a table place would be read through ([`Lower::plan_promoted`]). At
+/// equal worth the order here is the order they are taken in.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Constants,
+    Image,
+    Uav,
+    Buffer,
+}
+
+/// A table's view read as constants: what its uses weigh, the end of the bytes
+/// read of it, and whether it is a buffer view.
+#[derive(Clone, Copy, Default)]
+struct AsConstants {
+    weight: u64,
+    reach: u32,
+    buffer: bool,
+}
 
 /// Whether table constant views are promoted (`TEMPO_PROMOTE_CBVS`, on but
 /// for `0`; never inside [`super::without_promotion`]).
@@ -172,9 +211,11 @@ impl<'a> Lower<'a> {
     /// scalar buffer loads that read it at offsets the code fixes, within the
     /// 64 KiB a constant buffer reaches; its other reads keep the list. With
     /// bindings that may begin early ([`Self::promote_early`]) a buffer view
-    /// qualifies too, and the reach is 240 bytes shorter.
-    fn cbv_candidates(&self, depth: &[u32]) -> BTreeMap<(u8, u32), (u64, u32)> {
-        let mut found: BTreeMap<(u8, u32), (u64, u32)> = BTreeMap::new();
+    /// qualifies too, and the reach is 240 bytes shorter. In the renderer form
+    /// a buffer view always does, by its address.
+    fn cbv_candidates(&self, depth: &[u32]) -> Places<AsConstants> {
+        let mut found: Places<AsConstants> = BTreeMap::new();
+        let buffers = self.promote_early || renderer::on();
         if !promote_cbvs() {
             return found;
         }
@@ -208,7 +249,7 @@ impl<'a> Lower<'a> {
                     continue;
                 };
                 let Some(used) = self.used_kind(src).filter(|u| {
-                    u.kind == ResourceType::Cbv || self.promote_early && u.kind == ResourceType::Srv
+                    u.kind == ResourceType::Cbv || buffers && u.kind == ResourceType::Srv
                 }) else {
                     continue;
                 };
@@ -227,9 +268,10 @@ impl<'a> Lower<'a> {
                 } else {
                     4
                 };
-                let e = found.entry(place).or_insert((0, 0));
-                e.0 += weight * use_weight(depth[b]);
-                e.1 = e.1.max(end);
+                let e = found.entry(place).or_default();
+                e.weight += weight * use_weight(depth[b]);
+                e.reach = e.reach.max(end);
+                e.buffer = used.kind == ResourceType::Srv;
             }
         }
         found
@@ -367,26 +409,24 @@ impl<'a> Lower<'a> {
         found
     }
 
-    /// The tables' views the stage reads through root CBVs of their own, by
-    /// table place: register and reach; the images it reads through one-view
-    /// tables of their own: register; and the texture UAVs it reads and
-    /// writes so: register and the view properties of their uses. Chosen
-    /// together, as vodka's planner does, by what a root signature dword
-    /// spent on each buys: its uses times a weight (an image read by a pixel
-    /// stage 6, a buffer view read as constants by a mesh stage 6, a UAV
-    /// used by a compute stage 5, any other use 4; 8 times that for each
-    /// loop around the use, up to 3) over its dwords (a root CBV two, a
-    /// one-view table one), the best first while they fit in
+    /// The tables' views the stage reads through root CBVs of their own, the
+    /// images it reads through one-view tables of their own, the texture UAVs
+    /// it reads and writes so and, in the renderer form, the buffer views it
+    /// reads through root SRVs, by table place ([`Plan`]). Chosen together, as
+    /// vodka's planner does, by what a root signature dword spent on each buys:
+    /// its uses times a weight (an image read by a pixel stage 6, a buffer view
+    /// read as constants by a mesh stage 6, a UAV used by a compute stage 5, any
+    /// other use 4; 8 times that for each loop around the use, up to 3) over its
+    /// dwords (a root CBV or SRV two, a one-view table one), the best first while
+    /// they fit in
     /// [`Self::promote_allow`] dwords. UAVs stop where the title's root views
     /// and they would pass [`PROMOTED_UAV_MOST`] registers. A use whose view
     /// properties differ from an image's first use keeps the list
     /// ([`Self::promoted_image`]).
-    pub(super) fn plan_promoted(
-        &self,
-    ) -> (Places<(u8, u32)>, Places<u8>, Places<(u8, (u32, u32))>) {
-        let (mut cbvs, mut images, mut uavs) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    pub(super) fn plan_promoted(&self) -> Plan {
+        let mut plan = Plan::default();
         if self.promote_allow == 0 {
-            return (cbvs, images, uavs);
+            return plan;
         }
         let blocks = &self.x.p.blocks;
         let depth = if promote_loops() {
@@ -394,24 +434,31 @@ impl<'a> Lower<'a> {
         } else {
             vec![0; blocks.len()]
         };
-        // (place, kind: 0 a view, 1 an image, 2 a UAV, weight, dwords, reach, UAV properties)
-        let mut ranked: Vec<((u8, u32), u8, u64, u64, u32, (u32, u32))> = self
+        // (place, kind, weight, dwords, reach, UAV properties)
+        let mut ranked: Vec<((u8, u32), Kind, u64, u64, u32, (u32, u32))> = self
             .cbv_candidates(&depth)
             .into_iter()
-            .map(|(place, (weight, reach))| (place, 0, weight, 2, reach, (0, 0)))
+            .map(|(place, view)| {
+                let kind = if view.buffer && renderer::on() {
+                    Kind::Buffer
+                } else {
+                    Kind::Constants
+                };
+                (place, kind, view.weight, 2, view.reach, (0, 0))
+            })
             .chain(
                 self.image_candidates(&depth)
                     .into_iter()
-                    .map(|(place, weight)| (place, 1, weight, 1, 0, (0, 0))),
+                    .map(|(place, weight)| (place, Kind::Image, weight, 1, 0, (0, 0))),
             )
             .chain(
                 self.uav_candidates(&depth)
                     .into_iter()
-                    .map(|(place, (weight, props))| (place, 2, weight, 1, 0, props)),
+                    .map(|(place, (weight, props))| (place, Kind::Uav, weight, 1, 0, props)),
             )
             .collect();
         // By weight per dword, the best first (w1 / c1 > w2 / c2), then
-        // views before images before UAVs, then by place.
+        // views before images before UAVs before buffers, then by place.
         ranked.sort_by(|a, b| {
             (b.2 * a.3)
                 .cmp(&(a.2 * b.3))
@@ -432,29 +479,54 @@ impl<'a> Lower<'a> {
             if dwords > left {
                 continue;
             }
+            let (taken, most, base) = match kind {
+                Kind::Constants => (
+                    plan.cbvs.len(),
+                    usize::from(PROMOTED_CBV_MOST),
+                    PROMOTED_CBV_BASE,
+                ),
+                Kind::Image => (
+                    plan.images.len(),
+                    usize::from(PROMOTED_IMAGE_MOST),
+                    PROMOTED_IMAGE_BASE,
+                ),
+                Kind::Uav => (plan.uavs.len(), most_uavs, PROMOTED_UAV_BASE),
+                Kind::Buffer => (
+                    plan.buffers.len(),
+                    usize::from(PROMOTED_BUFFER_MOST),
+                    PROMOTED_BUFFER_BASE,
+                ),
+            };
+            if taken >= most {
+                continue;
+            }
+            let register = base + taken as u8;
             match kind {
-                0 => {
-                    if cbvs.len() >= usize::from(PROMOTED_CBV_MOST) {
-                        continue;
-                    }
-                    cbvs.insert(place, (PROMOTED_CBV_BASE + cbvs.len() as u8, reach));
+                Kind::Constants => {
+                    plan.cbvs.insert(place, (register, reach));
                 }
-                1 => {
-                    if images.len() >= usize::from(PROMOTED_IMAGE_MOST) {
-                        continue;
-                    }
-                    images.insert(place, PROMOTED_IMAGE_BASE + images.len() as u8);
+                Kind::Image => {
+                    plan.images.insert(place, register);
                 }
-                _ => {
-                    if uavs.len() >= most_uavs {
-                        continue;
-                    }
-                    uavs.insert(place, (PROMOTED_UAV_BASE + uavs.len() as u8, props));
+                Kind::Uav => {
+                    plan.uavs.insert(place, (register, props));
+                }
+                Kind::Buffer => {
+                    plan.buffers.insert(place, (register, reach));
                 }
             }
             left -= dwords;
         }
-        (cbvs, images, uavs)
+        plan
+    }
+
+    /// The root SRV a read of the table's buffer view `src` through bytes up to
+    /// `end` takes in the renderer form ([`Self::plan_promoted`]), if the view
+    /// is promoted.
+    pub(super) fn promoted_buffer(&mut self, src: &Source, end: u32) -> Option<V> {
+        let place = self.promotable_place(src)?;
+        let &(register, reach) = self.promoted_buffers.get(&place)?;
+        (end <= reach).then(|| self.s.root_srv_handle(register))
     }
 
     /// The handle of a use of the table's texture UAV `src` as a view of

@@ -82,6 +82,39 @@ stops the native renderer from starting, with the values in the log, and the lay
 card's side work that cannot be made is left out with a reason (`core::SkipReason`) and counted, and
 the frame goes on.
 
+## The shaders' form
+
+The programs come from the same translator as the layer's (`tempo-shader`), so the picture's fixes
+(`emit/by_hash`, `hit_cells`, `young_light`) and the host's own ray queries hold in both: they act on
+the console's program before it is lowered. A translation for this renderer is a variant of the usual
+one, asked for by a scope (`tempo_shader::emit::renderer::as_renderer_form`) and kept in the shader
+cache under a key of its own.
+
+Most of what a renderer of this kind needs was there. The layer's programs already take lists of
+heap slots where the console's take descriptors, constants already come as root constants and root
+constant buffers, and images and buffers a stage always binds already have registers of their own.
+Five things differ:
+
+| | The layer's | The renderer's |
+|---|---|---|
+| A buffer that begins between two multiples of 16 bytes, read through a list | the bytes between are in a table by heap slot: one more read | the bytes are in bits 28 and 29 of the list's word |
+| Constants | begin on 16 bytes, with a dword of shifts beside them | begin on 256 bytes, no shift |
+| A buffer view read as constants, at offsets fixed in the code | through a list | a root view by its address (`t160` and up), its reach known |
+| What a stage hands on | what the console's program declares | what the next one reads, where that matters: a pixel program declares the inputs it reads, and a mesh program past D3D12's limit is translated for its pixel program ([mesh-output-limit.md](mesh-output-limit.md)) |
+| Where the engine's own views end in the heap | a number the layer picks for the card | 606,782 of 1,000,000 on every card, the layer's own number on a card with the largest heap |
+
+A view that a program picks from the heap by an index it computes has no list word, so its bytes
+still come from the table by slot.
+
+Source: observed — over the 19,050 programs saved from play (9,683 vertex and pixel, 2,682 compute,
+6,685 mesh), 2026-12-25: every one is emitted in this form, and the validator takes all but the 50
+mesh programs past the limit, which fit once translated for their pixel program. The same 64 programs
+trace their rays with the host's in both forms. None of the layer's own translations changed.
+Used by: `tempo_shader::emit::renderer`, `tempo_gpu::shader_cache::{renderer_shader, renderer_mesh}`.
+
+Checked by `tempo translate --renderer --validate` (a program at a time) and `tempo pairs` (the stages
+of a pipeline together).
+
 ## The functions
 
 Source: CoinTosser (GPL-3.0-or-later, `crates/hustler-pc/src/render/hooks.rs`, `hooks_rays.rs`),

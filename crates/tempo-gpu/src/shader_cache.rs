@@ -18,6 +18,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use tempo_pipeline::{Cache, Converter};
+use tempo_shader::emit::renderer::{self, Handed};
 use tempo_shader::emit::{HostShader, StaticSampler, UserData};
 use tempo_shader::resource::RootIndexedView;
 use tempo_shader::{HwStage, RootType};
@@ -145,9 +146,56 @@ pub(crate) fn host_shader_quad_masked_unpromoted(container: &[u8]) -> Result<Hos
     translation(container, "shader-quad-mask-unpromoted.dxil", translate)
 }
 
+/// The form of a program's translation our own renderer binds
+/// (`tempo_shader::emit::renderer`), from the cache when there is one: an entry
+/// of its own, beside the program's translation.
+pub fn renderer_shader(container: &[u8]) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| {
+        tempo_shader::emit::as_renderer_form(|| tempo_shader::emit::translate(c))
+            .map_err(|e| e.to_string())
+    };
+    translation(container, "shader-renderer.dxil", translate)
+}
+
+/// [`renderer_shader`] of a mesh program that hands on more than D3D12 lets one
+/// (`renderer::hands_on_too_much`), for a pixel program that reads `read` of it
+/// (`renderer::read_by`): an entry for each set of values read.
+pub fn renderer_mesh(container: &[u8], read: &[Handed]) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| {
+        let mesh = || tempo_shader::emit::translate(c);
+        renderer::for_reader(read.to_vec(), || renderer::as_renderer_form(mesh))
+            .map_err(|e| e.to_string())
+    };
+    let rules = rules_and_read(tempo_shader::emit::rules_for(container), read);
+    translation_by(container, "shader-renderer-mesh.dxil", &rules, translate)
+}
+
+/// The rules' digest in the key of a translation made for a reader: with what
+/// it reads.
+fn rules_and_read(rules: [u8; 32], read: &[Handed]) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(&rules);
+    for value in read {
+        hash.update(&(value.name.len() as u64).to_le_bytes());
+        hash.update(value.name.as_bytes());
+        hash.update(&value.index.to_le_bytes());
+    }
+    *hash.finalize().as_bytes()
+}
+
 fn translation(
     container: &[u8],
     id: &'static str,
+    translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
+) -> Result<HostShader, String> {
+    let rules = tempo_shader::emit::rules_for(container);
+    translation_by(container, id, &rules, translate)
+}
+
+fn translation_by(
+    container: &[u8],
+    id: &'static str,
+    rules: &[u8; 32],
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
 ) -> Result<HostShader, String> {
     match CACHE.get() {
@@ -157,7 +205,7 @@ fn translation(
             build(),
             tempo_shader::emit::host_uses_wave32(),
             tempo_shader::emit::differs_by_diagnostics(container),
-            &tempo_shader::emit::rules_for(container),
+            rules,
             container,
             translate,
         ),
@@ -357,16 +405,18 @@ fn encode(s: &HostShader) -> Vec<u8> {
             word(&mut out, value);
         }
     }
-    word(&mut out, s.promoted_cbvs.len() as u32);
-    for p in &s.promoted_cbvs {
-        for value in [
-            u32::from(p.register),
-            u32::from(p.slot),
-            p.entry,
-            p.reach,
-            u32::from(p.early),
-        ] {
-            word(&mut out, value);
+    for promoted in [&s.promoted_cbvs, &s.promoted_buffers] {
+        word(&mut out, promoted.len() as u32);
+        for p in promoted {
+            for value in [
+                u32::from(p.register),
+                u32::from(p.slot),
+                p.entry,
+                p.reach,
+                u32::from(p.early),
+            ] {
+                word(&mut out, value);
+            }
         }
     }
     for promoted in [&s.promoted_images, &s.promoted_uavs] {
@@ -467,17 +517,21 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
             r.word()?,
         ));
     }
-    let n = r.word()? as usize;
-    let mut promoted_cbvs = Vec::with_capacity(n.min(256));
-    for _ in 0..n {
-        promoted_cbvs.push(tempo_shader::emit::PromotedCbv {
-            register: u8::try_from(r.word()?).ok()?,
-            slot: u8::try_from(r.word()?).ok()?,
-            entry: r.word()?,
-            reach: r.word()?,
-            early: r.word()? != 0,
-        });
+    let mut promoted = [Vec::new(), Vec::new()];
+    for list in &mut promoted {
+        let n = r.word()? as usize;
+        list.reserve(n.min(256));
+        for _ in 0..n {
+            list.push(tempo_shader::emit::PromotedCbv {
+                register: u8::try_from(r.word()?).ok()?,
+                slot: u8::try_from(r.word()?).ok()?,
+                entry: r.word()?,
+                reach: r.word()?,
+                early: r.word()? != 0,
+            });
+        }
     }
+    let [promoted_cbvs, promoted_buffers] = promoted;
     let mut promoted = [Vec::new(), Vec::new()];
     for list in &mut promoted {
         let n = r.word()? as usize;
@@ -514,6 +568,49 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
         promoted_cbvs,
         promoted_images,
         promoted_uavs,
+        promoted_buffers,
         form: Default::default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempo_shader::harness::bindings;
+
+    /// What an entry keeps is what the translation gave, in the layer's form and the renderer's:
+    /// the program reads through every kind of binding a table's views have.
+    #[test]
+    fn an_entry_reads_back_as_the_translation_it_was_made_of() {
+        let program = bindings::program(bindings::Reads {
+            buffer: 4,
+            constants: 16,
+        });
+        let translate = || bindings::translate(&program).expect("translate");
+        for mut shader in [translate(), renderer::as_renderer_form(translate)] {
+            // (how it was translated is not kept)
+            shader.form = Default::default();
+            let bytes = encode(&shader);
+            assert_eq!(decode(&bytes), Some(shader));
+            assert_eq!(decode(&bytes[..bytes.len() - 4]), None);
+        }
+    }
+
+    #[test]
+    fn a_translation_for_another_reader_has_another_key() {
+        let value = |name: &str, index| Handed {
+            name: name.to_owned(),
+            index,
+        };
+        let reads = [
+            vec![],
+            vec![value("a", 0)],
+            vec![value("a", 1)],
+            vec![value("a", 0), value("a", 1)],
+            vec![value("aa", 0)],
+        ];
+        let keys: std::collections::HashSet<_> =
+            reads.iter().map(|r| rules_and_read([7; 32], r)).collect();
+        assert_eq!(keys.len(), reads.len());
+    }
 }
