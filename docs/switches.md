@@ -94,7 +94,7 @@ start.
 | `TEMPO_ALIAS_OVERLAP_LIMIT=0` | Two members of the alias pool that share a console page may overlap on the host by any amount, as before, instead of by their common console bytes (`crate::poolheap`, on by default). |
 | `TEMPO_TURN_LIMIT=1` | The title's limit on the camera's turn between two frames stays in place (`tempo_game::hooks::Hooks::turn_limit`); without it the limit is taken out, so the motion vectors of a fast turn are whole. For an A/B. |
 | `TEMPO_XESS_JITTER=negate` | XeSS is given the title's jitter with its sign turned, to look for a sign slip (`crate::xess`). |
-| `TEMPO_PERF_OVERLAY` | The performance overlay's level at the start, over the settings' row: `off`, `compact`, `standard` or `detailed` (`0` and `1`, the earlier values, are off and standard). F9 goes through the levels. |
+| `TEMPO_PERF_OVERLAY` | The performance overlay's level at the start, over the settings' row: `off`, `compact`, `standard` or `detailed` (`0` and `1`, the earlier values, are off and standard). `off` keeps the benchmark's own figures off its picture too. F9 goes through the levels. |
 | `TEMPO_D3D12_ADAPTER` | The host card: its index, or a part of its name in any case, in place of the default adapter. |
 | `TEMPO_CORES` | Thread placement: `smt` (the default: `fast`, with the frame-critical threads on the first hardware thread of the fast cores and the threads the title runs low free of the binding, `docs/bandaid.md`), `fast` (the title's threads on the host's better cores), `title` (the title's masks passed on), `free` (nothing bound). |
 | `TEMPO_SUBRENDER_WORKERS` | Recording threads, 6 to 8 (5 leaves the title's count). |

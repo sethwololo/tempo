@@ -685,6 +685,11 @@ static CHORD_STATE: Mutex<Chord> = Mutex::new(Chord::Idle);
 /// input the title gets a pad at rest and no keys.
 fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
     use crate::settings as menu;
+    // A benchmark is watched, not played: nothing but the key that ends it.
+    if tempo_gpu::benchmark::on() {
+        crate::benchmark::input(keys.iter().map(|k| k.virtual_key));
+        return (PadState::default(), Vec::new());
+    }
     // Virtual keys: F10, the arrows, Enter, Escape, Q and E, as the series' own menus have
     // them, Tab, Page Up and Page Down for the pages, R to reset the page, and Delete and
     // Backspace to put an option back to its default.

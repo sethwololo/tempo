@@ -105,6 +105,11 @@ The rest of this page is for those who want the details.
   made, renamed (the first, `Player`, too) and removed, its saves kept so it can come back or
   deleted with it. With more than one, a switch has the launcher ask who plays at each Play.
 - **Mods**: the mods folder and the native mods in it, each with its switch (below).
+- **Benchmark**: about five minutes in which a camera flies through a few scenes of the game with
+  your settings, no key pressed and no save touched, its figures over the picture as it goes, and
+  what came of it: the average, the lows and the longest frame, the frame rate along the scenes,
+  what each scene took of the card and of the processor, the clock the card ran at, and the run
+  before it to compare with.
 - **System**: *Shaders* (the caches and the precompile: the pipelines earlier runs used, made
   ahead after a driver update or a cleared cache), *Components* (the vendors' runtimes the layer
   loads but does not ship, below), *This computer* (against what the layer needs), *Folders*
@@ -279,6 +284,7 @@ Over the code base and the forks it carries, for the player:
   what they do in plain words.
 - **Advice from this PC**: *For this PC* names the options the card, the processor, the monitor or
   the last minute played speak for another choice of, with why, and takes one or all when asked.
+- **A benchmark built in**, with a report to read, compare and copy.
 - **A start screen of its own**: the metronome beats while the shaders are prepared, with the
   count under it, over the game's plain account screen.
 - **Ray-traced light that holds steady** at the console's few rays, by changes to the game's own

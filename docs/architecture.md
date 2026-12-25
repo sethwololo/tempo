@@ -7,8 +7,8 @@ title's side down:
 
 | Crate | What it is | Lines |
 |---|---|---|
-| `apps/tempo` | The command line: `run` (the title), `check` (this computer), `precompile` (pipelines of earlier runs), `translate` and `shader-info` (shaders offline; `translate --record/--against` compares a census with an earlier one), `inspect`, `census`, `lib-exports`, `config`. The title-specific hooks it places at a run's start, and the Agility runtime's choice. | 16k |
-| `apps/tempo-launcher` | The window over `tempo`: game, profile, options, settings, the mods folder, caches, the vendors' runtimes, the run's log, and tempo's own update from its releases. | 7k |
+| `apps/tempo` | The command line: `run` (the title), `benchmark` (its scenes flown through and measured, `scenes.txt`), `check` (this computer), `precompile` (pipelines of earlier runs), `translate` and `shader-info` (shaders offline; `translate --record/--against` compares a census with an earlier one), `inspect`, `census`, `lib-exports`, `config`. The title-specific hooks it places at a run's start, and the Agility runtime's choice. | 16k |
+| `apps/tempo-launcher` | The window over `tempo`: game, profile, options, settings, the mods folder, the benchmark and its results, caches, the vendors' runtimes, the run's log, and tempo's own update from its releases. | 7k |
 | `tempo-loader` | Maps the title's image as a module of our process, binds its imports, runs its entry point and threads; traps an unimplemented import by name. | 7k |
 | `tempo-hle` | The console's system APIs the title imports (memory, files, threads, input, audio, storage, the store, users, the graphics runtime's entry points), with the profile picker and the settings menu. | 45k |
 | `tempo-gpu` | D3D12.X on host D3D12: the title's command lists, resources, descriptors and pipelines as host objects; title memory's host copies; upscaling, frame generation, Reflex; the overlay. | 162k |

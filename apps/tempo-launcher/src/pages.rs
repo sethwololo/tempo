@@ -1,6 +1,7 @@
 //! The launcher's pages, and the pieces of the look they share: cards,
 //! headings, tabs, the switch, links, a toolbar's chips and rows across the whole width.
 
+pub mod benchmark;
 pub mod components;
 pub mod folders;
 pub mod logs;

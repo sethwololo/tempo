@@ -9448,7 +9448,8 @@ pub fn ask_vsync(on: bool) {
 /// spaces its frames itself and refuses an interval of 1 on some drivers: under V-sync its
 /// presents name no tearing instead.
 pub(crate) fn present_how() -> (u32, DXGI_PRESENT) {
-    match VSYNC.load(Ordering::Relaxed) {
+    // (a benchmark's frames wait for no screen)
+    match VSYNC.load(Ordering::Relaxed) && !crate::benchmark::on() {
         true if crate::skodar::generating() > 0 => (0, DXGI_PRESENT(0)),
         true => (1, DXGI_PRESENT(0)),
         false if TEARING.load(Ordering::Relaxed) => (0, DXGI_PRESENT_ALLOW_TEARING),
@@ -9761,8 +9762,8 @@ impl Meter {
         self.intervals = times;
     }
 
-    /// Counts a presented frame, whose present spent `present`.
-    fn frame(&mut self, hwnd: HWND, present: PresentTimes) {
+    /// Counts a presented frame of `size`, whose present spent `present`.
+    fn frame(&mut self, hwnd: HWND, size: [u32; 2], present: PresentTimes) {
         let now = std::time::Instant::now();
         let took = self.presented.replace(now).map(|before| now - before);
         if let Some(took) = took {
@@ -9772,6 +9773,7 @@ impl Meter {
         if let Some(paired) = &mut self.paired {
             paired.frame(now, took);
         }
+        crate::benchmark::frame(now, took, size);
         let shares = self.plots.frame();
         if let Some(took) = took {
             // Whether the processor limits the frame rate, for the driver's sleep.
@@ -9908,6 +9910,7 @@ impl Meter {
         crate::nullviews::line(frames);
         let (busy, idle, stood) = card_clock_line(frames, ms);
         crate::overlay::perf::second(busy, copy_mb, ms, idle, stood);
+        crate::benchmark::second(ms, idle, stood, draws as u32);
         crate::overlay::feed::second([
             ms, cpu, copy_ms, gpu, back_ms, copy_mb, back_mb, busy, draws,
         ]);
@@ -10328,7 +10331,7 @@ impl Host {
                 entered,
                 swap_present: None,
             };
-            p.meter.frame(p.hwnd, times);
+            p.meter.frame(p.hwnd, [p.width, p.height], times);
             return Some(false);
         }
         // SAFETY: our swap chain, list and a live source texture.
@@ -10525,7 +10528,7 @@ impl Host {
                 entered,
                 swap_present: Some(swap_present),
             };
-            p.meter.frame(p.hwnd, times);
+            p.meter.frame(p.hwnd, [p.width, p.height], times);
             #[cfg(feature = "diagnostics")]
             return Some(probe.is_some_and(|b| crate::capture::black(&b)));
             #[cfg(not(feature = "diagnostics"))]

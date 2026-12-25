@@ -54,6 +54,7 @@ mod poolheap;
 mod drivercache;
 pub mod heapfeed;
 // bandaid: the fed heap's copies read from title memory in place (`TEMPO_INPLACE`, on by default).
+pub mod benchmark;
 mod bufobj;
 pub mod bvh;
 pub mod capture;

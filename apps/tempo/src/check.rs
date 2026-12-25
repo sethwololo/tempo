@@ -139,7 +139,7 @@ fn missing_instructions() -> Vec<&'static str> {
 
 /// The processor's name, from CPUID's brand string (leaves 0x80000002 to
 /// 0x80000004).
-fn brand() -> String {
+pub fn brand() -> String {
     use std::arch::x86_64::__cpuid_count;
     // The brand leaves are asked only if the processor has them.
     if __cpuid_count(0x8000_0000, 0).eax < 0x8000_0004 {
@@ -159,7 +159,7 @@ fn brand() -> String {
 }
 
 /// Windows' build number (22000 and up is Windows 11).
-fn windows_build() -> u32 {
+pub fn windows_build() -> u32 {
     use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
     use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
     // SAFETY: the structure is given its size, and written by the call.

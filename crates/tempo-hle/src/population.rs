@@ -63,6 +63,11 @@ pub(crate) fn ask_cars(part: f64) {
     change(|a| a.cars = part as f32);
 }
 
+/// The part of the title's people its places have.
+pub fn people() -> f32 {
+    f32::from_bits(PEOPLE.load(Ordering::Relaxed))
+}
+
 /// Whether every detour of the people's, and every one of the cars', is in place. Told once,
 /// before the title runs.
 pub fn placed(people: bool, cars: bool) {

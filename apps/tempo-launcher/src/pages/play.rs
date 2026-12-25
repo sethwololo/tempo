@@ -439,6 +439,7 @@ pub fn start(app: &mut App, ctx: &egui::Context) {
     };
     // The page stays: the run's output is on the Logs page.
     app.game.start(jobs::command(&launch), data, "", ctx);
+    app.measuring = false;
 }
 
 /// Asks for the game's executable.
@@ -467,6 +468,8 @@ fn notes(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>, next: bool) {
     };
     let log = Some(tr("launcher.play.show_the_log"));
     let ended = match &app.game.state {
+        // (a benchmark's end is said on its own page)
+        _ if app.measuring => None,
         State::Failed(why) => Some(why.clone()),
         State::Ended { code: Some(c), .. } if *c != 0 => {
             Some(tr("launcher.play.the_game_did_not_end_cleanly").to_owned())

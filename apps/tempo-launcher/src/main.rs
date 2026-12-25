@@ -139,17 +139,19 @@ enum Page {
     Settings,
     Profiles,
     Mods,
+    Benchmark,
     System,
     Logs,
 }
 
 impl Page {
     /// The pages of the bar, in its order.
-    const BAR: [Page; 6] = [
+    const BAR: [Page; 7] = [
         Page::Play,
         Page::Settings,
         Page::Profiles,
         Page::Mods,
+        Page::Benchmark,
         Page::System,
         Page::Logs,
     ];
@@ -160,6 +162,7 @@ impl Page {
             Page::Profiles => tr("common.profiles"),
             Page::Settings => tr("common.settings"),
             Page::Mods => tr("common.mods"),
+            Page::Benchmark => tr("benchmark.name"),
             Page::System => tr("common.system"),
             Page::Logs => tr("common.logs"),
         }
@@ -176,6 +179,8 @@ pub struct App {
     tempo: PathBuf,
     choices: Choices,
     game: Job,
+    /// The last run of the game, or the one that goes, is a benchmark's.
+    measuring: bool,
     /// `tempo precompile`, from the System page's Shaders tab.
     precompile: Job,
     /// The precompile ran at the last frame: its end is seen once.
@@ -205,6 +210,7 @@ pub struct App {
     around: pages::options::Around,
     logs: pages::logs::LogsPage,
     mods: pages::mods::ModsPage,
+    benchmark: pages::benchmark::BenchmarkPage,
     /// The System page's tab, and what its tabs keep.
     system_tab: pages::system::Tab,
     system_page: pages::system::SystemPage,
@@ -247,6 +253,7 @@ impl App {
             tempo,
             choices,
             game: Job::default(),
+            measuring: false,
             precompile: Job::default(),
             precompiling: false,
             page: Page::Play,
@@ -264,6 +271,7 @@ impl App {
             around: Default::default(),
             logs: Default::default(),
             mods: Default::default(),
+            benchmark: Default::default(),
             system_tab: pages::system::Tab::Shaders,
             system_page: Default::default(),
             shaders: Default::default(),
@@ -623,6 +631,9 @@ impl App {
         let running = self.game.running();
         if std::mem::replace(&mut self.ran, running) && !running {
             self.reload_profiles();
+            if self.measuring {
+                self.benchmark.look_again();
+            }
         }
         // Asked for in the game's own menu.
         if again {
@@ -685,6 +696,7 @@ impl App {
                     Page::Profiles => pages::profiles::ui(self, ui),
                     Page::Settings => pages::settings::ui(self, ui),
                     Page::Mods => pages::mods::ui(self, ui),
+                    Page::Benchmark => pages::benchmark::ui(self, ui),
                     Page::System => pages::system::ui(self, ui),
                     Page::Logs => pages::logs::ui(self, ui),
                 });
