@@ -490,7 +490,7 @@ fn a_run(taken: &str, share: f32) -> tempo_core::benchmark::Report {
     );
     Report {
         taken: taken.to_owned(),
-        tempo: "0.6.3".to_owned(),
+        tempo: "0.7.0".to_owned(),
         set: "sample".to_owned(),
         system: System {
             card: "NVIDIA GeForce RTX 4070".to_owned(),
