@@ -2123,6 +2123,16 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
             }
             return;
         };
+        // Its own zone in the `TEMPO_CARD_TIMES` sums, as the other upscalers' (its time was
+        // counted as the draw's before it).
+        crate::cardzones::own(
+            list,
+            if rr {
+                "layer: upscaler (DLSS, Ray Reconstruction)"
+            } else {
+                "layer: upscaler (DLSS)"
+            },
+        );
         // The guides, decoded on this list right before the evaluation.
         let guides = match &rr_inputs {
             Some((guides, camera)) => {
