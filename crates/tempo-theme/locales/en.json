@@ -736,7 +736,7 @@
   "settings.rt_hit_light.label": "Light in reflections",
   "settings.rt_light_history.about": "Standard keeps the light of corners steady, as in balconies far away. Long also averages it over twice the frames: walls pulse less with DLSS and DLAA, but a light turned on or off takes longer to settle.",
   "settings.rt_light_history.label": "Steady indirect light",
-  "settings.rt_local_shadows.about": "At Low the game uses ordinary shadows.",
+  "settings.rt_local_shadows.about": "At Off the game uses ordinary shadows.",
   "settings.rt_local_shadows.label": "Shadows of lights, ray traced",
   "settings.rt_reflection_rays.about": "One in 4 pixels takes the grain out of glass at no cost we could measure. One a pixel costs about 1.8 ms on an RTX 4090. For game version 1.0.2.1.",
   "settings.rt_reflection_rays.label": "Reflection rays",
