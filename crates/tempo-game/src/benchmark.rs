@@ -137,6 +137,7 @@ const TABLES: &[Benchmark] = &[Benchmark {
         0x889F_3695,
         0xCBC1_4F15,
         0x71BD_9CF7,
+        0x2163_727E,
     ],
     script_call: Function {
         rva: 0x3DE_1F10,
