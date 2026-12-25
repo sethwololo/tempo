@@ -1,0 +1,95 @@
+//! A queue of the card's, and how far it is.
+
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::core::Interface;
+
+use super::list::{Closed, List};
+use super::{Card, CardError, name, refused};
+
+/// What a queue runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueKind {
+    Graphics,
+    Compute,
+    Copy,
+}
+
+impl QueueKind {
+    pub(crate) fn api(self) -> D3D12_COMMAND_LIST_TYPE {
+        match self {
+            QueueKind::Graphics => D3D12_COMMAND_LIST_TYPE_DIRECT,
+            QueueKind::Compute => D3D12_COMMAND_LIST_TYPE_COMPUTE,
+            QueueKind::Copy => D3D12_COMMAND_LIST_TYPE_COPY,
+        }
+    }
+}
+
+/// A point in a queue's work: everything submitted up to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Ticket(pub u64);
+
+/// A queue and its fence.
+pub struct Queue {
+    raw: ID3D12CommandQueue,
+    fence: ID3D12Fence,
+    last: Ticket,
+}
+
+impl Queue {
+    pub fn new(card: &Card, kind: QueueKind) -> Result<Queue, CardError> {
+        let desc = D3D12_COMMAND_QUEUE_DESC {
+            Type: kind.api(),
+            ..Default::default()
+        };
+        // SAFETY: plain creations on a live device.
+        let (raw, fence): (ID3D12CommandQueue, ID3D12Fence) = unsafe {
+            (
+                card.device
+                    .CreateCommandQueue(&desc)
+                    .map_err(refused("a queue"))?,
+                card.device
+                    .CreateFence(0, D3D12_FENCE_FLAG_NONE)
+                    .map_err(refused("a queue's fence"))?,
+            )
+        };
+        name(&raw, &format!("{kind:?} queue"));
+        Ok(Queue {
+            raw,
+            fence,
+            last: Ticket(0),
+        })
+    }
+
+    /// Runs lists, in their order, behind all that was submitted before. The ticket passes when
+    /// the card is through with them; until then they and what they name must live.
+    pub fn submit(&mut self, lists: &[List<Closed>]) -> Result<Ticket, CardError> {
+        let raw: Vec<_> = lists.iter().map(|l| l.raw.cast().ok()).collect();
+        let next = Ticket(self.last.0 + 1);
+        // SAFETY: the lists are closed, by their type, and live by the caller's word.
+        unsafe {
+            self.raw.ExecuteCommandLists(&raw);
+            self.raw
+                .Signal(&self.fence, next.0)
+                .map_err(refused("a signal behind the work"))?;
+        }
+        self.last = next;
+        Ok(next)
+    }
+
+    /// The last ticket the card has passed.
+    pub fn passed(&self) -> Ticket {
+        // SAFETY: a plain query. (A lost device answers with the largest number.)
+        Ticket(unsafe { self.fence.GetCompletedValue() })
+    }
+
+    /// Sleeps until the card has passed `ticket`.
+    pub fn wait(&self, ticket: Ticket) -> Result<(), CardError> {
+        if self.passed() >= ticket {
+            return Ok(());
+        }
+        // SAFETY: with no event the call itself returns when the fence is there.
+        unsafe { self.fence.SetEventOnCompletion(ticket.0, HANDLE::default()) }
+            .map_err(refused("a wait for the card"))
+    }
+}

@@ -3382,6 +3382,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tempo-render"
+version = "0.6.0"
+dependencies = [
+ "tempo-game",
+ "thiserror 2.0.21",
+ "windows",
+]
+
+[[package]]
 name = "tempo-shader"
 version = "0.6.0"
 dependencies = [
