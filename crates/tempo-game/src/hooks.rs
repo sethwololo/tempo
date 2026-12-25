@@ -852,6 +852,24 @@ pub struct JobWorkers {
     pub ask: crate::mips::CallSite,
 }
 
+/// The title's software occlusion: a frame's simple occluder meshes, drawn
+/// by the processor into a small depth buffer its objects are then tested
+/// against (`apps/tempo` `occlusion.rs`, `docs/notes/occlusion.md`).
+#[derive(Debug, Clone, Copy)]
+pub struct Occlusion {
+    /// `(graph, vertices, indices, index count, vertex count, clip)`: sets a
+    /// mesh's triangles up and enters each in the lists of the tiles it touches.
+    pub mesh: Function,
+    /// `(list, count, triangles, tile's depth, tile's corner)`: draws a
+    /// tile's list of small triangles, and of the others.
+    pub small: Function,
+    pub large: Function,
+    /// What cuts a mesh's triangles by one plane of the view:
+    /// `(from, count, to, plane) -> count`, for the outcode bits 16, 1, 2, 4
+    /// and 8.
+    pub cutters: [usize; 5],
+}
+
 /// The title's statements that a range of its graphics heap (regions R2 to
 /// R4) is written, for the heap as a card buffer (`tempo_gpu` `heapfeed`).
 /// Each function is reached only by direct
@@ -1321,6 +1339,7 @@ pub struct Hooks {
     pub stream_pager: Option<StreamPager>,
     pub render_phases: Option<RenderPhases>,
     pub job_workers: Option<JobWorkers>,
+    pub occlusion: Option<Occlusion>,
     /// `frame_render_phases_create()`: builds every render phase once, in
     /// the session start that follows the start press. Its constructors
     /// create the title's second batch of pipelines, and it ends by
@@ -1764,6 +1783,27 @@ const HOOKS: &[Hooks] = &[Hooks {
             rva: 0x221_C25C,
             bytes: [0xE8, 0x8F, 0x17, 0xB8, 0x02],
         },
+    }),
+    occlusion: Some(Occlusion {
+        // push r15; push r14; push r13
+        mesh: Function {
+            rva: 0x4DE_9760,
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55],
+            rip_relative: &[],
+        },
+        // push rsi; sub rsp, 1D0h
+        small: Function {
+            rva: 0x528_36E0,
+            entry: &[0x56, 0x48, 0x81, 0xEC, 0xD0, 0x01, 0x00, 0x00],
+            rip_relative: &[],
+        },
+        // push r15; push r14; push r13
+        large: Function {
+            rva: 0x528_3BF0,
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55],
+            rip_relative: &[],
+        },
+        cutters: [0x4DE_B200, 0x4DE_A8E0, 0x4DE_AB20, 0x4DE_AD60, 0x4DE_AFB0],
     }),
     global_tables: Some(GlobalTables {
         // Each begins with four pushes (r15, r14, r13, r12).

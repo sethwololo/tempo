@@ -15,6 +15,7 @@ mod jobs;
 mod mfg;
 mod mips;
 mod mods;
+mod occlusion;
 mod paired;
 mod pieces;
 mod population;
