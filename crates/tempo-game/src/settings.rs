@@ -2185,7 +2185,7 @@ pub const SETTINGS: &[Setting] = &[
     engine(
         "rt_local_shadows",
         "Shadows of lights, ray traced",
-        "At Low the game uses ordinary shadows.",
+        "At Off the game uses ordinary shadows.",
         0x58c,
         Kind::I32,
         QUALITY_OR_OFF,
