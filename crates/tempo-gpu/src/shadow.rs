@@ -5053,6 +5053,11 @@ fn heap_buffer(map: &Buffers, key: (u64, usize)) -> Option<(u64, u64)> {
         .min_by_key(|&(start, end)| (start, std::cmp::Reverse(end)))
 }
 
+/// Whether a registered title buffer holds `[address, end)`.
+pub(crate) fn in_buffer(address: u64, end: u64) -> bool {
+    holding(&buffers(), address, end).is_some()
+}
+
 /// [`holding`], with the span of addresses whose asks ending at or below
 /// the holder's end find the same holder while the table is as it is
 /// ([`Kept`]): from the start of the first buffer at or below `address`, or
