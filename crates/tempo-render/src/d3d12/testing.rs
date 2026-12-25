@@ -1,12 +1,15 @@
 //! The card for the tests: Windows' software adapter with the debug layer, whose every word
 //! fails the test that caused it.
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
 
-use super::{Adapter, Card};
+use super::{Adapter, Card, Code};
 
 /// A card a test has for itself. Devices of one adapter are one object of the runtime's, and so
 /// are the debug layer's messages: tests with a card run one after the other.
@@ -51,13 +54,13 @@ pub(crate) fn open(adapter: Adapter, enough: impl FnOnce(&Card) -> bool) -> Opti
         card,
         _alone: alone,
     };
-    test.messages();
+    test.said();
     Some(test)
 }
 
 impl TestCard {
     /// What the debug layer said since the last call, but for its plain information.
-    fn messages(&self) -> Vec<String> {
+    pub(crate) fn said(&self) -> Vec<String> {
         let mut all = Vec::new();
         let Ok(queue) = self.card.device.cast::<ID3D12InfoQueue>() else {
             return all;
@@ -84,9 +87,15 @@ impl TestCard {
         all
     }
 
+    /// Takes the device away, as a hung program or a driver's update does.
+    pub(crate) fn lose(&self) {
+        // SAFETY: what the call is made for.
+        unsafe { self.card.device.RemoveDevice() };
+    }
+
     /// The end of a test: the device is there, and the debug layer had nothing to say.
     pub(crate) fn silent(&self) {
-        let said = self.messages();
+        let said = self.said();
         assert!(
             said.is_empty(),
             "the debug layer said:\n{}",
@@ -94,4 +103,44 @@ impl TestCard {
         );
         assert!(self.card.lost().is_none(), "the device is gone");
     }
+}
+
+/// Compiles a program of `test.hlsl` with the Windows SDK's compiler; `None`, said as
+/// `skipped: ...`, where there is none.
+pub(crate) fn compile(entry: &str, profile: &str) -> Option<Code> {
+    static MADE: Mutex<BTreeMap<String, Code>> = Mutex::new(BTreeMap::new());
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(code) = made.get(entry) {
+        return Some(code.clone());
+    }
+    let Some(dxc) = dxc() else {
+        println!("skipped: no Windows SDK with a shader compiler (dxc.exe)");
+        return None;
+    };
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/d3d12/test.hlsl");
+    let to = std::env::temp_dir().join(format!("tempo-{}-{entry}.dxil", std::process::id()));
+    let run = Command::new(dxc)
+        .args(["-nologo", "-T", profile, "-E", entry, "-Fo"])
+        .arg(&to)
+        .arg(source)
+        .output()
+        .expect("the shader compiler runs");
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{entry}: {said}");
+    let dxil = std::fs::read(&to).expect("what was compiled");
+    let _ = std::fs::remove_file(&to);
+    let code = Code {
+        name: made.len() as u64,
+        dxil: dxil.into(),
+    };
+    made.insert(entry.to_owned(), code.clone());
+    Some(code)
+}
+
+fn dxc() -> Option<PathBuf> {
+    let kits = std::fs::read_dir(r"C:\Program Files (x86)\Windows Kits\10\bin").ok()?;
+    kits.flatten()
+        .map(|version| version.path().join(r"x64\dxc.exe"))
+        .filter(|exe| exe.is_file())
+        .max()
 }

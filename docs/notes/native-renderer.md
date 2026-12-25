@@ -6,8 +6,8 @@ console's commands are replaced by ours, which record host D3D12 at once. Its co
 
 ## Decision
 
-Status: decided 2026-12-25; the design below is built and tested without the game first, and the
-game's hooks come after.
+Status: decided 2026-12-25. The programs' form, the core and the D3D12 side are built and tested
+without the game; the game's hooks come after.
 
 **Context.** The layer (`tempo-gpu`) sees the title from the console's API down: the engine
 records the console's commands, and the layer reads them back and records them again for the host,
@@ -154,18 +154,53 @@ not placed when the native renderer runs.
 ## What must hold
 
 Eight rules. Each is an error CoinTosser's renderer had, or guards against
-(`docs/PC_RENDER.md` there), and each has a test in the crate before the game's hooks are written.
+(`docs/PC_RENDER.md` there), and each has a test in the crate, written before the game's hooks.
 
-| | Rule | What went wrong without it |
-|---|---|---|
-| 1 | View `n` of the engine's is in slot `n`, whatever the order of making and destroying | Programs index the heap by numbers out of the title's data. |
-| 2 | An old record is never found at the address of a new object | A stencil's record came upon a buffer, and the device was lost. |
-| 3 | Nothing is let go before the card is through with the last frame that could use it | Six frames of a loading screen pass in 25 ms, while a list of one thread takes 58. |
-| 4 | Textures begin and end every list in the common layout; inside it, every read is behind the barrier it needs | Lists of many threads run in an order none of them knows. |
-| 5 | Constants lie on 256 bytes, and a ring never hands out memory in use | |
-| 6 | Of overlapping copies the newest bytes win | Two processors that write back a cache line cannot put old bytes over new; two that copy can. |
-| 7 | The frames' memory does not turn over a copy that is still going on | Single frames drew with data two or three frames old, and a wrong view number lost the device. |
-| 8 | Recording `n` contexts at once gives what recording them one after the other gives | |
+| | Rule | What went wrong without it | Kept by | Tested by |
+|---|---|---|---|---|
+| 1 | View `n` of the engine's is in slot `n`, whatever the order of making and destroying | Programs index the heap by numbers out of the title's data. | `core::Views` | `view_n_is_in_slot_n_whatever_the_order` |
+| 2 | An old record is never found at the address of a new object | A stencil's record came upon a buffer, and the device was lost. | `core::Handle`, `core::Objects` | `an_old_record_never_finds_a_new_object` |
+| 3 | Nothing is let go before the card is through with the last frame that could use it | Six frames of a loading screen pass in 25 ms, while a list of one thread takes 58. | `core::Frames`, `core::Leaving` | `nothing_goes_before_the_card_is_through_with_the_last_list_that_could_use_it`, and with a card `what_is_given_up_under_an_open_list_stays_until_the_list_is_through` |
+| 4 | Textures begin and end every list in the common layout; inside it, every read is behind the barrier it needs | Lists of many threads run in an order none of them knows. | `core::Uses` | `lists_in_any_order_find_every_texture_as_they_need_it`, and every scene, with the debug layer |
+| 5 | Constants lie on 256 bytes, and a ring never hands out memory in use | | `core::Ring`, `core::Page` | `the_ring_hands_out_nothing_that_is_in_use`, `a_new_list_has_memory_of_its_own` |
+| 6 | Of overlapping copies the newest bytes win | Two processors that write back a cache line cannot put old bytes over new; two that copy can. | `core::Copies` | `of_copies_over_each_other_the_newest_bytes_win` |
+| 7 | The frames' memory does not turn over a copy that is still going on | Single frames drew with data two or three frames old, and a wrong view number lost the device. | `core::FrameCopies` | `a_heap_does_not_turn_over_a_copy_that_goes_on` |
+| 8 | Recording `n` contexts at once gives what recording them one after the other gives | | `record::Recorder` | `a_scene_recorded_by_many_threads_is_the_one_a_loop_over_the_pixels_gives` |
+
+The rules' own tests run random sequences against a plain model of what should be; the seeds are the
+same in every run, and one that fails is printed. The scenes run on Windows' software adapter and on
+the PC's card, and are compared pixel by pixel with a loop that draws the same by hand; whatever the
+debug layer says fails them. Each rule was also broken on purpose, in 19 ways, to see that a test
+notices (2026-12-25).
+
+Rules 6 and 7 are decided and tested, but nothing copies by them yet: what is to be copied, and
+when, comes with the engine's hooks.
+
+## How a frame goes
+
+- **A recorder asks others only when it has to**: to begin a list, for an object it has not met
+  (it keeps those it has), and for 64 KiB of the frames' memory at a time. Between those a draw takes
+  no lock.
+- **A list is known from its beginning.** What is given up stays until every list begun by then was
+  submitted and is through. A frame count alone does not say that: a list may be open through many
+  frames. A list that is never ended keeps everything given up since; `Renderer::waiting` names it.
+- **An object goes in two steps.** When the lists that knew it are through, its slots in the heap are
+  made null, for the engine's data may name them still; its memory goes when the lists recorded
+  until then are through as well.
+- **Nobody hands a slot what it is to show.** A slot is told to look again, and looks while nobody
+  else can (CoinTosser's idea).
+- **Pipelines are made by threads of their own**, each once. A draw whose pipeline is not there is
+  left out and counted, or waits: the engine draws many things once and keeps the result, and only
+  its hooks can tell which (`record::Unready`).
+- **A draw that lacks something is left out before it reaches the list**, with its reason: no
+  program, no argument at a place its programs read, a buffer shorter than what is read of it by
+  its address (a root view has no end), no memory, an object that is gone.
+- **A lost card is noticed by its fences**, which pass everything at once: the queues go on taking
+  lists and report nothing. It is said once, and no list is begun any more.
+
+Not there yet: rays, samplers from a heap, queries, indirect draws, copies from texture to texture,
+strides and shifts by slot, title memory read by address. A program that asks for one of the last
+three is refused by name when its pipeline is planned (`record::StagePlan`).
 
 ## What it needs of a card
 

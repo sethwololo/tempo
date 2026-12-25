@@ -17,7 +17,8 @@ pub enum Adapter {
     Software,
 }
 
-/// An open card: its device and what it can do.
+/// An open card: its device and what it can do. (A clone is the same card.)
+#[derive(Clone)]
 pub struct Card {
     pub(crate) device: ID3D12Device10,
     pub features: Features,

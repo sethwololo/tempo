@@ -6,6 +6,7 @@ use windows::core::Interface;
 
 use super::list::{Closed, List};
 use super::{Card, CardError, name, refused};
+use crate::core::Ticket;
 
 /// What a queue runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,10 +25,6 @@ impl QueueKind {
         }
     }
 }
-
-/// A point in a queue's work: everything submitted up to it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Ticket(pub u64);
 
 /// A queue and its fence.
 pub struct Queue {
@@ -63,8 +60,11 @@ impl Queue {
 
     /// Runs lists, in their order, behind all that was submitted before. The ticket passes when
     /// the card is through with them; until then they and what they name must live.
-    pub fn submit(&mut self, lists: &[List<Closed>]) -> Result<Ticket, CardError> {
-        let raw: Vec<_> = lists.iter().map(|l| l.raw.cast().ok()).collect();
+    pub fn submit<'l>(
+        &mut self,
+        lists: impl IntoIterator<Item = &'l List<Closed>>,
+    ) -> Result<Ticket, CardError> {
+        let raw: Vec<_> = lists.into_iter().map(|l| l.raw.cast().ok()).collect();
         let next = Ticket(self.last.0 + 1);
         // SAFETY: the lists are closed, by their type, and live by the caller's word.
         unsafe {
@@ -79,17 +79,40 @@ impl Queue {
 
     /// The last ticket the card has passed.
     pub fn passed(&self) -> Ticket {
-        // SAFETY: a plain query. (A lost device answers with the largest number.)
-        Ticket(unsafe { self.fence.GetCompletedValue() })
+        passed(&self.fence)
     }
 
+    /// The ticket of what was submitted last.
+    pub fn last(&self) -> Ticket {
+        self.last
+    }
+
+    /// Something to wait with, while others submit.
+    pub fn waiter(&self) -> Waiter {
+        Waiter {
+            fence: self.fence.clone(),
+        }
+    }
+}
+
+/// Waits for a queue without holding it.
+pub struct Waiter {
+    fence: ID3D12Fence,
+}
+
+impl Waiter {
     /// Sleeps until the card has passed `ticket`.
     pub fn wait(&self, ticket: Ticket) -> Result<(), CardError> {
-        if self.passed() >= ticket {
+        if passed(&self.fence) >= ticket {
             return Ok(());
         }
         // SAFETY: with no event the call itself returns when the fence is there.
         unsafe { self.fence.SetEventOnCompletion(ticket.0, HANDLE::default()) }
             .map_err(refused("a wait for the card"))
     }
+}
+
+fn passed(fence: &ID3D12Fence) -> Ticket {
+    // SAFETY: a plain query. (A lost card answers with `Ticket::LOST`.)
+    Ticket(unsafe { fence.GetCompletedValue() })
 }

@@ -1,18 +1,26 @@
 //! Carries out on host D3D12 what the renderer decided. Nothing here knows that there is a game.
 
 mod card;
+mod heap;
 mod list;
+mod memory;
+mod pipeline;
 mod queue;
 mod resource;
+mod signature;
 mod targets;
 #[cfg(test)]
 pub(crate) mod testing;
 
 pub use card::{Adapter, Card};
-pub use list::{Closed, List, Recording};
-pub use queue::{Queue, QueueKind, Ticket};
-pub use resource::{Access, Buffer, Layout, Texture, TextureDesc};
-pub use targets::TargetViews;
+pub use heap::{View, ViewHeap};
+pub use list::{Closed, List, Recording, Work};
+pub use memory::{FrameMemory, PAGE, Put, Written};
+pub use pipeline::{Asked, Code, Drawing, Pipeline, PipelineDesc, Pipelines, Programs, Stands};
+pub use queue::{Queue, QueueKind, Waiter};
+pub use resource::{Buffer, ClearTo, Texture, TextureDesc};
+pub use signature::{Bindings, Param, ParamKind, Signature, Signatures, Stage};
+pub use targets::{TargetKind, TargetViews};
 
 use windows::Win32::Graphics::Direct3D12::ID3D12Object;
 use windows::core::{HSTRING, Interface};
@@ -26,6 +34,8 @@ pub enum CardError {
     NoCard(String),
     #[error("the graphics card lacks {}", texts(.0))]
     Lacks(Vec<Lack>),
+    #[error("the programs take {0} dwords of arguments, and a root signature has 64")]
+    TooManyArguments(usize),
     #[error("{what}: {error}")]
     Refused {
         what: &'static str,

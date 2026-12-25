@@ -3,9 +3,30 @@
 //! carries out what comes back.
 
 mod address;
+mod copies;
 mod features;
+mod frames;
+mod handle;
+mod health;
+#[cfg(test)]
+pub(crate) mod random;
+mod ring;
 mod skip;
+mod state;
+mod uses;
+mod views;
 
 pub use address::{CardAddress, TitleAddress, ViewSlot};
+pub use copies::{Copies, Copying, FrameCopies, FrameCopy, Stretch};
 pub use features::{Features, Lack};
+pub use frames::{Frame, Frames, Leaving, ListId, QueueId, Ticket};
+pub use handle::{Handle, ObjectHandle, Objects, Slots};
+pub use health::{CardHealth, Health};
+pub use ring::{GRAIN, Page, Ring};
 pub use skip::{SkipReason, Skips};
+pub use state::{
+    Argument, Arguments, Constants, Id, Indices, ROOT_DWORDS, Scissor, Set, State, TargetPlace,
+    Targets, Viewport,
+};
+pub use uses::{Change, Layout, Parts, Shape, Use, Uses, Which};
+pub use views::{HeapPlan, OwnSlots, Views};

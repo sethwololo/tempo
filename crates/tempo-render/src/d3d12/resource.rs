@@ -4,79 +4,50 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
 use super::{Card, CardError, refused};
+use crate::core::{CardAddress, Layout, Shape, Use};
 
-/// Who does something with a resource, and what: one side of a barrier.
+/// Who does something with a resource, and what: one side of a barrier. It names exactly what is
+/// done: "anything by anybody" on both sides cost 2.6 us a change where the use named cost 0.5
+/// (CoinTosser, `docs/PC_RENDER.md`, "Barriers").
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Uses {
+pub(crate) struct Side {
     pub(crate) sync: D3D12_BARRIER_SYNC,
     pub(crate) access: D3D12_BARRIER_ACCESS,
 }
 
-/// A layout a texture of ours can be in. A barrier names exactly what is done in the layouts it
-/// is between: "anything by anybody" on both sides cost 2.6 us a change where the use named cost
-/// 0.5 (CoinTosser, `docs/PC_RENDER.md`, "Barriers").
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum Layout {
-    /// Read by any shader, copied from and to. Where every texture is between lists.
-    Common,
-    /// Written by shaders.
-    Written,
-    /// Drawn to.
-    Target,
+/// A barrier's side for what is done with a texture.
+pub(crate) fn texture_side(what: Use) -> Side {
+    let (sync, access) = match what {
+        // (By any shader and by copies: whoever reads it next in this list or another.)
+        Use::Read => (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON),
+        Use::CopyTo => (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST),
+        Use::Written => (
+            D3D12_BARRIER_SYNC_ALL_SHADING,
+            D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+        ),
+        Use::Target => (
+            D3D12_BARRIER_SYNC_RENDER_TARGET,
+            D3D12_BARRIER_ACCESS_RENDER_TARGET,
+        ),
+        Use::Depth => (
+            D3D12_BARRIER_SYNC_DEPTH_STENCIL,
+            D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE,
+        ),
+        Use::DepthRead => (
+            D3D12_BARRIER_SYNC_DEPTH_STENCIL | D3D12_BARRIER_SYNC_ALL_SHADING,
+            D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ | D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+        ),
+    };
+    Side { sync, access }
 }
 
-impl Layout {
-    pub(crate) fn api(self) -> D3D12_BARRIER_LAYOUT {
-        match self {
-            Layout::Common => D3D12_BARRIER_LAYOUT_COMMON,
-            Layout::Written => D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
-            Layout::Target => D3D12_BARRIER_LAYOUT_RENDER_TARGET,
-        }
-    }
-
-    pub(crate) fn uses(self) -> Uses {
-        let (sync, access) = match self {
-            Layout::Common => (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON),
-            Layout::Written => (
-                D3D12_BARRIER_SYNC_ALL_SHADING,
-                D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
-            ),
-            Layout::Target => (
-                D3D12_BARRIER_SYNC_RENDER_TARGET,
-                D3D12_BARRIER_ACCESS_RENDER_TARGET,
-            ),
-        };
-        Uses { sync, access }
-    }
-}
-
-/// What is done with a buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Access {
-    CopyTo,
-    CopyFrom,
-    /// Read by shaders.
-    Read,
-    /// Written by shaders.
-    Written,
-}
-
-impl Access {
-    pub(crate) fn uses(self) -> Uses {
-        let (sync, access) = match self {
-            Access::CopyTo => (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST),
-            Access::CopyFrom => (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE),
-            Access::Read => (
-                D3D12_BARRIER_SYNC_ALL_SHADING,
-                D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
-            ),
-            Access::Written => (
-                D3D12_BARRIER_SYNC_ALL_SHADING,
-                D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
-            ),
-        };
-        Uses { sync, access }
+pub(crate) fn api_layout(layout: Layout) -> D3D12_BARRIER_LAYOUT {
+    match layout {
+        Layout::Common => D3D12_BARRIER_LAYOUT_COMMON,
+        Layout::Written => D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
+        Layout::Target => D3D12_BARRIER_LAYOUT_RENDER_TARGET,
+        Layout::Depth => D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,
+        Layout::DepthRead => D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ,
     }
 }
 
@@ -85,10 +56,48 @@ impl Access {
 pub struct TextureDesc {
     pub width: u32,
     pub height: u32,
+    pub levels: u16,
+    pub slices: u16,
     pub format: DXGI_FORMAT,
     pub flags: D3D12_RESOURCE_FLAGS,
     /// What a target is cleared to, where that is known: clears to it are the quick ones.
-    pub clear: Option<[f32; 4]>,
+    pub clear: Option<ClearTo>,
+}
+
+/// What a target is cleared to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ClearTo {
+    Colour([f32; 4]),
+    Depth(f32),
+}
+
+impl TextureDesc {
+    /// One level and one slice, read by shaders and by copies alone.
+    pub fn plain(width: u32, height: u32, format: DXGI_FORMAT) -> TextureDesc {
+        TextureDesc {
+            width,
+            height,
+            levels: 1,
+            slices: 1,
+            format,
+            flags: D3D12_RESOURCE_FLAG_NONE,
+            clear: None,
+        }
+    }
+
+    pub fn shape(&self) -> Shape {
+        let stencil = [
+            DXGI_FORMAT_D24_UNORM_S8_UINT,
+            DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+            DXGI_FORMAT_R24G8_TYPELESS,
+            DXGI_FORMAT_R32G8X24_TYPELESS,
+        ];
+        Shape {
+            levels: self.levels,
+            slices: self.slices,
+            planes: 1 + u8::from(stencil.contains(&self.format)),
+        }
+    }
 }
 
 /// A texture of the card's. It is made in [`Layout::Common`].
@@ -103,8 +112,8 @@ impl Texture {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
             Width: u64::from(desc.width),
             Height: desc.height,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
+            DepthOrArraySize: desc.slices,
+            MipLevels: desc.levels,
             Format: desc.format,
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
@@ -113,9 +122,17 @@ impl Texture {
             Flags: desc.flags,
             ..Default::default()
         };
-        let clear = desc.clear.map(|colour| D3D12_CLEAR_VALUE {
+        let clear = desc.clear.map(|to| D3D12_CLEAR_VALUE {
             Format: desc.format,
-            Anonymous: D3D12_CLEAR_VALUE_0 { Color: colour },
+            Anonymous: match to {
+                ClearTo::Colour(colour) => D3D12_CLEAR_VALUE_0 { Color: colour },
+                ClearTo::Depth(depth) => D3D12_CLEAR_VALUE_0 {
+                    DepthStencil: D3D12_DEPTH_STENCIL_VALUE {
+                        Depth: depth,
+                        Stencil: 0,
+                    },
+                },
+            },
         });
         let mut raw: Option<ID3D12Resource> = None;
         // SAFETY: a plain creation; the descriptions live through the call.
@@ -169,6 +186,7 @@ fn bytes_per_texel(format: DXGI_FORMAT) -> u32 {
 /// A buffer in one kind of memory.
 pub struct Buffer {
     pub(crate) raw: ID3D12Resource,
+    pub at: CardAddress,
     pub bytes: u64,
 }
 
@@ -210,7 +228,24 @@ impl Buffer {
         }
         .map_err(refused("a buffer"))?;
         let raw = raw.ok_or_else(|| missing("a buffer"))?;
-        Ok(Buffer { raw, bytes })
+        // SAFETY: a plain query.
+        let at = CardAddress(unsafe { raw.GetGPUVirtualAddress() });
+        Ok(Buffer { raw, at, bytes })
+    }
+
+    /// Fills the beginning of a buffer the processor writes, which the card does not use yet.
+    pub fn write(&self, bytes: &[u8]) -> Result<(), CardError> {
+        assert!(bytes.len() as u64 <= self.bytes);
+        let mut to = std::ptr::null_mut();
+        // SAFETY: the buffer is at least as long as what is copied; it is unmapped behind it.
+        unsafe {
+            self.raw
+                .Map(0, Some(&D3D12_RANGE::default()), Some(&mut to))
+                .map_err(refused("a buffer to write"))?;
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), to.cast::<u8>(), bytes.len());
+            self.raw.Unmap(0, None);
+        }
+        Ok(())
     }
 
     /// The bytes of a buffer the processor reads, which the card is done with.
@@ -235,7 +270,7 @@ fn heap(kind: D3D12_HEAP_TYPE) -> D3D12_HEAP_PROPERTIES {
     }
 }
 
-fn missing(what: &'static str) -> CardError {
+pub(crate) fn missing(what: &'static str) -> CardError {
     CardError::Refused {
         what,
         error: windows::core::Error::empty(),

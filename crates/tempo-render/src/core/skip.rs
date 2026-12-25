@@ -11,8 +11,12 @@ pub enum SkipReason {
     PipelineNotReady,
     /// The driver refused its pipeline.
     PipelineRefused,
-    /// It reads or writes a texture that is not there any more.
-    TextureGone,
+    /// Its programs read from somewhere nobody said where it is.
+    NoArgument,
+    /// Its programs read more of a buffer by its address than the buffer has.
+    ShortBuffer,
+    /// It uses a texture or a buffer that is not there any more.
+    ObjectGone,
     /// It asks for more memory of the frame than there is.
     NoFrameMemory,
     /// The card is lost: nothing is recorded any more.
@@ -20,11 +24,13 @@ pub enum SkipReason {
 }
 
 impl SkipReason {
-    pub const ALL: [SkipReason; 6] = [
+    pub const ALL: [SkipReason; 8] = [
         SkipReason::NoProgram,
         SkipReason::PipelineNotReady,
         SkipReason::PipelineRefused,
-        SkipReason::TextureGone,
+        SkipReason::NoArgument,
+        SkipReason::ShortBuffer,
+        SkipReason::ObjectGone,
         SkipReason::NoFrameMemory,
         SkipReason::CardLost,
     ];
@@ -34,7 +40,9 @@ impl SkipReason {
             SkipReason::NoProgram => "no program set",
             SkipReason::PipelineNotReady => "its pipeline is still being made",
             SkipReason::PipelineRefused => "the driver refused its pipeline",
-            SkipReason::TextureGone => "a texture it names is gone",
+            SkipReason::NoArgument => "its programs read from nowhere",
+            SkipReason::ShortBuffer => "a buffer ends before what is read of it",
+            SkipReason::ObjectGone => "a texture or a buffer it uses is gone",
             SkipReason::NoFrameMemory => "the frame's memory is full",
             SkipReason::CardLost => "the card is lost",
         }
@@ -78,7 +86,7 @@ mod tests {
         let mut list = Skips::default();
         list.count(SkipReason::PipelineNotReady);
         list.count(SkipReason::PipelineNotReady);
-        list.count(SkipReason::TextureGone);
+        list.count(SkipReason::ObjectGone);
         frame.take_in(&mut list);
         frame.take_in(&mut list);
         assert_eq!(frame.of(SkipReason::PipelineNotReady), 2);

@@ -12,7 +12,7 @@ title's side down:
 | `tempo-loader` | Maps the title's image as a module of our process, binds its imports, runs its entry point and threads; traps an unimplemented import by name. | 7k |
 | `tempo-hle` | The console's system APIs the title imports (memory, files, threads, input, audio, storage, the store, users, the graphics runtime's entry points), with the profile picker and the settings menu. | 45k |
 | `tempo-gpu` | D3D12.X on host D3D12: the title's command lists, resources, descriptors and pipelines as host objects; title memory's host copies; upscaling, frame generation, Reflex; the overlay. | 162k |
-| `tempo-render` | The native renderer, not in the game yet: the engine's own graphics functions recorded straight on host D3D12, without the console's commands in between ([notes/native-renderer.md](notes/native-renderer.md)). | 1k |
+| `tempo-render` | The native renderer, not in the game yet: the engine's own graphics functions recorded straight on host D3D12, without the console's commands in between ([notes/native-renderer.md](notes/native-renderer.md)). | 8k |
 | `tempo-shader` | The console's shaders (DXBC containers with GFX10 code) translated to DXIL. | 81k |
 | `tempo-formats` | Pure data formats: tiled texture layouts, BCPack, XMA2. | 6k |
 | `tempo-game` | What is specific to the title: its builds, hooks by offset or signature, its settings' fields. | 11k |

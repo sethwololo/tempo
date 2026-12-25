@@ -3386,6 +3386,7 @@ name = "tempo-render"
 version = "0.6.0"
 dependencies = [
  "tempo-game",
+ "tempo-shader",
  "thiserror 2.0.21",
  "windows",
 ]
