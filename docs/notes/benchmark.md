@@ -57,6 +57,22 @@ end of a pass and asks for the teleport frames later.
 
 Used by: `tempo::benchmark::LEAVE`
 
+## With the start cut short, a draw can ask for descriptors before their rings are set up
+
+Source: observed 2026-12-24 and 2026-12-25. One benchmark run in some dozens, and one of VIrage's,
+which cuts the start in the same places, ended 5.5 s in at a breakpoint of the title's own
+(`<exe>+0x31f50`). It is in the function that takes room in one of the rings the title puts its
+shader descriptors in; the ring's limit was still 0. The caller was the first draws' job, binding a
+global block's table: it asks for room only when the block's contents have changed since. In six
+starts looked at, that first bind came 0.6 to 1.0 s before the rings were set up (the function at
+`<exe>+0xcc8170`, which sets the pointer at `<exe>+0x77ae3a8` last), and none of them had anything to
+ask for. No start of the game itself, with nothing left out, is known to have stopped there.
+
+The set-up does not wait for that job: with the first bind held back on purpose, the rings were there
+787 ms later and the run went on to its end. So a thread that asks too early waits for them.
+
+Used by: `tempo_game::benchmark::Benchmark::descriptors`, `tempo::benchmark::descriptors`
+
 ## Two equal runs differ by up to 4 %, and the card's clock is part of it
 
 Source: measured 2026-12-24 (RTX 4090 with the driver's settings as installed, Ryzen 7 9800X3D,

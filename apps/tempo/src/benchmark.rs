@@ -52,6 +52,9 @@ const STORY_FRAMES: u32 = 30;
 const PINNED_FOR: Duration = Duration::from_millis(250);
 /// The title is given so long to have its world there, not counting the time shaders are made.
 const START: Duration = Duration::from_secs(180);
+/// A thread that asks for room for descriptors before the title set their rings up waits for it
+/// so long: they came within a second of the first draws' (docs/notes/benchmark.md).
+const RINGS: Duration = Duration::from_secs(30);
 /// A character this near a place is there, in metres.
 const THERE: f32 = 5.0;
 const TRAVEL: Duration = Duration::from_secs(20);
@@ -110,10 +113,14 @@ pub fn fresh_storage(title: &Path) -> Result<PathBuf> {
 
 type StartScript = unsafe extern "C" fn(u64, usize) -> u64;
 type ScriptCall = unsafe extern "C" fn(usize, usize, u32, usize, usize, u32) -> i64;
+type Descriptors = unsafe extern "C" fn(u32, u32, u32) -> u64;
 
 static TABLE: Mutex<Option<&'static Benchmark>> = Mutex::new(None);
 static START_SCRIPT: AtomicUsize = AtomicUsize::new(0);
 static SCRIPT_CALL: AtomicUsize = AtomicUsize::new(0);
+static DESCRIPTORS: AtomicUsize = AtomicUsize::new(0);
+/// Where the title's pointer that says its descriptor rings are set up is.
+static DESCRIPTORS_READY: AtomicUsize = AtomicUsize::new(0);
 static DIRECTOR: Mutex<Option<Director>> = Mutex::new(None);
 
 /// In place of the title's function that starts a script: the opening's are refused, as when a
@@ -157,6 +164,39 @@ unsafe extern "C" fn script_call(
     result
 }
 
+/// In place of the title's function that takes room for descriptors: that, once their rings are
+/// set up. Until then it would stop the title.
+unsafe extern "C" fn descriptors(size: u32, align: u32, ring: u32) -> u64 {
+    // SAFETY: a pointer of the title's data, in its image for as long as the process lives.
+    let ready = unsafe { &*(DESCRIPTORS_READY.load(Ordering::Relaxed) as *const AtomicUsize) };
+    if ready.load(Ordering::Acquire) == 0 {
+        rings_awaited(ready, size, ring);
+    }
+    // SAFETY: the title's function as it was, with what it was called with.
+    unsafe {
+        let original: Descriptors = std::mem::transmute(DESCRIPTORS.load(Ordering::Acquire));
+        original(size, align, ring)
+    }
+}
+
+#[cold]
+fn rings_awaited(ready: &AtomicUsize, size: u32, ring: u32) {
+    let since = Instant::now();
+    while ready.load(Ordering::Acquire) == 0 && since.elapsed() < RINGS {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    tracing::info!(
+        "benchmark: {size:#x} bytes of descriptors were asked of ring {ring} before it was set up: \
+         waited {} ms, {}",
+        since.elapsed().as_millis(),
+        if ready.load(Ordering::Acquire) == 0 {
+            "and it still is not"
+        } else {
+            "and it is now"
+        }
+    );
+}
+
 /// Makes the title at `base` a benchmark's: before it runs. `data` is the data directory the
 /// report goes to, `settings` the player's settings file.
 pub fn install(
@@ -169,7 +209,8 @@ pub fn install(
     let table = tempo_game::benchmark::table(blake3_hex)
         .context("the benchmark does not know this version of the game")?;
     // SAFETY: the table is of this exact image (its hash), mapped at `base`, whose code does not
-    // run yet; the bytes are compared first. `script_call` has the signature of what it replaces.
+    // run yet; the bytes are compared first. `script_call` and `descriptors` have the signatures
+    // of what they replace.
     unsafe {
         for c in table.changes {
             tempo_loader::patch(base + c.rva, c.old, c.new)?;
@@ -180,6 +221,14 @@ pub fn install(
             table.script_call.rip_relative,
             script_call as *const () as usize,
             &SCRIPT_CALL,
+        )?;
+        DESCRIPTORS_READY.store(base + table.descriptors_ready, Ordering::Relaxed);
+        tempo_loader::detour(
+            base + table.descriptors.rva,
+            table.descriptors.entry,
+            table.descriptors.rip_relative,
+            descriptors as *const () as usize,
+            &DESCRIPTORS,
         )?;
     }
     *TABLE.lock().unwrap_or_else(PoisonError::into_inner) = Some(table);
