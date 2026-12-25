@@ -21,6 +21,10 @@
 # thin whole-program optimization over 16 units: with the counts, the `dist` profile's one unit
 # did not end (docs/notes/release-pgo.md).
 #
+# libdeflate, which every streamed file goes through, is built with clang where there is one, and
+# decodes some 5 % faster for it (crates/tempo-deflate/build.rs): a `clang-cl` in the path, or an
+# LLVM unpacked in `local\tools\llvm`.
+#
 # The replacement shaders (`shaders\replace\`) are translations of the title's own programs, so
 # their compiled form is not packaged; the layer translates those programs itself.
 
@@ -34,6 +38,14 @@ $target = 'x86_64-pc-windows-msvc'
 $work = Join-Path $root 'target\pgo'
 $raw = Join-Path $work 'raw'
 $counted = Join-Path $work 'tempo.profdata'
+if (-not $env:TEMPO_DEFLATE_CC) {
+    $clang = Join-Path $root 'local\tools\llvm\bin\clang-cl.exe'
+    if (Test-Path $clang) {
+        $env:TEMPO_DEFLATE_CC = $clang
+    } elseif (-not (Get-Command clang-cl -ErrorAction SilentlyContinue)) {
+        Write-Warning 'no clang-cl: libdeflate is built with the C compiler there is, some 5 % slower'
+    }
+}
 $kept = if ($Install) { Join-Path $Install 'tempo-before-training.exe' } else { '' }
 
 # A build of `tempo` alone with `flags` in RUSTFLAGS beside the ones every package's program has,
