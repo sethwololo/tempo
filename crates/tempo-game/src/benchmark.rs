@@ -29,6 +29,13 @@ pub struct Benchmark {
     /// `script_call(thread, function, argc, args, ret, retc)`: runs a function of a script. After
     /// the outermost one of a thread returns, script functions can be called on it.
     pub script_call: Function,
+    /// `descriptors(size, align, ring) -> address`: takes room in one of the rings the title puts
+    /// its shader descriptors in. Asked before the rings are set up it stops the title, and with
+    /// the start-up phases of [`Benchmark::changes`] cut short a recording thread can be there
+    /// first (docs/notes/benchmark.md).
+    pub descriptors: Function,
+    /// A pointer the title sets last of all when it sets the rings up, 0 until then.
+    pub descriptors_ready: usize,
     /// `(owner: *mut u32)`: the script that would own what is made now, 0 for none. A camera is
     /// made only where there is one.
     pub owner: usize,
@@ -139,6 +146,15 @@ const TABLES: &[Benchmark] = &[Benchmark {
         ],
         rip_relative: &[],
     },
+    descriptors: Function {
+        rva: 0x4E3_19C0,
+        // sub rsp, 28h; mov eax, edx; mov [rsp+20h], r8d
+        entry: &[
+            0x48, 0x83, 0xEC, 0x28, 0x89, 0xD0, 0x44, 0x89, 0x44, 0x24, 0x20,
+        ],
+        rip_relative: &[],
+    },
+    descriptors_ready: 0x77A_E3A8,
     owner: 0x4F6_1E80,
     mode: 0xAAE_3B70,
     mode_now_at: 0x40,
