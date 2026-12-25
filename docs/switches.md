@@ -96,7 +96,7 @@ start.
 | `TEMPO_XESS_JITTER=negate` | XeSS is given the title's jitter with its sign turned, to look for a sign slip (`crate::xess`). |
 | `TEMPO_PERF_OVERLAY` | The performance overlay's level at the start, over the settings' row: `off`, `compact`, `standard` or `detailed` (`0` and `1`, the earlier values, are off and standard). `off` keeps the benchmark's own figures off its picture too. F9 goes through the levels. |
 | `TEMPO_D3D12_ADAPTER` | The host card: its index, or a part of its name in any case, in place of the default adapter. |
-| `TEMPO_CORES` | Thread placement: `smt` (the default: `fast`, with the frame-critical threads on the first hardware thread of the fast cores and the threads the title runs low free of the binding, `docs/bandaid.md`), `fast` (the title's threads on the host's better cores), `title` (the title's masks passed on), `free` (nothing bound). |
+| `TEMPO_CORES` | Thread placement: `smt` (the default: `fast`, with the frame-critical threads on the first hardware thread of the fast cores and the threads the title runs low free of the binding, `docs/bandaid.md`; the same as `fast` where the cores are all alike, `docs/notes/thread-placement.md`), `fast` (the title's threads on the host's better cores), `title` (the title's masks passed on), `free` (nothing bound). |
 | `TEMPO_SUBRENDER_WORKERS` | Recording threads, 6 to 8 (5 leaves the title's count). |
 | `TEMPO_ALIAS_SHARE=1` or `0` | The title's alias pool shares host memory between its resources, or not, whatever the card's budget. |
 | `TEMPO_RT_POSITIONS_MB` | The ray-tracing positions pool, in MiB (1 to 4095). |
@@ -214,8 +214,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_EXEC_ORDER=1` | At the title's execute, its lists still waiting for translation go to the front of the line, in the execute's order. |
 | `TEMPO_PLACE=demand` | The layer's worker pools (translators, storage, the audio decoder) live on the slow cores; a worker a critical thread waits for is raised to the title's level and the fast cores until its item is done. |
 | `TEMPO_XLATE_CLASS=fast` | Translating threads on the fast cores at normal priority, always. |
-| `TEMPO_XLATE_LEVEL=title` or `above` | Translating threads at the title's top worker level at all times (`above`: one step over it). |
-| `TEMPO_XLATE_PRIO=below` or `lowest` | Translating threads below normal priority, so the title's threads get a processor first; normal while an execute waits. |
+| `TEMPO_XLATE_LEVEL=0` | On by default: the translating threads run at the title's top worker level from the first list on. `0`: at normal priority, raised while an execute waits, for an A/B (`docs/notes/thread-placement.md`). |
 | `TEMPO_BEHIND=1` | On by default (`off` turns it off). Submissions sent ahead go through a line of their own thread: the title runs at most `TEMPO_BEHIND_FRAMES` (1) presents ahead of what is sent, and a submission returns once at most `TEMPO_BEHIND_DEPTH` (64) are in the line; `TEMPO_BEHIND_PRIORITY=1` raises the line's thread. |
 | `TEMPO_BEHIND_LATE=0` | On by default; needs `TEMPO_BEHIND` and `TEMPO_DEFER_PIECE` above 0 (and not in a diagnostics build). `0` turns it off. The title's ExecuteCommandLists does not wait for its lists' translation: a list's close makes the rest of its notes its last piece, the pieces not yet run go to the line with the submission, and the line's thread runs or waits for them. The title's next frame begins once they have all run. |
 | `TEMPO_LATE_MOST` | The most host lists in the air before the submitting thread waits for fewer. |

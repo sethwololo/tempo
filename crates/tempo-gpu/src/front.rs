@@ -269,6 +269,11 @@ fn class_sets() -> &'static (Vec<u32>, Vec<u32>) {
 // prefer the siblings and the slower classes, so no primary runs anything but frame-critical work. CPU sets only (a
 // preference the scheduler keeps where it can), no mask; nothing on a host without a second hardware thread on its
 // fast cores.
+//
+// Nothing either on a host whose cores are all of one class under one third-level cache: with no slower cores to go
+// to, the threads kept to the siblings get no room of their own there, only fewer places. On an 8-core PC five of
+// the title's workers stood ready with no processor 12 to 28 % of the time so, against 2 to 6 % of the others
+// (docs/notes/thread-placement.md).
 
 /// The sets of [`smt_on`]: (whole fast class, siblings and slower classes, the primaries' processor numbers).
 struct SmtSets {
@@ -302,6 +307,7 @@ fn smt_sets() -> &'static Option<SmtSets> {
             .collect();
         // (id, logical processor, core, class)
         let mut sets: Vec<(u32, u8, u8, u8)> = Vec::new();
+        let mut caches: Vec<u8> = Vec::new();
         let mut at = 0usize;
         while at + 20 <= bytes.len() {
             let size =
@@ -315,10 +321,14 @@ fn smt_sets() -> &'static Option<SmtSets> {
             if kind == 0 && group == 0 && p < 64 && (!masked || (allowed >> p) & 1 == 1) {
                 let id = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap_or_default());
                 sets.push((id, p, bytes[at + 15], bytes[at + 18]));
+                caches.push(bytes[at + 16]);
             }
             at += size;
         }
         let high = sets.iter().map(|s| s.3).max()?;
+        if sets.iter().all(|s| s.3 == high) && caches.iter().all(|&c| c == caches[0]) {
+            return None;
+        }
         let mut cores: Vec<u8> = sets.iter().filter(|s| s.3 == high).map(|s| s.2).collect();
         cores.sort_unstable();
         cores.dedup();
@@ -360,7 +370,8 @@ fn smt_sets() -> &'static Option<SmtSets> {
     })
 }
 
-/// `TEMPO_CORES=smt`, read once; false on a host without a second hardware thread on its fast cores.
+/// `TEMPO_CORES=smt`, read once; false on a host without a second hardware thread on its fast cores, and on one whose
+/// cores are all alike.
 pub(crate) fn smt_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -369,7 +380,7 @@ pub(crate) fn smt_on() -> bool {
         if asked {
             tracing::info!(
                 on,
-                host = smt_sets().as_ref().map_or("no second hardware threads on the fast cores", |s| s.said.as_str()),
+                host = smt_sets().as_ref().map_or("cores all alike, or no second hardware threads on the fast ones", |s| s.said.as_str()),
                 "bandaid: TEMPO_CORES=smt: the title's frame-critical threads prefer the fast cores whole (an ideal \
                  processor on a primary), every other thread of the title's and the layer's throughput threads the \
                  siblings and the slower classes"
@@ -797,29 +808,12 @@ static PLACED: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 /// `TEMPO_PLACE=all`.
 static TRANSLATORS_TOO: AtomicBool = AtomicBool::new(false);
 
-/// A translating thread: placed as [`critical`] only with `TEMPO_PLACE=all`. With `TEMPO_XLATE_PRIO=below|lowest`
-/// (off by default; for when the title's recording threads and job pools stand ready with no processor much
-/// of their runnable time) it runs at THREAD_PRIORITY_BELOW_NORMAL (-1) or THREAD_PRIORITY_LOWEST (-2): the title's
-/// threads are given a processor first, the translations take what is left (the efficient cores' idle time among it).
+/// A translating thread: placed as [`critical`] only with `TEMPO_PLACE=all`. Its priority is [`xlate_level_now`]'s.
 pub(crate) fn translator() {
     let _ = place_plan();
     if TRANSLATORS_TOO.load(Relaxed) {
         critical();
     }
-    static PRIO: OnceLock<i32> = OnceLock::new();
-    let prio = *PRIO.get_or_init(|| {
-        let p = match std::env::var("TEMPO_XLATE_PRIO").as_deref().map(str::trim) {
-            Ok("below") => -1,
-            Ok("lowest") => -2,
-            _ => 0,
-        };
-        if p != 0 {
-            tracing::info!(
-                "deferred lists: translating threads at priority {p} (TEMPO_XLATE_PRIO)"
-            );
-        }
-        p
-    });
     if xlate_fast() {
         // bandaid (`TEMPO_XLATE_CLASS=fast`): the fast class, normal priority, always.
         let ids = highest_sets();
@@ -833,12 +827,7 @@ pub(crate) fn translator() {
         // SAFETY: this thread's pseudo handle and ids the host listed.
         unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), ids.as_ptr(), ids.len() as u32) };
     }
-    if prio != 0 || chain_mode() != 0 || slow_first() {
-        if prio != 0 {
-            // SAFETY: this thread's pseudo handle and a documented priority.
-            let ok = unsafe { SetThreadPriority(GetCurrentThread(), prio) } != 0;
-            PLACED[2 + usize::from(!ok)].fetch_add(1, Relaxed);
-        }
+    if chain_mode() != 0 || slow_first() {
         // A handle another thread may raise it with ([`boost`]): THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION.
         // SAFETY: plain calls.
         let handle = unsafe { OpenThread(0x0060, 0, GetCurrentThreadId()) };
@@ -849,7 +838,6 @@ pub(crate) fn translator() {
                 .1
                 .push(handle);
         }
-        XLATE_PRIO.store(prio, Relaxed);
         BOOSTING.store(true, Relaxed);
     }
 }
@@ -868,31 +856,20 @@ pub(crate) fn xlate_fast() -> bool {
     })
 }
 
-/// bandaid (`TEMPO_XLATE_LEVEL=title|above`, off by default): the translating threads run at the title's
-/// top worker level (the level `TEMPO_CHAIN_PRIO=title` finds from the title's own threads and raises them to during
-/// an execute's wait) at all times, never lowered; `above` one step over it (capped at THREAD_PRIORITY_HIGHEST). In
-/// heavy scenes the translators can be off their cores half their working time, mostly preempted by the
-/// title's job pools. At their level they share the processor round robin instead. 0 off, 1 title, 2 above.
-pub(crate) fn xlate_level_mode() -> u8 {
-    static MODE: OnceLock<u8> = OnceLock::new();
-    *MODE.get_or_init(|| {
-        let m = match std::env::var("TEMPO_XLATE_LEVEL").as_deref().map(str::trim) {
-            Ok("title") => 1,
-            Ok("above") => 2,
-            _ => 0,
-        };
-        if m != 0 {
-            tracing::info!("deferred lists: translating threads at the title's top worker level{} at all times (TEMPO_XLATE_LEVEL)", if m == 2 { " + 1" } else { "" });
-        }
-        m
-    })
+/// `TEMPO_XLATE_LEVEL` (on by default): the translating threads run at the title's top worker level (the one
+/// `TEMPO_CHAIN_PRIO=title` finds from the title's own threads) from the first list on. Below it they are preempted by
+/// the title's job pools, which never leave a processor idle in a heavy scene, and the card waits for their lists: a
+/// frame is 1.5 ms longer. Off, a wait raises them for as long as it lasts ([`boost`]), and one that makes a piece
+/// ([`chain_thread`]) stays raised, so they got there one by one in the first minutes of a session
+/// (docs/notes/thread-placement.md).
+fn xlate_level_on() -> bool {
+    tempo_switch::flag!("TEMPO_XLATE_LEVEL", on)
 }
 
-/// [`xlate_level_mode`]: the calling translating thread put at the level now (set only when the level found
+/// [`xlate_level_on`]: the calling translating thread put at the level now (set only when the level found
 /// changed). Called before each job.
 pub(crate) fn xlate_level_now() {
-    let mode = xlate_level_mode();
-    if mode == 0 {
+    if !xlate_level_on() {
         return;
     }
     thread_local!(static SET: std::cell::Cell<i32> = const { std::cell::Cell::new(i32::MIN) });
@@ -900,71 +877,68 @@ pub(crate) fn xlate_level_now() {
     if level == i32::MIN {
         return;
     }
-    let want = (level.max(0) + i32::from(mode == 2)).min(2);
+    let want = level.clamp(0, 2);
     if SET.get() != want {
         SET.set(want);
         // SAFETY: this thread's pseudo handle and a documented relative priority.
         let ok = unsafe { SetThreadPriority(GetCurrentThread(), want) } != 0;
         PLACED[2 + usize::from(!ok)].fetch_add(1, Relaxed);
-        tracing::info!(
+        tracing::debug!(
             level = want,
             "deferred lists: a translating thread at the title's level (TEMPO_XLATE_LEVEL)"
         );
     }
 }
 
-/// Translators' handles are kept for [`boost`] (`TEMPO_XLATE_PRIO` or `TEMPO_CHAIN_PRIO`).
+/// Translators' handles are kept for [`boost`].
 static BOOSTING: AtomicBool = AtomicBool::new(false);
 
-/// `TEMPO_XLATE_PRIO`'s priority (0: off); the waits that raised the translators now, and their handles.
-static XLATE_PRIO: AtomicI32 = AtomicI32::new(0);
+/// The waits that raised the translators now, and their handles.
 static BOOST: std::sync::Mutex<(u32, Vec<isize>)> = std::sync::Mutex::new((0, Vec::new()));
 static BOOSTS: AtomicU64 = AtomicU64::new(0);
 
-/// A title thread waits for a list a translating thread is translating (`crate::defer::settle` at an execute): with
-/// `TEMPO_XLATE_PRIO` the translating threads run at normal priority until every such wait has ended (`up` false).
+/// A title thread waits for a list a translating thread is translating (`crate::defer::settle` at an execute): until
+/// every such wait has ended (`up` false) the translating threads prefer the fast class ([`slow_first`]) and, where
+/// they are not at the title's level anyway ([`xlate_level_on`]), run at the chain's ([`boost_level`]).
 pub(crate) fn boost(up: bool) {
     // (`TEMPO_PLACE=demand`: only the translator a wait needs is raised, `crate::defer`.)
     if !BOOSTING.load(Relaxed) || demand_on() {
         return;
     }
-    let prio = XLATE_PRIO.load(Relaxed);
     let high = boost_level();
+    let raising = high != 0 && !xlate_level_on();
     let moving = slow_first() && !xlate_fast();
-    if prio == high && !moving {
-        return;
-    }
-    // (`TEMPO_XLATE_LEVEL`: the translators stay at their level; a boost would lower them after.)
-    if xlate_level_mode() != 0 && !moving {
+    if !raising && !moving {
         return;
     }
     let mut b = BOOST.lock().unwrap_or_else(|e| e.into_inner());
-    let set = if up {
+    let turned = if up {
         b.0 += 1;
-        (b.0 == 1).then_some(high)
+        b.0 == 1
     } else {
         b.0 = b.0.saturating_sub(1);
-        (b.0 == 0).then_some(prio)
+        b.0 == 0
     };
-    if let Some(p) = set {
-        if p == high {
-            BOOSTS.fetch_add(1, Relaxed);
-        }
-        let ids = if p == high {
-            highest_sets()
-        } else {
-            throughput_sets()
-        };
-        for &h in &b.1 {
-            // SAFETY: handles opened with the right to set the priority (which grants the CPU sets' too); ids the
-            // host listed.
-            unsafe {
-                if prio != high {
-                    SetThreadPriority(h, p);
-                }
-                if moving {
-                    SetThreadSelectedCpuSets(h, ids.as_ptr(), ids.len() as u32);
-                }
+    if !turned {
+        return;
+    }
+    if up {
+        BOOSTS.fetch_add(1, Relaxed);
+    }
+    let ids = if up {
+        highest_sets()
+    } else {
+        throughput_sets()
+    };
+    for &h in &b.1 {
+        // SAFETY: handles opened with the right to set the priority (which grants the CPU sets' too); ids the
+        // host listed.
+        unsafe {
+            if raising {
+                SetThreadPriority(h, if up { high } else { 0 });
+            }
+            if moving {
+                SetThreadSelectedCpuSets(h, ids.as_ptr(), ids.len() as u32);
             }
         }
     }
@@ -1515,13 +1489,11 @@ pub(crate) fn line() {
     } else {
         places
     };
-    let places = if XLATE_PRIO.load(Relaxed) != 0 {
-        format!(
-            "{places}; translating threads raised for an execute's wait {} times since the last line",
-            BOOSTS.swap(0, Relaxed)
-        )
-    } else {
-        places
+    let places = match BOOSTS.swap(0, Relaxed) {
+        0 => places,
+        n => format!(
+            "{places}; translating threads raised for an execute's wait {n} times since the last line"
+        ),
     };
     let places = if placed.iter().any(|&p| p != 0) {
         format!(
