@@ -454,7 +454,7 @@ fn launcher_samples() {
 fn a_run(taken: &str, share: f32) -> tempo_core::benchmark::Report {
     use tempo_core::benchmark::{Report, Scene, System};
     let scenes = [
-        ("nightclub", 14.0, 18.5, 17.8, 5_900),
+        ("pool", 14.0, 18.5, 17.8, 10_300),
         ("neon", 14.0, 17.2, 16.6, 7_400),
         ("rain", 14.0, 16.0, 13.1, 5_100),
         ("noon", 14.0, 12.4, 12.1, 4_600),

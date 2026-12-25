@@ -15,8 +15,6 @@ pub use crate::overlay::perf::Scene as Shown;
 static ON: AtomicBool = AtomicBool::new(false);
 /// The output's width and height as of the last present, in one word.
 static OUTPUT: AtomicU64 = AtomicU64::new(0);
-/// The draws of a frame in the frame-rate line's last second.
-static DRAWS: AtomicU32 = AtomicU32::new(0);
 /// The card's clock as last read, in MHz.
 static CLOCK: AtomicU32 = AtomicU32::new(0);
 static TAKING: Mutex<Option<Taking>> = Mutex::new(None);
@@ -60,11 +58,6 @@ pub fn on() -> bool {
 pub fn output() -> [u32; 2] {
     let size = OUTPUT.load(Relaxed);
     [(size >> 32) as u32, size as u32]
-}
-
-/// The draws of a frame, over about the last second.
-pub fn draws() -> u32 {
-    DRAWS.load(Relaxed)
 }
 
 /// The card's clock in MHz as last read; 0 before that, or where Windows does not say.
@@ -252,12 +245,11 @@ pub(crate) fn frame(now: Instant, took: Option<Duration>, size: [u32; 2]) {
 }
 
 /// The frame-rate line's last second: a frame took `frame_ms`, the card was idle for `idle_ms`
-/// of it, the submitting thread waited `stood_ms` of it for the card, and it had `draws`.
-pub(crate) fn second(frame_ms: f64, idle_ms: f64, stood_ms: f64, draws: u32) {
+/// of it, and the submitting thread waited `stood_ms` of it for the card.
+pub(crate) fn second(frame_ms: f64, idle_ms: f64, stood_ms: f64) {
     if !on() {
         return;
     }
-    DRAWS.store(draws, Relaxed);
     let mut taking = taking();
     let Some(t) = &mut *taking else { return };
     if !std::mem::replace(&mut t.let_go, true) {

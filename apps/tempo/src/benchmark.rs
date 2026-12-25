@@ -61,10 +61,6 @@ const TRAVEL: Duration = Duration::from_secs(20);
 const ASK_AGAIN: Duration = Duration::from_secs(6);
 /// The way flown once under the card, so that what is seen from it is loaded and its shaders made.
 const PREVIEW: f32 = 3.0;
-/// How long a scene's people are waited for past its time to settle, and how long they are given
-/// once they are there: they come at a time of the title's own (docs/notes/benchmark.md).
-const PEOPLE: f32 = 75.0;
-const CAME: Duration = Duration::from_secs(4);
 /// The picture without the card before the frames count.
 const LEAD: Duration = Duration::from_millis(700);
 /// Between the player's character let go and the teleport: with both in one frame, the title's
@@ -382,8 +378,6 @@ enum Stage {
         since: Instant,
         /// Since when no shader is waited for.
         made: Option<Instant>,
-        /// Since when its people are there.
-        came: Option<Instant>,
         /// Since when the picture is not drawn from where the camera was put.
         astray: Option<Instant>,
     },
@@ -571,7 +565,6 @@ impl Director {
                     Stage::Settle {
                         since: now,
                         made: None,
-                        came: None,
                         astray: None,
                     }
                 } else {
@@ -585,7 +578,6 @@ impl Director {
             Stage::Settle {
                 since,
                 made,
-                came,
                 astray,
             } => {
                 self.say(shaders);
@@ -596,9 +588,9 @@ impl Director {
                 if astray.is_some_and(|t| now - t > ASTRAY) {
                     return self.begin_again(now);
                 }
-                let (seconds, settle, crowd) = {
+                let (seconds, settle) = {
                     let scene = &self.scenes[self.current];
-                    (scene.seconds, scene.settle, scene.crowd)
+                    (scene.seconds, scene.settle)
                 };
                 let preview = gone.as_secs_f32() / PREVIEW;
                 self.look(if preview < 1.0 {
@@ -610,21 +602,8 @@ impl Director {
                 // (a time of its own for each scene, the same in every run: the streets fill as
                 // it goes)
                 let past = gone.as_secs_f32() - PREVIEW - settle;
-                // (with fewer people asked for, a frame may never have so many draws)
-                let crowd = crowd.filter(|_| tempo_hle::population::people() >= 1.0);
-                let came = came
-                    .or_else(|| (still && measure::draws() >= crowd.unwrap_or(0)).then_some(now));
-                let ready = made.is_some_and(|t| now - t > Duration::from_secs(1))
-                    && past > 0.0
-                    && (crowd.is_none() || came.is_some_and(|t| now - t > CAME) || past > PEOPLE);
+                let ready = made.is_some_and(|t| now - t > Duration::from_secs(1)) && past > 0.0;
                 if ready {
-                    if crowd.is_some() && came.is_none() {
-                        tracing::warn!(
-                            "benchmark: the people of scene {} did not come: {} draws a frame",
-                            self.current + 1,
-                            measure::draws()
-                        );
-                    }
                     tracing::info!(
                         "benchmark: scene {} ({}) is ready after {:.1} s, at {} o'clock",
                         self.current + 1,
@@ -639,7 +618,6 @@ impl Director {
                     Stage::Settle {
                         since,
                         made,
-                        came,
                         astray,
                     }
                 }

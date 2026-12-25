@@ -1,14 +1,13 @@
 # The benchmark's scenes (`scenes.rs` says how they are written). A change here is another set:
 # a result is compared only with those of the same scenes.
 
-scene nightclub
-hour 22
+scene pool
+hour 13
 weather sunny
 seconds 14
-settle 12
-crowd 5600
-at -774.4 469.5 14.7 170 -9
-at -774.4 466.0 14.7 250 -9
+at 2055.0 1560.0 9.0 60 -4 0
+at 2053.8 1567.0 8.7 57 -4 6
+at 2050.0 1591.0 7.6 71 -5 14
 
 scene neon
 hour 22
