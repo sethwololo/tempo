@@ -91,6 +91,12 @@ card was at 60 to 66 degrees and about half its power, so neither was what held 
 does it is not known. With `nvidia-smi` reading the clock beside them, two runs stayed at 2,775 to
 2,790 MHz throughout. So each scene keeps its mean clock, and the page says where it fell.
 
+The 1 % low of one short scene says little: 14 s are some 800 frames, and their worst 1 % is eight of
+them. Eighteen runs of one dense scene with one program (2026-12-25) gave averages of 57.1 to 61.6 fps
+and 1 % lows of 32.9 to 43.0. Three good runs in a row looked like the effect of a tool that had been
+closed, and alternating runs with and without it showed none. To compare long frames, alternate the
+runs and count the frames past one and a half times the median over all of them.
+
 Used by: `tempo_gpu::benchmark::clock`, `tempo_core::benchmark::Report::slowed`, the launcher's
 `NOISE`
 
