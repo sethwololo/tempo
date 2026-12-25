@@ -13,6 +13,8 @@ pub struct Launch<'a> {
     /// In MB.
     pub card_budget: Option<u64>,
     pub profile: Option<&'a str>,
+    /// The run is a benchmark's, of these scenes.
+    pub benchmark: Option<crate::benchmark::Asked>,
 }
 
 pub fn run(
@@ -28,6 +30,7 @@ pub fn run(
         stream_budget,
         card_budget,
         profile,
+        benchmark,
     } = launch;
     use std::sync::Arc;
     use tempo_hle::{HleResolver, HostPolicy};
@@ -89,7 +92,14 @@ pub fn run(
     let wanted = |dll: &str| title_dll(&resolver.host, dll);
     let title_dir = exe.parent().unwrap_or(Path::new("."));
     let title = tempo_core::title::Title::beside(title_dir);
-    let storage = cfg.data_subdir(&format!("{}/storage", title.folder_name()))?;
+    // The layer's settings file for the title is the player's in a benchmark too; the title's own
+    // storage and saves are not.
+    let folder = cfg.data_subdir(&title.folder_name())?;
+    let settings = folder.join("settings.ini");
+    let storage = match &benchmark {
+        Some(_) => crate::benchmark::fresh_storage(&folder)?,
+        None => cfg.data_subdir(&format!("{}/storage", title.folder_name()))?,
+    };
     println!(
         "title          {:08X}, storage {} ({} MB)",
         title.id,
@@ -220,7 +230,7 @@ pub fn run(
     // Which processors title threads run on, before anything starts one.
     tempo_hle::modules::placement::start();
     // The settings file before the hooks that read it.
-    tempo_hle::settings::load(tempo_hle::runtime::title().settings_file());
+    tempo_hle::settings::load(settings.clone());
     // An output wider than 16:9 (`TEMPO_RESOLUTION=3440x1440`, 2560x1080,
     // 5120x1440, a monitor's own size) is made the title's own display mode,
     // with the back-buffer block sized for it; 16:9 sizes go as before.
@@ -283,6 +293,9 @@ pub fn run(
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
+    if let Some(asked) = benchmark {
+        crate::benchmark::install(&hash, image.base(), asked, cfg.data_dir.clone(), &settings)?;
+    }
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

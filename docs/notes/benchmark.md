@@ -1,0 +1,91 @@
+# The benchmark
+
+`tempo benchmark` takes the title straight into its world and flies a camera of ours through it.
+Offsets here are of the one build it knows (executable BLAKE3 `b99f876b74d4a77f…`, version
+1.0.2.1) and stand in `tempo_game::benchmark`. How VIrage does it was the lead:
+[VIrage](https://github.com/VIrage-bench/VIrage) 0.7.3 (GPL-3.0-or-later), `crates/virage/src`.
+
+## With its opening's scripts refused, the title stands in its story's world with nothing pressed
+
+Source: VIrage's `boot.rs`; observed 2026-12-24. With the two waits of the start for its front
+end's pages passed, the call that puts those pages up left out and five scripts refused by the
+hash of their names, a title with an empty storage folder is in its story, the player's character
+able to move, 15 s after its program starts (RTX 4090, Ryzen 7 9800X3D, shaders already made). The
+mode's object holds the same number at 0x40 (the mode it is in) and 0x48 (the one it was asked for)
+from then on.
+
+Used by: `tempo_game::benchmark::Benchmark`, `tempo::benchmark::install`
+
+## A script function takes one call: its arguments and results are cells of eight bytes
+
+Source: [ScriptHook VI's NativeDB](https://github.com/modpapi/scripthook-vi) (CC BY 4.0), by VIrage's
+`natives.rs`, and for the puddles VISE's table (MIT); observed 2026-12-24, each
+call used here did what its name says. The call holds a pointer to the arguments, a pointer to the
+results and their two counts. An entity is two cells; a vector is two, x and y in the first and z in
+the second; a float is a cell's low half. They can be called on a thread that runs the title's
+scripts, right after the outermost function of one returned.
+
+Used by: `tempo::benchmark::script`
+
+## A camera belongs to the script that was running when it was made, and goes with it
+
+Source: observed 2026-12-24. Made where the title names no owner (the function at `<exe>+0x4f61e80`
+writes 0), no camera comes back. In one run of several scenes the picture came from elsewhere at the
+second scene, though the camera was placed each frame; another run of the same scenes kept its
+camera throughout. So the benchmark compares where the picture was drawn from with where the camera
+was put, and makes the camera anew when they part.
+
+Used by: `tempo::benchmark::Director::begin_again`
+
+## A weather is asked for by the hash of its name, and what is read back is a forecast
+
+Source: observed 2026-12-24: `sunny` gives a clear sky and `rain` rain at once (the names are
+VIrage's and VISE's). The function that names the next weather went on reading the same few hashes
+(`57F53C65`, `631A746F`) whatever was asked, in VIrage's own records too, so it does not say whether
+the weather asked for is there. Rain asked for so leaves the streets dry for as long as a scene lasts:
+the puddles have a level of their own, 0 to 1.
+
+Used by: `tempo::benchmark::scenes`
+
+## The player's character is let go some frames before it is taken elsewhere
+
+Source: observed 2026-12-24. With the character unfrozen and the title's teleport asked for in one
+frame, the title once read through a null pointer on a thread of its physics (`<exe>+0x4e5984b`,
+walking the contacts of a group of bodies at rest), on the fifth of five travels. With half a second
+between the two, eighteen travels of up to 9 km in one run passed. VIrage, too, lets go of it at the
+end of a pass and asks for the teleport frames later.
+
+Used by: `tempo::benchmark::LEAVE`
+
+## Two equal runs differ by up to 4 %, and the card's clock is part of it
+
+Source: measured 2026-12-24 (RTX 4090 with the driver's settings as installed, Ryzen 7 9800X3D,
+3840x2160, every option at its default, the PC untouched). Five runs of the eight scenes gave 60.5,
+58.1, 58.4, 59.1 and 58.3 fps. A scene's own rate moved more: 52.7 to 59.1 in `noon`, 44.7 to 52.1
+in `drive`, 1 to 9 % in the others. The 1 % low went from 27.0 to 33.1 and the 0.1 % low from 13.9
+to 24.5, being a few frames each. The page dims a change of about that size. Two more, with
+`nightclub` waiting for its people and the card's clock steady, gave 60.2 and 59.5.
+
+In some runs, for several seconds that are not the same ones each time, a frame takes 15 to 50 %
+longer with much the same draws, and the layer's passes whose work is fixed get 10 to 25 % dearer
+with it. In one such run Windows' reading of the card's clock (`D3DKMTQueryAdapterInfo`, an engine's
+`D3DKMT_NODE_PERFDATA`) went from 2,790 MHz at the start of `nightclub` to 1,980 ten seconds later,
+and was back at 2,790 only at the end of `rain`; a frame of `nightclub` went from 18 to 21 ms. The
+card was at 60 to 66 degrees and about half its power, so neither was what held it; why the driver
+does it is not known. With `nvidia-smi` reading the clock beside them, two runs stayed at 2,775 to
+2,790 MHz throughout. So each scene keeps its mean clock, and the page says where it fell.
+
+Used by: `tempo_gpu::benchmark::clock`, `tempo_core::benchmark::Report::slowed`, the launcher's
+`NOISE`
+
+## A place with a crowd of its own gets it at a time of the title's choosing
+
+Source: observed 2026-12-24, in thirty visits of about 25 s to the place of the scene `nightclub` and
+nine runs that begin there. Its people were there within ten seconds of arriving in a quarter of the
+visits, came later in some (once after 58 s) and did not come before the visit ended in half of them,
+whatever the hour (22, 23 or 0), whether the camera looked at the floor or up from it, and whether
+the player's character was held there unseen or left loose and visible. They come all at once: the
+draws of a frame go from 2,500 to 5,000 to between 5,300 and 8,800, the fewest with the Series S's
+settings and every option low. So that scene waits until a frame has the draws its people make.
+
+Used by: `tempo::benchmark::scenes` (`crowd`), `tempo::benchmark::PEOPLE`

@@ -1,4 +1,4 @@
-//! The performance overlay's picture: a [`Reading`] painted at one of the three levels, with
+//! The performance overlay's picture: a [`Reading`] painted at one of its levels, with
 //! the theme's fonts and colours, on a ground the frame shows through.
 //!
 //! Sizes are in points, of which the corner panels' scale makes pixels
@@ -12,7 +12,7 @@ use tempo_theme::colour;
 use tempo_theme::text::{tr, trf};
 
 use super::super::{CORNER_INSET, Glass, corner_scale, paint_glass};
-use super::{Group, Level, Look, Reading, Vram};
+use super::{Filmed, Group, Level, Look, Reading, Vram};
 
 /// Around the content of the standard and the detailed level: at the sides, and above and below.
 const PAD: f32 = 15.0;
@@ -32,6 +32,10 @@ const TICKS_H: f32 = 7.0;
 const COMPACT_MOST: (f32, f32) = (740.0, STRIP);
 const STANDARD_MOST_H: f32 = 300.0;
 const DETAILED_MOST_H: f32 = 760.0;
+const BENCHMARK_MOST_H: f32 = 480.0;
+/// The scene's name at the head of the benchmark's level, and the line of how far it is.
+const SCENE: f32 = 17.0;
+const DONE_H: f32 = 3.0;
 /// A row of a name and its figure: its height, and its baseline below its top.
 const ROW: f32 = 26.0;
 const ROW_BASE: f32 = 18.0;
@@ -320,6 +324,7 @@ pub(super) fn paint(reading: &Reading, look: Look, output: (u32, u32)) -> Glass 
         Level::Compact => COMPACT_MOST,
         Level::Standard => (WIDE, STANDARD_MOST_H),
         Level::Detailed => (WIDE, DETAILED_MOST_H),
+        Level::Benchmark => (WIDE, BENCHMARK_MOST_H),
     };
     let scale = scale_for(look, output, most);
     let pixels = |points: f32| (points * scale).ceil() as u32;
@@ -340,8 +345,7 @@ pub(super) fn paint(reading: &Reading, look: Look, output: (u32, u32)) -> Glass 
             let pen = Pen { painter, scale };
             let took = match look.level {
                 Level::Compact => compact(&pen, reading),
-                Level::Standard => column(&pen, reading, false),
-                Level::Detailed => column(&pen, reading, true),
+                level => column(&pen, reading, level),
             };
             painter.set(
                 under,
@@ -469,14 +473,37 @@ fn bar_row(
     row(pen, (x0, x1), y, label, figure)
 }
 
-/// The standard level, and `detailed` the detailed one, which goes on where it ends: the title's
-/// rate, large, with the rate frame generation presents at (or a frame's time) at the right; the
+/// The head of the benchmark's level: the scene's name, which one it is of how many, and a line
+/// filled as far as it is. Where it ends.
+fn scene(pen: &Pen, s: &Filmed, (x0, x1): (f32, f32)) -> f32 {
+    let base = PAD_Y + 15.0;
+    pen.left(x0, base, &[(Face::Bold, SCENE, colour::IVORY, &s.name)]);
+    let which = format!("{}/{}", s.number, s.of);
+    pen.right(x1, base, &[unit(&which)]);
+    let top = base + 10.0;
+    pen.fill(x0, top, x1, top + DONE_H, TRACK);
+    if s.done > 0.0 {
+        pen.fill(
+            x0,
+            top,
+            x0 + s.done * (x1 - x0),
+            top + DONE_H,
+            colour::AMBER,
+        );
+    }
+    top + DONE_H
+}
+
+/// The standard level; the detailed one, which goes on where it ends; and the benchmark's, under
+/// its scene: the title's rate, large, with the rate frame generation presents at (or a frame's time) at the right; the
 /// graph; the lows; the card's and the processor's time a frame and how busy each is; and
 /// memory. The size it takes.
-fn column(pen: &Pen, r: &Reading, detailed: bool) -> egui::Vec2 {
+fn column(pen: &Pen, r: &Reading, level: Level) -> egui::Vec2 {
     let x = (PAD, WIDE - PAD);
+    let detailed = level == Level::Detailed;
+    let filmed = r.filmed.as_ref().filter(|_| level == Level::Benchmark);
     let (rate, ms) = r.rate.unwrap_or((f32::NAN, f32::NAN));
-    let base = PAD_Y + 33.0;
+    let base = filmed.map_or(PAD_Y, |s| scene(pen, s, x) + 7.0) + 33.0;
     let after = pen.rate(x.0, base, HEAD, rate);
     pen.left(after + 7.0, base, &[name("fps")]);
     match r.shown {
@@ -501,8 +528,11 @@ fn column(pen: &Pen, r: &Reading, detailed: bool) -> egui::Vec2 {
     let two = |pen: &Pen, y: f32, label: &str, figure: &str, of: &str| {
         row(pen, x, y, label, &[value(figure), unit(of)])
     };
+    if let Some(s) = filmed {
+        y = two(pen, y, tr("benchmark.average"), &whole(s.average), " fps");
+    }
     y = two(pen, y, tr("overlay.perf.1_low"), &low(0), " fps");
-    if detailed {
+    if detailed || filmed.is_some() {
         y = two(pen, y, tr("overlay.perf.0_1_low"), &low(1), " fps");
         let longest = r.lows.map_or("-".to_owned(), |l| time(l[2]));
         y = two(pen, y, tr("overlay.perf.longest_frame"), &longest, " ms");
@@ -525,6 +555,15 @@ fn column(pen: &Pen, r: &Reading, detailed: bool) -> egui::Vec2 {
                 unit(&format!("{:>5}", percent(busy))),
             ],
         );
+        if let Some(s) = filmed.filter(|s| label == "GPU" && s.clock > 0) {
+            y = two(
+                pen,
+                y,
+                tr("benchmark.card_clock"),
+                &s.clock.to_string(),
+                " MHz",
+            );
+        }
     }
     if let Some(v) = r.vram.as_ref().filter(|_| !detailed) {
         let ink = use_ink(v.used, v.budget);
@@ -739,6 +778,14 @@ mod tests {
             pipelines: 18_422,
             making: 8,
             queued: 131,
+            filmed: Some(Filmed {
+                name: tr("benchmark.scenes.drive").to_owned(),
+                number: 8,
+                of: 8,
+                done: 0.62,
+                average: 57.3,
+                clock: 2775,
+            }),
         }
     }
 
@@ -751,7 +798,12 @@ mod tests {
         }
     }
 
-    const LEVELS: [Level; 3] = [Level::Compact, Level::Standard, Level::Detailed];
+    const LEVELS: [Level; 4] = [
+        Level::Compact,
+        Level::Standard,
+        Level::Detailed,
+        Level::Benchmark,
+    ];
 
     #[test]
     fn the_overlay_s_ids_are_texts() {
@@ -770,7 +822,7 @@ mod tests {
             let scale = scale_for(look, output, (1.0, 1.0));
             (glass.width as f32 / scale, glass.height as f32 / scale)
         });
-        let [compact, standard, detailed] = sizes;
+        let [compact, standard, detailed, benchmark] = sizes;
         assert!(
             compact.0 < COMPACT_MOST.0 && compact.1 <= STRIP + 1.0,
             "{compact:?}"
@@ -785,6 +837,10 @@ mod tests {
             "{detailed:?}"
         );
         assert!(detailed.1 > 2.0 * standard.1 && standard.1 > compact.1);
+        assert!(
+            benchmark.0 == standard.0 && benchmark.1 < BENCHMARK_MOST_H,
+            "{benchmark:?}"
+        );
     }
 
     #[test]
@@ -902,10 +958,16 @@ mod tests {
                 (&with_generation, Level::Compact),
                 (&sample(), Level::Standard),
                 (&with_generation, Level::Detailed),
+                (&sample(), Level::Benchmark),
             ] {
                 let glass = paint(reading, look(level, 0.75), output);
+                // The benchmark's beside the others.
+                let (x, top) = match level {
+                    Level::Benchmark => (24 + (WIDE * 1.5) as u32 * output.1 / 1080, 90),
+                    _ => (24, y),
+                };
                 for (i, &[r, g, b, a]) in glass.pixels.iter().enumerate() {
-                    let (px, py) = (24 + i as u32 % glass.width, y + i as u32 / glass.width);
+                    let (px, py) = (x + i as u32 % glass.width, top + i as u32 / glass.width);
                     if px >= output.0 || py >= output.1 {
                         continue;
                     }
@@ -914,7 +976,9 @@ mod tests {
                     *under =
                         image::Rgba([over(r, under[0]), over(g, under[1]), over(b, under[2]), 255]);
                 }
-                y += glass.height + 24;
+                if level != Level::Benchmark {
+                    y += glass.height + 24;
+                }
             }
             // (a PPM: the workspace's `image` writes no format one can look at)
             let (w, h) = (output.0.min(1100), y.min(output.1));

@@ -76,3 +76,18 @@ pub fn init() {
         )
         .try_init();
 }
+/// The local date and time, for the name of a log or of a benchmark's result:
+/// `2026-12-08 21-30-05`. Such names sort as their times do.
+pub fn stamp() -> String {
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    // SAFETY: writes the structure it is given.
+    let t = unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        t
+    };
+    format!(
+        "{:04}-{:02}-{:02} {:02}-{:02}-{:02}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    )
+}

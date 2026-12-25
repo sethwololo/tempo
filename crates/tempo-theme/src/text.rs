@@ -509,9 +509,16 @@ mod tests {
 
     #[test]
     fn every_id_is_shown_by_some_code() {
-        // The settings' ids are made from their tables (`tempo_game::settings::shown`); the
-        // launcher's tests hold those to the tables. Every other is written in a source.
-        const MADE: [&str; 4] = ["settings.", "pages.", "sections.", "choices."];
+        // The settings' ids are made from their tables (`tempo_game::settings::shown`), and the
+        // benchmark's scenes' from the list of scenes; the launcher's tests and `tempo`'s hold
+        // those to the tables. Every other is written in a source.
+        const MADE: [&str; 5] = [
+            "settings.",
+            "pages.",
+            "sections.",
+            "choices.",
+            "benchmark.scenes.",
+        ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut all = String::new();
         sources(&root.join("apps"), &mut all);

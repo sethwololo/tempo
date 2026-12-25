@@ -1,5 +1,6 @@
 //! Shared plumbing for every tempo crate and tool.
 //!
+//! * [`benchmark`]: a benchmark run's result, for the run and the launcher.
 //! * [`config`]: where the user's files live (never inside the repository).
 //! * [`folders`]: where the player put the folders the layer writes in.
 //! * [`policy`]: the runtime half of rule #1, refusing to write
@@ -20,6 +21,7 @@
 //! * [`switch`]: on/off and word-valued environment variables (larpcity
 //!   174ff25).
 
+pub mod benchmark;
 pub mod config;
 pub mod folders;
 pub mod logging;

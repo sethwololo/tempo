@@ -209,6 +209,7 @@ fn every_page_is_laid_out_in_the_least_window() {
         Page::Play,
         Page::Settings,
         Page::Mods,
+        Page::Benchmark,
         Page::System,
         Page::Logs,
         Page::Profiles,
@@ -446,6 +447,102 @@ fn launcher_samples() {
     w.picture("least-settings");
     preset_samples();
     profile_samples();
+    benchmark_samples();
+}
+
+/// A made-up run of the benchmark, its frames `share` as long as another's: no measurement.
+fn a_run(taken: &str, share: f32) -> tempo_core::benchmark::Report {
+    use tempo_core::benchmark::{Report, Scene, System};
+    let scenes = [
+        ("nightclub", 14.0, 18.5, 17.8, 5_900),
+        ("neon", 14.0, 17.2, 16.6, 7_400),
+        ("rain", 14.0, 16.0, 13.1, 5_100),
+        ("noon", 14.0, 12.4, 12.1, 4_600),
+        ("beach", 12.0, 10.8, 7.9, 2_300),
+        ("house", 14.0, 11.6, 8.2, 2_700),
+        ("wild", 12.0, 14.9, 8.8, 3_100),
+        ("drive", 15.0, 13.3, 13.0, 4_800),
+    ];
+    let scenes = scenes.map(
+        |(id, seconds, frame, processor, draws): (&str, f32, f32, f32, u32)| {
+            let (mut frames, mut at) = (Vec::new(), 0.0f32);
+            while at < seconds * 1000.0 {
+                let n = frames.len() as f32;
+                let sway = 1.0 + 0.09 * (n / 71.0).sin() + 0.05 * (n / 13.0).cos();
+                let held = if frames.len() % 331 == 200 { 2.1 } else { 1.0 };
+                let took = frame * share * sway * held;
+                frames.push((took * 1000.0) as u32);
+                at += took;
+            }
+            Scene {
+                id: id.to_owned(),
+                frames,
+                card_ms: frame * share * 0.93,
+                processor_ms: processor * share,
+                card_clock: if draws > 5_000 { 2_310 } else { 2_745 },
+                draws,
+                card_memory: 9_800_000_000,
+                card_budget: 23_000_000_000,
+                memory: 14_200_000_000,
+                ..Default::default()
+            }
+        },
+    );
+    Report {
+        taken: taken.to_owned(),
+        tempo: "0.6.3".to_owned(),
+        set: "sample".to_owned(),
+        system: System {
+            card: "NVIDIA GeForce RTX 4070".to_owned(),
+            driver: "616.02".to_owned(),
+            card_memory: 12 << 30,
+            processor: "AMD Ryzen 5 7600 6-Core Processor".to_owned(),
+            threads: 12,
+            memory: 32 << 30,
+            windows: 26200,
+        },
+        output: [3840, 2160],
+        settings: [("upscaler", "dlss"), ("upscaler_mode", "balanced")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .to_vec(),
+        scenes: scenes.to_vec(),
+    }
+}
+
+fn benchmark_samples() {
+    let mut w = Window::new("benchmark-samples", CHANGED);
+    w.app.page = Page::Benchmark;
+    w.picture("benchmark-none");
+    w.app.measuring = true;
+    w.app.game.state = State::Running {
+        since: Instant::now(),
+    };
+    w.picture("benchmark-running");
+    w.app.measuring = false;
+    w.app.game = Default::default();
+    a_run("2026-12-24 18-05-10", 1.0).write(&w.data).unwrap();
+    w.app.benchmark.look_again();
+    w.picture("benchmark-one");
+    a_run("2026-12-24 21-40-33", 0.91).write(&w.data).unwrap();
+    w.app.benchmark.look_again();
+    w.size = (1120, 1500);
+    w.point(pos2(600.0, 330.0));
+    w.picture("benchmark-two");
+    w.size = (980, 600);
+    w.picture("least-benchmark");
+}
+
+/// The benchmark's page alone, as [`launcher_samples`] writes it.
+#[test]
+#[ignore = "writes pictures to look at"]
+fn launcher_benchmark_samples() {
+    if let Some(language) = std::env::var(text::VARIABLE)
+        .ok()
+        .and_then(|code| text::Language::from_code(&code))
+    {
+        text::set(language);
+    }
+    benchmark_samples();
 }
 
 /// A folder is moved from its page, and the launcher goes on with it there: `cargo test -p

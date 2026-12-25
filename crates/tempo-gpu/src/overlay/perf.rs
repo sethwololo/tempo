@@ -14,6 +14,10 @@
 //!   host pipelines made and being made, and the card's memory by what the
 //!   layer keeps in it (`crate::hostmem`).
 //!
+//! The benchmark has a level of its own ([`film`]), whatever the player's is: the scene and how
+//! far it is, the rate and the graph, the average and the lows of the scene's own frames, the
+//! card's clock with its time, and the two memories.
+//!
 //! The level it starts at, its corner, its size and how much of the frame
 //! shows through are rows of the settings (`tempo_game::settings`), which
 //! give them here ([`ask_level`], [`ask_corner`], [`ask_scale`],
@@ -48,9 +52,10 @@ pub(crate) enum Level {
     Compact,
     Standard,
     Detailed,
+    Benchmark,
 }
 
-/// The level shown: 0 none, 1 compact, 2 standard, 3 detailed.
+/// The level shown: 0 none, 1 compact, 2 standard, 3 detailed, 4 the benchmark's.
 static LEVEL: AtomicU32 = AtomicU32::new(0);
 /// Its corner (0 top left, 1 top right, 2 bottom left, 3 bottom right), its
 /// size as a part of the corner panels' own, and how opaque its ground is
@@ -76,7 +81,8 @@ fn look() -> Option<Look> {
         0 => return None,
         1 => Level::Compact,
         2 => Level::Standard,
-        _ => Level::Detailed,
+        3 => Level::Detailed,
+        _ => Level::Benchmark,
     };
     Some(Look {
         level,
@@ -92,16 +98,47 @@ fn look() -> Option<Look> {
 }
 
 /// Shows the overlay at `level` (0 none, 1 compact, 2 standard, 3 detailed)
-/// from the next of the title's frames on.
+/// from the next of the title's frames on. A benchmark's run has its own.
 pub fn ask_level(level: u32) {
+    if !crate::benchmark::on() {
+        put_level(level.min(3));
+    }
+}
+
+fn put_level(level: u32) {
     // Under the sampler's lock, so that an overlay being read as it is
     // hidden is not shown after.
     let mut sampler = sampler::lock();
-    LEVEL.store(level.min(3), Ordering::Release);
+    LEVEL.store(level, Ordering::Release);
     CHANGED.store(true, Ordering::Release);
     if level == 0 {
         *sampler = None;
         super::hide_corner();
+    }
+}
+
+/// The scene the benchmark films.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scene {
+    /// Its name in the player's words, and which one it is of how many.
+    pub name: String,
+    pub number: usize,
+    pub of: usize,
+    pub seconds: f32,
+}
+
+static SCENE: std::sync::Mutex<Option<(Scene, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Shows the benchmark's level for `scene`, whose frames begin with the next, or shows none.
+pub(crate) fn film(scene: Option<Scene>) {
+    // (a run by a script that has the overlay off has none here either)
+    let off = |v: String| matches!(v.trim(), "off" | "0");
+    let shows = scene.is_some() && !std::env::var("TEMPO_PERF_OVERLAY").is_ok_and(off);
+    put_level(0);
+    *SCENE.lock().unwrap_or_else(|e| e.into_inner()) =
+        scene.map(|s| (s, std::time::Instant::now()));
+    if shows {
+        put_level(4);
     }
 }
 
@@ -142,6 +179,11 @@ pub(crate) fn presented_more(n: u64) {
 /// A swap chain present was made.
 pub(crate) fn presented() {
     PRESENTS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The pictures given to a swap chain so far.
+pub(crate) fn presents() -> u64 {
+    PRESENTS.load(Ordering::Relaxed)
 }
 
 /// The frame line's figures of its last second, as f32 bits (NaN before
@@ -352,6 +394,20 @@ pub(crate) struct Vram {
     pub(crate) groups: Vec<(Group, u64)>,
 }
 
+/// The benchmark's scene at one refresh.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Filmed {
+    pub(crate) name: String,
+    pub(crate) number: usize,
+    pub(crate) of: usize,
+    /// How much of it is done, 0 to 1.
+    pub(crate) done: f32,
+    /// The rate of its frames so far.
+    pub(crate) average: f32,
+    /// The card's clock in MHz; 0 where it is not known.
+    pub(crate) clock: u32,
+}
+
 /// The overlay's figures at one refresh. A time is in milliseconds; a figure
 /// not known yet is NaN.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -388,6 +444,7 @@ pub(crate) struct Reading {
     pub(crate) pipelines: u64,
     pub(crate) making: u64,
     pub(crate) queued: u64,
+    pub(crate) filmed: Option<Filmed>,
 }
 
 /// The card's memory by group: `pools` (the layer's, with their bytes) and
@@ -415,8 +472,8 @@ mod sampler {
     use std::time::{Duration, Instant};
 
     use super::{
-        BUSY, CHANGED, COPIED, CPU_MS, GPU_MS, IDLE_MS, LEVEL, Ordering, PRESENTS, Reading, Vram,
-        cpu_share, draw, groups, look,
+        BUSY, CHANGED, COPIED, CPU_MS, Filmed, GPU_MS, IDLE_MS, LEVEL, Ordering, PRESENTS, Reading,
+        SCENE, Vram, cpu_share, draw, groups, look,
     };
     use crate::hostmem::Place;
 
@@ -591,6 +648,18 @@ mod sampler {
                 pipelines: made + loaded,
                 making: if waiting > 0 { making } else { 0 },
                 queued: waiting.saturating_sub(making),
+                filmed: SCENE
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .map(|(scene, began)| Filmed {
+                        name: scene.name.clone(),
+                        number: scene.number,
+                        of: scene.of,
+                        done: (began.elapsed().as_secs_f32() / scene.seconds).min(1.0),
+                        average: self.minute.len() as f32 * 1000.0 / self.minute_ms,
+                        clock: crate::benchmark::clock_now(),
+                    }),
             }
         }
     }

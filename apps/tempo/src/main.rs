@@ -4,6 +4,7 @@
 //! the user's cache directory (outside the repository).
 
 mod agility;
+mod benchmark;
 mod census;
 mod check;
 mod copyback;
@@ -166,44 +167,17 @@ enum Command {
         mnemonics: bool,
     },
     /// Prepare, map and bind a title executable; with --execute, run it.
-    Run {
+    Run(RunArgs),
+    /// Measure the title in a few scenes of it with the settings the player
+    /// has, and write the result for the launcher (`<data>/benchmarks`). It
+    /// starts straight into its world, needs no key, and leaves the player's
+    /// saves alone; Escape ends it.
+    Benchmark {
         exe: PathBuf,
-        /// What unimplemented imports do when called.
-        #[arg(long, value_enum, default_value_t = Unimplemented::Trap)]
-        unimplemented: Unimplemented,
-        /// Disable host pass-through (everything must be implemented by us).
-        #[arg(long)]
-        strict: bool,
-        /// Actually start the title. Without it, stop after binding.
-        #[arg(long)]
-        execute: bool,
-        /// The console model the title sees (device type, memory). Without it, what
-        /// `TEMPO_CONSOLE` says (the settings file's `console` gives it), else Series X.
-        #[arg(long, value_enum)]
-        console: Option<Console>,
-        /// The title's budget for streamed memory (texture levels and
-        /// geometry) in MB, in place of the one it sets for the console it
-        /// sees: for a card with less memory than that console. Lower
-        /// only; the title drops levels to fit. Without it, what `TEMPO_STREAM_BUDGET` says
-        /// (the settings file's `stream_budget` gives it).
-        #[arg(long, value_name = "MB")]
-        stream_budget: Option<u64>,
-        /// The budget of the card's memory the layer goes by, in MB, in
-        /// place of the system's where it is lower: for a card other
-        /// programs share, or to run as a smaller card. Without it, what `TEMPO_CARD_BUDGET`
-        /// says (the settings file's `card_budget` gives it).
-        #[arg(long, value_name = "MB")]
-        card_budget: Option<u64>,
-        /// The player the title sees: a profile with its own XUID, gamertag
-        /// and saves, made on first use (`<data>/profiles.txt`). Without
-        /// it, the profile in use: the one the launcher or the game's picker
-        /// chose last, the default `Player` at first.
-        #[arg(long, value_name = "NAME")]
-        profile: Option<String>,
-        /// Arguments for the title, after `--` (it reads the whole command
-        /// line; a title that relaunches itself passes some).
-        #[arg(last = true)]
-        title_args: Vec<String>,
+        /// Scenes of one's own, in place of ours: a text as
+        /// `apps/tempo/src/benchmark/scenes.txt`.
+        #[arg(long, value_name = "FILE")]
+        scenes: Option<PathBuf>,
     },
     /// Check this computer against what the layer needs: the card and its
     /// driver, the Direct3D 12 runtime, the processor, Windows.
@@ -229,6 +203,47 @@ enum Command {
     /// Show the paths the environment gives (`TEMPO_GAME_DIR`,
     /// `TEMPO_CACHE_DIR`, `TEMPO_DATA_DIR`) and check them.
     Config,
+}
+
+#[derive(clap::Args)]
+struct RunArgs {
+    exe: PathBuf,
+    /// What unimplemented imports do when called.
+    #[arg(long, value_enum, default_value_t = Unimplemented::Trap)]
+    unimplemented: Unimplemented,
+    /// Disable host pass-through (everything must be implemented by us).
+    #[arg(long)]
+    strict: bool,
+    /// Actually start the title. Without it, stop after binding.
+    #[arg(long)]
+    execute: bool,
+    /// The console model the title sees (device type, memory). Without it, what
+    /// `TEMPO_CONSOLE` says (the settings file's `console` gives it), else Series X.
+    #[arg(long, value_enum)]
+    console: Option<Console>,
+    /// The title's budget for streamed memory (texture levels and
+    /// geometry) in MB, in place of the one it sets for the console it
+    /// sees: for a card with less memory than that console. Lower
+    /// only; the title drops levels to fit. Without it, what `TEMPO_STREAM_BUDGET` says
+    /// (the settings file's `stream_budget` gives it).
+    #[arg(long, value_name = "MB")]
+    stream_budget: Option<u64>,
+    /// The budget of the card's memory the layer goes by, in MB, in
+    /// place of the system's where it is lower: for a card other
+    /// programs share, or to run as a smaller card. Without it, what `TEMPO_CARD_BUDGET`
+    /// says (the settings file's `card_budget` gives it).
+    #[arg(long, value_name = "MB")]
+    card_budget: Option<u64>,
+    /// The player the title sees: a profile with its own XUID, gamertag
+    /// and saves, made on first use (`<data>/profiles.txt`). Without
+    /// it, the profile in use: the one the launcher or the game's picker
+    /// chose last, the default `Player` at first.
+    #[arg(long, value_name = "NAME")]
+    profile: Option<String>,
+    /// Arguments for the title, after `--` (it reads the whole command
+    /// line; a title that relaunches itself passes some).
+    #[arg(last = true)]
+    title_args: Vec<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -383,7 +398,15 @@ fn main() -> Result<()> {
     let dpi = dpi_aware();
     let cli = Cli::parse();
     let from_settings = match &cli.command {
-        Command::Run { exe, .. } => launch_settings(exe),
+        Command::Run(RunArgs { exe, .. }) => launch_settings(exe),
+        Command::Benchmark { exe, .. } => {
+            for (var, value) in benchmark::VARIABLES {
+                // SAFETY: before any thread of this process is started and before anything reads
+                // the environment (as `default_switches`).
+                unsafe { std::env::set_var(var, value) };
+            }
+            launch_settings(exe)
+        }
         _ => Vec::new(),
     };
     let safe = safe_mode();
@@ -484,56 +507,21 @@ fn main() -> Result<()> {
             };
             translate::run(paths, asked)
         }
-        Command::Run {
-            exe,
-            unimplemented,
-            strict,
-            execute,
-            console,
-            stream_budget,
-            card_budget,
-            profile,
-            title_args,
-        } => {
-            // What the command line leaves out, the variables say: the settings file's rows
-            // (`launch_settings`), or the environment.
-            let console = match console {
-                Some(console) => console,
-                None => asked("TEMPO_CONSOLE", |v| Console::from_str(v, true).ok())?
-                    .unwrap_or(Console::SeriesX),
-            };
-            let megabytes = |v: &str| match v {
-                "0" | "off" => Some(None),
-                v => v.parse::<u64>().ok().map(Some),
-            };
-            let stream_budget = match stream_budget {
-                Some(mb) => Some(mb),
-                None => asked("TEMPO_STREAM_BUDGET", megabytes)?.flatten(),
-            };
-            let card_budget = match card_budget {
-                Some(mb) => Some(mb),
-                None => asked("TEMPO_CARD_BUDGET", megabytes)?.flatten(),
-            };
-            if execute {
-                // Before the D3D12 device, NGX and Streamline are made in `run`.
-                mfg::load();
-                // Before the title's image is loaded.
-                mods::load();
-            }
-            run::run(
-                &exe,
-                unimplemented,
-                strict,
-                execute,
-                run::Launch {
-                    console,
-                    stream_budget,
-                    card_budget,
-                    profile: profile.as_deref(),
-                },
-                &title_args,
-            )
-        }
+        Command::Run(args) => run_title(args, None),
+        Command::Benchmark { exe, scenes } => run_title(
+            RunArgs {
+                exe,
+                unimplemented: Unimplemented::Trap,
+                strict: false,
+                execute: true,
+                console: None,
+                stream_budget: None,
+                card_budget: None,
+                profile: None,
+                title_args: Vec::new(),
+            },
+            Some(benchmark::Asked::read(scenes.as_deref())?),
+        ),
         Command::Precompile => precompile::run(),
         Command::Check => check::run(),
         Command::ProbeMemory { shader } => {
@@ -550,6 +538,61 @@ fn main() -> Result<()> {
         }
         Command::Config => show_config(),
     }
+}
+
+/// `tempo run`, and with `benchmark` `tempo benchmark`.
+fn run_title(args: RunArgs, benchmark: Option<benchmark::Asked>) -> Result<()> {
+    let RunArgs {
+        exe,
+        unimplemented,
+        strict,
+        execute,
+        console,
+        stream_budget,
+        card_budget,
+        profile,
+        title_args,
+    } = args;
+    // What the command line leaves out, the variables say: the settings file's rows
+    // (`launch_settings`), or the environment.
+    let console = match console {
+        Some(console) => console,
+        None => {
+            asked("TEMPO_CONSOLE", |v| Console::from_str(v, true).ok())?.unwrap_or(Console::SeriesX)
+        }
+    };
+    let megabytes = |v: &str| match v {
+        "0" | "off" => Some(None),
+        v => v.parse::<u64>().ok().map(Some),
+    };
+    let stream_budget = match stream_budget {
+        Some(mb) => Some(mb),
+        None => asked("TEMPO_STREAM_BUDGET", megabytes)?.flatten(),
+    };
+    let card_budget = match card_budget {
+        Some(mb) => Some(mb),
+        None => asked("TEMPO_CARD_BUDGET", megabytes)?.flatten(),
+    };
+    if execute {
+        // Before the D3D12 device, NGX and Streamline are made in `run`.
+        mfg::load();
+        // Before the title's image is loaded.
+        mods::load();
+    }
+    run::run(
+        &exe,
+        unimplemented,
+        strict,
+        execute,
+        run::Launch {
+            console,
+            stream_budget,
+            card_budget,
+            profile: profile.as_deref(),
+            benchmark,
+        },
+        &title_args,
+    )
 }
 
 fn show_config() -> Result<()> {

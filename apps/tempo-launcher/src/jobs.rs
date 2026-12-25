@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+pub use tempo_core::logging::stamp;
 
 /// Lines the log keeps in memory; the file has them all.
 const KEPT: usize = 50_000;
@@ -31,6 +32,18 @@ pub struct Launch<'a> {
 pub fn command(launch: &Launch) -> Command {
     let mut cmd = Command::new(launch.tempo);
     cmd.arg("run").arg(launch.game).arg("--execute");
+    with_settings(cmd, launch)
+}
+
+/// The command that measures the game with the player's settings; its result goes to the data
+/// directory (`tempo_core::benchmark`).
+pub fn benchmark(launch: &Launch) -> Command {
+    let mut cmd = Command::new(launch.tempo);
+    cmd.arg("benchmark").arg(launch.game);
+    with_settings(cmd, launch)
+}
+
+fn with_settings(mut cmd: Command, launch: &Launch) -> Command {
     cmd.env(tempo_core::restart::BY_LAUNCHER, "1");
     // What the layer reads only at its start, from the title's settings file (the launcher's
     // Settings page and the game's menu write it).
@@ -305,21 +318,6 @@ fn is_log_of(path: &Path, name: &str) -> bool {
     shaped && rest == name
 }
 
-/// The local date and time, for a log's name: `2026-12-08 21-30-05`.
-pub fn stamp() -> String {
-    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-    // SAFETY: writes the structure it is given.
-    let t = unsafe {
-        let mut t = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        t
-    };
-    format!(
-        "{:04}-{:02}-{:02} {:02}-{:02}-{:02}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,6 +415,26 @@ mod tests {
         assert_eq!(env(&cmd, "NO_COLOR").as_deref(), Some("1"));
         assert_eq!(env(&cmd, "TEMPO_UPSCALER"), None);
         assert_eq!(env(&cmd, "TEMPO_RESOLUTION"), None);
+    }
+
+    #[test]
+    fn a_benchmark_runs_the_same_game_with_the_same_settings() {
+        let launch = Launch {
+            tempo: Path::new(r"C:\tempo\tempo.exe"),
+            game: Path::new(r"C:\Games\title\game.exe"),
+            data: Path::new(r"C:\data"),
+        };
+        let cmd = benchmark(&launch);
+        assert_eq!(args(&cmd), ["benchmark", r"C:\Games\title\game.exe"]);
+        let settings = |c: &Command| {
+            let mut all: Vec<_> = c
+                .get_envs()
+                .map(|(k, v)| (k.to_owned(), v.map(ToOwned::to_owned)))
+                .collect();
+            all.sort();
+            all
+        };
+        assert_eq!(settings(&cmd), settings(&command(&launch)));
     }
 
     #[test]
