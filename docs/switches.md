@@ -32,6 +32,7 @@ looks like a slip, and with what became of it where it was a switch once (`tempo
 | `TEMPO_PANEL_SHADER_NAMES` | The file of program names the panels show (default `shader-names.tsv` beside the executable). |
 | `TEMPO_PANEL_SHADER_SOURCES` | The folder of `.hlsl` files whose names the panels show for programs (default `shaders\replace` of the build tree). |
 | `TEMPO_DEFLATE_SRC` | At build time: libdeflate's sources, in place of `third-party/libdeflate-1.27`. |
+| `TEMPO_DEFLATE_CC` | At build time: the C compiler libdeflate is built with. Unset, a `clang-cl` in the path, else the build's own. |
 | `TEMPO_OPUS_SRC` | At build time: Opus's sources, in place of `third-party/opus-1.5.2`. |
 | `TEMPO_XMA_STREAMS`, `TEMPO_XMA_REFERENCE` | For `tempo-formats`' XMA tests: saved input buffers with their context words, and reference decodes, made outside the repository. |
 
