@@ -8,8 +8,6 @@
 //! - `puddles <0 to 1>`: how full they are, whatever the weather was before;
 //! - `seconds <n>`: how long it is measured;
 //! - `settle <n>`: how long its place is given to fill before that;
-//! - `crowd <draws>`: the draws a frame has from its first place once its people are there, who
-//!   are waited for past `settle`;
 //! - `at <x> <y> <z> <heading> <pitch> [<second>]`: a place of the camera, where it looks in
 //!   degrees (heading 0 is north, 90 west; pitch above the horizon), and when it is there. The
 //!   first is there at the start and the last at the end; without its second, a place's is by
@@ -40,7 +38,6 @@ pub struct Scene {
     pub puddles: Option<f32>,
     pub seconds: f32,
     pub settle: f32,
-    pub crowd: Option<u32>,
     /// The way: each place and its second, in order, two at the least. Headings go on past a
     /// whole turn, so that from one to the next is the short way.
     way: Vec<(f32, Place)>,
@@ -103,7 +100,6 @@ impl Scene {
             puddles: None,
             seconds: 12.0,
             settle: 10.0,
-            crowd: None,
             way: Vec::new(),
         }
     }
@@ -209,7 +205,6 @@ pub fn read(text: &str) -> Result<Vec<Scene>, String> {
                 ("puddles", &[v]) if (0.0..=1.0).contains(&v) => scene.puddles = Some(v),
                 ("seconds", &[v]) => scene.seconds = v,
                 ("settle", &[v]) => scene.settle = v,
-                ("crowd", &[v]) if v >= 1.0 => scene.crowd = Some(v as u32),
                 ("at", &[x, y, z, heading, pitch, ref second @ ..]) if second.len() < 2 => {
                     times.push(second.first().copied());
                     scene.way.push((

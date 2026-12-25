@@ -99,8 +99,9 @@ Source: measured 2026-12-24 (RTX 4090 with the driver's settings as installed, R
 3840x2160, every option at its default, the PC untouched). Five runs of the eight scenes gave 60.5,
 58.1, 58.4, 59.1 and 58.3 fps. A scene's own rate moved more: 52.7 to 59.1 in `noon`, 44.7 to 52.1
 in `drive`, 1 to 9 % in the others. The 1 % low went from 27.0 to 33.1 and the 0.1 % low from 13.9
-to 24.5, being a few frames each. The page dims a change of about that size. Two more, with
-`nightclub` waiting for its people and the card's clock steady, gave 60.2 and 59.5.
+to 24.5, being a few frames each. The page dims a change of about that size. Two more, with the
+people of the first scene (`nightclub` until 2026-12-25) waited for and the card's clock steady, gave
+60.2 and 59.5.
 
 In some runs, for several seconds that are not the same ones each time, a frame takes 15 to 50 %
 longer with much the same draws, and the layer's passes whose work is fixed get 10 to 25 % dearer
@@ -120,14 +121,19 @@ runs and count the frames past one and a half times the median over all of them.
 Used by: `tempo_gpu::benchmark::clock`, `tempo_core::benchmark::Report::slowed`, the launcher's
 `NOISE`
 
-## A place with a crowd of its own gets it at a time of the title's choosing
+## A nightclub's crowd comes at a time of the title's choosing, a hotel pool's is there on arrival
 
-Source: observed 2026-12-24, in thirty visits of about 25 s to the place of the scene `nightclub` and
-nine runs that begin there. Its people were there within ten seconds of arriving in a quarter of the
-visits, came later in some (once after 58 s) and did not come before the visit ended in half of them,
-whatever the hour (22, 23 or 0), whether the camera looked at the floor or up from it, and whether
-the player's character was held there unseen or left loose and visible. They come all at once: the
-draws of a frame go from 2,500 to 5,000 to between 5,300 and 8,800, the fewest with the Series S's
-settings and every option low. So that scene waits until a frame has the draws its people make.
+Source: observed 2026-12-24, in thirty visits of about 25 s to a nightclub's inside, a scene of the
+benchmark until 2026-12-25, and nine runs that begin there. Its people were there within ten seconds
+of arriving in a quarter of the visits, came later in some (once after 58 s) and did not come before
+the visit ended in half of them, whatever the hour (22, 23 or 0), whether the camera looked at the
+floor or up from it, and whether the player's character was held there unseen or left loose and
+visible. They come all at once: the draws of a frame go from 2,500 to 5,000 to between 5,300 and
+8,800, the fewest with the Series S's settings and every option low. The scene waited up to 75 s for
+them, and still began without them in some runs.
 
-Used by: `tempo::benchmark::scenes` (`crowd`), `tempo::benchmark::PEOPLE`
+By a hotel's pool the people are there with the place: 136 runs of one view of it (2026-12-25, 13
+o'clock, sunny, 1 to 8 s given to settle) all had 9,549 to 10,687 draws a frame. It is the scene
+`pool`, in the nightclub's place.
+
+Used by: `tempo::benchmark::scenes`

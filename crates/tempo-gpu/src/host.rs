@@ -9910,7 +9910,7 @@ impl Meter {
         crate::nullviews::line(frames);
         let (busy, idle, stood) = card_clock_line(frames, ms);
         crate::overlay::perf::second(busy, copy_mb, ms, idle, stood);
-        crate::benchmark::second(ms, idle, stood, draws as u32);
+        crate::benchmark::second(ms, idle, stood);
         crate::overlay::feed::second([
             ms, cpu, copy_ms, gpu, back_ms, copy_mb, back_mb, busy, draws,
         ]);
