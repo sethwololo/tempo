@@ -3204,7 +3204,7 @@ dependencies = [
 
 [[package]]
 name = "tempo"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -3319,7 +3319,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-launcher"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "blake3",
