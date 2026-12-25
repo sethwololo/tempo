@@ -19,15 +19,23 @@
 //! and 0.82 ms longer with 8, so with fewer than 12 a worker sleeps at once,
 //! as the title has it.
 //!
+//! Between two looks it gives its processor to any thread that stands ready
+//! for one: in a dense scene several do at every moment, and a worker with
+//! nothing to do kept them out for as long as it looked. Against a pause of
+//! the processor's, by turns (2026-12-25): 3.5 to 4 ms less processor time a
+//! frame, and the frame 0.06 and 0.12 ms shorter with 16 logical processors,
+//! 0.25 ms (0.01 to 0.45) with 12. With 8, looking stays a loss.
+//!
 //! After CoinTosser (`crates/hustler-pc/src/engine/jobs.rs`;
 //! GPL-3.0-or-later).
 
-use std::arch::x86_64::{_mm_pause, _rdtsc};
+use std::arch::x86_64::_rdtsc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use tempo_game::hooks::JobWorkers;
+use windows_sys::Win32::System::Threading::SwitchToThread;
 
 /// A pool of the title's workers, as far as it is read here.
 #[repr(C)]
@@ -184,9 +192,6 @@ fn looks(enough: bool) -> bool {
 /// # Safety
 /// `take` takes a job out of a pool.
 unsafe fn look_on(places: &Places, pool: &Pool, take: Take) -> usize {
-    /// Between two looks: about a tenth of a microsecond, in which the
-    /// processor is the neighbour's.
-    const PAUSES: u32 = 8;
     // SAFETY: the title's own, or none.
     let second = unsafe { pool.second.as_ref() };
     let begun = ticks();
@@ -204,9 +209,8 @@ unsafe fn look_on(places: &Places, pool: &Pool, take: Take) -> usize {
         if gone >= places.most || pool.runs.load(Relaxed) == 0 {
             break (0, gone);
         }
-        for _ in 0..PAUSES {
-            _mm_pause();
-        }
+        // SAFETY: a plain call. It comes back at once where nobody is ready.
+        unsafe { SwitchToThread() };
     };
     let what = if found != 0 {
         What::Found
