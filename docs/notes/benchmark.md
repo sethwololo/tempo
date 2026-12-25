@@ -8,13 +8,33 @@ Offsets here are of the one build it knows (executable BLAKE3 `b99f876b74d4a77fâ
 ## With its opening's scripts refused, the title stands in its story's world with nothing pressed
 
 Source: VIrage's `boot.rs`; observed 2026-12-24. With the two waits of the start for its front
-end's pages passed, the call that puts those pages up left out and five scripts refused by the
+end's pages passed, the call that puts those pages up left out and six scripts refused by the
 hash of their names, a title with an empty storage folder is in its story, the player's character
 able to move, 15 s after its program starts (RTX 4090, Ryzen 7 9800X3D, shaders already made). The
 mode's object holds the same number at 0x40 (the mode it is in) and 0x48 (the one it was asked for)
 from then on.
 
 Used by: `tempo_game::benchmark::Benchmark`, `tempo::benchmark::install`
+
+## One script of the opening has the title load round a place of its own, and models are read over and over
+
+Source: observed 2026-12-25 (`2163727E`, refused since). Left to run, it asks the title every 0.4 s,
+for one frame, to load what is round a fixed place below the city, by the script function at
+`<exe>+0x4a94550`: a second viewpoint, listed at `<exe>+0xab56fb0` beside the camera. A model near
+that place and far from the camera is then wanted in one detail for that frame and in another the
+next, so it is let go and read again, each about every 0.4 s, for as long as the benchmark runs. In a
+scene 200 m to 400 m from it (RTX 4090, Ryzen 7 9800X3D, 4K):
+
+| | with it | refused |
+|---|---|---|
+| inflated while the camera stands, MB/s (of them read before in the last minute) | 289 (251) | 95 (38) |
+| inflated while the camera goes at 37 m/s, MB/s (the same) | 472 (404) | 284 (220) |
+
+Inflating took about two processors' time there. The title played from a save never made the
+request in 65 s, and stood still at 8 to 16 MB/s, so results from before are slower than the game
+wherever that place is near.
+
+Used by: `tempo_game::benchmark::Benchmark`
 
 ## A script function takes one call: its arguments and results are cells of eight bytes
 
