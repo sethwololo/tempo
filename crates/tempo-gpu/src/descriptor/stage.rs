@@ -767,10 +767,12 @@ fn invalidate(start: u64, end: u64, buffer: bool) {
 /// store. While the count is the same, a slot `quick` gave for a record
 /// is the one it gives, and a view kept by address `take` found answers
 /// still (`crate::draw`'s `Built`: a table's list walked again when it
-/// moved). A set that ends clears its slots' owners uncounted, and a view
-/// kept by address let go as idle ([`sweep`]) ends uncounted: a slot a live
-/// list named shows the same view until the list ends ([`Live`]), and
-/// nothing met it, so the list's word for it stands.
+/// moved). A view kept by address let go as idle ([`sweep`]) is counted before it
+/// ends, so that a word kept from one list to the next under this count
+/// (`crate::tablefill::shared_words`) names no slot given back. A set that ends
+/// clears its slots' owners uncounted: a slot a live list named shows the same
+/// view until the list ends ([`Live`]), and nothing met it, so the list's word
+/// for it stands; no other list takes that word ([`Quick::carried`]).
 ///
 /// On a line of its own: the title's threads read it at every table they fill
 /// (`crate::fillwords`).
@@ -1235,6 +1237,38 @@ fn unranged(key: u64) -> Option<Arc<Kept>> {
         .remove(key)
 }
 
+/// The views of [`SHARED`] once more, for a look with no lock ([`by_address`]): each at the place
+/// its record's words give, where the last found or made of those that share it is. A view is put
+/// here while it is in its map and taken out where it leaves it, both with the map locked, so a
+/// view that ended is not here.
+static ADDRESSED: [AtomicPtr<Kept>; ADDRESSED_PLACES] =
+    [const { AtomicPtr::new(std::ptr::null_mut()) }; ADDRESSED_PLACES];
+const ADDRESSED_PLACES: usize = 1 << 14;
+
+fn addressed(key: u64) -> &'static AtomicPtr<Kept> {
+    let mut h = KeyHasher::default();
+    h.write_u64(key);
+    &ADDRESSED[(h.finish() >> 20) as usize % ADDRESSED_PLACES]
+}
+
+/// Takes `kept`, which left its map ([`SHARED`], locked), out of [`ADDRESSED`].
+fn unaddressed(kept: &Arc<Kept>) {
+    let place = Arc::as_ptr(kept).cast_mut();
+    // (Another view may be at the place by now.)
+    let _ = addressed(kept.key).compare_exchange(place, std::ptr::null_mut(), AcqRel, Relaxed);
+}
+
+/// The view kept by address under record words `key`, if it is found with no lock and answers.
+/// The caller is live in the order of lists ([`Live`]).
+fn by_address<'a>(key: u64) -> Option<&'a Kept> {
+    let kept = addressed(key).load(Acquire).cast_const();
+    if kept.is_null() {
+        return None;
+    }
+    let kept = live_ref(kept);
+    (kept.key == key && !kept.met.load(Acquire)).then_some(kept)
+}
+
 /// The map of [`SHARED`] the record `key` is in.
 fn shard(key: u64) -> &'static Mutex<Option<Map<Arc<Kept>>>> {
     let mut h = KeyHasher::default();
@@ -1271,14 +1305,17 @@ fn within(runs: &[(u64, u64)], start: u64, end: u64) -> bool {
 pub(crate) struct Quick {
     pub(crate) index: u32,
     pub(crate) texture: bool,
-    /// The slot was carried in the record (else the table answered).
+    /// The slot was carried in the record, of a view of per-frame memory: it is
+    /// that view's for the lists live now, and for no later one.
     pub(crate) carried: bool,
 }
 
 /// The slot of the view record `r` names, if a kept view of the table
-/// answers for it or it carries the slot of a view of per-frame memory
-/// whose set still has it: one load each. (A bind whose list named the
-/// slot already names it so; the first use in a list asks [`take`].)
+/// answers for it, it carries the slot of a view of per-frame memory
+/// whose set still has it (one load each), or a view kept by address is found
+/// for it ([`by_address`]). (A bind whose list named the
+/// slot already names it so; the first use in a list asks [`take`].) The caller
+/// is live in the order of lists ([`Live`]).
 pub(crate) fn quick(r: &Record) -> Option<Quick> {
     match r.generation >> KIND_SHIFT {
         0 => {
@@ -1300,7 +1337,14 @@ pub(crate) fn quick(r: &Record) -> Option<Quick> {
                     carried: true,
                 });
             }
-            let (i, generation) = carried_entry(r)?;
+            let Some((i, generation)) = carried_entry(r) else {
+                let kept = by_address(u64::from(r.generation) << 32 | u64::from(r.i))?;
+                return Some(Quick {
+                    index: kept.staged.index,
+                    texture: super::host::is_texture_view(&kept.view),
+                    carried: false,
+                });
+            };
             let key = PLACED_TABLE.key(i)?;
             let flags = (key >> 32) as u32;
             answers(key, generation).then_some(Quick {
@@ -1950,12 +1994,14 @@ fn take_placed(i: u32, generation: u32, make: bool) -> Got {
         // (A change that met its range said so on it, [`changed`].)
         if !found.met.load(Acquire) {
             touch(&found.used, now);
+            addressed(key).store(Arc::as_ptr(found).cast_mut(), Release);
             return Got::Staged(Taken::kept(found, Found::Fallback, false));
         }
         // Out of its map and its index, it ends.
         let stale = shared.remove(&key);
         let ranged = unranged(key);
         if let Some(stale) = stale {
+            unaddressed(&stale);
             retire(Ended::Kept(stale));
         }
         drop(ranged);
@@ -1998,7 +2044,9 @@ fn take_placed(i: u32, generation: u32, make: bool) -> Got {
             }
             kept.used.store(now, Relaxed);
             // (None is there: the map was found without one, under its lock.)
-            if let Some(was) = shared.insert(key, kept.clone()) {
+            let was = shared.insert(key, kept.clone());
+            addressed(key).store(Arc::as_ptr(&kept).cast_mut(), Release);
+            if let Some(was) = was {
                 retire(Ended::Kept(was));
             }
             Got::Staged(Taken::kept(&kept, Found::Fallback, true))
@@ -2523,6 +2571,7 @@ pub(crate) fn sweep() {
                 .map(|(key, _)| *key)
                 .collect();
             gone.extend(idle.iter().filter_map(|key| shared.remove(key)));
+            gone.iter().for_each(unaddressed);
             if gone.iter().any(|view| view.range.is_some())
                 && let Some(ranged) = RANGED_PLACED
                     .lock_par(tempo_tracy::locks::STAGE_RANGED)
@@ -2535,6 +2584,9 @@ pub(crate) fn sweep() {
                 );
             }
             count_n(N::LetGoPlaced, gone.len() as u64);
+        }
+        if !gone.is_empty() {
+            moved_now();
         }
         // Out of their map and its index, they end.
         retire_all(gone.into_iter().map(Ended::Kept));

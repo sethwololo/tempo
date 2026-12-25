@@ -25,6 +25,8 @@ use crate::object::This;
 use crate::pipeline::host::HostPipeline;
 use crate::tablefill::Described;
 
+mod by_words;
+
 /// A root argument as the title set it.
 #[derive(Debug, Clone, Default)]
 enum Root {
@@ -471,6 +473,11 @@ pub(crate) struct State {
     /// ([`promoted_constants`]): one copy a list for each, as every fill of
     /// the same bytes in a list reads them at the same time.
     promoted_fills: (u64, crate::host::FastMap<(u64, u32, u32), u64>),
+    /// The single slots of the host list's own that show tables' constants outside the heap view,
+    /// by the view heap, the title address and the size: one view a list for each, where its bytes
+    /// are the same for the whole list ([`Constants::At`]); under the list's id and the count of
+    /// changes of buffers' host copies (`crate::descriptor::stage::buffer_seq`).
+    constant_views: ((u64, u64), crate::host::FastMap<(usize, u64, u32), u32>),
     /// bandaid (the count of `TEMPO_PAR_PARTS`): per bind point (graphics, compute), whether a setter that a bind
     /// reads ran since its last bind, and what that bind stood under (host list, host pipeline, staged slots moved,
     /// frame, the list's refresh and texture-write counts).
@@ -908,6 +915,7 @@ impl State {
         }
         crate::host::Reuse::reuse(&mut self.persistent);
         self.singles.1.clear();
+        self.constant_views.1.clear();
         self.list_views.clear();
         self.tables_gone = true;
     }
@@ -1025,8 +1033,14 @@ struct Built {
     layout: u64,
     records: Vec<Option<[u64; 4]>>,
     /// By entry, the word given for it (`crate::fillwords`) that its word was found from
-    /// (`ASK`: found from its record).
+    /// (`ASK`: found from its record). Of a list built from words, the words, one a slot of the
+    /// table.
     given: Vec<u32>,
+    /// The list was built from words ([`by_words`]): of what is here for the entries it has
+    /// `given`, and `asks`, those found from their records whose work is owed again or may be
+    /// (as in `entries`).
+    by_words: bool,
+    asks: Vec<u32>,
     /// The entries and the bytes' slots of the list before, while a build
     /// reads them (kept for their room).
     before: Vec<u32>,
@@ -1077,8 +1091,7 @@ struct SlotTable {
     described: Described,
     built: Box<Built>,
     /// The words given for it where the title filled it (`crate::fillwords`): the low half of the
-    /// count of views moved they were found under, then a word per entry of its layout. Empty:
-    /// none given.
+    /// count of views moved they were found under, then a word per slot. Empty: none given.
     given: Vec<u32>,
 }
 
@@ -1109,6 +1122,8 @@ impl Built {
         reuse_built_vec(&mut self.bytes);
         reuse_built_vec(&mut self.records);
         reuse_built_vec(&mut self.given);
+        self.by_words = false;
+        reuse_built_vec(&mut self.asks);
         reuse_built_vec(&mut self.before);
         reuse_built_vec(&mut self.before_bytes);
         reuse_built_vec(&mut self.found);
@@ -1522,7 +1537,7 @@ fn piece_constants(list: &HostList, address: u64, size: u32) -> Option<Constants
     if !crate::host::read_title(from as *const u8, into) {
         return None;
     }
-    Some(Constants::At(buffer.to_owned(), offset))
+    Some(Constants::At(buffer.to_owned(), offset, true))
 }
 
 /// Where a draw reads the constants of a table's constant view
@@ -1533,7 +1548,9 @@ enum Constants {
     InHeap(u32),
     /// At this byte of a buffer of the host's, on 256 bytes with room for
     /// the view: a raw view is made of them at a slot of the list's own.
-    At(ID3D12Resource, u64),
+    /// Whether a later draw of the list reads the same bytes there: not of a
+    /// copy recorded into the list where the draw stands.
+    At(ID3D12Resource, u64, bool),
 }
 
 /// Where a table's constant view of `size` bytes at `address` reads its
@@ -1590,7 +1607,7 @@ fn table_constants(
                 u64::from(size),
                 Ask::sized(Who::TableCbv, u64::from(size)),
             );
-            return Some(Constants::At(shadow.buffer.clone(), offset));
+            return Some(Constants::At(shadow.buffer.clone(), offset, true));
         }
         #[cfg(feature = "diagnostics")]
         drawstat::add(drawstat::CONSTANTS_NOT_VIEWED, 1);
@@ -1635,7 +1652,7 @@ fn table_constants(
             .filter(|at| at.is_multiple_of(256))
         {
             crate::host::CARD_CONSTANTS.add(which, 1);
-            return Some(Constants::At(shadow.buffer.clone(), offset));
+            return Some(Constants::At(shadow.buffer.clone(), offset, true));
         } else {
             "not on 256 bytes of the host buffer's own bytes"
         };
@@ -1654,7 +1671,7 @@ fn table_constants(
         }
         drop(named);
         list.card_constants_at(shadow, address, u64::from(size))
-            .map(|(buffer, at)| Constants::At(buffer, at))
+            .map(|(buffer, at)| Constants::At(buffer, at, false))
     };
     if crate::host::late()
         && crate::host::flights_write(address as usize, address as usize + size as usize)
@@ -1693,7 +1710,7 @@ fn table_constants(
     );
     #[cfg(feature = "diagnostics")]
     drawstat::add(drawstat::CONSTANTS_FILLED, 1);
-    Some(Constants::At(buffer.to_owned(), offset))
+    Some(Constants::At(buffer.to_owned(), offset, true))
 }
 
 /// Diagnostics: the hash of the program of `pipeline` translated as `t`.
@@ -3023,6 +3040,7 @@ impl State {
             scratch,
             pipes_told: _,
             promoted_fills: _,
+            constant_views,
             bind_dirty,
             bind_key: _,
             memo,
@@ -3096,6 +3114,8 @@ impl State {
         }
         singles.0 = 0;
         singles.1.reuse();
+        constant_views.0 = (0, 0);
+        constant_views.1.reuse();
         list_views.reuse();
         *tables_gone = false;
         upload_blocks.reuse();
@@ -4421,20 +4441,27 @@ impl State {
         compute: bool,
         place: &tempo_shader::emit::PromotedCbv,
     ) -> Option<(u64, u8)> {
-        use crate::fillwords::{ASK, NULL_CONSTANTS, PLACE};
+        use crate::fillwords::{NULL_CONSTANTS, PLACE};
         use crate::host::PROMOTED_CONSTANTS as COUNT;
-        let at = self.table_slots[usize::from(compute)]
-            .get(usize::from(place.slot))
-            .filter(|s| s.built.made && !s.given.is_empty())?;
-        // (The list was made of this fill's layout: an entry's place there is its word's. A word
-        // of a place in the heap view stands for the run, whatever moved since.)
-        let i = usize::from(*at.built.at.get(place.entry as usize)?);
-        let word = *at.given.get(i).filter(|_| i != 0)?;
+        // (A word of a place in the heap view stands for the run, whatever moved since.)
+        let at = self.table_slots[usize::from(compute)].get(usize::from(place.slot))?;
+        let k = place.entry as usize;
+        let word = match at.described {
+            Described::Transient(_) => *at.given.get(k + 1)?,
+            // (Of a list built from words, while nothing wrote into the table.)
+            Described::Persistent(i) => *self
+                .persistent
+                .get(&i)
+                .filter(|b| b.made && b.by_words && b.writes == crate::tablefill::writes(i))?
+                .given
+                .get(k)?,
+            Described::None => return None,
+        };
         if word == NULL_CONSTANTS {
             COUNT.add(5, 1);
             return crate::shadow::zeros().map(|gpu| (gpu, 0));
         }
-        if word == ASK || word & PLACE == 0 {
+        if word & PLACE == 0 {
             return None;
         }
         let copy = crate::heapfeed::fed_copy()?;
@@ -7517,18 +7544,31 @@ impl State {
                 ),
                 At::Persistent(_) => Vec::new(),
             };
-            let stood = self.stand(
-                list,
-                host,
-                heap,
-                heap_key,
-                staged_here,
-                (table, first, described),
-                now,
-                reads,
-                &given,
-                &mut built,
-            );
+            let stood = if by_words::on() {
+                let table = by_words::Table {
+                    host,
+                    heap_key,
+                    staged_here,
+                    at: table,
+                    first,
+                    in_heap: entries_in(heap, table),
+                    described,
+                };
+                self.stand_by_words(list, table, now, reads, &given, &mut built)
+            } else {
+                self.stand(
+                    list,
+                    host,
+                    heap,
+                    heap_key,
+                    staged_here,
+                    (table, first, described),
+                    now,
+                    reads,
+                    &given,
+                    &mut built,
+                )
+            };
             if let At::Slot(slot) = at {
                 self.table_slots[usize::from(compute)][usize::from(slot)].given = given;
             }
@@ -7549,33 +7589,19 @@ impl State {
             // (`slot_views`): each with the class the layout names it as.
             let mut viewed: Vec<(u32, ResourceType)> = Vec::new();
             let mut view = |k: u32| {
-                if reads.has(k)
-                    && let Some(&at) = built.at.get(k as usize)
-                    && let Some(&e) = usize::from(at)
-                        .checked_sub(1)
-                        .and_then(|i| built.entries.get(i))
-                {
-                    viewed.push((k, entry_kind(e)));
+                if let Some(kind) = built.bytes_at(k).filter(|_| reads.has(k)) {
+                    viewed.push((k, kind));
                 }
             };
             if table_plan.every_slot {
-                built.bytes.iter().for_each(|&k| view(k));
+                (0..built.count).for_each(view);
             } else {
-                // From the program's few such entries, not the table's many places: a word that
-                // names one has its flag, as constants the card reads in place have.
+                // From the program's few such entries, not the table's many places.
                 for (at, &bits) in table_plan.slot_bits.iter().enumerate() {
                     let mut bits = bits;
                     while bits != 0 {
-                        let k = at as u32 * 64 + bits.trailing_zeros();
+                        view(at as u32 * 64 + bits.trailing_zeros());
                         bits &= bits - 1;
-                        if built
-                            .words
-                            .get(k as usize)
-                            .is_some_and(|w| w & tempo_shader::emit::BYTES_IN_HEAP != 0)
-                            && built.bytes.contains(&k)
-                        {
-                            view(k);
-                        }
                     }
                 }
             }
@@ -7606,13 +7632,7 @@ impl State {
                 // slot as in the table's list.
                 let kinds: Vec<Option<ResourceType>> = twins
                     .iter()
-                    .map(|(k, ..)| {
-                        built
-                            .entries
-                            .iter()
-                            .find(|&&e| e & crate::tablefill::INDEX == *k)
-                            .map(|&e| entry_kind(e))
-                    })
+                    .map(|(k, ..)| built.kind_at(described, *k))
                     .collect();
                 if !twins.is_empty() {
                     crate::halves::add(crate::halves::N::Fresh, 1);
@@ -7796,6 +7816,7 @@ impl State {
             _ => 0,
         };
         let stands = built.made
+            && !built.by_words
             && built.part == self.part
             && built.list == list.id()
             && built.live == self.live.serial()
@@ -7816,7 +7837,9 @@ impl State {
                 Described::Transient(layout) => layout,
                 _ => 0,
             };
+            let by_words = std::mem::take(&mut built.by_words);
             let from_before = std::mem::take(&mut built.prior)
+                && !by_words
                 && layout != 0
                 && built.layout == layout
                 && built.part == self.part
@@ -7861,7 +7884,7 @@ impl State {
             built
                 .given
                 .resize(built.entries.len(), crate::fillwords::ASK);
-            let given = self.given_stand(host, staged_here, now, given, built, count <= in_heap);
+            let given = self.given_stand(host, staged_here, now, given, count, count <= in_heap);
             let mut from_given = GivenCounts::default();
             // (The fed heap's copy is held once for all the places a build names in it.)
             let mut fed_held = false;
@@ -7884,8 +7907,8 @@ impl State {
             for i in 0..built.entries.len() {
                 let e = built.entries[i];
                 let k = e & tablefill::INDEX;
-                if let Some(&word) = given.and_then(|g| g.get(i))
-                    && word != crate::fillwords::ASK
+                if let Some(&word) = given.and_then(|g| g.get(k as usize))
+                    && !crate::fillwords::asks(word)
                 {
                     use crate::fillwords::{BYTES, PLACE};
                     let bytes = word & (PLACE | BYTES) == PLACE | BYTES;
@@ -8205,13 +8228,7 @@ impl State {
             if opened {
                 tablefill::add(N::Opened, 1);
             }
-            for e in &mut built.entries {
-                match Lasts::of(*e) {
-                    Lasts::Counts if emptied => *e |= OWED,
-                    Lasts::Opening if opened => *e |= OWED,
-                    _ => {}
-                }
-            }
+            by_words::owe_again(&mut built.entries, built.counts, now);
             built.owe();
             built.counts = now;
         }
@@ -8280,18 +8297,17 @@ impl State {
         Some(())
     }
 
-    /// The words given for a table (`given`, [`SlotTable::given`]) if a build of its list
-    /// `built`, whose entries are read from the layout, may take them: the state is live under
-    /// the serial they were found under, no staged view has moved since, the bound heap is the
-    /// one with the staged views and the heap view, and there is a word for each entry (`whole`:
-    /// every entry lies in the heap).
+    /// The words given for a table (`given`, [`SlotTable::given`]) if a build of its list may
+    /// take them: the state is live under the serial they were found under, no staged view has
+    /// moved since, the bound heap is the one with the staged views and the heap view, and there
+    /// is a word for each of the table's `count` slots (`whole`: every one lies in the heap).
     fn given_stand<'a>(
         &self,
         host: &crate::descriptor::host::HostHeap,
         staged_here: bool,
         now: Counts,
         given: &'a [u32],
-        built: &Built,
+        count: u32,
         whole: bool,
     ) -> Option<&'a [u32]> {
         use crate::fillwords::{N, add};
@@ -8307,7 +8323,7 @@ impl State {
             add(N::Moved, 1);
             return None;
         }
-        if words.len() != built.entries.len() || !whole {
+        if words.len() != count as usize || !whole {
             add(N::Shape, 1);
             return None;
         }
@@ -8939,6 +8955,16 @@ impl State {
             // A constant view: where its constants lie, for the shader's
             // raw loads (`tempo_shader::emit::SLOT_TABLES`).
             Some(View::Constant(address, size)) => {
+                let under = (list.id(), stage::buffer_seq());
+                if self.constant_views.0 != under {
+                    self.constant_views.0 = under;
+                    self.constant_views.1.clear();
+                }
+                let key = (heap_key, address, size);
+                if let Some(&index) = self.constant_views.1.get(&key) {
+                    count(constant_kind);
+                    return constants(index);
+                }
                 match table_constants(list, host, &mut self.memo, address, size) {
                     Some(Constants::InHeap(units)) => {
                         count(constant_kind);
@@ -8956,8 +8982,11 @@ impl State {
                         }
                         constants(tempo_shader::emit::CONSTANTS_IN_HEAP | units)
                     }
-                    Some(Constants::At(buffer, offset)) => {
+                    Some(Constants::At(buffer, offset, stays)) => {
                         let index = self.single(heap_key, host)?;
+                        if stays {
+                            self.constant_views.1.insert(key, index);
+                        }
                         // (With the room a constant buffer view of them had:
                         // each source holds them on 256 bytes.)
                         host.raw_at(

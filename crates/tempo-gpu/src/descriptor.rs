@@ -1886,7 +1886,17 @@ pub(crate) enum Filled {
 /// read with no look at its stripe, as no other thread writes the slot.
 #[inline]
 pub(crate) fn filled_record(handle: u64) -> Filled {
-    let Some(record) = Record::of(read_slot(handle)) else {
+    filled(Record::of(read_slot(handle)))
+}
+
+/// The record at `handle`, which another thread may write now ([`Stripe`]).
+pub(crate) fn shared_record(handle: u64) -> Filled {
+    filled(Record::of(read_whole(handle, 32, || read_slot(handle))))
+}
+
+#[inline(always)]
+fn filled(record: Option<Record>) -> Filled {
+    let Some(record) = record else {
         return Filled::Nothing;
     };
     if record.generation >> KIND_SHIFT == CONSTANT {

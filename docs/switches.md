@@ -285,7 +285,8 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_STORAGE_WAKE=1` | The title's sleep while it polls a pending storage request is taken by the layer and ends when the request does. |
 | `TEMPO_SYNC=spin[:<us>]` | A title thread about to block on an event or semaphore the title signals spins first. |
 | `TEMPO_FILL_WORDS=0` | The words of a table's list are found by the translating thread from the table's records, not by the title's thread where it fills the table (`crates/tempo-gpu/src/fillwords.rs`). |
-| `TEMPO_FILL_WORDS_CHECK=1` | Each word given at a fill is compared with the one the translating thread finds; the counts are in the report of `TEMPO_CARD_TIMES`, the first differences in the log. |
+| `TEMPO_FILL_WORDS_CHECK=1` | Each word given at a fill, and each a list is built from, is compared with the one the translating thread finds from the record; the counts are in the report of `TEMPO_CARD_TIMES`, the first differences in the log. |
+| `TEMPO_WORD_LISTS=0` | A table's list is built from the table's records and the list before it, not from the words of its slots (`crates/tempo-gpu/src/draw/by_words.rs`). |
 | `TEMPO_PIPES_AHEAD=0` | A bind's pipeline data is not asked for ahead (`crates/tempo-gpu/src/ahead.rs`). |
 | `TEMPO_OCCLUSION=0` | On by default on a processor with AVX-512: the title's software occlusion runs in 512-bit vectors, with the same results (`apps/tempo/src/occlusion.rs`, `docs/notes/occlusion.md`). `0`: the title's own functions. |
 | `TEMPO_JOB_LOOK=0` / `=1` | One of the title's job workers that finds no job sleeps at once, or looks on for `TEMPO_JOB_LOOK_US` (30) microseconds first, `TEMPO_JOB_LOOK_MOST` (all) of them at the same time (`apps/tempo/src/jobs.rs`). Unset, it looks on where the process has 12 logical processors or more: the mean frame is shorter with 12 and 16 of them (0.33 and 0.49 ms) and longer with 8 (0.82 ms). |

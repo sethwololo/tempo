@@ -28,7 +28,7 @@
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// What describes a table bound by address.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -178,22 +178,151 @@ pub(crate) fn entries(described: Described, out: &mut Vec<u32>) -> Option<u32> {
     Some(count)
 }
 
-/// The size in slots of the transient table `layout` (not 0) lays out, and its words, one an entry
-/// ([`index`]) in the order [`entries`] gives them: for the thread that has just filled the table.
-/// None are given of a layout at an odd address.
-#[inline]
-pub(crate) fn transient(layout: u64) -> (u32, &'static [u32]) {
-    if !layout.is_multiple_of(4) {
-        return (0, &[]);
+/// A layout, read where it lies: title data that lives as long as the program or the table object
+/// using it.
+#[derive(Clone, Copy)]
+pub(crate) struct Layout {
+    /// The table's size in slots.
+    pub(crate) count: u32,
+    /// A word an entry ([`index`]): the runs of the three classes, one after the other.
+    words: &'static [u32],
+    /// Where the runs of the unordered access views and of the constant views begin in them.
+    uavs: usize,
+    cbvs: usize,
+}
+
+impl Layout {
+    /// The layout at `layout`, of a table the title fills in its transient page (`persistent`:
+    /// of one of its table objects), its runs as the title's code that fills such a table reads
+    /// them ([`entries`]). None for no layout, or one at an odd address.
+    #[inline]
+    fn read(layout: u64, persistent: bool) -> Option<Layout> {
+        if layout == 0 || !layout.is_multiple_of(4) {
+            return None;
+        }
+        // SAFETY: a layout the title's fill or table object names: its counts, then a word an
+        // entry from +24.
+        unsafe {
+            let head = ((layout + 8) as *const [u8; 8]).read();
+            let count = u32::from(u16::from_le_bytes([head[0], head[1]]));
+            let more = |at: usize| usize::from(if persistent { head[at] } else { 0 });
+            let uavs = more(2) + usize::from(head[3]);
+            let cbvs = uavs + more(4) + usize::from(head[5]);
+            let entries = cbvs + usize::from(head[7]);
+            Some(Layout {
+                count,
+                words: std::slice::from_raw_parts((layout + 24) as *const u32, entries),
+                uavs,
+                cbvs,
+            })
+        }
     }
-    // SAFETY: the layout the title's fill has just read, title data that lives as long as the
-    // program using it: its counts, then a word an entry from +24.
-    unsafe {
-        let head = ((layout + 8) as *const [u8; 8]).read();
-        let count = u32::from(u16::from_le_bytes([head[0], head[1]]));
-        let entries = usize::from(head[3]) + usize::from(head[5]) + usize::from(head[7]);
-        let words = std::slice::from_raw_parts((layout + 24) as *const u32, entries);
-        (count, words)
+
+    /// The layout of a table the title fills in its transient page.
+    #[inline]
+    pub(crate) fn transient(layout: u64) -> Option<Layout> {
+        Layout::read(layout, false)
+    }
+
+    /// The layout of the table `described` describes.
+    pub(crate) fn of(described: Described) -> Option<Layout> {
+        match described {
+            Described::None => None,
+            Described::Transient(layout) => Layout::read(layout, false),
+            Described::Persistent(i) => Layout::read(*persistent()?.layouts.get(i as usize)?, true),
+        }
+    }
+
+    /// Its words by class, in the order the title lays them out.
+    #[inline]
+    pub(crate) fn runs(&self) -> [(u32, &'static [u32]); 3] {
+        [
+            (SRV, &self.words[..self.uavs]),
+            (UAV, &self.words[self.uavs..self.cbvs]),
+            (CBV, &self.words[self.cbvs..]),
+        ]
+    }
+
+    /// The class of the entry at slot `k` of the table, if the layout names one there: of its
+    /// last word for it, as a list built from its words in order has it.
+    pub(crate) fn class_at(&self, k: u32) -> Option<u32> {
+        self.runs()
+            .into_iter()
+            .rev()
+            .find(|(_, run)| run.iter().any(|&w| index(w) == k))
+            .map(|(class, _)| class)
+    }
+}
+
+/// The words of a persistent table (`crate::fillwords`), found once for every list that reads it.
+struct Words {
+    /// What they were found under: the table's count of writes ([`writes`]) and the count of
+    /// staged views moved (`crate::descriptor::stage::moved`), each read before any record.
+    under: (u64, u64),
+    /// A word per slot of the table.
+    words: Vec<u32>,
+    /// The slots whose word asks: each list that reads the table asks them for itself.
+    asks: Vec<u32>,
+}
+
+/// The words of persistent table `i`, at `table`, as they are now, put at the end of `out`: those
+/// found before while nothing wrote into the table and no staged view moved, and those of the
+/// entries that asked, found now for the calling list. The caller is live in the order of lists
+/// (`crate::descriptor::stage::Live`). None if the table has no layout.
+pub(crate) fn shared_words(i: u32, table: u64, out: &mut Vec<u32>) -> Option<()> {
+    use crate::fillwords::{self, ASK};
+    let p = persistent()?;
+    let place = p.words.get(i as usize)?;
+    // (Before any record is read: a write or a move after this is found at the next look.)
+    let under = (writes(i), crate::descriptor::stage::moved());
+    let fed = fillwords::fed();
+    let word = |at, class| fillwords::word(crate::descriptor::shared_record(at), fed, class);
+    let held = place.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let have = match held.filter(|w| w.under == under) {
+        Some(have) => have,
+        None => {
+            let layout = Layout::of(Described::Persistent(i))?;
+            let mut words = Vec::new();
+            fillwords::put(&mut words, table, &layout, |at, class| {
+                match word(at, class) {
+                    (word, true) => word,
+                    (_, false) => ASK | class,
+                }
+            });
+            fillwords::add(fillwords::N::Shared, 1);
+            Words::keep(place, under, words)
+        }
+    };
+    let from = out.len();
+    out.extend_from_slice(&have.words);
+    let mut told = Vec::new();
+    for &k in &have.asks {
+        let class = fillwords::class(have.words[k as usize]);
+        let (word, lasts) = word(table + u64::from(k) * 32, class);
+        out[from + k as usize] = word;
+        if lasts && !fillwords::asks(word) {
+            told.push((k as usize, word));
+        }
+    }
+    // (A view made since, for the lists to come.)
+    if !told.is_empty() {
+        let mut words = have.words.clone();
+        for (k, word) in told {
+            words[k] = word;
+        }
+        Words::keep(place, under, words);
+    }
+    Some(())
+}
+
+impl Words {
+    fn keep(place: &Mutex<Option<Arc<Words>>>, under: (u64, u64), words: Vec<u32>) -> Arc<Words> {
+        let asks = (0..words.len() as u32)
+            .filter(|&k| crate::fillwords::asks(words[k as usize]))
+            .collect();
+        let words = Arc::new(Words { under, words, asks });
+        *place.lock().unwrap_or_else(|e| e.into_inner()) = Some(words.clone());
+        words
     }
 }
 
@@ -244,6 +373,8 @@ struct Persistent {
     tables: Vec<Table>,
     layouts: Box<[u64]>,
     writes: Box<[AtomicU64]>,
+    /// Likewise its words, once a list asked for them ([`shared_words`]).
+    words: Box<[Mutex<Option<Arc<Words>>>]>,
     /// The first table's start and the last one's end.
     low: u64,
     high: u64,
@@ -308,10 +439,12 @@ fn persistent() -> Option<&'static Persistent> {
         tables.iter().map(|t| t.end).max().unwrap_or(0),
     );
     let writes = (0..count).map(|_| AtomicU64::new(0)).collect();
+    let words = (0..count).map(|_| Mutex::new(None)).collect();
     let p = PERSISTENT.get_or_init(|| Persistent {
         tables,
         layouts,
         writes,
+        words,
         low,
         high,
     });
@@ -594,4 +727,37 @@ pub(crate) fn report(frames: f64) {
         "descriptor tables from the title's fills (TEMPO_CARD_TIMES), per frame over {frames:.0} frames: {}",
         text(&since(&SEEN, frames))
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layout_is_read_in_its_three_runs() {
+        // Five slots; two shader resource views (one of them counted at +10), one unordered access
+        // view, one constant view.
+        let mut words = [0u32; 10];
+        words[2] = 5 | 1 << 16 | 1 << 24;
+        words[3] = 1 << 8 | 1 << 24;
+        for (at, k) in [(6, 4), (7, 0), (8, 2), (9, 3)] {
+            words[at] = k << 16;
+        }
+        let at = words.as_ptr() as u64;
+        let runs = |l: Layout| {
+            l.runs()
+                .map(|(_, run)| run.iter().map(|&w| index(w)).collect::<Vec<_>>())
+        };
+        let object = Layout::read(at, true).unwrap();
+        assert_eq!(object.count, 5);
+        assert_eq!(runs(object), [vec![4, 0], vec![2], vec![3]]);
+        assert_eq!(
+            (0..5).map(|k| object.class_at(k)).collect::<Vec<_>>(),
+            [Some(SRV), None, Some(UAV), Some(CBV), Some(SRV)]
+        );
+        // The transient fill does not read +10 and +12.
+        let filled = Layout::read(at, false).unwrap();
+        assert_eq!(runs(filled), [vec![4], vec![0], vec![2]]);
+        assert!(Layout::read(0, false).is_none() && Layout::read(at + 2, false).is_none());
+    }
 }
