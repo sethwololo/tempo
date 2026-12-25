@@ -24,9 +24,9 @@
 //!   as any copy).
 //!
 //! Counters (line every 5 s and at exit): handed over, queue drops, made
-//! ahead (n, MB, ms) / found made already / no copy; skipped for the frame
-//! cap and the idle cap; made ahead and used by a draw; never drawn (aged,
-//! or let go); draw fetches of 1 ms+ despite a hand-over and why (not
+//! ahead (n, MB, ms) / found made already / no copy; let go by the title
+//! before their turn; skipped for the frame cap and the idle cap; made ahead
+//! and used by a draw; never drawn (aged, or let go); draw fetches of 1 ms+ despite a hand-over and why (not
 //! finished: still queued or being made; skipped for a cap; another range;
 //! the draw found another copy). Must be zero: a worker make with a view
 //! lock held; the draw found another copy than the one made ahead for its
@@ -151,6 +151,7 @@ enum C {
     FoundMade,
     FoundNs,
     NoCopy,
+    Gone,
     SkipFrame,
     SkipIdle,
     Used,
@@ -251,7 +252,9 @@ impl Drop for Drawing {
 /// The title wrote a buffer view's record for `[address, address + len)`,
 /// left for later by its making (call with switch on; cheap when seen).
 pub(crate) fn written(address: u64, len: u64) {
-    if address == 0 || len == 0 {
+    // (A piece of the streaming allocator's arena has its host copy from its making on: three
+    // quarters of the writes.)
+    if address == 0 || len == 0 || crate::pieces::holds(address, len) {
         return;
     }
     let now = Instant::now();
@@ -353,6 +356,13 @@ fn worker() {
         if IDLE_BYTES.load(Relaxed) > idle_mb() << 20 {
             add(C::SkipIdle, 1);
             set_state(address, State::Skipped);
+            continue;
+        }
+        // The title let the buffer go before its turn came: no draw reads it, and the fetch would
+        // make the 4 MiB window of memory outside buffers around it.
+        if !crate::shadow::in_buffer(address, address + len) {
+            add(C::Gone, 1);
+            set_state(address, State::NoCopy);
             continue;
         }
         set_state(address, State::Making);
@@ -519,8 +529,8 @@ fn line(exit: bool) {
     tracing::info!(
         "buffer ahead (TEMPO_BUFFER_AHEAD={}) {}: buffer view writes handed over {} ({:.1} MB), queue drops {}, notes \
          cleared {}; made ahead {} ({:.1} MB, {:.3} ms, longest {:.3} ms), found made already {} ({:.3} ms), no copy {}, \
-         skipped for the frame cap {} / the idle cap {}; made ahead and drawn {}, never drawn: aged {} / let go {}; not \
-         drawn yet now {} ({:.1} MB); DRAW FETCHES of 1 ms+ {} ({:.3} ms), lead from the record's write: none noted {}, \
+         let go by the title before their turn {}, skipped for the frame cap {} / the idle cap {}; made ahead and drawn \
+         {}, never drawn: aged {} / let go {}; not drawn yet now {} ({:.1} MB); DRAW FETCHES of 1 ms+ {} ({:.3} ms), lead from the record's write: none noted {}, \
          <1 ms {}, 1-5 {}, 5-20 {}, 20-100 {}, 100+ {}; covered (lead >= {} ms) {}; despite a hand-over: not finished {}, \
          skipped {}, another range {}, another copy {} (with the ahead one alive {}, must be zero); not handed {}",
         if mode() == 2 { "1" } else { "report" },
@@ -540,6 +550,7 @@ fn line(exit: bool) {
         g(C::FoundMade),
         ms(g(C::FoundNs)),
         g(C::NoCopy),
+        g(C::Gone),
         g(C::SkipFrame),
         g(C::SkipIdle),
         g(C::Used),
