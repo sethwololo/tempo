@@ -7547,27 +7547,38 @@ impl State {
             // The entries named by their bytes' place that the stage reads
             // and whose word its program takes as a slot alone
             // (`slot_views`): each with the class the layout names it as.
-            let viewed: Vec<(u32, ResourceType)> = built
-                .bytes
-                .iter()
-                .filter(|&&k| {
-                    let slot = table_plan
-                        .slot_bits
-                        .get(k as usize / 64)
-                        .is_some_and(|w| w & 1 << (k % 64) != 0);
-                    (table_plan.every_slot || slot) && reads.has(k)
-                })
-                .filter_map(|&k| {
-                    Some((
-                        k,
-                        entry_kind(
-                            *built
-                                .entries
-                                .get(usize::from(*built.at.get(k as usize)?).checked_sub(1)?)?,
-                        ),
-                    ))
-                })
-                .collect();
+            let mut viewed: Vec<(u32, ResourceType)> = Vec::new();
+            let mut view = |k: u32| {
+                if reads.has(k)
+                    && let Some(&at) = built.at.get(k as usize)
+                    && let Some(&e) = usize::from(at)
+                        .checked_sub(1)
+                        .and_then(|i| built.entries.get(i))
+                {
+                    viewed.push((k, entry_kind(e)));
+                }
+            };
+            if table_plan.every_slot {
+                built.bytes.iter().for_each(|&k| view(k));
+            } else {
+                // From the program's few such entries, not the table's many places: a word that
+                // names one has its flag, as constants the card reads in place have.
+                for (at, &bits) in table_plan.slot_bits.iter().enumerate() {
+                    let mut bits = bits;
+                    while bits != 0 {
+                        let k = at as u32 * 64 + bits.trailing_zeros();
+                        bits &= bits - 1;
+                        if built
+                            .words
+                            .get(k as usize)
+                            .is_some_and(|w| w & tempo_shader::emit::BYTES_IN_HEAP != 0)
+                            && built.bytes.contains(&k)
+                        {
+                            view(k);
+                        }
+                    }
+                }
+            }
             if twins.is_empty() && viewed.is_empty() && reach as usize <= len {
                 starts.push(Placed {
                     slot,
