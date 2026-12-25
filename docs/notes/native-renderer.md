@@ -93,18 +93,22 @@ cache under a key of its own.
 Most of what a renderer of this kind needs was there. The layer's programs already take lists of
 heap slots where the console's take descriptors, constants already come as root constants and root
 constant buffers, and images and buffers a stage always binds already have registers of their own.
-Five things differ:
+Three things differ:
 
 | | The layer's | The renderer's |
 |---|---|---|
 | A buffer that begins between two multiples of 16 bytes, read through a list | the bytes between are in a table by heap slot: one more read | the bytes are in bits 28 and 29 of the list's word |
-| Constants | begin on 16 bytes, with a dword of shifts beside them | begin on 256 bytes, no shift |
-| A buffer view read as constants, at offsets fixed in the code | through a list | a root view by its address (`t160` and up), its reach known |
 | What a stage hands on | what the console's program declares | what the next one reads, where that matters: a pixel program declares the inputs it reads, and a mesh program past D3D12's limit is translated for its pixel program ([mesh-output-limit.md](mesh-output-limit.md)) |
 | Where the engine's own views end in the heap | a number the layer picks for the card | 606,782 of 1,000,000 on every card, the layer's own number on a card with the largest heap |
 
 A view that a program picks from the heap by an index it computes has no list word, so its bytes
 still come from the table by slot.
+
+What a table's views read as constants are bound as is the same in both: a root constant buffer that may
+begin up to 240 bytes early, with the rows between in a dword. The renderer's constants begin on 256
+bytes and its buffers have an address, so for a while its programs read the first at fixed rows and the
+second through root SRVs. Measured, the first is the slowest way there is for many small draws on NVIDIA,
+and the second gains nothing in programs of the usual kind ([constants-bindings.md](constants-bindings.md)).
 
 Source: observed — over the 19,050 programs saved from play (9,683 vertex and pixel, 2,682 compute,
 6,685 mesh), 2026-12-25: every one is emitted in this form, and the validator takes all but the 50
@@ -160,9 +164,9 @@ Eight rules. Each is an error CoinTosser's renderer had, or guards against
 |---|---|---|---|---|
 | 1 | View `n` of the engine's is in slot `n`, whatever the order of making and destroying | Programs index the heap by numbers out of the title's data. | `core::Views` | `view_n_is_in_slot_n_whatever_the_order` |
 | 2 | An old record is never found at the address of a new object | A stencil's record came upon a buffer, and the device was lost. | `core::Handle`, `core::Objects` | `an_old_record_never_finds_a_new_object` |
-| 3 | Nothing is let go before the card is through with the last frame that could use it | Six frames of a loading screen pass in 25 ms, while a list of one thread takes 58. | `core::Frames`, `core::Leaving` | `nothing_goes_before_the_card_is_through_with_the_last_list_that_could_use_it`, and with a card `what_is_given_up_under_an_open_list_stays_until_the_list_is_through` |
+| 3 | Nothing is let go before the card is through with the last frame that could use it; a list that is left behind never runs | Six frames of a loading screen pass in 25 ms, while a list of one thread takes 58. | `core::Frames`, `core::Leaving` | `nothing_goes_before_the_card_is_through_with_the_last_list_that_could_use_it`, `a_list_that_does_not_end_is_given_up_and_never_runs`, and with a card `what_is_given_up_under_an_open_list_stays_until_the_list_is_through`, `a_list_that_does_not_end_is_left_behind`, `what_the_card_is_not_through_with_is_not_written_again` |
 | 4 | Textures begin and end every list in the common layout; inside it, every read is behind the barrier it needs | Lists of many threads run in an order none of them knows. | `core::Uses` | `lists_in_any_order_find_every_texture_as_they_need_it`, and every scene, with the debug layer |
-| 5 | Constants lie on 256 bytes, and a ring never hands out memory in use | | `core::Ring`, `core::Page` | `the_ring_hands_out_nothing_that_is_in_use`, `a_new_list_has_memory_of_its_own` |
+| 5 | Constants lie on 256 bytes, and memory in use is never handed out | | `core::Pages`, `core::ListMemory` | `the_frames_memory_hands_out_nothing_that_is_in_use`, `a_new_list_has_memory_of_its_own`, `what_is_put_in_a_frame_stays_for_all_its_lists` |
 | 6 | Of overlapping copies the newest bytes win | Two processors that write back a cache line cannot put old bytes over new; two that copy can. | `core::Copies` | `of_copies_over_each_other_the_newest_bytes_win` |
 | 7 | The frames' memory does not turn over a copy that is still going on | Single frames drew with data two or three frames old, and a wrong view number lost the device. | `core::FrameCopies` | `a_heap_does_not_turn_over_a_copy_that_goes_on` |
 | 8 | Recording `n` contexts at once gives what recording them one after the other gives | | `record::Recorder` | `a_scene_recorded_by_many_threads_is_the_one_a_loop_over_the_pixels_gives` |
@@ -170,7 +174,7 @@ Eight rules. Each is an error CoinTosser's renderer had, or guards against
 The rules' own tests run random sequences against a plain model of what should be; the seeds are the
 same in every run, and one that fails is printed. The scenes run on Windows' software adapter and on
 the PC's card, and are compared pixel by pixel with a loop that draws the same by hand; whatever the
-debug layer says fails them. Each rule was also broken on purpose, in 19 ways, to see that a test
+debug layer says fails them. Each rule was also broken on purpose, in 36 ways, to see that a test
 notices (2026-12-25).
 
 Rules 6 and 7 are decided and tested, but nothing copies by them yet: what is to be copied, and
@@ -183,7 +187,15 @@ when, comes with the engine's hooks.
   no lock.
 - **A list is known from its beginning.** What is given up stays until every list begun by then was
   submitted and is through. A frame count alone does not say that: a list may be open through many
-  frames. A list that is never ended keeps everything given up since; `Renderer::waiting` names it.
+  frames.
+- **A list that does not end is left behind.** After ten seconds and a hundred frames (`core::PATIENCE`) it
+  keeps nothing any more, or memory would run out; and should it end after all, it is not run, for what it
+  names may be gone (`Renderer::waiting` counts both). CoinTosser lets go after ten seconds, too. Where the
+  frames' memory has run out already, and draws are left out for it, one second and thirty frames are
+  enough (`core::HURRY`).
+- **The frames' memory comes back by the frame.** A page is written for one list alone, but what is in it may
+  be read by the other lists of its frame, so it waits as an object does that was given up. The host's
+  list itself is used again as soon as the card is through with it.
 - **An object goes in two steps.** When the lists that knew it are through, its slots in the heap are
   made null, for the engine's data may name them still; its memory goes when the lists recorded
   until then are through as well.
@@ -193,8 +205,12 @@ when, comes with the engine's hooks.
   left out and counted, or waits: the engine draws many things once and keeps the result, and only
   its hooks can tell which (`record::Unready`).
 - **A draw that lacks something is left out before it reaches the list**, with its reason: no
-  program, no argument at a place its programs read, a buffer shorter than what is read of it by
-  its address (a root view has no end), no memory, an object that is gone.
+  program, no argument at a place its programs read, no memory, an object that is gone.
+- **Constants behind a view's end read as noughts**, as on the console. A root view has no end, so a view of
+  nothing is bound to noughts, and one shorter than what is read of it, or not on a row of 16 bytes, is
+  copied on the card with noughts behind it (`Recorder::whole`), once until memory is written again. The
+  copy costs a wait; `Renderer::copied` counts them. The layer binds 5 to 52 views of nothing a frame
+  (logs of 2026-12-22 and 23); how many are short is not known yet.
 - **A lost card is noticed by its fences**, which pass everything at once: the queues go on taking
   lists and report nothing. It is said once, and no list is begun any more.
 

@@ -10,4 +10,4 @@ mod scene;
 
 pub use program::{Entry, Root, StagePlan, TITLE_PLAN, Unsupported, bytes_of};
 pub use recorder::{Recorder, Unready};
-pub use renderer::{Finished, Object, ObjectHandle, Renderer, Settings, Shows, Target};
+pub use renderer::{Finished, Object, ObjectHandle, Renderer, Settings, Shows, Target, Waiting};

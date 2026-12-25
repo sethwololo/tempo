@@ -13,8 +13,6 @@ pub enum SkipReason {
     PipelineRefused,
     /// Its programs read from somewhere nobody said where it is.
     NoArgument,
-    /// Its programs read more of a buffer by its address than the buffer has.
-    ShortBuffer,
     /// It uses a texture or a buffer that is not there any more.
     ObjectGone,
     /// It asks for more memory of the frame than there is.
@@ -24,12 +22,11 @@ pub enum SkipReason {
 }
 
 impl SkipReason {
-    pub const ALL: [SkipReason; 8] = [
+    pub const ALL: [SkipReason; 7] = [
         SkipReason::NoProgram,
         SkipReason::PipelineNotReady,
         SkipReason::PipelineRefused,
         SkipReason::NoArgument,
-        SkipReason::ShortBuffer,
         SkipReason::ObjectGone,
         SkipReason::NoFrameMemory,
         SkipReason::CardLost,
@@ -41,7 +38,6 @@ impl SkipReason {
             SkipReason::PipelineNotReady => "its pipeline is still being made",
             SkipReason::PipelineRefused => "the driver refused its pipeline",
             SkipReason::NoArgument => "its programs read from nowhere",
-            SkipReason::ShortBuffer => "a buffer ends before what is read of it",
             SkipReason::ObjectGone => "a texture or a buffer it uses is gone",
             SkipReason::NoFrameMemory => "the frame's memory is full",
             SkipReason::CardLost => "the card is lost",

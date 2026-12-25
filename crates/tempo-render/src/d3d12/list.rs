@@ -200,8 +200,18 @@ impl List<Recording> {
 
     /// Copies the first `bytes` of a buffer.
     pub fn copy_bytes(&mut self, from: &Buffer, to: &Buffer, bytes: u64) {
+        self.copy_part((from, 0), (to, 0), bytes);
+    }
+
+    /// Copies `bytes` from an offset of one buffer to an offset of another, or of the same where
+    /// the two parts do not touch.
+    pub fn copy_part(&mut self, from: (&Buffer, u64), to: (&Buffer, u64), bytes: u64) {
+        debug_assert!(from.1 + bytes <= from.0.bytes && to.1 + bytes <= to.0.bytes);
         // SAFETY: an open list and two live buffers.
-        unsafe { self.raw.CopyBufferRegion(&to.raw, 0, &from.raw, 0, bytes) };
+        unsafe {
+            self.raw
+                .CopyBufferRegion(&to.0.raw, to.1, &from.0.raw, from.1, bytes);
+        };
     }
 
     /// Carries out one word of a draw's state. The pipeline's own object is `pipeline`.

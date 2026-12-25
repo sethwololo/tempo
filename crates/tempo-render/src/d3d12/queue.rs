@@ -87,11 +87,37 @@ impl Queue {
         self.last
     }
 
+    /// What is submitted from here on runs when what this gives is dropped, and not before.
+    #[cfg(test)]
+    pub(crate) fn hold_back(&self, card: &Card) -> HeldBack {
+        // SAFETY: a plain creation on a live device, and a wait of the card's for it.
+        unsafe {
+            let fence: ID3D12Fence = card
+                .device
+                .CreateFence(0, D3D12_FENCE_FLAG_NONE)
+                .expect("a fence");
+            self.raw.Wait(&fence, 1).expect("a wait of the queue's");
+            HeldBack(fence)
+        }
+    }
+
     /// Something to wait with, while others submit.
     pub fn waiter(&self) -> Waiter {
         Waiter {
             fence: self.fence.clone(),
         }
+    }
+}
+
+/// A queue that does not go on while this is there.
+#[cfg(test)]
+pub(crate) struct HeldBack(ID3D12Fence);
+
+#[cfg(test)]
+impl Drop for HeldBack {
+    fn drop(&mut self) {
+        // SAFETY: a plain signal on a live fence.
+        unsafe { self.0.Signal(1) }.expect("the queue goes on");
     }
 }
 

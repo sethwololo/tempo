@@ -4,14 +4,15 @@
 
 use windows::Win32::Graphics::Direct3D12::*;
 
-use super::Recorder;
+use super::{ObjectHandle, Recorder};
 use crate::core::{Argument, CardAddress, HeapPlan, SkipReason, ViewSlot};
 use crate::d3d12::{Bindings, Param, ParamKind, Stage, Work};
 use tempo_shader::RootType;
 use tempo_shader::emit::renderer::{ENGINE_VIEWS, HEAP_VIEWS, WORD_PLACE};
 use tempo_shader::emit::{
-    self, HostShader, PromotedCbv, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_TABLES, StaticSampler,
-    USER_DATA_SPACE, USER_GROUP_BASE, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, UserData,
+    self, HostShader, PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, PromotedCbv, ROOT_CBV_SPACE,
+    SAMPLER_SPACE, SLOT_TABLES, StaticSampler, USER_DATA_SPACE, USER_GROUP_BASE,
+    USER_PROMOTED_SHIFTS, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, UserData,
 };
 
 /// How the title's programs find the view heap: the numbers they are translated with.
@@ -53,6 +54,8 @@ pub struct Entry {
     /// Of a buffer or of constants: where its bytes are for the card, and how many.
     pub at: CardAddress,
     pub bytes: u64,
+    /// The buffer they are in; none for the frames' memory.
+    pub of: Option<ObjectHandle>,
 }
 
 /// Where a stage's program finds what it is given: the parameter of each thing.
@@ -64,8 +67,8 @@ pub struct StagePlan {
     lists: Option<u32>,
     /// The engine's own root views, by its root parameter, and ours.
     roots: Vec<(u8, u32)>,
-    /// Constants and buffers of tables that are given by address.
-    addresses: Vec<(PromotedCbv, u32)>,
+    /// Views of tables that are read as constants.
+    constants: Vec<(PromotedCbv, u32)>,
     /// Views of tables that are given by their slot: root parameter and entry, and ours.
     slots: Vec<(u8, u32, u32)>,
 }
@@ -91,7 +94,11 @@ impl StagePlan {
             if let RootType::Other(code) = u.root
                 && !matches!(
                     code,
-                    USER_ZERO | USER_GROUP_BASE | USER_VIEW_BIAS | USER_VIEW_ADDRESS
+                    USER_ZERO
+                        | USER_GROUP_BASE
+                        | USER_VIEW_BIAS
+                        | USER_VIEW_ADDRESS
+                        | USER_PROMOTED_SHIFTS
                 )
                 && code != USER_VIEW_ADDRESS + 1
             {
@@ -104,13 +111,11 @@ impl StagePlan {
             let kind = ParamKind::Constants(dwords.min(255) as u8);
             plan.user = Some((add(kind, 0, USER_DATA_SPACE), shader.user_data.clone()));
         }
-        let promoted = |all: &[PromotedCbv], register: u8| {
-            all.iter().find(|p| p.register == register).copied()
-        };
         for &register in &shader.root_cbvs {
             let param = add(ParamKind::ConstantView, register.into(), ROOT_CBV_SPACE);
-            match promoted(&shader.promoted_cbvs, register) {
-                Some(view) => plan.addresses.push((view, param)),
+            let view = shader.promoted_cbvs.iter().find(|p| p.register == register);
+            match view {
+                Some(&view) => plan.constants.push((view, param)),
                 None => plan.roots.push((register, param)),
             }
         }
@@ -129,8 +134,6 @@ impl StagePlan {
                 plan.slots.push((image.slot, image.entry, param));
             } else if register == SLOT_TABLES {
                 plan.lists = Some(param);
-            } else if let Some(view) = promoted(&shader.promoted_buffers, register) {
-                plan.addresses.push((view, param));
             } else if register >= emit::PROMOTED_CBV_BASE {
                 return Err(Unsupported::Kept(register));
             } else {
@@ -212,6 +215,20 @@ impl Recorder<'_> {
                 *list = Some((put.offset * LIST_SCALE) as u32);
             }
         }
+        // The rows each of them is bound before its view, four bits a view.
+        let mut shifts = [0u32; (PROMOTED_CBV_MOST as usize).div_ceil(8)];
+        for (view, param) in &plan.constants {
+            let Some(entry) = entry(roots, view.slot, view.entry) else {
+                self.skip(SkipReason::NoArgument);
+                return false;
+            };
+            let Some((at, rows)) = self.whole(&entry, view.reach.into(), view.early) else {
+                return false;
+            };
+            self.set_argument(work, *param, Argument::Address(at));
+            let k = usize::from(view.register - PROMOTED_CBV_BASE);
+            shifts[k / 8] |= rows << (4 * (k % 8));
+        }
         if let Some((param, dwords)) = &plan.user {
             for u in dwords {
                 let root = roots.get(usize::from(u.slot)).copied().unwrap_or_default();
@@ -221,6 +238,9 @@ impl Recorder<'_> {
                     (RootType::Other(USER_GROUP_BASE), _) => Some(first_group),
                     // (Root views are bound where their bytes begin, on any dword.)
                     (RootType::Other(USER_VIEW_BIAS), _) => Some(0),
+                    (RootType::Other(USER_PROMOTED_SHIFTS), _) => {
+                        shifts.get(u.dword as usize).copied()
+                    }
                     (RootType::Other(code), Root::Table(_)) => {
                         let at = entry(roots, u.slot, u.dword / 8).map(|e| e.at.0);
                         let high = code == USER_VIEW_ADDRESS + 1;
@@ -242,18 +262,6 @@ impl Recorder<'_> {
                 return false;
             };
             self.set_argument(work, param, Argument::Address(*at));
-        }
-        for (view, param) in &plan.addresses {
-            let Some(entry) = entry(roots, view.slot, view.entry) else {
-                self.skip(SkipReason::NoArgument);
-                return false;
-            };
-            // (An address has no end the card would keep to.)
-            if entry.bytes < u64::from(view.reach) {
-                self.skip(SkipReason::ShortBuffer);
-                return false;
-            }
-            self.set_argument(work, *param, Argument::Address(entry.at));
         }
         for &(root, place, param) in &plan.slots {
             let Some(entry) = entry(roots, root, place) else {

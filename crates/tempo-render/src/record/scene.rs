@@ -11,13 +11,13 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use super::*;
 use crate::core::random::Random;
 use crate::core::{
-    Argument, CardAddress, Health, HeapPlan, Parts, Scissor, Shape, SkipReason, Skips, Use,
-    Viewport,
+    Argument, CardAddress, HURRY, Health, HeapPlan, PAGE, Parts, Scissor, Shape, SkipReason, Skips,
+    Use, Viewport,
 };
 use crate::d3d12::testing::{TestCard, compile, open, software};
 use crate::d3d12::{
     Adapter, Asked, Bindings, Buffer, Card, ClearTo, Code, Drawing, Param, ParamKind, PipelineDesc,
-    Programs, QueueKind, Stage, TargetKind, Texture, TextureDesc, Work, Written,
+    Programs, Put, QueueKind, Stage, TargetKind, Texture, TextureDesc, Work, Written,
 };
 
 const PLAN: HeapPlan = HeapPlan {
@@ -480,7 +480,7 @@ fn frames(test: &TestCard, meshes: bool) {
     // The card was through with every list: two turns later nothing of the old frames is left.
     renderer.turn();
     renderer.turn();
-    assert_eq!(renderer.waiting(), (0, 0, None));
+    assert_eq!(renderer.waiting(), Waiting::default());
     assert_eq!(renderer.loss(), None);
 }
 
@@ -621,7 +621,7 @@ fn a_list_goes_on_with_the_state_of_the_one_before() {
 }
 
 /// Rule 5 with the recorders: a list writes to no memory another one was given meanwhile, though
-/// the ring has come round and the recorder is the same.
+/// the memory was gone round and the recorder is the same.
 #[test]
 fn a_new_list_has_memory_of_its_own() {
     let Some(test) = software(|_| true) else {
@@ -630,7 +630,8 @@ fn a_new_list_has_memory_of_its_own() {
     let renderer = renderer(&test, Written::OverBus);
     let mut skips = Skips::default();
     let [mut first, mut second] = [(); 2].map(|()| Recorder::new(&renderer, QueueKind::Graphics));
-    let before = first.put(&[1; 100], 256).expect("room");
+    let page = |put: Put| put.offset / PAGE;
+    let before = page(first.put(&[1; 100], 256).expect("room"));
     let list = first.end(&mut skips).expect("a list");
     let ticket = renderer.submit(QueueKind::Graphics, vec![list]);
     let ticket = ticket.expect("the list runs");
@@ -638,14 +639,150 @@ fn a_new_list_has_memory_of_its_own() {
         .wait(QueueKind::Graphics, ticket)
         .expect("the card gets there");
     renderer.turn();
-    // The frame is over, and its memory is given to the next who asks.
-    let others: Vec<_> = (0..4).map(|_| second.put(&[2; 100], 256)).collect();
-    assert_eq!(others[0], Some(before));
-    for _ in 0..4 {
-        let mine = first.put(&[3; 100], 256);
-        assert!(mine.is_some() && !others.contains(&mine));
-    }
+    // The frame is over, and the list's page is given to another, as all are.
+    let pages = renderer.memory.most().1 / PAGE;
+    let others: Vec<_> = (0..pages)
+        .map(|_| page(second.put(&[2; PAGE as usize], 256).expect("room")))
+        .collect();
+    assert!(others.contains(&before));
+    assert_eq!(first.put(&[3; 100], 256), None);
+    drop(second);
+    renderer.turn();
+    assert_eq!(
+        first.put(&[3; 100], 256),
+        None,
+        "a list of that frame is open"
+    );
+    drop(first);
+    test.silent();
+}
+
+/// Rule 5 the other way round: what one list was given can be read by the others of its frame, so
+/// it is not written again while one of them is there.
+#[test]
+fn what_is_put_in_a_frame_stays_for_all_its_lists() {
+    let Some(test) = software(|_| true) else {
+        return;
+    };
+    let renderer = renderer(&test, Written::OverBus);
+    let mut skips = Skips::default();
+    let [mut first, mut second, mut third] =
+        [(); 3].map(|()| Recorder::new(&renderer, QueueKind::Graphics));
+    let kind = QueueKind::Graphics;
+    let whole = vec![1; renderer.memory.most().1 as usize / 2];
+    first.put(&whole, 256).expect("room");
+    second.put(&[0; 4], 4).expect("room");
+    let list = first.end(&mut skips).expect("a list");
+    let ticket = renderer.submit(kind, vec![list]).expect("the list runs");
+    renderer.wait(kind, ticket).expect("the card gets there");
+    renderer.turn();
+    assert_eq!(third.put(&whole, 256), None);
+    let list = second.end(&mut skips).expect("a list");
+    let ticket = renderer.submit(kind, vec![list]).expect("the list runs");
+    renderer.wait(kind, ticket).expect("the card gets there");
+    drop(third);
+    renderer.turn();
+    renderer.turn();
+    assert!(first.put(&whole, 256).is_some());
     drop((first, second));
+    test.silent();
+}
+
+/// Rules 3 and 5 while the card is slow: neither a list it is not through with is recorded again,
+/// however many frames go by, nor what was put for it.
+#[test]
+fn what_the_card_is_not_through_with_is_not_written_again() {
+    let Some(test) = software(|_| true) else {
+        return;
+    };
+    let renderer = renderer(&test, Written::OverBus);
+    let kind = QueueKind::Graphics;
+    let mut skips = Skips::default();
+    let mut recorder = Recorder::new(&renderer, kind);
+    let quarter = vec![1; renderer.memory.most().1 as usize / 4];
+    let held_back = renderer.hold_back(kind);
+    for n in 0..6 {
+        assert_eq!(recorder.put(&quarter, 256).is_some(), n < 4);
+        let list = recorder.end(&mut skips).expect("a list");
+        renderer.submit(kind, vec![list]).expect("the list runs");
+        renderer.turn();
+    }
+    // (The debug layer names a list whose memory is written while the card reads it.)
+    test.silent();
+    drop(held_back);
+    let ticket = renderer.submit(kind, Vec::new()).expect("a ticket");
+    renderer.wait(kind, ticket).expect("the card gets there");
+    renderer.turn();
+    assert!(recorder.put(&quarter, 256).is_some());
+    drop(recorder);
+    test.silent();
+}
+
+/// Rule 3 for a list that does not end: the frames' memory runs out behind it, but not for long;
+/// what was given up goes in spite of it; and then it does not run, should it end after all.
+#[test]
+fn a_list_that_does_not_end_is_left_behind() {
+    let Some(test) = software(|_| true) else {
+        return;
+    };
+    let renderer = renderer(&test, Written::OverBus);
+    let Some(mut scene) = Scene::new(&renderer, false) else {
+        return;
+    };
+    let mut skips = Skips::default();
+    let (mut recorder, mut stuck) = (scene.recorder(), scene.recorder());
+    let [first, second] = [PICTURES.start, PICTURES.start + 1];
+    scene.repaint(&mut recorder, first, 3 << 8);
+    scene.repaint(&mut recorder, second, 9 << 8);
+    let places = [first, second].map(one_box);
+    scene.clear(&mut stuck);
+    scene.draw(&mut stuck, &places[..1]);
+    scene.copy_back(&mut stuck);
+
+    let picture = scene.pictures[first as usize].expect("a picture");
+    let there = Arc::downgrade(&renderer.object(picture).expect("a picture"));
+    renderer.remove(picture);
+    scene.values[first as usize] = 0;
+    // Each frame takes an eighth of the memory, and none comes back.
+    let share = vec![0; (renderer.memory.most().1 / 8) as usize];
+    let right = expected(&places[1..], &scene.values);
+    let (time, _) = HURRY;
+    let (mut left_out, mut clock) = (0, Duration::ZERO);
+    while renderer.waiting().given_up == 0 {
+        assert!(there.upgrade().is_some(), "the list may still run");
+        assert!(clock <= 2 * time, "the memory has run out");
+        left_out += u32::from(recorder.put(&share, 256).is_none());
+        let list = recorder.end(&mut skips).expect("a list");
+        let ticket = renderer.submit(QueueKind::Graphics, vec![list]);
+        let ticket = ticket.expect("the list runs");
+        let through = renderer.wait(QueueKind::Graphics, ticket);
+        through.expect("the card gets there");
+        clock += time / 40;
+        renderer.turn_at(clock);
+    }
+    assert!(clock >= time && left_out > 0, "{clock:?}, {left_out}");
+    assert_eq!(skips.of(SkipReason::NoFrameMemory), skips.total());
+
+    // From then on the frames go on beside it.
+    for _ in 0..20 {
+        assert!(recorder.put(&share, 256).is_some());
+        scene.clear(&mut recorder);
+        scene.draw(&mut recorder, &places[1..]);
+        scene.copy_back(&mut recorder);
+        let list = recorder.end(&mut skips).expect("a list");
+        assert_eq!(scene.run(vec![list]), right);
+        renderer.turn_at(clock);
+    }
+    let waits = renderer.waiting();
+    assert_eq!((waits.open, waits.given_up), (0, 1));
+    let list = stuck.end(&mut skips).expect("a list");
+    drop(stuck);
+    assert!(there.upgrade().is_none(), "nothing holds it any more");
+    assert_eq!(scene.run(vec![list]), right, "the list did not run");
+    let waits = renderer.waiting();
+    assert_eq!((waits.given_up, waits.refused), (0, 1));
+    assert_eq!(skips.total(), u64::from(left_out));
+    drop(recorder);
     test.silent();
 }
 
@@ -676,8 +813,7 @@ fn what_is_given_up_under_an_open_list_stays_until_the_list_is_through() {
         renderer.turn();
     }
     assert!(there.upgrade().is_some(), "a list that is open uses it");
-    let (_, open, _) = renderer.waiting();
-    assert_eq!(open, 1);
+    assert_eq!(renderer.waiting().open, 1);
     let list = recorder.end(&mut skips).expect("a list");
     assert_eq!(scene.run(vec![list]), expected(&[place], &scene.values));
 
@@ -700,8 +836,9 @@ fn what_is_given_up_under_an_open_list_stays_until_the_list_is_through() {
 }
 
 /// A program of the console's kind, translated in the renderer form, reads what the engine set
-/// through every way there is: a table's list, constants in the frames' memory, a buffer by its
-/// address, a buffer whose first byte lies between two multiples of 16, and a view it writes.
+/// through every way there is: a table's list, constants in the frames' memory, a buffer that begins
+/// on a row of 16 bytes or between two, and a view it writes. What it reads as constants behind a
+/// view's end is nought, as on the console.
 #[test]
 fn a_translated_program_reads_what_its_table_names() {
     use tempo_shader::emit::renderer::{as_renderer_form, list_word_of_arena, list_word_of_view};
@@ -735,9 +872,7 @@ fn a_translated_program_reads_what_its_table_names() {
             };
             let pipeline = renderer.pipelines.ask(pipeline).expect("a signature");
 
-            // A buffer of the engine's, which begins 12 bytes behind a multiple of 16 of its
-            // resource; what the program writes; and where that is read.
-            const BEGINS: u64 = 28;
+            // A buffer of the engine's; what the program writes; and where that is read.
             let words: Vec<u32> = (0..64).map(|n| 0x100 + n).collect();
             let source = buffer(&test.card, D3D12_HEAP_TYPE_UPLOAD, 256);
             source.write(bytes_of(&words)).expect("the words");
@@ -751,15 +886,12 @@ fn a_translated_program_reads_what_its_table_names() {
             )
             .expect("a buffer to write");
             let written = renderer.add(Object::Buffer(written));
-            let back = buffer(&test.card, D3D12_HEAP_TYPE_READBACK, 256);
-            let back = renderer.add(Object::Buffer(back));
             let (reads_at, writes_at) = (400_000, 7);
             let shows = |first, bytes, written| Shows::Bytes {
                 first,
                 bytes,
                 written,
             };
-            renderer.show(reads_at, Some((source, shows(16, 240, false))));
             renderer.show(writes_at, Some((written, shows(0, 256, true))));
 
             let mut recorder = Recorder::new(&renderer, QueueKind::Graphics);
@@ -768,52 +900,92 @@ fn a_translated_program_reads_what_its_table_names() {
             recorder.put(&[0; 700], 4).expect("room");
             let constants: Vec<u32> = (0..64).map(|n| 0x200 + n).collect();
             let constants = recorder.put(bytes_of(&constants), 256).expect("room");
-            let entry = |word: Option<u32>, at, bytes| Entry {
-                word: word.expect("a word"),
-                at,
-                bytes,
-            };
-            let nowhere = CardAddress(0);
-            let mut table = [Entry::default(); 3];
-            table[WRITTEN as usize] = entry(list_word_of_view(writes_at, 0), nowhere, 256);
-            table[BUFFER as usize] =
-                entry(list_word_of_view(reads_at, 12), source_at.plus(BEGINS), 200);
-            table[CONSTANTS as usize] =
-                entry(list_word_of_arena(constants.offset), constants.at, 256);
-            let offsets = [44, 60, 0, 0];
-            let mut roots = [Root::None; 2];
-            roots[0] = Root::Constants(&offsets);
-            roots[usize::from(TABLE)] = Root::Table(&table);
-
             recorder.set_pipeline(Work::Dispatches, &pipeline);
-            assert!(recorder.give(Work::Dispatches, &stage, &roots, 0));
-            recorder.dispatch([1, 1, 1]);
-            recorder.memory();
-            recorder.copy(written, back);
-            // The same with a buffer that ends before what is read of it by its address.
-            let mut short = table;
-            short[BUFFER as usize].bytes = 8;
-            roots[usize::from(TABLE)] = Root::Table(&short);
-            assert!(!recorder.give(Work::Dispatches, &stage, &roots, 0));
-            let mut skips = Skips::default();
-            let list = recorder.end(&mut skips).expect("a list");
-            assert_eq!(skips, skipped(&[SkipReason::ShortBuffer]));
+
+            // Where the buffer's view begins and how long it is, how long the constants are, and
+            // how many views have to be copied for it. The program reads bytes 8 to 12 of the
+            // buffer and 32 to 36 of the constants as constants, and dwords 11 and 15 through its
+            // lists.
+            let cases = [
+                (48, 200, 256, 0),
+                (28, 200, 256, 1),
+                (48, 8, 256, 1),
+                (28, 8, 36, 1),
+                (48, 200, 32, 1),
+                (0, 0, 0, 0),
+                // (Seen before, but memory was written since; and then in a list of its own.)
+                (48, 8, 256, 1),
+            ];
+            let mut copied = 0;
+            let (mut skips, mut lists) = (Skips::default(), Vec::new());
+            let mut backs = Vec::new();
+            for (n, &(begins, bytes, constant_bytes, copies)) in cases.iter().enumerate() {
+                let slot = reads_at + n as u32;
+                let row = begins / 16 * 16;
+                renderer.show(slot, Some((source, shows(row, 256 - row, false))));
+                let entry = |word: Option<u32>, at, bytes, of| Entry {
+                    word: word.expect("a word"),
+                    at,
+                    bytes,
+                    of,
+                };
+                let nowhere = CardAddress(0);
+                let mut table = [Entry::default(); 3];
+                table[WRITTEN as usize] =
+                    entry(list_word_of_view(writes_at, 0), nowhere, 256, Some(written));
+                let word = list_word_of_view(slot, (begins % 16) as u32);
+                table[BUFFER as usize] = entry(word, source_at.plus(begins), bytes, Some(source));
+                let word = list_word_of_arena(constants.offset);
+                table[CONSTANTS as usize] = entry(word, constants.at, constant_bytes, None);
+                let offsets = [44, 60, 0, 0];
+                let mut roots = [Root::None; 2];
+                roots[0] = Root::Constants(&offsets);
+                roots[usize::from(TABLE)] = Root::Table(&table);
+                // (Said twice, nothing is copied twice in one list.)
+                assert!(recorder.give(Work::Dispatches, &stage, &roots, 0));
+                if n + 1 == cases.len() {
+                    lists.extend(recorder.end(&mut skips));
+                    copied += copies;
+                }
+                assert!(recorder.give(Work::Dispatches, &stage, &roots, 0));
+                recorder.dispatch([1, 1, 1]);
+                recorder.memory();
+                let back = buffer(&test.card, D3D12_HEAP_TYPE_READBACK, 256);
+                let back = renderer.add(Object::Buffer(back));
+                recorder.copy(written, back);
+                recorder.memory();
+                backs.push(back);
+                copied += copies;
+            }
+            lists.extend(recorder.end(&mut skips));
+            assert_eq!((renderer.copied(), &skips), (copied, &Skips::default()));
 
             let kind = QueueKind::Graphics;
-            let ticket = renderer.submit(kind, vec![list]).expect("the list runs");
+            let ticket = renderer.submit(kind, lists).expect("the lists run");
             renderer.wait(kind, ticket).expect("the card gets there");
-            let back = renderer.object(back).expect("a buffer");
-            let Object::Buffer(back) = &*back else {
-                panic!("a buffer");
-            };
-            let bytes = back.read().expect("what was written");
-            let found: Vec<u32> = bytes[..16]
-                .chunks_exact(4)
-                .map(|w| u32::from_le_bytes(w.try_into().expect("four bytes")))
-                .collect();
-            let first = 0x100 + BEGINS as u32 / 4;
-            let expected = [first + 2, first + 11, 0x200 + 8, 0x200 + 15];
-            assert_eq!(found, expected, "{found:#x?}");
+            for (back, (begins, bytes, constant_bytes, _)) in backs.into_iter().zip(cases) {
+                let back = renderer.object(back).expect("a buffer");
+                let Object::Buffer(back) = &*back else {
+                    panic!("a buffer");
+                };
+                let read = back.read().expect("what was written");
+                let found: Vec<u32> = read[..16]
+                    .chunks_exact(4)
+                    .map(|w| u32::from_le_bytes(w.try_into().expect("four bytes")))
+                    .collect();
+                let first = 0x100 + begins as u32 / 4;
+                let within = |end, bytes, value| if end <= bytes { value } else { 0 };
+                let expected = [
+                    within(12, bytes, first + 2),
+                    first + 11,
+                    within(36, constant_bytes, 0x200 + 8),
+                    0x200 + 15,
+                ];
+                assert_eq!(
+                    found, expected,
+                    "{begins} {bytes} {constant_bytes}: {found:#x?}"
+                );
+            }
         },
     );
 }

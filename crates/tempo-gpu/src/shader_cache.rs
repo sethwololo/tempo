@@ -405,18 +405,16 @@ fn encode(s: &HostShader) -> Vec<u8> {
             word(&mut out, value);
         }
     }
-    for promoted in [&s.promoted_cbvs, &s.promoted_buffers] {
-        word(&mut out, promoted.len() as u32);
-        for p in promoted {
-            for value in [
-                u32::from(p.register),
-                u32::from(p.slot),
-                p.entry,
-                p.reach,
-                u32::from(p.early),
-            ] {
-                word(&mut out, value);
-            }
+    word(&mut out, s.promoted_cbvs.len() as u32);
+    for p in &s.promoted_cbvs {
+        for value in [
+            u32::from(p.register),
+            u32::from(p.slot),
+            p.entry,
+            p.reach,
+            u32::from(p.early),
+        ] {
+            word(&mut out, value);
         }
     }
     for promoted in [&s.promoted_images, &s.promoted_uavs] {
@@ -517,21 +515,17 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
             r.word()?,
         ));
     }
-    let mut promoted = [Vec::new(), Vec::new()];
-    for list in &mut promoted {
-        let n = r.word()? as usize;
-        list.reserve(n.min(256));
-        for _ in 0..n {
-            list.push(tempo_shader::emit::PromotedCbv {
-                register: u8::try_from(r.word()?).ok()?,
-                slot: u8::try_from(r.word()?).ok()?,
-                entry: r.word()?,
-                reach: r.word()?,
-                early: r.word()? != 0,
-            });
-        }
+    let n = r.word()? as usize;
+    let mut promoted_cbvs = Vec::with_capacity(n.min(256));
+    for _ in 0..n {
+        promoted_cbvs.push(tempo_shader::emit::PromotedCbv {
+            register: u8::try_from(r.word()?).ok()?,
+            slot: u8::try_from(r.word()?).ok()?,
+            entry: r.word()?,
+            reach: r.word()?,
+            early: r.word()? != 0,
+        });
     }
-    let [promoted_cbvs, promoted_buffers] = promoted;
     let mut promoted = [Vec::new(), Vec::new()];
     for list in &mut promoted {
         let n = r.word()? as usize;
@@ -568,7 +562,6 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
         promoted_cbvs,
         promoted_images,
         promoted_uavs,
-        promoted_buffers,
         form: Default::default(),
     })
 }

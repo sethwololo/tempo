@@ -382,7 +382,6 @@ pub(super) mod gpu {
             promoted_cbvs: l.promoted_cbvs,
             promoted_images: l.promoted_images,
             promoted_uavs: l.promoted_uavs,
-            promoted_buffers: l.promoted_buffers,
             form: Default::default(),
         };
         if let Ok(mut v) =

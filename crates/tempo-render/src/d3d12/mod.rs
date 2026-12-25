@@ -15,8 +15,10 @@ pub(crate) mod testing;
 pub use card::{Adapter, Card};
 pub use heap::{View, ViewHeap};
 pub use list::{Closed, List, Recording, Work};
-pub use memory::{FrameMemory, PAGE, Put, Written};
+pub use memory::{FrameMemory, Put, Written};
 pub use pipeline::{Asked, Code, Drawing, Pipeline, PipelineDesc, Pipelines, Programs, Stands};
+#[cfg(test)]
+pub(crate) use queue::HeldBack;
 pub use queue::{Queue, QueueKind, Waiter};
 pub use resource::{Buffer, ClearTo, Texture, TextureDesc};
 pub use signature::{Bindings, Param, ParamKind, Signature, Signatures, Stage};

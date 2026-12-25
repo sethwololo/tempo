@@ -5,7 +5,7 @@
 //! What a program reads its resources through is the module's own contract
 //! (`super`), and most of it holds here as it is: the lists of view slots, the
 //! root constants, the bindings a stage has of its own. The renderer knows
-//! more than the layer does when it records a draw, so four things differ:
+//! more than the layer does when it records a draw, so three things differ:
 //!
 //! * **A list's word says where a buffer begins to the dword.** A raw view
 //!   begins on 16 bytes and the engine's buffers on 4; the layer keeps those
@@ -14,15 +14,6 @@
 //!   [`list_word_of_arena`]), so a buffer read through a list is one read less.
 //!   A view a program picks from the heap by an index it computes has no word:
 //!   its bytes are still in the table by slot.
-//! * **Constants begin on 256 bytes**, as the renderer's frame memory hands
-//!   them out: a root CBV begins at the constants themselves
-//!   ([`super::PromotedCbv::early`] is false) and there is no dword of shifts
-//!   ([`super::USER_PROMOTED_SHIFTS`]).
-//! * **A buffer view read as constants is bound by its address**
-//!   ([`super::HostShader::promoted_buffers`]): a root SRV begins on any dword,
-//!   so neither a view nor a shift is needed. Only where every offset is fixed
-//!   in the code: a root SRV has no end, and the renderer can check the bytes
-//!   read against the buffer's only when it knows them.
 //! * **Stages hand on only what is read.** A pixel program declares the inputs
 //!   it reads and no others. A mesh program that hands on more than D3D12 lets
 //!   one ([`hands_on_too_much`]; the validator refuses it and a driver may) is
@@ -34,6 +25,14 @@
 //! * **The heap is laid out once**, the same on every card: the numbers below,
 //!   not the ones the layer picks when its device is made
 //!   ([`super::set_view_heap_limit`]).
+//!
+//! What a table's views read as constants are read through is the same in both:
+//! root CBVs that may begin early ([`super::HostShader::promoted_cbvs`]), with
+//! the rows between in a dword ([`super::USER_PROMOTED_SHIFTS`]). The
+//! renderer's own constants begin on 256 bytes and need no such row, but on an
+//! RTX 4090 a root CBV read at rows fixed in the code takes 7 to 24 ns more for
+//! each draw that binds it anew than one read at a row the program adds, and a
+//! root SRV takes more to read (`docs/notes/constants-bindings.md`).
 //!
 //! The form is a scope around a translation, as the other variants are
 //! ([`super::as_rr_variant`]), so it goes with any of them. Nothing outside the
@@ -247,9 +246,10 @@ mod tests {
         }
     }
 
-    /// The four differences of the form, on one program: what the renderer is told to bind.
+    /// The bindings of one program in both forms: the renderer is asked for no table of shifts by
+    /// slot, and for the same root CBVs.
     #[test]
-    fn a_program_in_the_form_asks_for_no_shifts_and_takes_its_buffer_by_address() {
+    fn a_program_in_the_form_asks_for_no_table_of_shifts() {
         let at = bindings::Reads {
             buffer: 20,
             constants: 8,
@@ -266,23 +266,17 @@ mod tests {
             )
         };
         assert_eq!(shifts(&usual), (true, true));
-        assert_eq!(shifts(&form), (false, false));
+        assert_eq!(shifts(&form), (false, true));
 
-        // Both views are root CBVs in the usual form; in this one the buffer is a root SRV.
-        assert_eq!(usual.promoted_cbvs.len(), 2);
-        assert!(usual.promoted_buffers.is_empty());
-        let [constants] = form.promoted_cbvs[..] else {
-            panic!("{:?}", form.promoted_cbvs);
-        };
-        let [buffer] = form.promoted_buffers[..] else {
-            panic!("{:?}", form.promoted_buffers);
-        };
-        let place = |p: super::super::PromotedCbv| (p.slot, p.entry, p.reach, p.early);
+        assert_eq!(form.promoted_cbvs, usual.promoted_cbvs);
+        let places: Vec<_> = form
+            .promoted_cbvs
+            .iter()
+            .map(|p| (p.slot, p.entry, p.reach, p.early))
+            .collect();
         let table = bindings::TABLE;
-        assert_eq!(place(constants), (table, bindings::CONSTANTS, 12, false));
-        assert_eq!(place(buffer), (table, bindings::BUFFER, 24, false));
-        assert_eq!(buffer.register, super::super::PROMOTED_BUFFER_BASE);
-        assert!(form.root_srvs.contains(&buffer.register));
+        let buffer = (table, bindings::BUFFER, 24, true);
+        assert_eq!(places, [buffer, (table, bindings::CONSTANTS, 12, true)]);
         assert!(form.root_dwords() <= super::super::root_budget(form.stage));
     }
 

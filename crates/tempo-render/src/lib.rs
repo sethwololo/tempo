@@ -70,7 +70,9 @@ mod tests {
                 "ID3D12",
                 "IDXGI",
                 "unsafe ",
-                "std::time",
+                // (a clock; a length of time that is handed in is plain data)
+                "Instant",
+                "SystemTime",
                 "std::thread::spawn",
             ] {
                 let code = text.split("#[cfg(test)]").next().unwrap_or_default();

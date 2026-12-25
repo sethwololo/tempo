@@ -116,17 +116,6 @@ impl<'a> Lower<'a> {
             }
             _ => None,
         };
-        // In the renderer form, a table's buffer view read as constants
-        // through a root SRV of its own ([`Self::plan_promoted`]).
-        if let Some(base) = constant
-            && let Some(h) = self.promoted_buffer(src, base.saturating_add(4 * count))
-        {
-            let read = self.raw_dwords(h, addr, None, count);
-            for (k, x) in read.into_iter().enumerate() {
-                self.write(inst, Reg::S(code + k as u8), x, None);
-            }
-            return Ok(());
-        }
         // A table's constant view, or buffer view read as constants, that
         // the stage reads through a root CBV of its own
         // ([`Self::plan_promoted`]): its rows as a constant buffer's, from the

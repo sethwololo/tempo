@@ -13,9 +13,8 @@ use super::bitcode::{Attr, Bin, Cast, Rmw, Term, V, pred};
 use super::container::SigElement;
 use super::renderer;
 use super::shader::{
-    PROMOTED_BUFFER_BASE, PROMOTED_BUFFER_MOST, PROMOTED_CBV_BASE, PROMOTED_CBV_MOST,
-    PROMOTED_IMAGE_BASE, PROMOTED_IMAGE_MOST, PROMOTED_UAV_BASE, PROMOTED_UAV_MOST, Shader,
-    USER_PROMOTED_SHIFTS, flags,
+    PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, PROMOTED_IMAGE_BASE, PROMOTED_IMAGE_MOST,
+    PROMOTED_UAV_BASE, PROMOTED_UAV_MOST, Shader, USER_PROMOTED_SHIFTS, flags,
 };
 use crate::ShaderError;
 use crate::gfx10::{Dpp, Fields, NULL, Operand};
@@ -109,8 +108,6 @@ pub(crate) struct Lowered {
     pub promoted_images: Vec<super::PromotedImage>,
     /// See [`super::HostShader::promoted_uavs`].
     pub promoted_uavs: Vec<super::PromotedImage>,
-    /// See [`super::HostShader::promoted_buffers`].
-    pub promoted_buffers: Vec<super::PromotedCbv>,
     /// See [`super::HostShader::lds_meetings`].
     pub lds_meetings: [u32; 2],
     /// For tests: the fences made before the LDS accesses of a wave that is not cut
@@ -216,9 +213,8 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
     let mut allow = promoted::first_allow(parts.native);
     // And whether their bindings may begin early (`USER_PROMOTED_SHIFTS`),
     // which also promotes buffer views read as constants: until the dword
-    // that says by how much takes the stage past its share. (Never in the
-    // renderer form, whose constants begin where a root CBV may.)
-    let mut early = !renderer::on();
+    // that says by how much takes the stage past its share.
+    let mut early = true;
     loop {
         // The kills are counted for the attempt that stands, not for each one tried.
         LIVE_QUADS.set([0; 2]);
@@ -233,8 +229,7 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
                     super::root_budget(parts.native.stage),
                 );
                 let tables = (l.promoted_images.len() + l.promoted_uavs.len()) as u32;
-                let views = (l.promoted_cbvs.len() + l.promoted_buffers.len()) as u32;
-                let spent = 2 * views + tables;
+                let spent = 2 * l.promoted_cbvs.len() as u32 + tables;
                 if used <= budget || spent == 0 {
                     return Ok(l);
                 }
@@ -478,10 +473,6 @@ struct Lower<'a> {
     /// tables of their own, by table place: their register and the view
     /// properties every use takes ([`Self::plan_promoted`]).
     promoted_uavs: BTreeMap<(u8, u32), (u8, (u32, u32))>,
-    /// In the renderer form, the tables' buffer views the stage reads through
-    /// root SRVs of their own, by table place: register and reach
-    /// ([`Self::plan_promoted`]).
-    promoted_buffers: BTreeMap<(u8, u32), (u8, u32)>,
     samplers: Vec<[u32; 4]>,
     descriptors: HashMap<(Site, bool), &'a Source>,
     scalar: HashMap<Site, Address>,
@@ -3616,7 +3607,6 @@ impl<'a> Lower<'a> {
             promoted_shifts: HashMap::new(),
             promoted_images: BTreeMap::new(),
             promoted_uavs: BTreeMap::new(),
-            promoted_buffers: BTreeMap::new(),
             samplers: Vec::new(),
             descriptors: x
                 .res
@@ -4393,11 +4383,7 @@ impl<'a> Lower<'a> {
     fn run(mut self) -> Result<Lowered, Stop> {
         let p = self.x.p;
         self.halves_only = self.places_read_as_halves();
-        let plan = self.plan_promoted();
-        self.promoted = plan.cbvs;
-        self.promoted_images = plan.images;
-        self.promoted_uavs = plan.uavs;
-        self.promoted_buffers = plan.buffers;
+        (self.promoted, self.promoted_images, self.promoted_uavs) = self.plan_promoted();
         let order = crate::ir::reverse_postorder(&p.blocks);
         for (n, &b) in order.iter().enumerate() {
             self.rpo[b] = n;
@@ -4579,18 +4565,6 @@ impl<'a> Lower<'a> {
                 entry,
             })
             .collect();
-        let promoted_buffers = self
-            .promoted_buffers
-            .iter()
-            .filter(|&(_, &(register, _))| self.s.root_srvs.iter().any(|r| r.0 == register))
-            .map(|(&(slot, entry), &(register, reach))| super::PromotedCbv {
-                register,
-                slot,
-                entry,
-                reach,
-                early: false,
-            })
-            .collect();
         let root_srvs = self
             .s
             .root_srvs
@@ -4671,7 +4645,6 @@ impl<'a> Lower<'a> {
             promoted_cbvs,
             promoted_images,
             promoted_uavs,
-            promoted_buffers,
             dxil,
             user_data,
             samplers: self.samplers,

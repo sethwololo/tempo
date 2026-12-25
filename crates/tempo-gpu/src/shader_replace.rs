@@ -1015,7 +1015,6 @@ pub fn without_translation(hash: &str, stage: &str, native: &NativeProgram) -> O
         promoted_cbvs: Vec::new(),
         promoted_images: Vec::new(),
         promoted_uavs: Vec::new(),
-        promoted_buffers: Vec::new(),
         form: Default::default(),
     };
     for p in &native.layout {

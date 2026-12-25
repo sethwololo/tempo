@@ -4,19 +4,25 @@
 //! Nothing here is on the way of a draw. A recorder comes here when it begins a list, for an object
 //! it has not met before, and for another page of the frames' memory.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
+use windows::Win32::Graphics::Direct3D12::{D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 
 use crate::core::{
-    CardHealth, Frame, Frames, Handle, HeapPlan, Leaving, ListId, OwnSlots, Parts, QueueId, Slots,
-    TargetPlace, Ticket, ViewSlot, Views,
+    CardHealth, Frame, Frames, Handle, HeapPlan, Leaving, ListId, ListMemory, OwnSlots, Parts,
+    QueueId, Run, Slots, TargetPlace, Ticket, ViewSlot, Views,
 };
 use crate::d3d12::{
     Buffer, Card, CardError, Closed, FrameMemory, List, Pipelines, Queue, QueueKind, Recording,
     TargetKind, TargetViews, Texture, View, ViewHeap, Written,
 };
+
+/// The most a program reads of constants, in bytes: what D3D12 lets one binding show.
+pub(super) const CONSTANTS_REACH: u64 = 64 << 10;
 
 /// How a run's renderer is made.
 #[derive(Clone, Copy, Debug)]
@@ -68,20 +74,20 @@ pub struct Target {
 /// ([`Renderer::give_up`]).
 #[must_use = "what a list uses stays until it is submitted or given up"]
 pub struct Finished {
-    pub(super) list: List<Closed>,
-    pub(super) id: ListId,
+    list: List<Closed>,
+    id: ListId,
+    memory: ListMemory,
 }
 
 /// A list that is being recorded.
 pub(super) struct Open {
     pub(super) list: List<Recording>,
     pub(super) id: ListId,
-    pub(super) began: Frame,
+    pub(super) memory: ListMemory,
 }
 
-/// What waits for the card to be through with it.
+/// What waits for all lists that could use it.
 enum Gone {
-    List(List<Closed>),
     /// An object, whose views are emptied when nothing recorded before it went is left.
     Object(ObjectHandle, Arc<Object>),
     /// The same behind that: the card may have looked at its views until they were emptied.
@@ -89,14 +95,44 @@ enum Gone {
         _object: Arc<Object>,
     },
     Slot(ViewSlot),
+    Memory(Run),
 }
 
 #[derive(Default)]
 struct Time {
     frames: Frames,
     leaving: Leaving<Gone>,
+    /// What runs on each queue, in the order it was handed over. A list is its own alone, and is
+    /// used again as soon as the card is through with it, whatever others do.
+    running: [VecDeque<(Ticket, List<Closed>)>; 2],
     /// Lists the card is through with, to be used again.
     spare: Vec<List<Closed>>,
+    /// Lists that were handed over after they had been given up.
+    refused: u64,
+}
+
+impl Time {
+    /// Nothing is written for a list any more. What was may be read by others of this frame.
+    fn give_up_memory(&mut self, memory: ListMemory) {
+        let now = self.frames.now();
+        for run in memory.give_back() {
+            self.leaving.push(now, Gone::Memory(run));
+        }
+    }
+}
+
+/// What waits for the card, and for lists that do not end: for the log.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Waiting {
+    /// Things given up that a list could still use.
+    pub things: usize,
+    /// Lists that are recorded, and the frame the oldest of them began in.
+    pub open: usize,
+    pub oldest: Option<Frame>,
+    /// Lists that were open for so long that they keep nothing any more and may not run.
+    pub given_up: usize,
+    /// Of those, the ones that came to an end after all, and were not run.
+    pub refused: u64,
 }
 
 /// Places for views of targets.
@@ -124,11 +160,17 @@ pub struct Renderer {
     pub card: Card,
     pub heap: ViewHeap,
     pub memory: FrameMemory,
+    /// Noughts, as many as a program can read as constants: what it reads of a view of nothing.
+    pub(super) noughts: Buffer,
     pub pipelines: Pipelines,
     pub health: CardHealth,
     /// Why the card went, once it did.
     loss: OnceLock<String>,
     objects: Mutex<Slots<Arc<Object>>>,
+    /// When the run began.
+    began: Instant,
+    /// Views that were copied to be read as constants (`Recorder::whole`).
+    copied: AtomicU64,
     /// How many objects have gone: a recorder that knows more than are left looks again.
     gone: AtomicU64,
     /// (Held while a slot is written, so that slots are written in the order they looked.)
@@ -158,13 +200,23 @@ impl Renderer {
             written: false,
         };
         heap.write(&card, settings.plan.frame_memory(), &whole);
+        // (Windows gives out memory filled with noughts.)
+        let noughts = Buffer::new(
+            &card,
+            D3D12_HEAP_TYPE_DEFAULT,
+            CONSTANTS_REACH,
+            D3D12_RESOURCE_FLAG_NONE,
+        )?;
         Ok(Renderer {
             heap,
             memory,
+            noughts,
             pipelines: Pipelines::new(&card, settings.pipeline_threads),
             health: CardHealth::default(),
             loss: OnceLock::new(),
             objects: Mutex::default(),
+            began: Instant::now(),
+            copied: AtomicU64::new(0),
             gone: AtomicU64::new(0),
             views: Mutex::new(Views::new(&settings.plan)),
             own_slots: Mutex::new(OwnSlots::new(&settings.plan)),
@@ -285,11 +337,11 @@ impl Renderer {
         }
         // (The list is known before anything is looked up for it: what goes from here on waits
         // for it.)
-        let (id, began, spare) = {
+        let (id, spare) = {
             let mut time = held(&self.time);
             let n = time.spare.iter().position(|l| l.kind() == kind);
             let spare = n.map(|n| time.spare.swap_remove(n));
-            (time.frames.begin(), time.frames.now(), spare)
+            (time.frames.begin(), spare)
         };
         let list = match spare {
             // SAFETY: a spare list is one the card is through with.
@@ -299,7 +351,8 @@ impl Renderer {
         match list {
             Ok(mut list) => {
                 list.views(&self.heap);
-                Some(Open { list, id, began })
+                let memory = ListMemory::default();
+                Some(Open { list, id, memory })
             }
             Err(error) => {
                 held(&self.time).frames.dropped(id);
@@ -311,31 +364,47 @@ impl Renderer {
 
     /// The end of a list's recording.
     pub(super) fn finish(&self, open: Open) -> Option<Finished> {
-        match open.list.close() {
-            Ok(list) => Some(Finished { list, id: open.id }),
+        let Open { list, id, memory } = open;
+        match list.close() {
+            Ok(list) => Some(Finished { list, id, memory }),
             Err(error) => {
-                held(&self.time).frames.dropped(open.id);
+                let mut time = held(&self.time);
+                time.give_up_memory(memory);
+                time.frames.dropped(id);
+                drop(time);
                 self.failed(&error.to_string());
                 None
             }
         }
     }
 
-    /// Runs lists of one kind, in their order, behind all submitted before.
-    pub fn submit(&self, kind: QueueKind, lists: Vec<Finished>) -> Result<Ticket, CardError> {
+    /// Runs lists of one kind, in their order, behind all submitted before. A list that was open for
+    /// so long that it was given up (`core::PATIENCE`) is left out: what it uses may be gone.
+    pub fn submit(&self, kind: QueueKind, mut lists: Vec<Finished>) -> Result<Ticket, CardError> {
         let n = queue_id(kind);
+        let refused: Vec<_> = {
+            let mut time = held(&self.time);
+            let refused: Vec<_> = lists
+                .extract_if(.., |f| !time.frames.may_run(&f.id))
+                .collect();
+            time.refused += refused.len() as u64;
+            refused
+        };
+        for list in refused {
+            self.give_up(list);
+        }
         let (ticket, passed) = {
             let mut queue = held(&self.queues[n]);
             let ticket = queue.submit(lists.iter().map(|f| &f.list));
             (ticket, queue.passed())
         };
         let mut time = held(&self.time);
-        let now = time.frames.now();
-        for Finished { list, id } in lists {
+        for Finished { list, id, memory } in lists {
+            time.give_up_memory(memory);
             match &ticket {
                 Ok(ticket) => {
                     time.frames.handed_over(id, QueueId(n as u8), *ticket);
-                    time.leaving.push(now, Gone::List(list));
+                    time.running[n].push_back((*ticket, list));
                 }
                 // (The card is gone, and the list with it.)
                 Err(_) => time.frames.dropped(id),
@@ -353,9 +422,16 @@ impl Renderer {
 
     /// A finished list is not to run after all.
     pub fn give_up(&self, finished: Finished) {
+        let Finished { list, id, memory } = finished;
         let mut time = held(&self.time);
-        time.frames.dropped(finished.id);
-        time.spare.push(finished.list);
+        time.give_up_memory(memory);
+        time.frames.dropped(id);
+        time.spare.push(list);
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_back(&self, kind: QueueKind) -> crate::d3d12::HeldBack {
+        held(&self.queues[queue_id(kind)]).hold_back(&self.card)
     }
 
     /// Sleeps until the card is through with `ticket`.
@@ -370,29 +446,43 @@ impl Renderer {
 
     /// The engine is through with a frame. What no list can use any more goes, or is used again.
     pub fn turn(&self) -> Frame {
+        self.turn_at(self.began.elapsed())
+    }
+
+    /// [`Self::turn`] so long after the run began.
+    pub(super) fn turn_at(&self, clock: Duration) -> Frame {
         // (Asked before the lock is taken, which who submits takes the other way round: a queue
         // that is further by now is none the worse.)
         let passed = [0, 1].map(|n: usize| held(&self.queues[n]).passed());
         if passed.contains(&Ticket::LOST) {
             self.failed("at a frame's end");
         }
-        let mut emptied = Vec::new();
+        let (mut emptied, mut runs) = (Vec::new(), Vec::new());
+        let hurry = self.memory.ran_out();
         let mut time = held(&self.time);
-        let now = time.frames.turn();
+        let now = time.frames.turn(clock, hurry);
         let over = time.frames.over(|q| passed[usize::from(q.0)]);
+        let Time { running, spare, .. } = &mut *time;
+        for (running, passed) in running.iter_mut().zip(passed) {
+            while running.front().is_some_and(|(ticket, _)| *ticket <= passed)
+                && let Some((_, list)) = running.pop_front()
+            {
+                spare.push(list);
+            }
+        }
         while let Some(gone) = time.leaving.pop(over) {
             match gone {
-                Gone::List(list) => time.spare.push(list),
                 Gone::Object(handle, object) => emptied.push((handle, object)),
                 Gone::Slot(slot) => {
                     self.heap.write(&self.card, slot, &View::Null);
                     held(&self.own_slots).give_back(slot);
                 }
+                Gone::Memory(run) => runs.push(run),
                 Gone::Emptied { .. } => {}
             }
         }
         drop(time);
-        self.memory.give_back(over);
+        self.memory.give_back(runs);
         for (handle, object) in emptied {
             // The engine's data may name its views still. They show nothing from here on; the
             // memory goes when the lists that may have read them before are over, too.
@@ -408,11 +498,26 @@ impl Renderer {
         now
     }
 
-    /// What still waits for the card, and the lists that keep it: for the log.
-    pub fn waiting(&self) -> (usize, usize, Option<Frame>) {
+    /// What still waits for the card, and the lists that keep it.
+    pub fn waiting(&self) -> Waiting {
         let time = held(&self.time);
         let (open, oldest) = time.frames.open();
-        (time.leaving.len(), open, oldest)
+        Waiting {
+            things: time.leaving.len(),
+            open,
+            oldest,
+            given_up: time.frames.given_up(),
+            refused: time.refused,
+        }
+    }
+
+    /// Views that had to be copied to be read as constants so far: each costs the card a wait.
+    pub fn copied(&self) -> u64 {
+        self.copied.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn has_copied(&self, views: u64) {
+        self.copied.fetch_add(views, Ordering::Relaxed);
     }
 
     // The card's loss.

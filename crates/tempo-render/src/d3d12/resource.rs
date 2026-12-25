@@ -198,6 +198,15 @@ impl Buffer {
         bytes: u64,
         flags: D3D12_RESOURCE_FLAGS,
     ) -> Result<Buffer, CardError> {
+        Buffer::in_heap(card, &heap(memory), bytes, flags)
+    }
+
+    pub(crate) fn in_heap(
+        card: &Card,
+        heap: &D3D12_HEAP_PROPERTIES,
+        bytes: u64,
+        flags: D3D12_RESOURCE_FLAGS,
+    ) -> Result<Buffer, CardError> {
         let api = D3D12_RESOURCE_DESC1 {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: bytes,
@@ -216,7 +225,7 @@ impl Buffer {
         // SAFETY: as for a texture. (A buffer has no layout.)
         unsafe {
             card.device.CreateCommittedResource3(
-                &heap(memory),
+                heap,
                 D3D12_HEAP_FLAG_NONE,
                 &api,
                 D3D12_BARRIER_LAYOUT_UNDEFINED,
@@ -263,7 +272,7 @@ impl Buffer {
     }
 }
 
-fn heap(kind: D3D12_HEAP_TYPE) -> D3D12_HEAP_PROPERTIES {
+pub(crate) fn heap(kind: D3D12_HEAP_TYPE) -> D3D12_HEAP_PROPERTIES {
     D3D12_HEAP_PROPERTIES {
         Type: kind,
         ..Default::default()

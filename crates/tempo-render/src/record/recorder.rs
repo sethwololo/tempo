@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY;
 
-use super::renderer::{Finished, Object, ObjectHandle, Open, Renderer, Target};
+use super::Entry;
+use super::renderer::{CONSTANTS_REACH, Finished, Object, ObjectHandle, Open, Renderer, Target};
 use crate::core::{
-    Argument, Arguments, Change, Indices, Page, Parts, Scissor, SkipReason, Skips, State, Targets,
-    Use, Uses, Viewport,
+    Argument, Arguments, CardAddress, Change, GRAIN, Indices, Parts, Scissor, SkipReason, Skips,
+    State, Targets, Use, Uses, Viewport,
 };
 use crate::d3d12::{Asked, Put, QueueKind, Stands, Texture, Work};
 
@@ -37,7 +38,6 @@ pub struct Recorder<'r> {
     kind: QueueKind,
     pub unready: Unready,
     open: Option<Open>,
-    page: Page,
     state: State,
     draws: Bound,
     dispatches: Bound,
@@ -53,6 +53,10 @@ pub struct Recorder<'r> {
     /// is looked for among all of them once, not at each use.
     met: HashMap<ObjectHandle, Arc<Object>>,
     gone: u64,
+    /// Views that were copied since memory was last written: by address and length, and the bytes
+    /// that are read, where they lie whole.
+    whole: HashMap<(CardAddress, u64, u64), CardAddress>,
+    copied: u64,
     skips: Skips,
 }
 
@@ -63,7 +67,6 @@ impl<'r> Recorder<'r> {
             kind,
             unready: Unready::LeaveOut,
             open: None,
-            page: Page::default(),
             state: State::default(),
             draws: Bound::default(),
             dispatches: Bound::default(),
@@ -73,6 +76,8 @@ impl<'r> Recorder<'r> {
             changes: Vec::new(),
             met: HashMap::new(),
             gone: 0,
+            whole: HashMap::new(),
+            copied: 0,
             skips: Skips::default(),
         }
     }
@@ -96,7 +101,7 @@ impl<'r> Recorder<'r> {
             return false;
         };
         self.open = Some(open);
-        self.page = Page::default();
+        self.whole.clear();
         self.state.new_list();
         self.draws.arguments.new_list();
         self.dispatches.arguments.new_list();
@@ -155,6 +160,7 @@ impl<'r> Recorder<'r> {
 
     /// The engine says that memory written before is read next, without a word which.
     pub fn memory(&mut self) {
+        self.whole.clear();
         if self.begin() {
             self.flush();
             if let Some(open) = &mut self.open {
@@ -178,21 +184,74 @@ impl<'r> Recorder<'r> {
             }));
     }
 
-    /// Puts bytes into the frames' memory for the open list, from a multiple of `align` on.
-    /// `None`, counted, where there is no room.
+    /// Puts bytes into the frames' memory for the open list, from a multiple of `align` on; the
+    /// other lists of this frame may read them, too. `None`, counted, where there is no room.
     pub fn put(&mut self, bytes: &[u8], align: u64) -> Option<Put> {
         if !self.begin() {
             return None;
         }
-        let began = self.open.as_ref()?.began;
-        let put = self
-            .renderer
-            .memory
-            .put(&mut self.page, began, bytes, align);
+        let list = &mut self.open.as_mut()?.memory;
+        let put = self.renderer.memory.put(list, bytes, align);
         if put.is_none() {
             self.skips.count(SkipReason::NoFrameMemory);
         }
         put
+    }
+
+    /// Where a view's first `reach` bytes can be bound as constants, and how many rows of 16 bytes
+    /// before them that is (none unless `early`): a binding begins on 256 bytes and has no end. On
+    /// the console what lies behind a view's end reads as nought. So a view of nothing is bound to
+    /// noughts, and one that is shorter than what is read of it, or does not begin on a row, is
+    /// copied with noughts behind it. `None`, counted, where that cannot be done.
+    pub(super) fn whole(
+        &mut self,
+        view: &Entry,
+        reach: u64,
+        early: bool,
+    ) -> Option<(CardAddress, u32)> {
+        if view.bytes == 0 {
+            return Some((self.renderer.noughts.at, 0));
+        }
+        let before = view.at.0 % GRAIN;
+        if view.bytes >= reach && before.is_multiple_of(if early { 16 } else { GRAIN }) {
+            return Some((CardAddress(view.at.0 - before), (before / 16) as u32));
+        }
+        // (The list first: a copy is remembered in the list it was made in.)
+        if !self.begin() {
+            return None;
+        }
+        let bytes = view.bytes.min(reach);
+        let key = (view.at, bytes, reach);
+        if let Some(&at) = self.whole.get(&key) {
+            return Some((at, 0));
+        }
+        if let Some(handle) = view.of
+            && !self.meet(handle)
+        {
+            return None;
+        }
+        static NOUGHTS: [u8; CONSTANTS_REACH as usize] = [0; CONSTANTS_REACH as usize];
+        let put = self.put(&NOUGHTS[..reach as usize], GRAIN)?;
+        let memory = &self.renderer.memory.buffer;
+        let from = match view.of.map(|handle| &*self.met[&handle]) {
+            Some(Object::Buffer(buffer)) => Some(buffer),
+            Some(Object::Texture(_)) => None,
+            None => Some(memory),
+        };
+        let place = from.and_then(|from| {
+            let first = view.at.0.checked_sub(from.at.0)?;
+            (first + bytes <= from.bytes).then_some((from, first))
+        });
+        debug_assert!(place.is_some(), "{view:?} is not where it says");
+        let (Some(place), Some(open)) = (place, &mut self.open) else {
+            self.skips.count(SkipReason::NoArgument);
+            return None;
+        };
+        open.list.copy_part(place, (memory, put.offset), bytes);
+        open.list.memory();
+        self.whole.insert(key, put.at);
+        self.copied += 1;
+        Some((put.at, 0))
     }
 
     // What the next draws and dispatches are done with.
@@ -410,6 +469,9 @@ impl<'r> Recorder<'r> {
         self.open.as_ref()?;
         self.uses.end(&mut self.changes);
         self.flush();
+        if self.copied > 0 {
+            self.renderer.has_copied(std::mem::take(&mut self.copied));
+        }
         self.renderer.finish(self.open.take()?)
     }
 }

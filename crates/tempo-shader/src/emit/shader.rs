@@ -117,17 +117,6 @@ pub const PROMOTED_UAV_BASE: u8 = 128;
 /// Past 8 a stage's UAVs would need the 64-UAV feature.
 pub const PROMOTED_UAV_MOST: u8 = 8;
 
-/// The first register of the root SRVs the renderer form reads tables' buffer
-/// views through when the code reads them as constants
-/// ([`super::HostShader::promoted_buffers`]): `t<PROMOTED_BUFFER_BASE + k>` in
-/// [`ROOT_CBV_SPACE`], bound to the card address of the view's bytes. Between
-/// the promoted images ([`PROMOTED_IMAGE_BASE`]) and the slots of ours above
-/// ([`super::sites::SLOT_RTAS`] and on).
-pub const PROMOTED_BUFFER_BASE: u8 = 160;
-
-/// The most buffer views a stage reads so ([`PROMOTED_BUFFER_BASE`]).
-pub const PROMOTED_BUFFER_MOST: u8 = 14;
-
 /// The bit of a constant view's dword in a table's list ([`SLOT_TABLES`])
 /// that says its constants lie in title memory the card reads in place.
 pub const CONSTANTS_IN_HEAP: u32 = 1 << 31;
