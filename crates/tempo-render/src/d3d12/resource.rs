@@ -47,7 +47,8 @@ pub(crate) fn api_layout(layout: Layout) -> D3D12_BARRIER_LAYOUT {
         Layout::Written => D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
         Layout::Target => D3D12_BARRIER_LAYOUT_RENDER_TARGET,
         Layout::Depth => D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,
-        Layout::DepthRead => D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ,
+        // (The one layout in which depth is tested and shaders read it. There are no draws elsewhere.)
+        Layout::DepthRead => D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ,
     }
 }
 

@@ -620,6 +620,62 @@ fn a_list_goes_on_with_the_state_of_the_one_before() {
     test.silent();
 }
 
+/// Whatever a texture is used as after whatever else, the barrier between the two is one the API has:
+/// the debug layer goes through each.
+#[test]
+fn a_texture_goes_from_every_use_to_every_other() {
+    let Some(test) = software(|_| true) else {
+        return;
+    };
+    let renderer = renderer(&test, Written::OverBus);
+    let coloured = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    let written = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    let deep = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    let both = [Use::Read, Use::CopyTo];
+    let of = [
+        (
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            coloured | written,
+            [Use::Target, Use::Written],
+        ),
+        (DXGI_FORMAT_D32_FLOAT, deep, [Use::Depth, Use::DepthRead]),
+    ];
+    let mut recorder = Recorder::new(&renderer, QueueKind::Graphics);
+    let mut skips = Skips::default();
+    for (format, flags, others) in of {
+        let desc = TextureDesc {
+            flags,
+            clear: flags
+                .contains(coloured)
+                .then_some(ClearTo::Colour([0.0; 4])),
+            ..TextureDesc::plain(SIDE, SIDE, format)
+        };
+        let object = texture(&test.card, desc);
+        let parts = all(&object);
+        let handle = renderer.add(object);
+        let uses = [both, others].concat();
+        for (from, to) in uses.iter().flat_map(|a| uses.iter().map(move |b| (a, b))) {
+            for next in [from, to] {
+                assert!(recorder.use_texture(handle, parts, *next));
+                recorder.memory();
+            }
+        }
+        // (A list of barriers alone is something the debug layer remarks on.)
+        if flags.contains(coloured) {
+            let target = renderer.target(TargetKind::Colour, handle, format, parts);
+            recorder.clear(target.expect("a view of a target"), [0.0; 4]);
+        }
+    }
+    let list = recorder.end(&mut skips).expect("a list");
+    let ticket = renderer.submit(QueueKind::Graphics, vec![list]);
+    let ticket = ticket.expect("the list runs");
+    renderer
+        .wait(QueueKind::Graphics, ticket)
+        .expect("the card gets there");
+    assert_eq!(skips, Skips::default());
+    test.silent();
+}
+
 /// Rule 5 with the recorders: a list writes to no memory another one was given meanwhile, though
 /// the memory was gone round and the recorder is the same.
 #[test]
