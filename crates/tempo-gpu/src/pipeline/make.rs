@@ -416,6 +416,28 @@ pub(crate) fn waiting() -> u64 {
     WAITING.load(Ordering::Relaxed)
 }
 
+/// Asks for the lines of `p` that [`lines`] and [`ready`] read.
+pub(super) fn ahead(p: &Arc<Pending>) {
+    let p = Arc::as_ptr(p);
+    // SAFETY: the places alone; nothing is read.
+    unsafe {
+        crate::ahead::ask(&raw const (*p).asked as usize);
+        // (The host pipeline lies in it: its state, and its lines' place and count.)
+        let made = &raw const (*p).made as usize;
+        for line in 0..size_of::<OnceLock<Option<HostPipeline>>>().div_ceil(64) + 1 {
+            crate::ahead::ask(made + 64 * line);
+        }
+    }
+}
+
+/// The lines a bind of `p`'s host pipeline reads, if it is made (`crate::ahead`).
+pub(super) fn lines(p: &Arc<Pending>) -> &[usize] {
+    match p.made.get() {
+        Some(Some(made)) => made.lines(),
+        _ => &[],
+    }
+}
+
 /// The host pipeline if it is made (or is made within the frame's budget);
 /// queues it on first use.
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {

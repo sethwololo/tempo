@@ -18,6 +18,7 @@
 
 #[cfg(feature = "aftermath")]
 mod aftermath;
+mod ahead;
 mod allocators;
 mod behind;
 mod defer;
@@ -81,6 +82,7 @@ pub mod dxgi;
 pub mod fence;
 pub mod ffx;
 mod fillclose;
+mod fillwords;
 mod finals;
 mod formatviews;
 pub mod frame;

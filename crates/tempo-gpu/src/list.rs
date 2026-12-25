@@ -408,6 +408,7 @@ pub(crate) fn replay(this: This, n: &crate::defer::Notes) {
                 host.reset();
                 crate::cardzones::own(host, crate::cardzones::START);
                 state.reset(pipeline as This);
+                state.adopt(n.live.take());
             }),
             N::Close => {
                 if let Some(host) = host_list(this) {
@@ -438,7 +439,11 @@ pub(crate) fn replay(this: This, n: &crate::defer::Notes) {
                 slot,
                 handle,
                 noted,
-            } => with_state(this, |_, s| s.set_table_noted(compute, slot, handle, noted)),
+                given,
+            } => with_state(this, |_, s| {
+                s.set_table_noted(compute, slot, handle, noted);
+                s.set_given(compute, slot, crate::fillwords::given(&n.words, given));
+            }),
             N::Constants {
                 compute,
                 slot,
@@ -649,6 +654,7 @@ fn replay_lean(this: This, n: &crate::defer::Notes) {
     }
     // (consecutive barrier-group calls, run together: `barrier_notes`)
     let mut run: Vec<(u32, u32)> = Vec::new();
+    let mut ahead = crate::ahead::Ahead::new(n);
     for (at, note) in n.notes.iter().enumerate() {
         if crate::parwaits::on() {
             note_counted(note);
@@ -661,6 +667,7 @@ fn replay_lean(this: This, n: &crate::defer::Notes) {
                 host.reset();
                 crate::cardzones::own(host, crate::cardzones::START);
                 state.reset(pipeline as This);
+                state.adopt(n.live.take());
             }),
             N::Close => {
                 held = None;
@@ -668,7 +675,10 @@ fn replay_lean(this: This, n: &crate::defer::Notes) {
                     host.close();
                 }
             }
-            N::Pipeline(p) => ws!(|_, s| s.set_pipeline(p as This)),
+            N::Pipeline(p) => {
+                ahead.set(n);
+                ws!(|_, s| s.set_pipeline(p as This))
+            }
             N::Topology(t) => ws!(|l, s| s.set_topology(l, t)),
             N::Viewports { at, count } => {
                 ws!(|l, s| s.set_viewports(l, &n.viewports[at as usize..(at + count) as usize]))
@@ -699,8 +709,12 @@ fn replay_lean(this: This, n: &crate::defer::Notes) {
                 slot,
                 handle,
                 noted,
+                given,
             } => {
-                ws!(|_, s| s.set_table_noted(compute, slot, handle, noted))
+                ws!(|_, s| {
+                    s.set_table_noted(compute, slot, handle, noted);
+                    s.set_given(compute, slot, crate::fillwords::given(&n.words, given));
+                })
             }
             N::Constants {
                 compute,
@@ -3237,11 +3251,13 @@ mod state {
         if let Some(mut n) = super::noting(this) {
             let noted = crate::tablefill::noted(handle);
             n.table_bound(true, slot, handle, noted);
+            let given = n.give(handle, noted);
             n.notes.push(crate::defer::Note::Table {
                 compute: true,
                 slot,
                 handle,
                 noted,
+                given,
             });
             return;
         }
@@ -3253,11 +3269,13 @@ mod state {
         if let Some(mut n) = super::noting(this) {
             let noted = crate::tablefill::noted(handle);
             n.table_bound(false, slot, handle, noted);
+            let given = n.give(handle, noted);
             n.notes.push(crate::defer::Note::Table {
                 compute: false,
                 slot,
                 handle,
                 noted,
+                given,
             });
             return;
         }

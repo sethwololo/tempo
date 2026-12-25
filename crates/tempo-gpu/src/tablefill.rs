@@ -178,6 +178,31 @@ pub(crate) fn entries(described: Described, out: &mut Vec<u32>) -> Option<u32> {
     Some(count)
 }
 
+/// The size in slots of the transient table `layout` (not 0) lays out, and its words, one an entry
+/// ([`index`]) in the order [`entries`] gives them: for the thread that has just filled the table.
+/// None are given of a layout at an odd address.
+#[inline]
+pub(crate) fn transient(layout: u64) -> (u32, &'static [u32]) {
+    if !layout.is_multiple_of(4) {
+        return (0, &[]);
+    }
+    // SAFETY: the layout the title's fill has just read, title data that lives as long as the
+    // program using it: its counts, then a word an entry from +24.
+    unsafe {
+        let head = ((layout + 8) as *const [u8; 8]).read();
+        let count = u32::from(u16::from_le_bytes([head[0], head[1]]));
+        let entries = usize::from(head[3]) + usize::from(head[5]) + usize::from(head[7]);
+        let words = std::slice::from_raw_parts((layout + 24) as *const u32, entries);
+        (count, words)
+    }
+}
+
+/// The index in the table of the entry a layout's word is of.
+#[inline]
+pub(crate) fn index(word: u32) -> u32 {
+    word >> 16 & 0x3FF
+}
+
 /// The front end's place of the title's array of persistent table objects
 /// ([`persistent_tables`]): the array's address, its count, the address of
 /// the byte that says they are made, and in an object the offsets of the
