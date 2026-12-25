@@ -797,6 +797,8 @@ pub(crate) struct HostPipeline {
     /// What the card's time spent in it goes under (`crate::cardzones::pipeline`): made at its
     /// first mark and kept for the run.
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
+    /// The cache lines a bind of it reads (`crate::ahead`).
+    pub(crate) lines: crate::ahead::Lines,
 }
 
 /// How [`with_rect_fallback`] ended.
@@ -852,6 +854,46 @@ fn refuse(reason: &'static str, shaders: &[Arc<Shader>]) -> Option<HostPipeline>
 }
 
 impl HostPipeline {
+    /// The lines a bind reads of the pipeline (`crate::draw`'s `bind`, `table_lists`, `stand`),
+    /// for `crate::ahead`: the parts it reads at every bind, in the order it comes to them.
+    pub(crate) fn lines(&self) -> &[usize] {
+        self.lines.get(|lines| {
+            lines.of(self);
+            // The two host objects' own first lines.
+            use windows::core::Interface;
+            for object in [self.pso.as_raw(), self.root.as_raw()] {
+                lines.bytes(object as usize, 128);
+            }
+            lines.of(&self.stages[..]);
+            for stage in &self.stages {
+                let (t, plan) = (stage.translated(), &stage.plan);
+                lines.of(&t.stores);
+                lines.of(&t.host.half_views);
+                lines.of(&t.host.promoted_cbvs);
+                lines.of(&t.host.promoted_images);
+                lines.of(&t.host.promoted_uavs);
+                lines.of(&t.host.user_data);
+                lines.of(&plan.tables[..]);
+                lines.of(&t.host.promoted_cbvs[..]);
+                lines.of(&t.host.promoted_images[..]);
+                lines.of(&t.host.promoted_uavs[..]);
+                lines.of(&t.host.user_data[..]);
+                lines.of(&stage.root_cbvs[..]);
+                lines.of(&stage.root_srvs[..]);
+                lines.of(&stage.root_uavs[..]);
+                for table in &plan.tables {
+                    lines.of(&table.named[..]);
+                    lines.of(&table.named_bits[..]);
+                    lines.of(&table.slot_bits[..]);
+                    lines.of(&table.halves[..]);
+                    lines.of(&table.half_dwords[..]);
+                    lines.of(&table.indexed[..]);
+                }
+            }
+            lines.of(&*self.name);
+        })
+    }
+
     /// A host pipeline for vertex and pixel shaders with the graphics
     /// state `g`, or for one compute shader. With `quad`, the quad mask
     /// variant of the graphics one (`super::quad_pipeline`).
@@ -1184,6 +1226,7 @@ impl HostPipeline {
                 sample_mask: u32::MAX,
                 quad_stage: false,
                 card_name: std::sync::OnceLock::new(),
+                lines: Default::default(),
             });
         }
         let Some(g) = g else {
@@ -1273,6 +1316,7 @@ impl HostPipeline {
                 sample_mask: g.sample_mask,
                 quad_stage: quad_stage.is_some(),
                 card_name: std::sync::OnceLock::new(),
+                lines: Default::default(),
             });
         }
 
@@ -1432,6 +1476,7 @@ impl HostPipeline {
             sample_mask: g.sample_mask,
             quad_stage: quad_stage.is_some(),
             card_name: std::sync::OnceLock::new(),
+            lines: Default::default(),
             state: state_text(g, depth_bounds),
         })
     }

@@ -1127,6 +1127,11 @@ pub(crate) fn copy_holding(at: u64, len: u64) -> Option<&'static Arc<Shadow>> {
     FED.get()
 }
 
+/// [`FED`], if its card buffer is made.
+pub(crate) fn fed_copy() -> Option<&'static Arc<Shadow>> {
+    FED.get()
+}
+
 /// The card buffer, with the title range it is of (start, bytes), once it
 /// is made.
 pub(crate) fn card_buffer() -> Option<(ID3D12Resource, u64, u64)> {

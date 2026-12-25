@@ -1872,6 +1872,32 @@ pub(crate) fn staged_record(handle: u64) -> Option<Record> {
         .filter(|r| r.generation >> KIND_SHIFT != CONSTANT)
 }
 
+/// What a record of a table the calling thread has just filled names ([`filled_record`]).
+pub(crate) enum Filled {
+    /// No view.
+    Nothing,
+    /// A constant buffer view: its address and size.
+    Constants(u64, u32),
+    /// Another view.
+    View(Record),
+}
+
+/// The record at `handle`, a slot the calling thread has just written (the title's table fill):
+/// read with no look at its stripe, as no other thread writes the slot.
+#[inline]
+pub(crate) fn filled_record(handle: u64) -> Filled {
+    let Some(record) = Record::of(read_slot(handle)) else {
+        return Filled::Nothing;
+    };
+    if record.generation >> KIND_SHIFT == CONSTANT {
+        return match constant_of(record.i, record.generation) {
+            View::Constant(address, size) => Filled::Constants(address, size),
+            _ => Filled::Nothing,
+        };
+    }
+    Filled::View(record)
+}
+
 /// A description of `N` words, if the title passes one.
 fn words<const N: usize>(desc: *const [u32; N]) -> Option<[u32; N]> {
     // SAFETY: the title passes a description or null.

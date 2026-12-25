@@ -1,0 +1,267 @@
+//! The words of a table's list found where the title fills the table (`TEMPO_FILL_WORDS=0` turns
+//! it off).
+//!
+//! The title fills a transient table on its own thread, by copying a 32-byte record per entry,
+//! and binds it in the same call. Its list (`crate::draw`'s `Built`) is built later, by a
+//! translating thread (`crate::defer`), which reads every record again, from another processor's
+//! caches, to find the word it stands for. Here the title's thread finds the words right after
+//! the fill, while the records lie in its own cache, and writes them down with the bind
+//! ([`find`], `crate::defer`'s `Notes::give`): a bytes' or constants' place in the heap view, a
+//! staged view's slot, the null slot, or [`ASK`] for an entry that is found from its record as
+//! before (a view not made yet, constants outside the fed heap).
+//!
+//! What a word names stands when it is used:
+//! - a place in the heap view stands for the run (`HostHeap::heap_view`);
+//! - a staged slot shows the same view while a list live since before the look is live
+//!   (`crate::descriptor::stage`, "The order of lists"): the notes are such a list from their
+//!   first given table on, and the state that runs them takes their place in that order over
+//!   (`crate::draw`'s `State::adopt`);
+//! - a slot is the one its record gives now while no staged view moved (`stage::moved`): the
+//!   count is written down before the words, and words written down under another count are not
+//!   used.
+
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+use crate::descriptor::stage;
+
+/// A given word: the entry is found from its record.
+pub(crate) const ASK: u32 = u32::MAX;
+/// A place in the heap view, in the bits below [`BYTES`], in units of 16 bytes.
+pub(crate) const PLACE: u32 = 1 << 31;
+/// With [`PLACE`]: of a buffer view's bytes (else of a constant view's constants).
+pub(crate) const BYTES: u32 = 1 << 30;
+/// The null slot.
+pub(crate) const NULL: u32 = 1 << 30;
+/// The null constant view.
+pub(crate) const NULL_CONSTANTS: u32 = 1 << 29;
+/// With a staged slot (in the bits below): it shows a texture.
+pub(crate) const TEXTURE: u32 = 1 << 28;
+/// The slot's bits.
+pub(crate) const SLOT: u32 = TEXTURE - 1;
+
+/// Whether the title's threads write the words down (read at each use, so that `TEMPO_AB` can
+/// alternate it).
+#[inline]
+pub(crate) fn on() -> bool {
+    !cfg!(feature = "diagnostics") && tempo_switch::flag!("TEMPO_FILL_WORDS", on)
+}
+
+/// `TEMPO_FILL_WORDS_CHECK=1`: each given word is compared with the word a build finds.
+#[inline]
+pub(crate) fn check() -> bool {
+    tempo_switch::flag!("TEMPO_FILL_WORDS_CHECK")
+}
+
+/// The words of the table at `table`, which the calling thread has just filled as `layout` lays
+/// it out, put at the end of `out`: their count, the count of staged views moved they were found
+/// under ([`stage::moved`]), then a word per entry in the order of `crate::tablefill::entries`.
+/// Their place in `out`, plus one. The caller is live in the order of lists (`stage::Live`).
+///
+/// It runs on the title's thread at every fill, some tens of thousands of entries a frame: past
+/// the table and its layout, which that thread's cache holds, an entry reads its view's key
+/// alone (`stage::quick`). A view's use is noted where a list takes its slot (`stage::taken_at`).
+#[inline]
+pub(crate) fn find(out: &mut Vec<u32>, table: u64, layout: u64) -> u32 {
+    let (count, entries) = crate::tablefill::transient(layout);
+    let at = out.len();
+    // (Before any slot is loaded.)
+    let moved = stage::moved() as u32;
+    let fed = crate::descriptor::host::fed_view().unwrap_or((0, 0));
+    out.reserve(entries.len() + 2);
+    out.extend([entries.len() as u32, moved]);
+    let mut odd = false;
+    out.extend(entries.iter().map(|&entry| {
+        let k = crate::tablefill::index(entry);
+        if k >= count {
+            odd = true;
+            return ASK;
+        }
+        let record = crate::descriptor::filled_record(table + u64::from(k) * 32);
+        word(record, fed)
+    }));
+    if odd {
+        // (`crate::tablefill::entries` leaves such an entry out: the list is built without words.)
+        out.truncate(at);
+        return 0;
+    }
+    at as u32 + 1
+}
+
+/// The words given at place `given` (as [`find`] returned it) of `words`: the low half of the
+/// count they were found under, and the words.
+pub(crate) fn given(words: &[u32], given: u32) -> Option<(u32, &[u32])> {
+    let at = given.checked_sub(1)? as usize;
+    let n = *words.get(at)? as usize;
+    Some((*words.get(at + 1)?, words.get(at + 2..at + 2 + n)?))
+}
+
+#[inline(always)]
+fn word(record: crate::descriptor::Filled, fed: (u64, u64)) -> u32 {
+    use crate::descriptor::Filled;
+    match record {
+        Filled::Nothing => NULL,
+        Filled::Constants(address, size) => {
+            if address == 0 || size == 0 {
+                NULL_CONSTANTS
+            } else {
+                place(fed, address, size).map_or(ASK, |units| PLACE | units)
+            }
+        }
+        Filled::View(r) => {
+            if let Some((address, len)) = stage::carried_bytes(&r) {
+                return place(fed, address, len).map_or(ASK, |units| PLACE | BYTES | units);
+            }
+            match stage::quick(&r) {
+                Some(q) if q.index <= SLOT => q.index | if q.texture { TEXTURE } else { 0 },
+                _ => ASK,
+            }
+        }
+    }
+}
+
+/// The title address the given word `word`, a [`PLACE`], names.
+pub(crate) fn address(word: u32) -> u64 {
+    crate::descriptor::host::fed_view().map_or(0, |(start, _)| start)
+        + u64::from(word & (BYTES - 1)) * 16
+}
+
+/// Where `size` bytes at `address` lie in the heap view, which shows the title range `fed` (its
+/// start and length), if they do.
+#[inline(always)]
+fn place((start, len): (u64, u64), address: u64, size: u32) -> Option<u32> {
+    let at = address.wrapping_sub(start);
+    (at < len && u64::from(size) <= len - at && at.is_multiple_of(16))
+        .then_some((at / 16) as u32)
+        .filter(|&units| units < BYTES - 1)
+}
+
+/// What became of the given words, since the last report.
+#[derive(Clone, Copy)]
+#[repr(usize)]
+pub(crate) enum N {
+    /// Tables built with given words, and their entries.
+    Tables,
+    Entries,
+    /// Of those entries: carried from the list before, answered by the word alone, by the word
+    /// at the list's first use of its slot (the view taken by the slot), and found from the
+    /// record because the word asks for it.
+    Carried,
+    Answered,
+    First,
+    Asked,
+    /// Tables whose words were not used: found under another count of moved views, or another
+    /// shape than the layout's.
+    Moved,
+    Shape,
+    /// The check's: words compared, those a build finds another, and those it finds another after
+    /// a staged view moved since the word was used (either names the same view).
+    Compared,
+    Different,
+    MovedSince,
+}
+const COUNTS: usize = N::MovedSince as usize + 1;
+static TOTAL: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
+
+pub(crate) fn add(n: N, by: u64) {
+    if by != 0 {
+        TOTAL[n as usize].fetch_add(by, Relaxed);
+    }
+}
+
+/// Behind the report of the card's time (`TEMPO_CARD_TIMES`), over `frames` frames.
+pub(crate) fn report(frames: f64) {
+    let v: [f64; COUNTS] =
+        std::array::from_fn(|i| TOTAL[i].swap(0, Relaxed) as f64 / frames.max(1.0));
+    if v.iter().all(|&n| n == 0.0) {
+        return;
+    }
+    let at = |n: N| v[n as usize];
+    tracing::info!(
+        "words given at the title's fills (TEMPO_FILL_WORDS), per frame: {:.0} tables built with them, {:.0} entries: \
+         {:.0} as in the list before, {:.0} by the word alone, {:.0} by the word at the list's first use of its slot, \
+         {:.0} from the record as the word asks; tables whose words were not used: {:.1} (a staged view moved), \
+         {:.1} (another shape); check: {:.0} compared, {:.3} different, {:.3} after a view moved",
+        at(N::Tables),
+        at(N::Entries),
+        at(N::Carried),
+        at(N::Answered),
+        at(N::First),
+        at(N::Asked),
+        at(N::Moved),
+        at(N::Shape),
+        at(N::Compared),
+        at(N::Different),
+        at(N::MovedSince),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_words_are_found_at_their_place() {
+        // Two root constants, then the words of a table of two entries, then another constant.
+        let words = [7, 8, 2, 41, NULL, PLACE | BYTES | 5, 9];
+        assert_eq!(given(&words, 3), Some((41, &words[4..6])));
+        assert_eq!(given(&words, 0), None);
+        assert_eq!(given(&words, 7), None);
+        assert_eq!(given(&words, 9), None);
+    }
+
+    #[test]
+    fn a_word_is_found_per_entry_of_the_layout() {
+        // A table of three slots with nothing in them; its layout names slots 2 (a shader
+        // resource view's) and 0 (a constant view's).
+        let table = [[0u64; 4]; 3];
+        let layout = |slots: [u32; 2]| {
+            let mut words = [0u32; 8];
+            words[2] = 3 | 1 << 24;
+            words[3] = 1 << 24;
+            words[6] = slots[0] << 16;
+            words[7] = slots[1] << 16;
+            words
+        };
+        let mut out = vec![5];
+        let good = layout([2, 0]);
+        let at = find(&mut out, table.as_ptr() as u64, good.as_ptr() as u64);
+        assert_eq!(at, 2);
+        assert_eq!(given(&out, at).map(|g| g.1), Some(&[NULL, NULL][..]));
+        // One past the table's size: no words, and what was there stands.
+        let odd = layout([2, 3]);
+        let len = out.len();
+        assert_eq!(
+            find(&mut out, table.as_ptr() as u64, odd.as_ptr() as u64),
+            0
+        );
+        assert_eq!(out.len(), len);
+    }
+
+    #[test]
+    fn a_place_is_inside_the_heap_view() {
+        let fed = (0x1000, 0x200);
+        assert_eq!(place(fed, 0x1010, 0x1F0), Some(1));
+        assert_eq!(place(fed, 0x1010, 0x1F1), None);
+        assert_eq!(place(fed, 0x1018, 8), None);
+        assert_eq!(place(fed, 0xFF0, 16), None);
+        assert_eq!(place(fed, 0x1200, 0), None);
+        // (No heap view yet.)
+        assert_eq!(place((0, 0), 0x1000, 16), None);
+    }
+
+    #[test]
+    fn the_kinds_of_word_are_told_apart() {
+        // (As `State::given_entry` asks, in its order; ASK is asked before.)
+        assert_eq!(NULL & PLACE, 0);
+        assert_eq!(NULL_CONSTANTS & PLACE, 0);
+        for slot in [0, 1, SLOT] {
+            for texture in [0, TEXTURE] {
+                let word = slot | texture;
+                assert!(word & PLACE == 0 && word != NULL && word != NULL_CONSTANTS);
+                assert_eq!(word & SLOT, slot);
+            }
+        }
+        // The last place a word can name is not ASK.
+        assert_ne!(PLACE | BYTES | (BYTES - 2), ASK);
+    }
+}

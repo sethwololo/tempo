@@ -414,6 +414,9 @@ pub(crate) struct State {
     /// staged slots its lists name stay what they show meanwhile, with
     /// nothing held for them.
     live: crate::descriptor::stage::Live,
+    /// The serial [`State::adopt`] gave `live` (0: none): while the state is live under it, the
+    /// words given for its tables stand (`crate::fillwords`).
+    given_live: u64,
     /// The staged slots the host list's tables named and made readable
     /// ([`Seen`]).
     seen: Seen,
@@ -1021,6 +1024,9 @@ struct Built {
     prior: bool,
     layout: u64,
     records: Vec<Option<[u64; 4]>>,
+    /// By entry, the word given for it (`crate::fillwords`) that its word was found from
+    /// (`ASK`: found from its record).
+    given: Vec<u32>,
     /// The entries and the bytes' slots of the list before, while a build
     /// reads them (kept for their room).
     before: Vec<u32>,
@@ -1070,6 +1076,10 @@ struct SlotTable {
     table: u64,
     described: Described,
     built: Box<Built>,
+    /// The words given for it where the title filled it (`crate::fillwords`): the low half of the
+    /// count of views moved they were found under, then a word per entry of its layout. Empty:
+    /// none given.
+    given: Vec<u32>,
 }
 
 /// Max capacity kept per vector inside a [`Built`] across list resets.
@@ -1098,6 +1108,7 @@ impl Built {
         reuse_built_vec(&mut self.words);
         reuse_built_vec(&mut self.bytes);
         reuse_built_vec(&mut self.records);
+        reuse_built_vec(&mut self.given);
         reuse_built_vec(&mut self.before);
         reuse_built_vec(&mut self.before_bytes);
         reuse_built_vec(&mut self.found);
@@ -1109,6 +1120,7 @@ impl SlotTable {
         self.table = 0;
         self.described = Described::None;
         self.built.reuse();
+        self.given.clear();
     }
 }
 
@@ -2996,6 +3008,7 @@ impl State {
             dynamic,
             held,
             live,
+            given_live,
             seen,
             root_uav_slots,
             table_slots,
@@ -3025,6 +3038,7 @@ impl State {
             crate::descriptor::release_dynamic(heap, first, n);
         }
         *hud_radar_group = 0;
+        *given_live = 0;
         *pipeline = 0;
         *heaps = [0; 2];
         graphics.reuse();
@@ -3340,6 +3354,27 @@ impl State {
         self.set_table_noted(compute, slot, handle, noted);
     }
 
+    /// The state, just reset, takes over the place in the order of lists that the notes it runs
+    /// have had since their first given words (`crate::defer`'s `Notes::give`): the staged slots
+    /// those words name stand while it is live.
+    pub(crate) fn adopt(&mut self, live: crate::descriptor::stage::Live) {
+        if live.serial() != 0 && self.live.serial() == 0 {
+            self.given_live = live.serial();
+            self.live = live;
+        }
+    }
+
+    /// The words given for the table just set at root parameter `slot`, with the count they were
+    /// found under (`crate::fillwords::given`). None leaves those a table bound again has.
+    pub(crate) fn set_given(&mut self, compute: bool, slot: u32, given: Option<(u32, &[u32])>) {
+        if let Some((moved, words)) = given
+            && let Some(at) = self.table_slots[usize::from(compute)].get_mut(slot as usize)
+        {
+            at.given.push(moved);
+            at.given.extend_from_slice(words);
+        }
+    }
+
     /// [`State::set_table`] with the thread's fill note of the table as it
     /// was taken at the title's call (`crate::defer`).
     pub(crate) fn set_table_noted(
@@ -3360,7 +3395,9 @@ impl State {
             // (Whether the list of the fill before stands: a build from it.)
             at.built.prior = at.built.made;
             (at.table, at.described, at.built.made) = (handle, Described::Transient(layout), false);
+            at.given.clear();
         } else if at.table != handle || at.described == Described::None {
+            at.given.clear();
             (at.table, at.described, at.built.made) =
                 (handle, crate::tablefill::unfilled(handle), false);
         }
@@ -4355,6 +4392,66 @@ impl State {
         compute: bool,
         place: &tempo_shader::emit::PromotedCbv,
     ) -> Option<(u64, u8)> {
+        let given = self.promoted_given(list, compute, place);
+        if given.is_some() && !crate::fillwords::check() {
+            return given;
+        }
+        let found = self.promoted_found(list, compute, place);
+        if given.is_some() {
+            use crate::fillwords::{N, add};
+            add(N::Compared, 1);
+            if given != found {
+                add(N::Different, 1);
+                once!(
+                    given = ?given,
+                    found = ?found,
+                    "words given at the title's fills: a promoted view is found elsewhere (said once)"
+                );
+            }
+        }
+        found
+    }
+
+    /// [`State::promoted`] by the word given for the view where the title filled its table
+    /// (`crate::fillwords`): of constants or a buffer view's bytes that lie in the heap view, at
+    /// their place in the fed heap's copy, and of the null constant view. None for any other.
+    fn promoted_given(
+        &self,
+        list: &HostList,
+        compute: bool,
+        place: &tempo_shader::emit::PromotedCbv,
+    ) -> Option<(u64, u8)> {
+        use crate::fillwords::{ASK, NULL_CONSTANTS, PLACE};
+        use crate::host::PROMOTED_CONSTANTS as COUNT;
+        let at = self.table_slots[usize::from(compute)]
+            .get(usize::from(place.slot))
+            .filter(|s| s.built.made && !s.given.is_empty())?;
+        // (The list was made of this fill's layout: an entry's place there is its word's. A word
+        // of a place in the heap view stands for the run, whatever moved since.)
+        let i = usize::from(*at.built.at.get(place.entry as usize)?);
+        let word = *at.given.get(i).filter(|_| i != 0)?;
+        if word == NULL_CONSTANTS {
+            COUNT.add(5, 1);
+            return crate::shadow::zeros().map(|gpu| (gpu, 0));
+        }
+        if word == ASK || word & PLACE == 0 {
+            return None;
+        }
+        let copy = crate::heapfeed::fed_copy()?;
+        let need = u64::from(place.reach.max(16)).next_multiple_of(256);
+        let bound = promoted_at(copy, crate::fillwords::address(word), need, place.early)?;
+        list.hold_copy(copy);
+        COUNT.add(0, 1);
+        Some(bound)
+    }
+
+    /// [`State::promoted`] by the view's record in the table.
+    fn promoted_found(
+        &mut self,
+        list: &HostList,
+        compute: bool,
+        place: &tempo_shader::emit::PromotedCbv,
+    ) -> Option<(u64, u8)> {
         let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(place.slot)) else {
             once!("promoted view: its table is not set");
             return None;
@@ -4401,11 +4498,19 @@ impl State {
         /// The most lines asked of a table.
         const LINES: usize = 8;
         let roots = self.roots_ref(compute);
+        let slots = &self.table_slots[usize::from(compute)];
         for stage in &p.stages {
             if !stage.plan.lists {
                 continue;
             }
             for table_plan in &stage.plan.tables {
+                // (With words given for the table its records are not read: `crate::fillwords`.)
+                if slots
+                    .get(usize::from(table_plan.slot))
+                    .is_some_and(|s| !s.given.is_empty())
+                {
+                    continue;
+                }
                 let Some(&Root::Table(table)) = roots.get(usize::from(table_plan.slot)) else {
                     continue;
                 };
@@ -7406,6 +7511,12 @@ impl State {
             };
             let lent = self.lent.take().unwrap_or_default();
             let mut built = std::mem::replace(self.built_mut(compute, at), lent);
+            let given = match at {
+                At::Slot(slot) => std::mem::take(
+                    &mut self.table_slots[usize::from(compute)][usize::from(slot)].given,
+                ),
+                At::Persistent(_) => Vec::new(),
+            };
             let stood = self.stand(
                 list,
                 host,
@@ -7415,8 +7526,12 @@ impl State {
                 (table, first, described),
                 now,
                 reads,
+                &given,
                 &mut built,
             );
+            if let At::Slot(slot) = at {
+                self.table_slots[usize::from(compute)][usize::from(slot)].given = given;
+            }
             self.lent = Some(std::mem::replace(self.built_mut(compute, at), built));
             stood?;
             let reach = (table_plan.named.len() as u32).max(picks.last().map_or(0, |&k| k + 1));
@@ -7647,7 +7762,9 @@ impl State {
     /// work owed by the entries the stage reads is done, and nothing else
     /// is read. None (and the list not made) if the description gives no
     /// layout, an entry needs a single slot and none is free, or there is no
-    /// scratch memory.
+    /// scratch memory. `given`: the words the title's thread found for the
+    /// table at its fill ([`SlotTable::given`]), which a build takes in place
+    /// of reading the records they stand for.
     #[allow(clippy::too_many_arguments)]
     fn stand(
         &mut self,
@@ -7659,6 +7776,7 @@ impl State {
         (table, first, described): (u64, u32, Described),
         now: Counts,
         reads: Reads<'_>,
+        given: &[u32],
         built: &mut Built,
     ) -> Option<()> {
         use crate::tablefill::{self, N};
@@ -7727,7 +7845,15 @@ impl State {
                 built.at.resize(built.words.len(), 0);
                 built.records.clear();
                 built.records.resize(built.entries.len(), None);
+                built.given.clear();
             }
+            built
+                .given
+                .resize(built.entries.len(), crate::fillwords::ASK);
+            let given = self.given_stand(host, staged_here, now, given, built, count <= in_heap);
+            let mut from_given = GivenCounts::default();
+            // (The fed heap's copy is held once for all the places a build names in it.)
+            let mut fed_held = false;
             // What lasted until a count that moved is owed again by a
             // carried entry, as by a standing list's below.
             let emptied =
@@ -7747,6 +7873,112 @@ impl State {
             for i in 0..built.entries.len() {
                 let e = built.entries[i];
                 let k = e & tablefill::INDEX;
+                if let Some(&word) = given.and_then(|g| g.get(i))
+                    && word != crate::fillwords::ASK
+                {
+                    use crate::fillwords::{BYTES, PLACE};
+                    let bytes = word & (PLACE | BYTES) == PLACE | BYTES;
+                    // As in the list before: named by the same word there, and carried from it as
+                    // an entry of the same record is, below.
+                    let old = from_before.then(|| built.before[i]).filter(|&old| {
+                        built.given[i] == word
+                            && match Own::of(old) {
+                                Own::None => true,
+                                Own::Place => word & PLACE != 0,
+                                Own::View | Own::Refused => false,
+                            }
+                    });
+                    next_bytes +=
+                        usize::from(from_before && built.before_bytes.get(next_bytes) == Some(&k));
+                    if let Some(old) = old {
+                        built.entries[i] = match Lasts::of(old) {
+                            Lasts::Counts if emptied => old | OWED,
+                            Lasts::Opening if opened => old | OWED,
+                            _ => old,
+                        };
+                        if bytes {
+                            built.bytes.push(k);
+                        }
+                        carried += 1;
+                        from_given.carried += 1;
+                        if crate::fillwords::check() {
+                            self.given_checked(
+                                list,
+                                title(k),
+                                host,
+                                heap_key,
+                                staged_here,
+                                handle(k),
+                                e,
+                                built.words[k as usize],
+                                now.moved,
+                            );
+                        }
+                        continue;
+                    }
+                    if from_before {
+                        built.found[k as usize / 64] |= 1 << (k % 64);
+                    }
+                    if word & PLACE != 0 && !fed_held {
+                        fed_held = hold_fed(list);
+                    }
+                    let mut first = false;
+                    let answered = self.given_entry(
+                        list,
+                        host,
+                        heap_key,
+                        word,
+                        entry_kind(e),
+                        || reads.has(k),
+                        &mut first,
+                    );
+                    let by_word = answered.is_some();
+                    let entry = match answered {
+                        Some(entry) => {
+                            from_given.first += u64::from(first);
+                            from_given.answered += u64::from(!first);
+                            entry
+                        }
+                        None => {
+                            from_given.asked += 1;
+                            self.list_entry(
+                                list,
+                                title(k),
+                                host,
+                                heap_key,
+                                staged_here,
+                                handle(k),
+                                entry_kind(e),
+                                reads.has(k),
+                                None,
+                            )?
+                        }
+                    };
+                    if bytes {
+                        built.bytes.push(k);
+                    }
+                    if crate::fillwords::check() && word != crate::fillwords::NULL_CONSTANTS {
+                        self.given_checked(
+                            list,
+                            title(k),
+                            host,
+                            heap_key,
+                            staged_here,
+                            handle(k),
+                            e,
+                            entry.word,
+                            now.moved,
+                        );
+                    }
+                    changed |= entry.word != built.words[k as usize];
+                    built.words[k as usize] = entry.word;
+                    built.at[k as usize] = i as u16 + 1;
+                    built.records[i] = None;
+                    built.given[i] = if by_word { word } else { crate::fillwords::ASK };
+                    built.entries[i] = walked(e, &entry);
+                    continue;
+                }
+                from_given.asked += u64::from(given.is_some());
                 // SAFETY: an entry of the table in the view heap, 32 bytes.
                 let record =
                     title(k).map(|_| unsafe { (handle(k) as *const [u64; 4]).read_unaligned() });
@@ -7860,7 +8092,11 @@ impl State {
                 built.words[k as usize] = entry.word;
                 built.at[k as usize] = i as u16 + 1;
                 built.records[i] = record;
+                built.given[i] = crate::fillwords::ASK;
                 built.entries[i] = walked(e, &entry);
+            }
+            if given.is_some() {
+                from_given.count(built.entries.len());
             }
             built.owe();
             let repeat = table_hash.end(list.id(), carried, built.entries.len());
@@ -7902,6 +8138,8 @@ impl State {
             // (a staged view's slot moved) is written with the rest anew, as
             // the draws recorded before read the list where it lies.
             tablefill::add(N::Retaken, 1);
+            // (Its words are the records' from here on.)
+            built.given.fill(crate::fillwords::ASK);
             let mut changed = false;
             for e in &mut built.entries {
                 let k = *e & tablefill::INDEX;
@@ -7982,13 +8220,19 @@ impl State {
             let i = usize::from(built.at[k as usize]) - 1;
             let e = built.entries[i];
             worked += 1;
-            if let Some(lasts) = state.read_entry(
-                list,
-                title(k),
-                built.words[k as usize],
-                handle(k),
-                entry_kind(e),
-            ) {
+            let given = built.given[i];
+            let lasts = if given == crate::fillwords::ASK {
+                state.read_entry(
+                    list,
+                    title(k),
+                    built.words[k as usize],
+                    handle(k),
+                    entry_kind(e),
+                )
+            } else {
+                state.read_given(list, given, entry_kind(e))
+            };
+            if let Some(lasts) = lasts {
                 built.entries[i] = e & !(OWED | 3 << LASTS_SHIFT) | (lasts as u32) << LASTS_SHIFT;
                 built.owed -= 1;
                 built.owing[k as usize / 64] &= !(1 << (k % 64));
@@ -8023,6 +8267,183 @@ impl State {
             tablefill::add(N::WorkedEntries, worked);
         }
         Some(())
+    }
+
+    /// The words given for a table (`given`, [`SlotTable::given`]) if a build of its list
+    /// `built`, whose entries are read from the layout, may take them: the state is live under
+    /// the serial they were found under, no staged view has moved since, the bound heap is the
+    /// one with the staged views and the heap view, and there is a word for each entry (`whole`:
+    /// every entry lies in the heap).
+    fn given_stand<'a>(
+        &self,
+        host: &crate::descriptor::host::HostHeap,
+        staged_here: bool,
+        now: Counts,
+        given: &'a [u32],
+        built: &Built,
+        whole: bool,
+    ) -> Option<&'a [u32]> {
+        use crate::fillwords::{N, add};
+        let (&moved, words) = given.split_first()?;
+        if self.given_live == 0
+            || self.given_live != self.live.serial()
+            || !staged_here
+            || !host.heap_view_made()
+        {
+            return None;
+        }
+        if moved != now.moved as u32 {
+            add(N::Moved, 1);
+            return None;
+        }
+        if words.len() != built.entries.len() || !whole {
+            add(N::Shape, 1);
+            return None;
+        }
+        Some(words)
+    }
+
+    /// The entry of a list that the given word `word` answers (`crate::fillwords`): a place in
+    /// the heap view (whose copy the caller holds), the null slot, or a staged slot, its view's
+    /// memory made readable for `kind` where the list has not done it and `read` says the stage
+    /// reads it, as [`State::list_entry`] finds each from its record. `first` is set at the
+    /// list's first use of a slot. None for a slot no view stands at: found from its record.
+    #[allow(clippy::too_many_arguments)]
+    fn given_entry(
+        &mut self,
+        list: &HostList,
+        host: &crate::descriptor::host::HostHeap,
+        heap_key: usize,
+        word: u32,
+        kind: ResourceType,
+        read: impl Fn() -> bool,
+        first: &mut bool,
+    ) -> Option<Entry> {
+        use crate::fillwords::{BYTES, NULL, NULL_CONSTANTS, PLACE, SLOT, TEXTURE};
+        let stands = |word, own| Entry {
+            word,
+            owed: false,
+            lasts: Lasts::List,
+            own,
+        };
+        if word & PLACE != 0 {
+            return Some(stands(
+                tempo_shader::emit::CONSTANTS_IN_HEAP | word & (BYTES - 1),
+                Own::Place,
+            ));
+        }
+        if word == NULL {
+            return Some(stands(host.title_null(), Own::None));
+        }
+        if word == NULL_CONSTANTS {
+            return Some(stands(self.null_constants(heap_key, host)?, Own::Place));
+        }
+        let (index, texture) = (word & SLOT, word & TEXTURE != 0);
+        let n = crate::descriptor::stage::numbered(index)?;
+        let entry = |ready: Option<Lasts>| Entry {
+            word: index,
+            owed: ready.is_none(),
+            lasts: ready.unwrap_or(Lasts::Counts),
+            own: Own::None,
+        };
+        let named = self.seen.named.test(n);
+        if named {
+            let ready = self.seen.ready(list, n, kind, texture);
+            if ready.is_some() || !read() {
+                return Some(entry(ready));
+            }
+        }
+        // The list's first use of the slot, or one with work owed: as `list_entry` does with the
+        // view it takes by the record, which this slot shows while the state is live.
+        let taken = crate::descriptor::stage::taken_at(index)?;
+        if !named {
+            *first = true;
+            self.seen.named.set(n);
+        }
+        if read()
+            && (named || self.seen.ready(list, n, kind, texture).is_none())
+            && let Some(steady) = readable(list, kind, taken.view(), Some(&taken))
+        {
+            self.seen.made_ready(list, n, steady);
+        }
+        Some(entry(self.seen.ready(list, n, kind, texture)))
+    }
+
+    /// [`State::read_entry`] of an entry whose word was found from the given word `word`
+    /// (`crate::fillwords`): a staged slot's view is the one at the slot. Any other owes nothing.
+    fn read_given(&mut self, list: &HostList, word: u32, kind: ResourceType) -> Option<Lasts> {
+        use crate::fillwords::{NULL, NULL_CONSTANTS, PLACE, SLOT, TEXTURE};
+        if word & PLACE != 0 || word == NULL || word == NULL_CONSTANTS {
+            return Some(Lasts::List);
+        }
+        let n = crate::descriptor::stage::numbered(word & SLOT)?;
+        if self.seen.named.test(n)
+            && let Some(lasts) = self.seen.ready(list, n, kind, word & TEXTURE != 0)
+        {
+            return Some(lasts);
+        }
+        let taken = crate::descriptor::stage::taken_at(word & SLOT)?;
+        let steady = readable(list, kind, taken.view(), Some(&taken))?;
+        self.seen.made_ready(list, n, steady);
+        Some(steady.lasts())
+    }
+
+    /// `TEMPO_FILL_WORDS_CHECK=1`: the word a build finds for the record at `handle`, of entry
+    /// `entry`, against `word`, which a given word made under the count `moved` of staged views
+    /// moved. The first differences are said.
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    fn given_checked(
+        &mut self,
+        list: &HostList,
+        title: Option<u32>,
+        host: &crate::descriptor::host::HostHeap,
+        heap_key: usize,
+        staged_here: bool,
+        handle: u64,
+        entry: u32,
+        word: u32,
+        moved: u64,
+    ) {
+        use crate::fillwords::{N, add};
+        let found = title
+            .and_then(|_| bytes_word(list, host, handle))
+            .or_else(|| {
+                self.list_entry(
+                    list,
+                    title,
+                    host,
+                    heap_key,
+                    staged_here,
+                    handle,
+                    entry_kind(entry),
+                    false,
+                    None,
+                )
+                .map(|e| e.word)
+            });
+        add(N::Compared, 1);
+        if found == Some(word) {
+            return;
+        }
+        // (A view staged elsewhere between the word's use and this look: the slot the word names
+        // shows it as before while the state is live.)
+        if crate::descriptor::stage::moved() != moved {
+            add(N::MovedSince, 1);
+            return;
+        }
+        add(N::Different, 1);
+        static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if SAID.fetch_add(1, Ordering::Relaxed) < 16 {
+            let record = crate::descriptor::staged_record(handle);
+            tracing::warn!(
+                handle = format_args!("{handle:#x}"),
+                word = format_args!("{word:#x}"),
+                found = ?found.map(|w| format!("{w:#x}")),
+                record = ?record.map(|r| format!("i {:#x} generation {:#x} carried {:x?}", r.i, r.generation, r.carried)),
+                "words given at the title's fills: one is another than a build finds (the first 16 are said)"
+            );
+        }
     }
 
     /// Diagnostics builds: the word a build finds
@@ -9665,6 +10086,39 @@ fn bytes_word(
         Ask::sized(Who::TableSrv, u64::from(len)),
     );
     Some(tempo_shader::emit::BYTES_IN_HEAP | units)
+}
+
+/// `list` holds the fed heap's copy, whose bytes a table's list names by their place, as
+/// [`bytes_word`] and [`table_constants`] ask it to at each. True: it does until its reset.
+fn hold_fed(list: &HostList) -> bool {
+    if let Some(copy) = crate::heapfeed::fed_copy() {
+        list.hold_copy(copy);
+    }
+    true
+}
+
+/// What a build did with the words given for its table, for `crate::fillwords`' counts.
+#[derive(Default)]
+struct GivenCounts {
+    carried: u64,
+    answered: u64,
+    asked: u64,
+    first: u64,
+}
+
+impl GivenCounts {
+    fn count(&self, entries: usize) {
+        use crate::fillwords::{N, add};
+        if !crate::cardzones::times() {
+            return;
+        }
+        add(N::Tables, 1);
+        add(N::Entries, entries as u64);
+        add(N::Carried, self.carried);
+        add(N::Answered, self.answered);
+        add(N::Asked, self.asked);
+        add(N::First, self.first);
+    }
 }
 
 /// A list's entry (its index and class) with what a walk found: what its

@@ -191,6 +191,10 @@ struct Heap {
     /// carries the slot is found by while its owner is the record's set.
     /// Null once the slot went back.
     framed: Box<[AtomicPtr<Framed>]>,
+    /// Of each staging slot, the kept view made there ([`make_kept`], stored before any key names
+    /// the slot): what a slot found by its record is taken by ([`taken_at`]). Null once the slot
+    /// went back ([`Staged`]).
+    kept: Box<[AtomicPtr<Kept>]>,
 }
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for Heap {}
@@ -225,6 +229,9 @@ pub(crate) fn use_region(
         slots,
         owner: (0..slots).map(|_| AtomicU64::new(0)).collect(),
         framed: (0..slots)
+            .map(|_| AtomicPtr::new(std::ptr::null_mut()))
+            .collect(),
+        kept: (0..slots)
             .map(|_| AtomicPtr::new(std::ptr::null_mut()))
             .collect(),
     });
@@ -284,6 +291,8 @@ unsafe impl Sync for Staged {}
 impl Drop for Staged {
     fn drop(&mut self) {
         if let Some(heap) = heap() {
+            // (Before the slot is another's.)
+            heap.kept[self.slot as usize].store(std::ptr::null_mut(), Release);
             heap.free
                 .lock_par(tempo_tracy::locks::STAGE_FREE)
                 .push(self.slot);
@@ -762,15 +771,18 @@ fn invalidate(start: u64, end: u64, buffer: bool) {
 /// kept by address let go as idle ([`sweep`]) ends uncounted: a slot a live
 /// list named shows the same view until the list ends ([`Live`]), and
 /// nothing met it, so the list's word for it stands.
-static MOVED: AtomicU64 = AtomicU64::new(0);
+///
+/// On a line of its own: the title's threads read it at every table they fill
+/// (`crate::fillwords`).
+static MOVED: Apart<AtomicU64> = Apart(AtomicU64::new(0));
 
 fn moved_now() {
-    MOVED.fetch_add(1, Release);
+    MOVED.0.fetch_add(1, Release);
 }
 
 /// [`MOVED`], read before the [`quick`] loads it is to stand for.
 pub(crate) fn moved() -> u64 {
-    MOVED.load(Acquire)
+    MOVED.0.load(Acquire)
 }
 
 /// The count of changes told ([`changed`], [`placed_texture_changed`]): an
@@ -891,17 +903,18 @@ pub(crate) struct Kept {
     /// host side has a twin (an unordered view of a depth texture, whose
     /// host view is of the twin) keeps none, and its uses find it again.
     texture: Option<super::host::TextureUse>,
-    /// Kept by address: the frame of its last use plus one.
+    /// Kept by address, or taken by its slot alone ([`taken_at`]): the frame of its last use plus
+    /// one.
     used: AtomicU64,
 }
 
 /// The kept views of table entries, by the entry's index, in pages made at
 /// their first use.
-#[derive(Default)]
 struct Entry {
     /// The record words it answers and its slot: the generation (with
     /// [`TEXTURE`] for what it views) above, the heap slot below; 0 none.
-    key: AtomicU64,
+    /// It lies apart from the entry, with its page's keys alone ([`Page`]).
+    key: &'static AtomicU64,
     /// The frame of its last use plus one (written at most once a frame,
     /// [`touch`]); 0: it holds no view.
     used: AtomicU64,
@@ -918,22 +931,54 @@ struct Entry {
 const PAGE: usize = 1 << 12;
 const PAGES: usize = 1 << 10;
 
+/// A page of a [`Table`]: its entries, and their keys side by side, eight to a cache line, for the
+/// looks that need the key alone ([`quick`]: one at nearly every entry of every table a draw
+/// binds, where an entry's own line is another thread's as often as not).
+struct Page {
+    entries: Box<[Entry]>,
+    keys: &'static [AtomicU64],
+}
+
+impl Page {
+    /// (A page lasts for the run, so its keys are never given back.)
+    fn new() -> Page {
+        let keys: &'static [AtomicU64] =
+            Box::leak((0..PAGE).map(|_| AtomicU64::new(0)).collect::<Box<[_]>>());
+        let entry = |key| Entry {
+            key,
+            used: AtomicU64::default(),
+            kept: Mutex::default(),
+            view: AtomicPtr::default(),
+            generation: AtomicU32::default(),
+        };
+        Page {
+            entries: keys.iter().map(entry).collect(),
+            keys,
+        }
+    }
+}
+
 /// Entries by index, in pages made at their first use.
-struct Table([OnceLock<Box<[Entry]>>; PAGES]);
+struct Table([OnceLock<Page>; PAGES]);
 
 impl Table {
     /// Entry `i`, its page made now if it is not yet; none past the table.
     fn entry(&self, i: u32) -> Option<&Entry> {
-        let page = self
-            .0
-            .get(i as usize / PAGE)?
-            .get_or_init(|| (0..PAGE).map(|_| Entry::default()).collect());
-        page.get(i as usize % PAGE)
+        let page = self.0.get(i as usize / PAGE)?.get_or_init(Page::new);
+        page.entries.get(i as usize % PAGE)
     }
 
     /// Entry `i`, if its page is made.
     fn made(&self, i: u32) -> Option<&Entry> {
-        self.0.get(i as usize / PAGE)?.get()?.get(i as usize % PAGE)
+        let page = self.0.get(i as usize / PAGE)?.get()?;
+        page.entries.get(i as usize % PAGE)
+    }
+
+    /// The key of entry `i` ([`Entry::key`]), if its page is made.
+    #[inline]
+    fn key(&self, i: u32) -> Option<u64> {
+        let page = self.0.get(i as usize / PAGE)?.get()?;
+        Some(page.keys.get(i as usize % PAGE)?.load(Acquire))
     }
 }
 
@@ -1237,7 +1282,7 @@ pub(crate) struct Quick {
 pub(crate) fn quick(r: &Record) -> Option<Quick> {
     match r.generation >> KIND_SHIFT {
         0 => {
-            let key = entry_made(r.i)?.key.load(Acquire);
+            let key = TABLE.key(r.i)?;
             let flags = (key >> 32) as u32;
             answers(key, r.generation).then_some(Quick {
                 index: key as u32,
@@ -1256,7 +1301,7 @@ pub(crate) fn quick(r: &Record) -> Option<Quick> {
                 });
             }
             let (i, generation) = carried_entry(r)?;
-            let key = PLACED_TABLE.made(i)?.key.load(Acquire);
+            let key = PLACED_TABLE.key(i)?;
             let flags = (key >> 32) as u32;
             answers(key, generation).then_some(Quick {
                 index: key as u32,
@@ -1266,6 +1311,28 @@ pub(crate) fn quick(r: &Record) -> Option<Quick> {
         }
         _ => None,
     }
+}
+
+/// The view at staged slot `index`, which [`quick`] gave for a record while a list was live whose
+/// place in the order of lists the caller's has ([`Live`]): the slot and its view stand while
+/// that list does. None for a slot no view stands at.
+pub(crate) fn taken_at(index: u32) -> Option<Taken> {
+    let heap = heap()?;
+    let slot = numbered(index)?;
+    // (A slot of a set of views of per-frame memory has no kept view, and the other way round:
+    // each goes back empty.)
+    let kept = heap.kept.get(slot)?.load(Acquire).cast_const();
+    if !kept.is_null() {
+        // (So that a view tables name is not let go as idle: [`used_by_slot`].)
+        touch(&live_ref(kept).used, now());
+        return Some(Taken {
+            shows: Shows::Kept(kept),
+            found: Found::Table,
+            made: false,
+        });
+    }
+    let framed = heap.framed.get(slot)?.load(Acquire).cast_const();
+    (!framed.is_null()).then(|| Taken::framed(framed, Found::Carried, false))
 }
 
 /// A slot carried in a record ([`carry`]).
@@ -2046,7 +2113,7 @@ fn make_kept(view: View, key: u64) -> Result<Arc<Kept>, Got> {
         #[cfg(feature = "diagnostics")]
         why: crate::nullviews::last(),
     };
-    Ok(Arc::new(Kept {
+    let kept = Arc::new(Kept {
         staged,
         view,
         key,
@@ -2056,7 +2123,9 @@ fn make_kept(view: View, key: u64) -> Result<Arc<Kept>, Got> {
         resolved,
         texture,
         used: AtomicU64::new(0),
-    }))
+    });
+    heap.kept[slot as usize].store(Arc::as_ptr(&kept).cast_mut(), Release);
+    Ok(kept)
 }
 
 /// At the title's making of `view`, a placed view whose record words are
@@ -2368,6 +2437,21 @@ fn range(view: &View) -> Option<(u64, u64)> {
     }
 }
 
+/// Whether the view of `e`, whose own uses are old at `now`, was used by its slot alone since
+/// ([`taken_at`], which notes it at the view): noted at the entry then.
+fn used_by_slot(e: &Entry, now: u64) -> bool {
+    // (Busy: a making of it now.)
+    let Ok(held) = e.kept.try_lock() else {
+        return true;
+    };
+    let used = held.as_ref().map_or(0, |kept| kept.used.load(Relaxed));
+    if used + IDLE_FRAMES < now {
+        return false;
+    }
+    e.used.store(used, Relaxed);
+    true
+}
+
 /// Every [`SWEEP_FRAMES`] frames: lets go of the kept views no list used
 /// for [`IDLE_FRAMES`] frames and of those that answer no more, and ends
 /// the sets of threads that make views no more. Called before a submission
@@ -2390,7 +2474,7 @@ pub(crate) fn sweep() {
     ] {
         for (p, page) in table.0.iter().enumerate() {
             let Some(page) = page.get() else { continue };
-            for (n, e) in page.iter().enumerate() {
+            for (n, e) in page.entries.iter().enumerate() {
                 let used = e.used.load(Relaxed);
                 if used == 0 {
                     continue;
@@ -2398,6 +2482,7 @@ pub(crate) fn sweep() {
                 let key = e.key.load(Acquire);
                 if key != 0
                     && (used + IDLE_FRAMES >= now
+                        || used_by_slot(e, now)
                         || e.key.compare_exchange(key, 0, AcqRel, Relaxed).is_err())
                 {
                     continue;
@@ -2679,11 +2764,19 @@ pub(crate) fn line(frames: f64) {
     let changes = changes - SEEN.swap(changes, Relaxed);
     let mut kept = 0;
     for page in TABLE.0.iter().filter_map(OnceLock::get) {
-        kept += page.iter().filter(|e| e.key.load(Relaxed) != 0).count();
+        kept += page
+            .entries
+            .iter()
+            .filter(|e| e.key.load(Relaxed) != 0)
+            .count();
     }
     let mut kept_named = 0;
     for page in PLACED_TABLE.0.iter().filter_map(OnceLock::get) {
-        kept_named += page.iter().filter(|e| e.key.load(Relaxed) != 0).count();
+        kept_named += page
+            .entries
+            .iter()
+            .filter(|e| e.key.load(Relaxed) != 0)
+            .count();
     }
     let named = NAMED
         .lock_par(tempo_tracy::locks::STAGE_NAMED)

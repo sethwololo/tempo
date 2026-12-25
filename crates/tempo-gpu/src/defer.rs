@@ -71,6 +71,9 @@ pub(crate) enum Note {
         slot: u32,
         handle: u64,
         noted: Option<u64>,
+        /// The words given for the table (`crate::fillwords`): their place in [`Notes::words`]
+        /// plus one; 0 none.
+        given: u32,
     },
     Constants {
         compute: bool,
@@ -163,8 +166,11 @@ pub(crate) struct Clear {
 #[derive(Default)]
 pub(crate) struct Notes {
     pub(crate) notes: Vec<Note>,
-    /// Root constants' words.
+    /// Root constants' words, and those given for the tables filled (`crate::fillwords`).
     pub(crate) words: Vec<u32>,
+    /// The notes' place in the order of lists, from their first given words on: the state that
+    /// runs them takes it over (`crate::draw`'s `State::adopt`).
+    pub(crate) live: std::cell::RefCell<crate::descriptor::stage::Live>,
     /// Heaps; barrier groups (per call: the groups' two words each with the
     /// records' place in this vector for their address, then the records).
     pub(crate) wide: Vec<u64>,
@@ -195,6 +201,7 @@ impl Notes {
         self.notes.clear();
         self.seqs.clear();
         self.words.clear();
+        self.live.get_mut().end();
         self.wide.clear();
         self.vertex.clear();
         self.viewports.clear();
@@ -230,6 +237,17 @@ impl Notes {
             self.bound.push((compute, slot, i));
             self.bound_new = true;
         }
+    }
+
+    /// The words of the table at `handle`, filled as `noted` lays it out by the calling thread
+    /// or in the notes these go on from, written down for its translation (`crate::fillwords`):
+    /// what a table's note names them by, 0 where none are given.
+    pub(crate) fn give(&mut self, handle: u64, noted: Option<u64>) -> u32 {
+        let Some(layout) = noted.filter(|_| crate::fillwords::on()) else {
+            return 0;
+        };
+        self.live.get_mut().begin();
+        crate::fillwords::find(&mut self.words, handle, layout)
     }
 
     /// A draw, dispatch or indirect execution was written down: it reads the persistent tables
@@ -1257,6 +1275,7 @@ impl Set {
                     slot,
                     handle,
                     noted,
+                    given: _,
                 } => {
                     if let Some(arg) = set.arg(compute, slot) {
                         let noted = match (noted, &*arg) {
@@ -1356,11 +1375,15 @@ impl Set {
                     Arg::None => {}
                     Arg::Table(handle, noted) => {
                         new.table_bound(compute, slot, handle, noted);
+                        // (Found again: the words of the notes before stand while those are
+                        // live, and their records are still the table's.)
+                        let given = new.give(handle, noted);
                         new.notes.push(Note::Table {
                             compute,
                             slot,
                             handle,
                             noted,
+                            given,
                         });
                     }
                     Arg::View(address, size) => new.notes.push(Note::View {

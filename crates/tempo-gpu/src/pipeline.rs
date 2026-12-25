@@ -714,6 +714,29 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     make::ready(&pipeline(this).host)
 }
 
+/// Step `step` of asking for what a bind of the title's pipeline `this` reads (`crate::ahead`):
+/// each reads what the one before asked for.
+pub(crate) fn ahead(this: This, step: usize) {
+    use crate::ahead::ask;
+    let p = std::ptr::from_ref(pipeline(this));
+    match step {
+        0 => {
+            // SAFETY: the place alone, of one of our pipelines; nothing is read.
+            unsafe {
+                ask(&raw const (*p).host as usize);
+                ask(&raw const (*p).shaders as usize);
+            }
+        }
+        1 => make::ahead(&pipeline(this).host),
+        2 => {
+            for &line in make::lines(&pipeline(this).host) {
+                ask(line);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The quad mask variant of a title pipeline's host pipeline: its pixel
 /// program's variant in place of the program (`Shader::quad_translated`), or a
 /// pixel stage that kills by the mask where it has none, and the sample mask

@@ -339,6 +339,23 @@ pub(crate) static DEVICE_WRITES: [std::sync::atomic::AtomicU64; 2] =
 /// computed sampler index to.
 const SAMPLERS: u32 = 2048;
 
+/// The title range the heap view shows ([`HostHeap::heap_view`]), the same in every view heap that
+/// has one: its start and its end (0: none is made yet). On a line of its own: the title's threads
+/// read it at every table they fill (`crate::fillwords`).
+static FED_VIEW: FedView = FedView([const { std::sync::atomic::AtomicU64::new(0) }; 2]);
+#[repr(align(64))]
+struct FedView([std::sync::atomic::AtomicU64; 2]);
+
+/// The title range the heap view shows, its start and its length; none is made yet: `None`.
+#[inline]
+pub(crate) fn fed_view() -> Option<(u64, u64)> {
+    use std::sync::atomic::Ordering::Acquire;
+    // (The end is stored last: with it, the start is there.)
+    let end = FED_VIEW.0[1].load(Acquire);
+    let start = FED_VIEW.0[0].load(Acquire);
+    (end != 0).then(|| (start, end - start))
+}
+
 impl HostHeap {
     pub(crate) fn new(sampler: bool, count: u32) -> Option<Self> {
         let host = host()?;
@@ -1183,7 +1200,14 @@ impl HostHeap {
         );
         range[0].store(from, Release);
         range[1].store(from + len, Release);
+        FED_VIEW.0[0].store(from, Release);
+        FED_VIEW.0[1].store(from + len, Release);
         within(from, from + len)
+    }
+
+    /// Whether this heap has its heap view ([`HostHeap::heap_view`]).
+    pub(crate) fn heap_view_made(&self) -> bool {
+        self.heap_view.0[1].load(std::sync::atomic::Ordering::Acquire) != 0
     }
 
     /// Where a program that reads positions from the host's structures binds NVIDIA's shader
