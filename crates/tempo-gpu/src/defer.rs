@@ -1738,7 +1738,7 @@ pub(crate) fn settle(list: usize, slot: &Slot, why: &'static str, execute: bool)
                     return;
                 }
                 let since = std::time::Instant::now();
-                // bandaid (`TEMPO_XLATE_PRIO`): the translating threads at normal priority while an execute waits.
+                // bandaid: the translating threads on the fast class while an execute waits.
                 if execute {
                     crate::front::boost(true);
                 }

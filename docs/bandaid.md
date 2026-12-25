@@ -263,7 +263,7 @@ Every change is behind its switch; "on" means a plain `tempo run` turns it on (b
 | Memory | Up to a set number of MB of the arena's given-back pages stay committed, not given back and asked for again | `TEMPO_ARENA_KEEP` | on |
 | Title code | On a host without `clzero`, the title's zeroing loops are replaced in its code at their first fault, not trapped each time | `TEMPO_PATCH_CLZERO`, `TEMPO_INSN_RECORD` | on |
 | Threads | Thread counts and placement come from the host's topology (CPU sets, cores, efficiency classes) | | always |
-| Threads | Frame-critical threads get the first hardware thread of the fast cores | `TEMPO_CORES=smt` | on |
+| Threads | Frame-critical threads get the first hardware thread of the fast cores, on a host with slower cores or more than one third-level cache | `TEMPO_CORES=smt` | on |
 | Threads | Work nobody waits for prefers the slowest core class | `TEMPO_XLATE_PLACE=slow-first` | on |
 | Threads | The chain threads run at the title's top worker level | `TEMPO_CHAIN_PRIO=title` | on |
 | Threads | Locks shared with title threads lend their priority | `TEMPO_LOCK_BOOST` | on |
