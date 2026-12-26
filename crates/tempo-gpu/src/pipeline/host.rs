@@ -950,12 +950,17 @@ impl HostPipeline {
                 shaders,
             );
         }
-        let mesh = find("mesh");
+        // (a pair that would hand on more than the host takes: both cut to what is read)
+        let fitted = find("mesh").and_then(|mesh| super::fitted::of(mesh, find("pixel")));
+        let (mesh, pixel) = match &fitted {
+            Some(pair) => (Some(&pair.mesh), pair.pixel.as_ref()),
+            None => (find("mesh"), find("pixel")),
+        };
         if quad && compute.is_some() {
             return refuse("a quad mask variant of a compute pipeline", shaders);
         }
         // The variant's pixel stage where the pipeline has none.
-        let quad_stage = match (quad, find("pixel"), mesh.or(find("vertex"))) {
+        let quad_stage = match (quad, pixel, mesh.or(find("vertex"))) {
             (true, None, Some(first)) => Some(super::quad_mask_stage(first)?),
             _ => None,
         };
@@ -969,12 +974,12 @@ impl HostPipeline {
                 (None, None) => return refuse("no vertex or mesh shader", shaders),
             };
             let mut stages = vec![first];
-            let pixel = if quad {
+            let runs = if quad {
                 Runs::QuadMasked
             } else {
                 Runs::Program
             };
-            stages.extend(find("pixel").map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, pixel)));
+            stages.extend(pixel.map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, runs)));
             stages.extend(
                 quad_stage
                     .as_ref()

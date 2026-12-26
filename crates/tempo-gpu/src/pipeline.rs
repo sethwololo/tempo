@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::object::{self, E_INVALIDARG, HRESULT, Iid, Object, PIPELINE, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
+use crate::shader_cache::Handing;
 
 const PIPELINE_IIDS: [Iid; 4] = [
     guid(
@@ -61,6 +62,11 @@ pub(crate) struct Shader {
     /// The first 8 bytes of its BLAKE3, as logged.
     pub(crate) hash: String,
     container: Vec<u8>,
+    /// What its translations declare of what the program does: less than all of it in a
+    /// pair that would hand on too much ([`fitted`]).
+    handing: Handing,
+    /// Whether it hands on more than D3D12 lets a mesh program.
+    too_much: OnceLock<bool>,
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
@@ -116,6 +122,8 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 stage,
                 hash: full.to_hex()[..16].to_owned(),
                 container: bytes.to_vec(),
+                handing: Handing::Declared,
+                too_much: OnceLock::new(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
                 unpromoted: [const { OnceLock::new() }; 2],
@@ -148,6 +156,24 @@ pub(crate) struct Translated {
 }
 
 impl Shader {
+    /// The same program with `made` for its translation, which declares what `handing` says. Under
+    /// the program's own hash: what is done by it holds for this one too.
+    fn translated_as(&self, made: Translated, handing: Handing) -> Shader {
+        Shader {
+            stage: self.stage,
+            hash: self.hash.clone(),
+            container: self.container.clone(),
+            handing,
+            too_much: OnceLock::new(),
+            translated: OnceLock::from(Some(made)),
+            quad: OnceLock::new(),
+            unpromoted: [const { OnceLock::new() }; 2],
+            cull: self.cull,
+            composite: self.composite,
+            shape: self.shape,
+        }
+    }
+
     /// The translation, made on first use; a shader that does not
     /// translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {
@@ -160,7 +186,7 @@ impl Shader {
             } else {
                 Form::Plain
             };
-            let mut done = translate(&self.container, form);
+            let mut done = translate(&self.container, form, &self.handing);
             drop(zone);
             // A program that does not translate, with a replacement whose interface is made
             // from the console layout (`shader_replace::without_translation`).
@@ -302,7 +328,7 @@ impl Shader {
             } else {
                 Form::Unpromoted
             };
-            translate(&self.container, form)
+            translate(&self.container, form, &self.handing)
                 .inspect_err(|e| {
                     tracing::warn!(hash = %self.hash, error = %e, "translation with fewer bindings: not made");
                 })
@@ -331,7 +357,7 @@ impl Shader {
             }
             let zone =
                 tempo_tracy::zone!("shader translation (quad mask variant)", "{}", self.hash);
-            let done = translate(&self.container, Form::QuadMasked);
+            let done = translate(&self.container, Form::QuadMasked, &self.handing);
             drop(zone);
             match done {
                 Ok(t) => {
@@ -434,6 +460,8 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         // (not a program's hash: nothing is found by it)
         hash: format!("{}-quad-mask", first.hash),
         container: Vec::new(),
+        handing: Handing::Declared,
+        too_much: OnceLock::new(),
         translated,
         quad: OnceLock::new(),
         unpromoted: [const { OnceLock::new() }; 2],
@@ -507,8 +535,8 @@ enum Form {
     RayReconstruction,
 }
 
-/// The translation of `container` in `form`.
-fn translate(container: &[u8], form: Form) -> Result<Translated, String> {
+/// The translation of `container` in `form`, declaring what `handing` says.
+fn translate(container: &[u8], form: Form, handing: &Handing) -> Result<Translated, String> {
     use tempo_shader::{Container, FourCC};
     // The translation depends on it (a view index past a capped heap).
     crate::descriptor::host::probe_view_limit();
@@ -518,11 +546,11 @@ fn translate(container: &[u8], form: Form) -> Result<Translated, String> {
         None => Vec::new(),
     };
     let host = match form {
-        Form::Plain => crate::shader_cache::host_shader(container)?,
-        Form::QuadMasked => crate::shader_cache::host_shader_quad_masked(container)?,
-        Form::Unpromoted => crate::shader_cache::host_shader_unpromoted(container)?,
+        Form::Plain => crate::shader_cache::host_shader(container, handing)?,
+        Form::QuadMasked => crate::shader_cache::host_shader_quad_masked(container, handing)?,
+        Form::Unpromoted => crate::shader_cache::host_shader_unpromoted(container, handing)?,
         Form::QuadMaskedUnpromoted => {
-            crate::shader_cache::host_shader_quad_masked_unpromoted(container)?
+            crate::shader_cache::host_shader_quad_masked_unpromoted(container, handing)?
         }
         Form::RayReconstruction => crate::shader_cache::host_shader_rr_variant(container)?,
     };
@@ -798,7 +826,7 @@ pub(crate) fn rr_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
         {
             return None;
         }
-        let made = match translate(&program.container, Form::RayReconstruction) {
+        let made = match translate(&program.container, Form::RayReconstruction, &Handing::Declared) {
             Ok(made) => made,
             Err(e) => {
                 tracing::warn!(
@@ -810,20 +838,7 @@ pub(crate) fn rr_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
             }
         };
         tracing::debug!(hash = %program.hash, "Ray Reconstruction variant: translated");
-        let translated = OnceLock::new();
-        let _ = translated.set(Some(made));
-        // (The program's own hash: what is done by it holds for the variant.)
-        let shader = Arc::new(Shader {
-            stage: program.stage,
-            hash: program.hash.clone(),
-            container: program.container.clone(),
-            translated,
-            quad: OnceLock::new(),
-            unpromoted: [const { OnceLock::new() }; 2],
-            cull: program.cull,
-            composite: program.composite,
-            shape: program.shape,
-        });
+        let shader = Arc::new(program.translated_as(made, Handing::Declared));
         Some(make::shared(make::Pending::rr_of(&p.host, shader)))
     });
     make::ready(variant.as_ref()?)
@@ -1195,6 +1210,7 @@ static FUNCTIONS: Table<24> = {
 
 mod blobs;
 mod created;
+mod fitted;
 pub(crate) mod host;
 mod make;
 pub(crate) mod samplers;

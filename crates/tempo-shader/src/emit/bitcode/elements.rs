@@ -1,5 +1,5 @@
 //! The signature elements a module's code names, left out or given new numbers
-//! (`crate::emit::renderer`).
+//! (`crate::emit::handed`).
 
 use super::{Const, Module, Op, V};
 

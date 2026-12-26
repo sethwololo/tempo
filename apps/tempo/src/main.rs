@@ -173,14 +173,18 @@ enum Command {
         #[arg(long)]
         mnemonics: bool,
     },
-    /// Translate the stages of pipelines together, as our own renderer does
-    /// (docs/notes/native-renderer.md), and check that they fit.
+    /// Translate the stages of pipelines together, as they are drawn, and check that they fit
+    /// (docs/notes/mesh-output-limit.md).
     Pairs {
         /// A line for each pipeline: the hash of its vertex or mesh program's container, then
         /// that of its pixel program's (or `-` for none).
         list: PathBuf,
         /// Files and folders with the containers.
         paths: Vec<PathBuf>,
+        /// Translate the form our own renderer binds (docs/notes/native-renderer.md), not the
+        /// layer's.
+        #[arg(long)]
+        renderer: bool,
         /// Also create each host D3D12 pipeline.
         #[arg(long)]
         pipelines: bool,
@@ -531,8 +535,9 @@ fn main() -> Result<()> {
         Command::Pairs {
             list,
             paths,
+            renderer,
             pipelines,
-        } => pairs::run(&list, paths, pipelines),
+        } => pairs::run(&list, paths, renderer, pipelines),
         Command::Run(args) => run_title(args, None),
         Command::Benchmark { exe, scenes } => run_title(
             RunArgs {

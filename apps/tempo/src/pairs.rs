@@ -1,16 +1,17 @@
-//! `tempo pairs`: the stages of listed pipelines translated together in the renderer form
-//! (`tempo_shader::emit::renderer`), and whether what one hands on is what the other takes.
+//! `tempo pairs`: the stages of listed pipelines translated together, as the layer has them or in the
+//! renderer form (`tempo_shader::emit::renderer`), and whether what one hands on is what the other
+//! takes.
 //!
-//! `tempo translate --renderer` checks each program on its own; a mesh program that hands on too
-//! much is only right beside the pixel program it draws with.
+//! `tempo translate` checks each program on its own; a mesh program that hands on too much is only
+//! right beside the pixel program it draws with (`tempo_shader::emit::handed`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use tempo_shader::HwStage;
+use tempo_shader::emit::handed::{self, Handed};
 use tempo_shader::emit::host::{self, Host};
-use tempo_shader::emit::renderer::{self, Handed};
 use tempo_shader::emit::validator::Validator;
 use tempo_shader::emit::{self, HostShader};
 
@@ -77,27 +78,37 @@ struct Done {
     mesh: bool,
 }
 
-fn renderer_form(container: &[u8]) -> Result<HostShader, String> {
-    emit::as_renderer_form(|| emit::translate(container)).map_err(|e| e.to_string())
+fn translate(container: &[u8], renderer: bool) -> Result<HostShader, String> {
+    let translate = || emit::translate(container);
+    let done = match renderer {
+        true => emit::as_renderer_form(translate),
+        false => translate(),
+    };
+    done.map_err(|e| e.to_string())
 }
 
 /// Translates and checks one pair.
 fn check(
     first: &[u8],
     pixel: Option<&[u8]>,
+    renderer: bool,
     validator: &mut Validator,
     host: Option<&Host>,
 ) -> Result<Done, String> {
-    let mut pixel = pixel.map(renderer_form).transpose()?;
-    let read: Vec<Handed> = match &pixel {
-        Some(p) => renderer::read_by(p).map_err(|e| e.to_string())?,
-        None => Vec::new(),
+    let cut = handed::hands_on_too_much(first, None).map_err(|e| e.to_string())?;
+    let whole = |container| translate(container, renderer);
+    let mut pixel = match pixel {
+        Some(pixel) if cut => Some(handed::only_what_is_read(|| whole(pixel))?),
+        pixel => pixel.map(whole).transpose()?,
     };
-    let cut = renderer::hands_on_too_much(first).map_err(|e| e.to_string())?;
     let mut first = if cut {
-        renderer::for_reader(read, || renderer_form(first))?
+        let read: Vec<Handed> = match &pixel {
+            Some(p) => handed::read_by(p).map_err(|e| e.to_string())?,
+            None => Vec::new(),
+        };
+        handed::for_reader(read, || whole(first))?
     } else {
-        renderer_form(first)?
+        whole(first)?
     };
     let mesh = first.stage == HwStage::Ms;
     for (stage, shader) in [("first stage", Some(&mut first)), ("pixel", pixel.as_mut())] {
@@ -119,7 +130,7 @@ fn check(
     Ok(Done { cut, mesh })
 }
 
-pub fn run(list: &Path, paths: Vec<PathBuf>, pipelines: bool) -> Result<()> {
+pub fn run(list: &Path, paths: Vec<PathBuf>, renderer: bool, pipelines: bool) -> Result<()> {
     if let Some(n) = std::env::var("TEMPO_HOST_MAX_WAVE")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -160,6 +171,7 @@ pub fn run(list: &Path, paths: Vec<PathBuf>, pipelines: bool) -> Result<()> {
                 check(
                     first,
                     pixel.map(bytes).transpose()?,
+                    renderer,
                     validator,
                     host.as_ref(),
                 )

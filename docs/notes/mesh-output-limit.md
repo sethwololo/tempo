@@ -54,13 +54,26 @@ program for the pixel program it draws with, without the elements that one does 
 elements are enough: none has to be shortened. A pair draws nothing different, as nothing read the
 values left out.
 
-The renderer form does this (`docs/notes/native-renderer.md`, "The shaders' form"). The layer does
-not: there a mesh program has one translation for all its pipelines, and NVIDIA's driver takes it.
+A mesh program past the limit is so translated once for each pixel program it draws with, by what
+that one reads, and the pixel program of the pair declares only the inputs it reads (D3D12 wants
+every declared one handed on). A pair that would not fit even so runs whole, as before, with a
+warning: NVIDIA's driver takes it.
 
 Source: observed — the 85 pairs from the recorded pipelines of earlier runs, translated together by
-`tempo pairs --pipelines`, 2026-12-25: all validate, and an RTX 4090 makes all 85 pipelines. 900 other
-mesh pairs and 900 vertex pairs, taken at random, fit too.
-Used by: `tempo_shader::emit::renderer` (`hands_on_too_much`, `for_reader`).
+`tempo pairs --pipelines`, 2026-12-25 and, in the form the game runs, 2026-12-26: all validate, and an
+RTX 4090 makes all 85 pipelines. 900 other mesh pairs and 900 vertex pairs, taken at random, fit too.
+Used by: `tempo_shader::emit::handed` (`hands_on_too_much`, `for_reader`, `only_what_is_read`),
+`tempo_gpu::pipeline::fitted`.
+
+## One pixel program declares two inputs of different interpolation in one row
+
+`7d1e16a582692680` reads one input and declares another beside it in the same row, interpolated
+otherwise, which the DXIL validator refuses (NVIDIA's driver takes it). It is translated with only
+the inputs it reads, wherever it is used; no other pixel program of the census needs it.
+
+Source: observed — `tempo translate --validate` over the pixel programs saved from play, 2026-12-26;
+the translations of the whole census (19,051 programs) before and after differ in this one.
+Used by: `tempo_shader::emit::handed` (`mix_a_row`).
 
 ## Other ways under the limit
 

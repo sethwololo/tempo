@@ -109,6 +109,7 @@ pub use by_hash::{code_key, rules_for};
 mod container;
 mod counted;
 mod f16native;
+pub mod handed;
 mod held;
 #[cfg(any(feature = "host", all(test, windows)))]
 pub mod host;

@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use tempo_pipeline::{Cache, Converter};
-use tempo_shader::emit::renderer::{self, Handed};
+use tempo_shader::emit::handed::{self, Handed};
 use tempo_shader::emit::{HostShader, StaticSampler, UserData};
 use tempo_shader::resource::RootIndexedView;
 use tempo_shader::{HwStage, RootType};
@@ -97,20 +97,64 @@ fn build() -> &'static [u8; 32] {
     })
 }
 
+/// How much of what the console's program declares its translation declares
+/// (`tempo_shader::emit::handed`): each is an entry of its own.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Handing {
+    Declared,
+    /// A pixel program's inputs that it reads.
+    Read,
+    /// A mesh program's outputs that its pixel program reads.
+    For(Vec<Handed>),
+}
+
+impl Handing {
+    fn scope<R>(&self, f: impl FnOnce() -> R) -> R {
+        match self {
+            Handing::Declared => f(),
+            Handing::Read => handed::only_what_is_read(f),
+            Handing::For(read) => handed::for_reader(read.clone(), f),
+        }
+    }
+
+    /// The rules' digest in the key of a translation made so.
+    fn key(&self, rules: [u8; 32]) -> [u8; 32] {
+        let mut hash = blake3::Hasher::new();
+        hash.update(&rules);
+        match self {
+            Handing::Declared => return rules,
+            Handing::Read => {
+                hash.update(b"what it reads");
+            }
+            Handing::For(read) => {
+                for value in read {
+                    hash.update(&(value.name.len() as u64).to_le_bytes());
+                    hash.update(value.name.as_bytes());
+                    hash.update(&value.index.to_le_bytes());
+                }
+            }
+        }
+        *hash.finalize().as_bytes()
+    }
+}
+
 /// The translation of a console shader container, from the cache when
 /// there is one.
-pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
+pub(crate) fn host_shader(container: &[u8], handing: &Handing) -> Result<HostShader, String> {
     let translate = |c: &[u8]| tempo_shader::emit::translate(c).map_err(|e| e.to_string());
-    translation(container, "shader.dxil", translate)
+    translation(container, "shader.dxil", handing, translate)
 }
 
 /// The quad mask variant of a pixel program's translation
 /// (`tempo_shader::emit::translate_quad_masked`), from the cache when there
 /// is one: an entry of its own, beside the program's translation.
-pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, String> {
+pub(crate) fn host_shader_quad_masked(
+    container: &[u8],
+    handing: &Handing,
+) -> Result<HostShader, String> {
     let translate =
         |c: &[u8]| tempo_shader::emit::translate_quad_masked(c).map_err(|e| e.to_string());
-    translation(container, "shader-quad-mask.dxil", translate)
+    translation(container, "shader-quad-mask.dxil", handing, translate)
 }
 
 /// The Ray Reconstruction variant of a program's translation
@@ -119,7 +163,7 @@ pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, St
 pub(crate) fn host_shader_rr_variant(container: &[u8]) -> Result<HostShader, String> {
     let translate =
         |c: &[u8]| tempo_shader::emit::translate_rr_variant(c).map_err(|e| e.to_string());
-    translation(container, "shader-rr.dxil", translate)
+    translation(container, "shader-rr.dxil", &Handing::Declared, translate)
 }
 
 /// The translation of a container with no table view or image read through
@@ -127,23 +171,34 @@ pub(crate) fn host_shader_rr_variant(container: &[u8]) -> Result<HostShader, Str
 /// program whose code is a replacement made against that interface
 /// (`crate::shader_replace`): an entry of its own, beside the program's
 /// translation.
-pub(crate) fn host_shader_unpromoted(container: &[u8]) -> Result<HostShader, String> {
+pub(crate) fn host_shader_unpromoted(
+    container: &[u8],
+    handing: &Handing,
+) -> Result<HostShader, String> {
     let translate = |c: &[u8]| {
         tempo_shader::emit::without_promotion(|| tempo_shader::emit::translate(c))
             .map_err(|e| e.to_string())
     };
-    translation(container, "shader-unpromoted.dxil", translate)
+    translation(container, "shader-unpromoted.dxil", handing, translate)
 }
 
 /// [`host_shader_quad_masked`]'s with no such binding either, for a pipeline
 /// whose stages do not fit one root signature together (`crate::pipeline`
 /// `Runs::QuadMaskedUnpromoted`): an entry of its own.
-pub(crate) fn host_shader_quad_masked_unpromoted(container: &[u8]) -> Result<HostShader, String> {
+pub(crate) fn host_shader_quad_masked_unpromoted(
+    container: &[u8],
+    handing: &Handing,
+) -> Result<HostShader, String> {
     let translate = |c: &[u8]| {
         tempo_shader::emit::without_promotion(|| tempo_shader::emit::translate_quad_masked(c))
             .map_err(|e| e.to_string())
     };
-    translation(container, "shader-quad-mask-unpromoted.dxil", translate)
+    translation(
+        container,
+        "shader-quad-mask-unpromoted.dxil",
+        handing,
+        translate,
+    )
 }
 
 /// The form of a program's translation our own renderer binds
@@ -154,50 +209,34 @@ pub fn renderer_shader(container: &[u8]) -> Result<HostShader, String> {
         tempo_shader::emit::as_renderer_form(|| tempo_shader::emit::translate(c))
             .map_err(|e| e.to_string())
     };
-    translation(container, "shader-renderer.dxil", translate)
+    translation(
+        container,
+        "shader-renderer.dxil",
+        &Handing::Declared,
+        translate,
+    )
 }
 
 /// [`renderer_shader`] of a mesh program that hands on more than D3D12 lets one
-/// (`renderer::hands_on_too_much`), for a pixel program that reads `read` of it
-/// (`renderer::read_by`): an entry for each set of values read.
+/// (`handed::hands_on_too_much`), for a pixel program that reads `read` of it
+/// (`handed::read_by`): an entry for each set of values read.
 pub fn renderer_mesh(container: &[u8], read: &[Handed]) -> Result<HostShader, String> {
     let translate = |c: &[u8]| {
-        let mesh = || tempo_shader::emit::translate(c);
-        renderer::for_reader(read.to_vec(), || renderer::as_renderer_form(mesh))
+        tempo_shader::emit::as_renderer_form(|| tempo_shader::emit::translate(c))
             .map_err(|e| e.to_string())
     };
-    let rules = rules_and_read(tempo_shader::emit::rules_for(container), read);
-    translation_by(container, "shader-renderer-mesh.dxil", &rules, translate)
-}
-
-/// The rules' digest in the key of a translation made for a reader: with what
-/// it reads.
-fn rules_and_read(rules: [u8; 32], read: &[Handed]) -> [u8; 32] {
-    let mut hash = blake3::Hasher::new();
-    hash.update(&rules);
-    for value in read {
-        hash.update(&(value.name.len() as u64).to_le_bytes());
-        hash.update(value.name.as_bytes());
-        hash.update(&value.index.to_le_bytes());
-    }
-    *hash.finalize().as_bytes()
+    let handing = Handing::For(read.to_vec());
+    translation(container, "shader-renderer-mesh.dxil", &handing, translate)
 }
 
 fn translation(
     container: &[u8],
     id: &'static str,
+    handing: &Handing,
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
 ) -> Result<HostShader, String> {
-    let rules = tempo_shader::emit::rules_for(container);
-    translation_by(container, id, &rules, translate)
-}
-
-fn translation_by(
-    container: &[u8],
-    id: &'static str,
-    rules: &[u8; 32],
-    translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
-) -> Result<HostShader, String> {
+    let rules = handing.key(tempo_shader::emit::rules_for(container));
+    let translate = |c: &[u8]| handing.scope(|| translate(c));
     match CACHE.get() {
         Some(cache) => cached(
             cache,
@@ -205,7 +244,7 @@ fn translation_by(
             build(),
             tempo_shader::emit::host_uses_wave32(),
             tempo_shader::emit::differs_by_diagnostics(container),
-            rules,
+            &rules,
             container,
             translate,
         ),
@@ -580,7 +619,7 @@ mod tests {
             constants: 16,
         });
         let translate = || bindings::translate(&program).expect("translate");
-        for mut shader in [translate(), renderer::as_renderer_form(translate)] {
+        for mut shader in [translate(), tempo_shader::emit::as_renderer_form(translate)] {
             // (how it was translated is not kept)
             shader.form = Default::default();
             let bytes = encode(&shader);
@@ -590,20 +629,23 @@ mod tests {
     }
 
     #[test]
-    fn a_translation_for_another_reader_has_another_key() {
+    fn a_translation_that_hands_on_something_else_has_another_key() {
         let value = |name: &str, index| Handed {
             name: name.to_owned(),
             index,
         };
-        let reads = [
-            vec![],
-            vec![value("a", 0)],
-            vec![value("a", 1)],
-            vec![value("a", 0), value("a", 1)],
-            vec![value("aa", 0)],
+        let handings = [
+            Handing::Declared,
+            Handing::Read,
+            Handing::For(vec![]),
+            Handing::For(vec![value("a", 0)]),
+            Handing::For(vec![value("a", 1)]),
+            Handing::For(vec![value("a", 0), value("a", 1)]),
+            Handing::For(vec![value("aa", 0)]),
         ];
-        let keys: std::collections::HashSet<_> =
-            reads.iter().map(|r| rules_and_read([7; 32], r)).collect();
-        assert_eq!(keys.len(), reads.len());
+        let keys: std::collections::HashSet<_> = handings.iter().map(|h| h.key([7; 32])).collect();
+        assert_eq!(keys.len(), handings.len());
+        // (a translation as declared is found where it always was)
+        assert_eq!(Handing::Declared.key([7; 32]), [7; 32]);
     }
 }

@@ -14,14 +14,10 @@
 //!   [`list_word_of_arena`]), so a buffer read through a list is one read less.
 //!   A view a program picks from the heap by an index it computes has no word:
 //!   its bytes are still in the table by slot.
-//! * **Stages hand on only what is read.** A pixel program declares the inputs
-//!   it reads and no others. A mesh program that hands on more than D3D12 lets
-//!   one ([`hands_on_too_much`]; the validator refuses it and a driver may) is
-//!   translated for the pixel program it draws with ([`for_reader`]), without
-//!   the values that one does not read. Whole values only: a mesh program's
-//!   must have as many components as the pixel program declares. The idea is
-//!   Darner's (`crates/darner-shader/src/emit/handed.rs`, GPL-3.0-or-later),
-//!   which also shortens values.
+//! * **Every pixel program declares only the inputs it reads**, and a mesh
+//!   program that hands on more than D3D12 lets one is translated for the pixel
+//!   program it draws with ([`super::handed`]). The layer does so only with the
+//!   programs that need it.
 //! * **The heap is laid out once**, the same on every card: the numbers below,
 //!   not the ones the layer picks when its device is made
 //!   ([`super::set_view_heap_limit`]).
@@ -38,15 +34,7 @@
 //! ([`super::as_rr_variant`]), so it goes with any of them. Nothing outside the
 //! scope changes.
 
-use std::cell::{Cell, RefCell};
-
-use super::HostShader;
-use super::bitcode::elements::Side;
-use super::container::{MESH_OUTPUT_LIMIT, SigElement, mesh_output_bytes};
-use super::shader::Shader;
-use crate::ShaderError;
-use crate::dxbc::{Container, FourCC};
-use crate::native::StageIo;
+use std::cell::Cell;
 
 /// The renderer's view heap: the most every D3D12 device takes, the last slot
 /// null (what an index past the heap reads).
@@ -90,125 +78,8 @@ pub const fn list_word_of_arena(offset: u64) -> Option<u32> {
 /// leaves them alone (`(word >> 26) & 12`).
 pub(super) const WORD_BYTES: (u32, u32) = (WORD_DWORDS - 2, 12);
 
-/// The kind of a signature element that is the program's own, not the hardware's.
-const OWN: u8 = 0;
-
-/// A value one stage hands on to the next, as D3D12 finds it: its semantic's
-/// name (in lower case) and index.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Handed {
-    pub name: String,
-    pub index: u32,
-}
-
-impl Handed {
-    fn of(e: &SigElement) -> Handed {
-        Handed {
-            name: e.name.to_ascii_lowercase(),
-            index: e.index,
-        }
-    }
-}
-
 thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
-    /// What the pixel program reads of the mesh program this thread translates
-    /// ([`for_reader`]).
-    static READ: RefCell<Option<Vec<Handed>>> = const { RefCell::new(None) };
-}
-
-/// The values of its own a pixel program in the renderer form reads, in order:
-/// the ones it declares.
-pub fn read_by(pixel: &HostShader) -> Result<Vec<Handed>, ShaderError> {
-    let c = Container::parse(&pixel.dxil)?;
-    let Some(inputs) = c.part(FourCC::ISG1) else {
-        return Ok(Vec::new());
-    };
-    let mut read: Vec<Handed> = super::signature(inputs.data)?
-        .iter()
-        .filter(|e| e.kind == OWN)
-        .map(Handed::of)
-        .collect();
-    read.sort();
-    Ok(read)
-}
-
-/// Whether the console's mesh program in `container` hands on more than D3D12
-/// lets a mesh shader, even with its maxima down to its lane count
-/// (`docs/notes/mesh-output-limit.md`). False for a program of another stage.
-pub fn hands_on_too_much(container: &[u8]) -> Result<bool, ShaderError> {
-    let c = Container::parse(container)?;
-    let native = super::translated_program(&c)?;
-    let StageIo::Ms(ms) = &native.io else {
-        return Ok(false);
-    };
-    let of = |part| match c.part(part) {
-        Some(part) => super::signature(part.data),
-        None => Ok(Vec::new()),
-    };
-    let (vertex, mut primitive) = (of(FourCC::OSG1)?, of(FourCC::PSG1)?);
-    // (as the translation leaves them out)
-    primitive.retain(|e| !matches!(e.kind, 10 | 30));
-    let bytes = mesh_output_bytes(
-        &vertex,
-        &primitive,
-        ms.max_vertices.min(ms.threads),
-        ms.max_primitives.min(ms.threads),
-    );
-    Ok(bytes > MESH_OUTPUT_LIMIT)
-}
-
-/// Runs `f` (a [`super::translate`] in [`as_renderer_form`]) with a mesh program
-/// handing on, of its own values per vertex, only those in `read`
-/// ([`read_by`]; none for a pass without a pixel program).
-pub fn for_reader<R>(read: Vec<Handed>, f: impl FnOnce() -> R) -> R {
-    struct Before(Option<Vec<Handed>>);
-    impl Drop for Before {
-        fn drop(&mut self) {
-            READ.set(self.0.take());
-        }
-    }
-    let _before = Before(READ.replace(Some(read)));
-    f()
-}
-
-/// Takes what no stage reads out of the program under construction: a pixel
-/// program's unread inputs, and a mesh program's vertex outputs its pixel
-/// program does not read ([`for_reader`]). The rows of the rest stay, by which
-/// a vertex program's outputs are matched.
-pub(super) fn leave_out_unread(s: &mut Shader) {
-    if !on() {
-        return;
-    }
-    let side = if s.pixel { Side::Inputs } else { Side::Outputs };
-    let kept: Vec<bool> = if s.pixel {
-        s.inputs
-            .iter()
-            .map(|e| e.kind != OWN || e.usage != 0)
-            .collect()
-    } else {
-        let Some(read) = s.mesh.and_then(|_| READ.with_borrow(Clone::clone)) else {
-            return;
-        };
-        let keep = |e: &SigElement| e.kind != OWN || read.contains(&Handed::of(e));
-        s.outputs.iter().map(keep).collect()
-    };
-    let mut next = 0..;
-    let places: Vec<Option<u32>> = kept
-        .iter()
-        .map(|&k| k.then(|| next.next()).flatten())
-        .collect();
-    // (an input without a use has no read, and the lowering names every element
-    // by a number: a program that does otherwise keeps its signature whole)
-    if !s.m.place_elements(side, &places) {
-        return;
-    }
-    let mut kept = kept.into_iter();
-    let elements = match side {
-        Side::Inputs => &mut s.inputs,
-        Side::Outputs => &mut s.outputs,
-    };
-    elements.retain(|_| kept.next().unwrap_or(true));
 }
 
 /// Whether this thread translates the renderer form.
@@ -232,8 +103,7 @@ pub fn as_renderer_form<R>(f: impl FnOnce() -> R) -> R {
 
 #[cfg(test)]
 mod tests {
-    use super::super::bitcode::{Attr, Term};
-    use super::super::shader::Mesh;
+    use super::super::HostShader;
     use super::super::validator::Validator;
     use super::*;
     use crate::harness::bindings;
@@ -297,131 +167,6 @@ mod tests {
             super::super::view_title_limit(),
         );
         assert_eq!(outside, after);
-    }
-
-    fn element(name: &str, index: u32, kind: u8, row: u32, cols: u8) -> SigElement {
-        SigElement {
-            name: name.into(),
-            index,
-            kind,
-            comp: 9,
-            interp: if kind == 3 { 4 } else { 2 },
-            row: Some(row),
-            col: 0,
-            cols,
-            usage: 0,
-            half: false,
-        }
-    }
-
-    /// A pixel program that declares a position, `A0`, `B0` and `B1`, and writes `B1.y`.
-    fn pixel() -> Vec<u8> {
-        let mut s = Shader::new(true);
-        s.inputs = vec![
-            element("SV_Position", 0, 3, 0, 4),
-            element("A", 0, 0, 1, 3),
-            element("B", 0, 0, 2, 4),
-            element("B", 1, 0, 3, 2),
-        ];
-        s.inputs[3].usage = 2;
-        s.outputs = vec![element("SV_Target", 0, 16, 0, 1)];
-        s.outputs[0].interp = 0;
-        s.outputs[0].usage = 1;
-        let b = s.entry;
-        let (id, row, col) = (s.m.i32(3), s.m.i32(0), s.m.i8(1));
-        let vertex = s.m.undef(s.t.i32);
-        let args = [id, row, col, vertex];
-        let x = s.op(b, "loadInput.f32", Attr::ReadNone, s.t.f32, 4, &args);
-        let (id, col) = (s.m.i32(0), s.m.i8(0));
-        let args = [id, row, col, x];
-        s.op(b, "storeOutput.f32", Attr::NoUnwind, s.t.void, 5, &args);
-        s.m.terminate(b, Term::Ret);
-        s.finish()
-    }
-
-    fn declared(dxil: &[u8], part: FourCC) -> Vec<(String, u32, Option<u32>)> {
-        let c = Container::parse(dxil).expect("a container");
-        let part = c.part(part).expect("a signature");
-        let elements = super::super::signature(part.data).expect("a signature");
-        elements
-            .into_iter()
-            .map(|e| (e.name, e.index, e.row))
-            .collect()
-    }
-
-    #[test]
-    fn a_pixel_program_declares_only_the_inputs_it_reads() {
-        let names = |dxil: &[u8]| declared(dxil, FourCC::ISG1);
-        let usual = pixel();
-        assert_eq!(names(&usual).len(), 4);
-        let form = as_renderer_form(pixel);
-        validate(&form);
-        // (the hardware's stay, and each in its row)
-        let kept = [
-            ("SV_Position".to_owned(), 0, Some(0)),
-            ("B".to_owned(), 1, Some(3)),
-        ];
-        assert_eq!(names(&form), kept);
-    }
-
-    /// A mesh program of one thread that hands on a position, `A0`, `B0` and `B1`.
-    fn mesh() -> Vec<u8> {
-        let mut s = Shader::new(false);
-        s.threads = Some([1, 1, 1]);
-        s.mesh = Some(Mesh {
-            max_vertices: 3,
-            max_primitives: 1,
-            topology: 2,
-        });
-        s.outputs = vec![
-            element("SV_Position", 0, 3, 0, 4),
-            element("A", 0, 0, 1, 1),
-            element("B", 0, 0, 2, 1),
-            element("B", 1, 0, 3, 1),
-        ];
-        let b = s.entry;
-        let void = s.t.void;
-        let counts = [s.m.i32(3), s.m.i32(1)];
-        s.op(b, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &counts);
-        let corners = [0, 0, 1, 2].map(|n| s.m.i32(n));
-        s.op(b, "emitIndices", Attr::NoUnwind, void, 169, &corners);
-        for vertex in 0..3 {
-            for id in 0..4u32 {
-                for col in 0..s.outputs[id as usize].cols {
-                    s.outputs[id as usize].usage |= 1 << col;
-                    let value = s.m.f32((10 * id + vertex) << 20);
-                    let args = [s.m.i32(id), s.m.i32(0), s.m.i8(col), value, s.m.i32(vertex)];
-                    let name = "storeVertexOutput.f32";
-                    s.op(b, name, Attr::NoUnwind, void, 171, &args);
-                }
-            }
-        }
-        s.m.terminate(b, Term::Ret);
-        s.finish()
-    }
-
-    #[test]
-    fn a_mesh_program_for_a_reader_hands_on_only_what_it_reads() {
-        let names = |dxil: &[u8]| declared(dxil, FourCC::OSG1);
-        let whole = as_renderer_form(mesh);
-        assert_eq!(names(&whole).len(), 4);
-        // (names are matched whatever their case)
-        let read = vec![Handed {
-            name: "b".to_owned(),
-            index: 1,
-        }];
-        let cut = as_renderer_form(|| for_reader(read, mesh));
-        validate(&whole);
-        validate(&cut);
-        let kept = [
-            ("SV_Position".to_owned(), 0, Some(0)),
-            ("B".to_owned(), 1, Some(3)),
-        ];
-        assert_eq!(names(&cut), kept);
-        // A pass without a pixel program: the position alone. And outside the form, nothing.
-        let alone = as_renderer_form(|| for_reader(Vec::new(), mesh));
-        assert_eq!(names(&alone).len(), 1);
-        assert_eq!(names(&for_reader(Vec::new(), mesh)).len(), 4);
     }
 
     /// A word read back as a program reads it: the slot or the arena's offset, and the

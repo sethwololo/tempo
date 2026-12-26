@@ -99,8 +99,11 @@ Three things differ:
 | | The layer's | The renderer's |
 |---|---|---|
 | A buffer that begins between two multiples of 16 bytes, read through a list | the bytes between are in a table by heap slot: one more read | the bytes are in bits 28 and 29 of the list's word |
-| What a stage hands on | what the console's program declares | what the next one reads, where that matters: a pixel program declares the inputs it reads, and a mesh program past D3D12's limit is translated for its pixel program ([mesh-output-limit.md](mesh-output-limit.md)) |
+| What a pixel program takes | the inputs the console's program declares | the inputs it reads |
 | Where the engine's own views end in the heap | a number the layer picks for the card | 606,782 of 1,000,000 on every card, the layer's own number on a card with the largest heap |
+
+In both, a mesh program past D3D12's limit is translated for the pixel program it draws with, which then
+declares only the inputs it reads ([mesh-output-limit.md](mesh-output-limit.md)).
 
 A view that a program picks from the heap by an index it computes has no list word, so its bytes
 still come from the table by slot.
@@ -115,10 +118,10 @@ Source: observed — over the 19,050 programs saved from play (9,683 vertex and 
 6,685 mesh), 2026-12-25: every one is emitted in this form, and the validator takes all but the 50
 mesh programs past the limit, which fit once translated for their pixel program. The same 64 programs
 trace their rays with the host's in both forms. None of the layer's own translations changed.
-Used by: `tempo_shader::emit::renderer`, `tempo_gpu::shader_cache::{renderer_shader, renderer_mesh}`.
+Used by: `tempo_shader::emit::{renderer, handed}`, `tempo_gpu::shader_cache::{renderer_shader, renderer_mesh}`.
 
-Checked by `tempo translate --renderer --validate` (a program at a time) and `tempo pairs` (the stages
-of a pipeline together).
+Checked by `tempo translate --renderer --validate` (a program at a time) and `tempo pairs --renderer`
+(the stages of a pipeline together; without `--renderer`, the layer's form).
 
 ## The functions
 
