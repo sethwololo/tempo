@@ -1,11 +1,11 @@
 //! Intel XeSS frame generation (the Frame generator row's `xess`, with the Frame generation row's count: 2x to 4x,
 //! within what the card offers) from Intel's `libxess_fg.dll` and `libxell.dll` in `xess\\` beside `tempo.exe` or
-//! the folder `TEMPO_XESS_PATH` names. Unlike [`crate::dlssfg`], whose own pacer shows the frames it generates, XeSS
+//! the folder `TEMPO_XESS_PATH` names. Unlike [`crate::framegen`], whose own pacer shows the frames it generates, XeSS
 //! FG is a swap chain: Intel's proxy is made in place of ours ([`swap_chain`]) and generates and paces the frames
 //! itself at each present, so it is chosen when the host device is made. It needs Intel's latency library (XeLL)
 //! beside it, whose markers carry each frame's present id.
 //!
-//! Each frame's inputs are the ones the upscaler's dispatch gives frame generation ([`crate::dlssfg::dispatched`]:
+//! Each frame's inputs are the ones the upscaler's dispatch gives frame generation ([`crate::framegen::dispatched`]:
 //! our copies of its depth and motion vectors, its jitter and motion-vector scale, the camera), tagged on the list
 //! that copies the frame into the back buffer ([`tag`]), with the picture before the title's interface planes as the
 //! HUD-less picture: the interface is kept out of the generated frames. Works with any upscaler of the layer's (FSR,
@@ -13,7 +13,7 @@
 //!
 //! From vodka (skuza-oss/vodka b199bad and 8c65543, GPL-3.0-or-later), which ported it from MrEikka/jaxe (GPL-3.0),
 //! `crates/jaxe-gpu/src/xefg.rs`. While its swap chain presents,
-//! FSR/DLSS frame generation ([`crate::dlssfg`]) and AMD's swap chain ([`crate::fsrfg`]) stay off: one generator.
+//! FSR/DLSS frame generation ([`crate::framegen`]) and AMD's swap chain ([`crate::fsrfg`]) stay off: one generator.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::{null, null_mut};
@@ -25,13 +25,18 @@ use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device, ID3D12GraphicsCommandList,
-    ID3D12Resource,
+    D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE,
+    D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device,
+    ID3D12GraphicsCommandList, ID3D12Resource,
 };
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain3, IDXGISwapChain4,
 };
 use windows::core::{GUID, Interface};
+
+use crate::planes::Part;
 
 type Handle = *mut c_void;
 type LogFn = unsafe extern "C" fn(*const c_char, u32, *mut c_void);
@@ -44,6 +49,7 @@ const INIT_JITTERED_MV: u32 = 1 << 4;
 const RES_HUDLESS_COLOR: u32 = 0;
 const RES_DEPTH: u32 = 1;
 const RES_MOTION_VECTOR: u32 = 2;
+const RES_BACK_BUFFER: u32 = 4;
 const RV_ONLY_NOW: u32 = 1;
 const UI_MODE_BACKBUFFER_HUDLESS: u32 = 4;
 const LOG_WARNING: u32 = 2;
@@ -162,7 +168,7 @@ static VERSION: OnceLock<String> = OnceLock::new();
 /// The multiplier asked for (the settings' `frame_generator = xess` and its count: 2 to 4; else off), read once.
 fn asked() -> u32 {
     static ASKED: OnceLock<u32> = OnceLock::new();
-    *ASKED.get_or_init(crate::dlssfg::asked_xess_multiplier)
+    *ASKED.get_or_init(crate::framegen::asked_xess_multiplier)
 }
 
 /// XeSS frame generation is asked for in this run (the upscaler dispatch then gathers its inputs).
@@ -528,9 +534,63 @@ const IDENTITY: [f32; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
 
+/// The picture before the interface planes as the back buffer will have it, where that is not the title's own
+/// texture: one is enough, as the swap chain takes it on the list that draws it.
+static DRAWN: Mutex<Option<(ID3D12Resource, [u32; 2], i32)>> = Mutex::new(None);
+
+/// What [`DRAWN`] is between two frames.
+const DRAWN_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_COPY_SOURCE;
+
+/// `picture` (a texture and the format it is viewed as) drawn on `list` as it is drawn into a back buffer of `size`
+/// and `format`: of its size, with its black sides and its exposure.
+fn drawn(
+    list: &ID3D12GraphicsCommandList,
+    (picture, viewed): (&ID3D12Resource, DXGI_FORMAT),
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+) -> Option<ID3D12Resource> {
+    let host = crate::host::host()?;
+    let mut held = DRAWN.lock().unwrap_or_else(|e| e.into_inner());
+    if held
+        .as_ref()
+        .is_none_or(|(_, of, kind)| (*of, *kind) != (size, format.0))
+    {
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(size[0]),
+            Height: size[1],
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ..Default::default()
+        };
+        let made = crate::framegen::texture(&desc, DRAWN_REST)?;
+        if let Some((before, ..)) = held.replace((made, size, format.0)) {
+            // Until the lists that name it have run.
+            crate::host::retire(before);
+        }
+    }
+    let ours = held.as_ref()?.0.clone();
+    let turned = |before, after| [crate::host::transition(&ours, before, after)];
+    // SAFETY: an open list; our texture, in its state of rest and put back.
+    unsafe {
+        list.ResourceBarrier(&turned(DRAWN_REST, D3D12_RESOURCE_STATE_RENDER_TARGET));
+        let done = crate::planes::record(host, list, &ours, size, format, picture, viewed, false);
+        list.ResourceBarrier(&turned(D3D12_RESOURCE_STATE_RENDER_TARGET, DRAWN_REST));
+        done.then_some(ours)
+    }
+}
+
 /// Tags the frame about to be presented, on `list` (the one that copies it into the back buffer): its depth and
-/// motion vectors, `hudless` (the picture before the interface planes, in `hudless_state`, `size`) and constants.
-/// Without inputs (no dispatch of the layer's upscaler this frame) generation pauses.
+/// motion vectors, the picture before the interface planes, and constants. That picture is the title's `texture` (with
+/// the state it is in here and the format it is viewed as) where the back buffer, of `size` and `format`, takes it as
+/// it is (`whole`), else drawn as it is there. Without inputs (no dispatch of the layer's upscaler this frame)
+/// generation pauses.
 ///
 /// Returns the depth and motion vector copies tagged: the caller holds them on the list until it has run. Intel's
 /// swap chain records its reads of them into `list` (valid only now), and the copies' other holders (the layer's
@@ -540,9 +600,10 @@ const IDENTITY: [f32; 16] = [
 #[must_use]
 pub(crate) fn tag(
     list: &ID3D12GraphicsCommandList,
-    hudless: &ID3D12Resource,
-    hudless_state: D3D12_RESOURCE_STATES,
+    (texture, state, viewed): (&ID3D12Resource, D3D12_RESOURCE_STATES, DXGI_FORMAT),
+    whole: bool,
     size: [u32; 2],
+    format: DXGI_FORMAT,
 ) -> Option<[ID3D12Resource; 2]> {
     let mut running = held();
     let r = running.as_mut()?;
@@ -560,7 +621,7 @@ pub(crate) fn tag(
         }
     }
     r.tagged = false;
-    let Some(input) = crate::dlssfg::take_for_xefg() else {
+    let Some(input) = crate::framegen::take_for_xefg() else {
         r.meter.untagged += 1;
         set_enabled(api, r, false);
         return None;
@@ -590,17 +651,29 @@ pub(crate) fn tag(
         set_enabled(api, r, false);
         return None;
     }
-    let tag = |kind: u32, res: &ID3D12Resource, size: [u32; 2], state: D3D12_RESOURCE_STATES| {
-        ResourceData {
+    let ours = if whole {
+        None
+    } else {
+        let Some(ours) = drawn(list, (texture, viewed), size, format) else {
+            set_enabled(api, r, false);
+            return None;
+        };
+        Some(ours)
+    };
+    let (hudless, hudless_state) = ours.as_ref().map_or((texture, state), |o| (o, DRAWN_REST));
+    // Where the picture is in the back buffer: what is around it is left as it is.
+    let part = crate::planes::picture_part(size);
+    let tag =
+        |kind: u32, res: &ID3D12Resource, part: Part, state: D3D12_RESOURCE_STATES| ResourceData {
             kind,
             validity: RV_ONLY_NOW,
-            base: [0, 0],
-            size,
+            base: part.at,
+            size: part.size,
             resource: res.as_raw(),
             incoming_state: state.0,
-        }
-    };
-    let rest = crate::dlssfg::XEFG_INPUT_STATE;
+        };
+    let rest = crate::framegen::XEFG_INPUT_STATE;
+    let rendered = Part::whole(input.vectors_size);
     let (view, projection) = input
         .camera
         .map_or((IDENTITY, IDENTITY), |(v, p)| (flat(v), flat(p)));
@@ -616,18 +689,14 @@ pub(crate) fn tag(
     // SAFETY: a live context and an open list; the resources live until the list has run (the frame's copies are
     // kept by the next frame's dispatch only after this present).
     let code = unsafe {
-        let mut code = (api.tag_resource)(
-            r.fg,
-            raw,
-            id,
-            &tag(RES_DEPTH, &input.depth, input.vectors_size, rest),
-        );
+        let mut code =
+            (api.tag_resource)(r.fg, raw, id, &tag(RES_DEPTH, &input.depth, rendered, rest));
         if code == SUCCESS {
             code = (api.tag_resource)(
                 r.fg,
                 raw,
                 id,
-                &tag(RES_MOTION_VECTOR, &input.vectors, input.vectors_size, rest),
+                &tag(RES_MOTION_VECTOR, &input.vectors, rendered, rest),
             );
         }
         if code == SUCCESS {
@@ -635,7 +704,16 @@ pub(crate) fn tag(
                 r.fg,
                 raw,
                 id,
-                &tag(RES_HUDLESS_COLOR, hudless, size, hudless_state),
+                &tag(RES_HUDLESS_COLOR, hudless, part, hudless_state),
+            );
+        }
+        if code == SUCCESS && part != Part::whole(size) {
+            // (of the back buffer only the part is read)
+            code = (api.tag_resource)(
+                r.fg,
+                raw,
+                id,
+                &tag(RES_BACK_BUFFER, hudless, part, hudless_state),
             );
         }
         if code == SUCCESS {

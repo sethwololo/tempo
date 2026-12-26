@@ -1,4 +1,4 @@
-//! The layer's own frame generation from the title's motion vectors and depth: the third of [`crate::dlssfg`]'s
+//! The layer's own frame generation from the title's motion vectors and depth: the third of [`crate::framegen`]'s
 //! generators, beside NVIDIA's and AMD's. It needs neither vendor's runtime, so it runs on any card, and it generates
 //! one, two or three frames to each of the title's (2x to 4x).
 //!
@@ -13,9 +13,9 @@
 //! depth and motion vectors, copied at the end of each generation into textures of its own. The first frame after it
 //! is made, or after a reset, has no frame before: the generated frames are the title's picture.
 //!
-//! The passes are recorded on [`crate::dlssfg`]'s list, with a root signature, pipelines and a shader-visible heap of
+//! The passes are recorded on [`crate::framegen`]'s list, with a root signature, pipelines and a shader-visible heap of
 //! their own; the shaders are the build's (`crate::hlsl`; before it they were compiled by `D3DCompile` at the first context,
-//! cs_5_1). A failure there makes no context, and [`crate::dlssfg`] says why.
+//! cs_5_1). A failure there makes no context, and [`crate::framegen`] says why.
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};

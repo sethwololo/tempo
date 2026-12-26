@@ -1,7 +1,7 @@
-//! The host card's maker, for what only NVIDIA's cards have: DLSS frame
-//! generation, Streamline and Reflex ([`nvidia_only`]); on another card the
-//! frame generator falls back to AMD's FSR (`crate::dlssfg`). Decided once,
-//! when the host device is made ([`at_device`]). After larp-dilih 1.2.3's
+//! The host card's maker, for what only NVIDIA's cards have: DLSS and Reflex
+//! ([`nvidia_only`]); on another card the frame generator falls back to AMD's
+//! FSR (`crate::framegen`). Decided once, before the host device is made
+//! ([`at_adapter`]). After larp-dilih 1.2.3's
 //! module of the same name (GPL-3.0-or-later), its card's maker alone: the
 //! wave-size and shader-compiler choices it also makes are not taken.
 //!
@@ -10,7 +10,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Dxgi::*;
 
 pub const NVIDIA: u32 = 0x10DE;
@@ -72,12 +72,16 @@ fn nvidia_only_for(vendor: u32, wine: bool) -> Result<(), String> {
     }
 }
 
-/// The host device is made: notes its card's maker.
-pub(crate) fn at_device(device: &ID3D12Device) {
+/// The host device is about to be made on the adapter `luid`: notes its card's
+/// maker.
+pub(crate) fn at_adapter(luid: Option<LUID>) {
+    let Some(luid) = luid else {
+        return;
+    };
     // SAFETY: plain factory and adapter queries.
     let desc = unsafe {
         CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
-            .and_then(|f| f.EnumAdapterByLuid::<IDXGIAdapter1>(device.GetAdapterLuid()))
+            .and_then(|f| f.EnumAdapterByLuid::<IDXGIAdapter1>(luid))
             .and_then(|a| a.GetDesc1())
     };
     match desc {

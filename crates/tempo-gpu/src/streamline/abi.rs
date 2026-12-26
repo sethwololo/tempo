@@ -1,5 +1,6 @@
 //! Taken from Darner (`crates/darner-gpu/src/streamline/abi.rs`, GPL-3.0-or-later),
-//! a fork of the same base as this layer; unchanged but for this note.
+//! a fork of the same base as this layer; Ray Reconstruction's options and PC
+//! Latency's state are added here.
 //!
 //! The part of NVIDIA Streamline's C ABI this crate calls (SDK 2.14, the
 //! `sl_*.h` headers of the SDK's `include` folder), written down by hand from
@@ -111,6 +112,24 @@ pub const DLSS_OPTIMAL_SETTINGS: StructType = guid(
     0x4df7,
     [0xb5, 0x04, 0x8b, 0x69, 0xd8, 0xaa, 0x6b, 0x76],
 );
+pub const DLSSD_OPTIMAL_SETTINGS: StructType = guid(
+    0xfbd0_c637,
+    0xa28f,
+    0x41f2,
+    [0xbc, 0x91, 0xb4, 0x21, 0xfa, 0xee, 0x8e, 0x1e],
+);
+pub const DLSSD_OPTIONS: StructType = guid(
+    0x0ad8_7504,
+    0x774e,
+    0x4bf3,
+    [0x96, 0x33, 0xa4, 0x4d, 0x1f, 0x7f, 0x9c, 0xb8],
+);
+pub const PCL_STATE: StructType = guid(
+    0xcfa3_2f9b,
+    0x023c,
+    0x420e,
+    [0x90, 0x56, 0x68, 0x32, 0xb7, 0x4f, 0x89, 0xb5],
+);
 pub const DLSSG_OPTIONS: StructType = guid(
     0xfac5_f1cb,
     0x2dfd,
@@ -156,6 +175,7 @@ pub const FEATURE_DLSS: u32 = 0;
 pub const FEATURE_REFLEX: u32 = 3;
 pub const FEATURE_PCL: u32 = 4;
 pub const FEATURE_DLSS_G: u32 = 1000;
+pub const FEATURE_DLSS_RR: u32 = 1001;
 
 // Buffer types (`sl::BufferType`).
 pub const BUFFER_DEPTH: u32 = 0;
@@ -163,9 +183,15 @@ pub const BUFFER_MOTION_VECTORS: u32 = 1;
 pub const BUFFER_HUDLESS_COLOR: u32 = 2;
 pub const BUFFER_SCALING_INPUT_COLOR: u32 = 3;
 pub const BUFFER_SCALING_OUTPUT_COLOR: u32 = 4;
+pub const BUFFER_ALBEDO: u32 = 7;
+pub const BUFFER_SPECULAR_ALBEDO: u32 = 8;
 pub const BUFFER_EXPOSURE: u32 = 13;
+pub const BUFFER_NORMAL_ROUGHNESS: u32 = 14;
 pub const BUFFER_UI_COLOR_AND_ALPHA: u32 = 23;
 pub const BUFFER_BIAS_CURRENT_COLOR_HINT: u32 = 29;
+pub const BUFFER_SPECULAR_HIT_DISTANCE: u32 = 42;
+pub const BUFFER_BACK_BUFFER: u32 = 53;
+pub const BUFFER_UI_ALPHA: u32 = 69;
 
 // `sl::ResourceType` (a char).
 pub const RESOURCE_TEX2D: u8 = 0;
@@ -231,6 +257,7 @@ pub const RENDER_SUBMIT_START: u32 = 2;
 pub const RENDER_SUBMIT_END: u32 = 3;
 pub const PRESENT_START: u32 = 4;
 pub const PRESENT_END: u32 = 5;
+pub const PC_LATENCY_PING: u32 = 8;
 
 /// `sl::Preferences` (version 1).
 #[repr(C)]
@@ -316,11 +343,15 @@ pub struct Extent {
 impl Extent {
     /// The top left `size` of a resource.
     pub const fn sized(size: [u32; 2]) -> Self {
+        Self::part(crate::planes::Part { at: [0; 2], size })
+    }
+
+    pub const fn part(part: crate::planes::Part) -> Self {
         Extent {
-            top: 0,
-            left: 0,
-            width: size[0],
-            height: size[1],
+            top: part.at[1],
+            left: part.at[0],
+            width: part.size[0],
+            height: part.size[1],
         }
     }
 }
@@ -513,7 +544,66 @@ impl DlssOptions {
     }
 }
 
-/// `sl::DLSSOptimalSettings`.
+/// `sl::DLSSDNormalRoughnessMode::ePacked`: the roughness in the normals' alpha.
+pub const NORMAL_ROUGHNESS_PACKED: u32 = 1;
+
+/// `sl::DLSSDOptions` (version 3).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DlssdOptions {
+    pub base: BaseStructure,
+    pub mode: u32,
+    pub output_width: u32,
+    pub output_height: u32,
+    pub sharpness: f32,
+    pub pre_exposure: f32,
+    pub exposure_scale: f32,
+    pub color_buffers_hdr: u8,
+    pub indicator_invert_axis_x: u8,
+    pub indicator_invert_axis_y: u8,
+    pub normal_roughness_mode: u32,
+    pub world_to_camera_view: Float4x4,
+    pub camera_view_to_world: Float4x4,
+    pub alpha_upscaling_enabled: u8,
+    pub dlaa_preset: u32,
+    pub quality_preset: u32,
+    pub balanced_preset: u32,
+    pub performance_preset: u32,
+    pub ultra_performance_preset: u32,
+    pub ultra_quality_preset: u32,
+}
+
+impl DlssdOptions {
+    /// The header's defaults, with `mode` for an output of `output`, the
+    /// roughness in the normals' alpha and a camera that never moved.
+    pub fn new(mode: u32, output: [u32; 2], preset: u32) -> Self {
+        DlssdOptions {
+            base: BaseStructure::new(DLSSD_OPTIONS, 3),
+            mode,
+            output_width: output[0],
+            output_height: output[1],
+            sharpness: 0.0,
+            pre_exposure: 1.0,
+            exposure_scale: 1.0,
+            color_buffers_hdr: TRUE,
+            indicator_invert_axis_x: FALSE,
+            indicator_invert_axis_y: FALSE,
+            normal_roughness_mode: NORMAL_ROUGHNESS_PACKED,
+            world_to_camera_view: crate::camera::IDENTITY,
+            camera_view_to_world: crate::camera::IDENTITY,
+            alpha_upscaling_enabled: FALSE,
+            dlaa_preset: preset,
+            quality_preset: preset,
+            balanced_preset: preset,
+            performance_preset: preset,
+            ultra_performance_preset: preset,
+            ultra_quality_preset: preset,
+        }
+    }
+}
+
+/// `sl::DLSSOptimalSettings`, and `sl::DLSSDOptimalSettings`, which has the
+/// same members under an id of its own.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct DlssOptimalSettings {
@@ -527,10 +617,11 @@ pub struct DlssOptimalSettings {
     pub render_height_max: u32,
 }
 
-impl Default for DlssOptimalSettings {
-    fn default() -> Self {
+impl DlssOptimalSettings {
+    /// To be filled, of the id `kind`.
+    pub fn of(kind: StructType) -> Self {
         DlssOptimalSettings {
-            base: BaseStructure::new(DLSS_OPTIMAL_SETTINGS, 1),
+            base: BaseStructure::new(kind, 1),
             optimal_render_width: 0,
             optimal_render_height: 0,
             optimal_sharpness: 0.0,
@@ -743,6 +834,15 @@ impl Default for ReflexState {
     }
 }
 
+/// `sl::PCLState` (version 1).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PclState {
+    pub base: BaseStructure,
+    /// The message NVIDIA's overlay posts to the program's window to time an input.
+    pub stats_window_message: u32,
+}
+
 /// An opaque `sl::FrameToken` (a structure with a virtual table).
 pub type FrameToken = c_void;
 
@@ -781,6 +881,10 @@ pub type SlSetD3DDevice = unsafe extern "C" fn(*mut c_void) -> i32;
 pub type SlDlssGetOptimalSettings =
     unsafe extern "C" fn(*const DlssOptions, *mut DlssOptimalSettings) -> i32;
 pub type SlDlssSetOptions = unsafe extern "C" fn(*const ViewportHandle, *const DlssOptions) -> i32;
+pub type SlDlssdGetOptimalSettings =
+    unsafe extern "C" fn(*const DlssdOptions, *mut DlssOptimalSettings) -> i32;
+pub type SlDlssdSetOptions =
+    unsafe extern "C" fn(*const ViewportHandle, *const DlssdOptions) -> i32;
 pub type SlDlssgSetOptions =
     unsafe extern "C" fn(*const ViewportHandle, *const DlssgOptions) -> i32;
 pub type SlDlssgGetState =
@@ -789,6 +893,7 @@ pub type SlReflexSetOptions = unsafe extern "C" fn(*const ReflexOptions) -> i32;
 pub type SlReflexSleep = unsafe extern "C" fn(*const FrameToken) -> i32;
 pub type SlReflexGetState = unsafe extern "C" fn(*mut ReflexState) -> i32;
 pub type SlPclSetMarker = unsafe extern "C" fn(u32, *const FrameToken) -> i32;
+pub type SlPclGetState = unsafe extern "C" fn(*mut PclState) -> i32;
 
 // `sl::Result` codes inspected explicitly (`result_name` lists all 40).
 pub const RESULT_OK: i32 = 0;
@@ -799,6 +904,12 @@ pub const RESULT_NO_SUPPORTED_ADAPTER_FOUND: i32 = 6;
 pub const RESULT_ADAPTER_NOT_SUPPORTED: i32 = 7;
 pub const RESULT_FEATURE_NOT_SUPPORTED: i32 = 32;
 pub const RESULT_WARN_OUT_OF_VRAM: i32 = 39;
+
+/// The call did its work: out of its share of the card's memory, a call still does (a card short
+/// of memory answers so at every one). From VODKA (skuza-oss/vodka 901ec6c, GPL-3.0-or-later).
+pub const fn done(code: i32) -> bool {
+    code == RESULT_OK || code == RESULT_WARN_OUT_OF_VRAM
+}
 
 /// The name of an `sl::Result`, for the log.
 pub fn result_name(code: i32) -> &'static str {
@@ -890,6 +1001,12 @@ mod tests {
         assert_eq!(offset_of!(DlssOptions, use_auto_exposure), 84);
         assert_eq!(size_of::<DlssOptions>(), 88);
         assert_eq!(offset_of!(DlssOptimalSettings, render_height_max), 56);
+        assert_eq!(offset_of!(DlssdOptions, normal_roughness_mode), 60);
+        assert_eq!(offset_of!(DlssdOptions, world_to_camera_view), 64);
+        assert_eq!(offset_of!(DlssdOptions, alpha_upscaling_enabled), 192);
+        assert_eq!(offset_of!(DlssdOptions, dlaa_preset), 196);
+        assert_eq!(size_of::<DlssdOptions>(), 224);
+        assert_eq!(offset_of!(PclState, stats_window_message), 32);
         assert_eq!(offset_of!(DlssgOptions, on_error_callback), 96);
         assert_eq!(offset_of!(DlssgOptions, queue_parallelism_mode), 108);
         assert_eq!(offset_of!(DlssgOptions, dynamic_target_frame_rate), 116);
@@ -915,6 +1032,12 @@ mod tests {
         assert_eq!(size_of::<ReflexState>(), 12848);
         assert_eq!(size_of::<Resource>(), 112);
         assert_eq!(size_of::<ResourceTag>(), 64);
+    }
+
+    #[test]
+    fn a_call_short_of_memory_is_done() {
+        assert!(done(RESULT_OK) && done(RESULT_WARN_OUT_OF_VRAM));
+        assert!(!done(24) && !done(1) && !done(-1));
     }
 
     #[test]

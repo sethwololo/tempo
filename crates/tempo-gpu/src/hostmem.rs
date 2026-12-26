@@ -81,7 +81,7 @@ pub(crate) enum Pool {
     /// (`crate::descriptor::host`), the walks' directory and tables
     /// (`crate::memory`), buffers a list's copy goes through.
     Bind,
-    /// Frame generation's own textures (`crate::dlssfg`).
+    /// Frame generation's own textures (`crate::framegen`).
     FrameGen,
     /// The picture pass's copy of the finished picture and its sharpened one (`crate::postfx`,
     /// `crate::sharpen`).

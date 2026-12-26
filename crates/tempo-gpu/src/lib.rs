@@ -58,6 +58,7 @@ pub mod heapfeed;
 pub mod benchmark;
 mod bufobj;
 pub mod bvh;
+pub mod camera;
 pub mod capture;
 pub mod cardzones;
 pub mod check;
@@ -76,7 +77,6 @@ pub(crate) mod cullfirst;
 pub mod descriptor;
 pub mod device;
 pub mod dlss;
-pub mod dlssfg;
 mod draw;
 pub mod dxgi;
 pub mod fence;
@@ -86,6 +86,7 @@ mod fillwords;
 mod finals;
 mod formatviews;
 pub mod frame;
+pub mod framegen;
 mod fsr;
 mod fsrfg;
 mod gbuffer;
@@ -168,11 +169,9 @@ pub mod tonemap;
 pub(crate) mod xefg;
 mod xess;
 // Frame generation from larp-dilih 1.2.3 (GPL-3.0-or-later): MVFG, the layer's own from the title's motion
-// vectors; Skodar, DLSS frame generation through NVIDIA Streamline; the title's picture without its interface; the
-// card's maker for what only NVIDIA's cards have.
+// vectors; the title's picture without its interface; the card's maker for what only NVIDIA's cards have.
 pub(crate) mod hudless;
 mod mvfg;
-pub mod skodar;
 mod stall;
 mod start_screen;
 pub mod streamed;

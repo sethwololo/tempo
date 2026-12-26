@@ -120,7 +120,7 @@ comparing them with the hook's camera and the dispatch's jitter at each upscaler
 place of the constants and of the camera in them: larp-more-better v0.8.1
 (`crates/larp-gpu/src/rrhit.rs`, `read_cbv_camera`), which reads the position with the other
 sign.
-Used by: `tempo_gpu::dlssfg::camera_matrices` (the camera stays the hook's).
+Used by: `tempo_gpu::camera` (the camera stays the hook's).
 
 ## The glass reflections' resolve sees the panes' layer and their rays' distance
 

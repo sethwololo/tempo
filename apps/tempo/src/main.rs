@@ -605,7 +605,7 @@ fn run_title(args: RunArgs, benchmark: Option<benchmark::Asked>) -> Result<()> {
         None => asked("TEMPO_CARD_BUDGET", megabytes)?.flatten(),
     };
     if execute {
-        // Before the D3D12 device, NGX and Streamline are made in `run`.
+        // Before the D3D12 device and Streamline are made in `run`.
         mfg::load();
         // Before the title's image is loaded.
         mods::load();

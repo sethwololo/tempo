@@ -1,975 +1,799 @@
-//! NVIDIA Streamline (`sl.interposer.dll` and its plugins): DLSS frame
-//! generation, generated, presented and paced by Streamline itself, with
-//! Reflex through Streamline as DLSS-G requires. A second backend for DLSS
-//! frame generation ([`crate::dlssfg`]), only where `TEMPO_FG_BACKEND` is
-//! `streamline` (or `sl`): by default the layer makes NGX's frame
-//! generation itself and shows and paces the frames, Reflex is the
-//! driver's own, and nothing of Streamline is loaded.
+//! NVIDIA Streamline (`sl.interposer.dll` and its plugins): the one way DLSS
+//! and Reflex reach the card. Super Resolution and Ray Reconstruction
+//! ([`upscaling`], for [`crate::dlss`]), frame generation ([`generation`],
+//! for [`crate::framegen`]) and Reflex with its markers ([`reflex`], for
+//! [`crate::reflex`]) are Streamline's features; NGX, which runs the models,
+//! is set up and called by Streamline alone. What each call follows of
+//! NVIDIA's guides is in `docs/notes/streamline.md`.
 //!
-//! Set up, where asked for, at the start of every run whose folder has the files, on a card
-//! and driver that support DLSS frame generation: Streamline has to be
-//! there before the swap chain is made, which is then made through
-//! Streamline's factory and is Streamline's proxy (Present, GetBuffer,
-//! ResizeBuffers and GetCurrentBackBufferIndex go through it), with frame
-//! generation on or off. The integration is Streamline's "manual hooking":
-//! the device and queues stay the system's; only the factory, and through
-//! it the swap chain, are Streamline's. Where it is not set up (no files,
-//! another card, an old driver) the swap chain is the system's, Reflex is
-//! the driver's own ([`crate::reflex`]) and DLSS frame generation is not
-//! offered.
+//! It is loaded in every run whose folder has it, on an NVIDIA card
+//! ([`load`]), whatever upscaler is chosen: its hooks have to be there before
+//! the device's graphics queue and the swap chain are made, and the upscaler
+//! and the generator change while the title runs. Without it (no files,
+//! another card, an old driver) the queue and the swap chain are the
+//! system's, there is no DLSS, and Reflex is the driver's own through NVAPI.
+//! Each feature may be missing by itself ([`there`] says why).
 //!
-//! The files are looked for in `TEMPO_STREAMLINE_DIR`, else in the folder
-//! `streamline` beside the program ([`tempo_core::vendor::STREAMLINE`]): `sl.interposer.dll` (its signature is
-//! checked before it is loaded; it checks its plugins' itself), `sl.common`,
-//! `sl.dlss_g`, `sl.reflex`, `sl.pcl` and the model `nvngx_dlssg.dll`.
-//! Streamline sets NVIDIA's NGX up in the process with its plugin folders as
-//! NGX's model folders, and the layer's own NGX set-up for DLSS upscaling
-//! ([`crate::dlss`]) then finds its model only there: with Streamline up and
-//! `nvngx_dlss.dll` in `TEMPO_DLSS_PATH` alone, NGX answers "feature not
-//! found" (0xBAD00004). So `TEMPO_DLSS_PATH` is Streamline's second plugin
-//! folder, after its own.
+//! The integration is Streamline's "manual hooking": nothing of D3D12 or DXGI
+//! is hooked globally. The device is the system's; only the graphics queue
+//! ([`Loaded::device_made`]) and the swap chain ([`swap_chain_factory`]) are
+//! made through Streamline's proxies, which it needs to see the presents: it
+//! gives back at them what its features free.
 //!
-//! Per frame of the title, at its present (`crate::dlssfg`): its camera as
-//! Streamline's constants, its depth and motion vectors (the layer's copies
-//! of them) and, where the title lays its interface over its picture as
-//! planes of their own, its picture without them as the HUD-less colour,
-//! tagged on a list of ours that runs before the present; then the present,
-//! which Streamline turns into the title's frame and the generated ones,
-//! each shown at its time. The frame's number is the one Reflex's markers
-//! carry ([`crate::reflex`]), so the constants and the present match.
+//! The files are looked for in the folder `streamline` beside the program or
+//! the one `TEMPO_STREAMLINE_DIR` names ([`tempo_core::vendor::STREAMLINE`]).
+//! The interposer's signature is checked before it is loaded; it checks its
+//! plugins' itself. The layer downloads nothing and does not allow
+//! Streamline's optional updates (`eAllowOTA`). NVIDIA's release build of the
+//! interposer starts the driver's own updater all the same, and runs the
+//! driver's copies of the plugins in place of the folder's where NVIDIA's app
+//! has its DLSS override on: neither has a switch in its interface
+//! (`docs/notes/streamline.md`).
+//!
+//! Most of Streamline's calls are not thread safe (`sl_core_api.h` and the
+//! features' headers say which): those are made under [`calls`]. Constants,
+//! frame tokens, markers and Reflex's sleep are, and are made without it.
 
+// The tables are filled with what Streamline hands back as plain pointers.
+#![allow(clippy::not_unsafe_ptr_arg_deref)]
+
+pub(crate) mod abi;
+pub(crate) mod generation;
+pub(crate) mod reflex;
+pub(crate) mod upscaling;
+
+use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use windows::Win32::Graphics::Direct3D12::{
-    ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource,
-};
-use windows::Win32::Graphics::Dxgi::IDXGIFactory2;
+use windows::Win32::Graphics::Direct3D12::{ID3D12CommandQueue, ID3D12Device};
+use windows::Win32::Graphics::Dxgi::{IDXGIFactory2, IDXGISwapChain3};
 use windows::core::Interface;
 
-/// Streamline 2.14.16, the SDK these structures are from.
-const SDK_VERSION: u64 = (2 << 48) | (14 << 32) | (16 << 16) | 0xfedc;
+use crate::camera::{IDENTITY, View, single};
 
-const FEATURE_REFLEX: u32 = 3;
-const FEATURE_PCL: u32 = 4;
-const FEATURE_DLSS_G: u32 = 1000;
+const INTERPOSER: &str = "sl.interposer.dll";
+/// The project NGX knows this program by: an identifier of ours.
+const PROJECT_ID: &CStr = c"6e0c1f52-5b0a-4c1e-9d63-2f1a7c9b4d10";
+const ENGINE_VERSION: &CStr = c"1.0";
 
-/// `PreferenceFlags`.
-const DISABLE_CL_STATE_TRACKING: u64 = 1 << 0;
-const USE_MANUAL_HOOKING: u64 = 1 << 2;
-/// Needed for slSetTagForFrame (tags by frame token); without it every tag is refused.
-const USE_FRAME_BASED_RESOURCE_TAGGING: u64 = 1 << 7;
-
-const BUFFER_DEPTH: u32 = 0;
-const BUFFER_MOTION_VECTORS: u32 = 1;
-const BUFFER_HUDLESS: u32 = 2;
-
-/// `ResourceLifecycle::eOnlyValidNow`: Streamline copies the resource on
-/// the list it is tagged with.
-const ONLY_VALID_NOW: u32 = 0;
-
-/// `DLSSGFlags::eRetainResourcesWhenOff`.
-const RETAIN_RESOURCES_WHEN_OFF: u32 = 1 << 3;
-
-const INVALID_FLOAT: f32 = f32::MAX;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Guid(u32, u16, u16, [u8; 8]);
-
-/// `sl::BaseStructure`.
-#[repr(C)]
-struct Base {
-    next: *mut c_void,
-    kind: Guid,
-    version: usize,
+/// What Streamline brings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Feature {
+    SuperResolution,
+    RayReconstruction,
+    FrameGeneration,
+    /// With the markers of a frame's stages (`sl.pcl`), which Reflex and frame
+    /// generation go by.
+    Reflex,
 }
 
-impl Base {
-    const fn new(kind: Guid, version: usize) -> Self {
-        Base {
-            next: std::ptr::null_mut(),
-            kind,
-            version,
+const FEATURES: usize = 4;
+
+impl Feature {
+    pub const ALL: [Feature; FEATURES] = [
+        Feature::SuperResolution,
+        Feature::RayReconstruction,
+        Feature::FrameGeneration,
+        Feature::Reflex,
+    ];
+
+    /// Its name, as the player reads it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Feature::SuperResolution => "DLSS",
+            Feature::RayReconstruction => "DLSS Ray Reconstruction",
+            Feature::FrameGeneration => "DLSS frame generation",
+            Feature::Reflex => "NVIDIA Reflex",
+        }
+    }
+
+    fn ids(self) -> &'static [u32] {
+        match self {
+            Feature::SuperResolution => &[abi::FEATURE_DLSS],
+            Feature::RayReconstruction => &[abi::FEATURE_DLSS_RR],
+            Feature::FrameGeneration => &[abi::FEATURE_DLSS_G],
+            Feature::Reflex => &[abi::FEATURE_REFLEX, abi::FEATURE_PCL],
+        }
+    }
+
+    /// The files it needs beside the interposer and `sl.common.dll`.
+    fn files(self) -> &'static [&'static str] {
+        match self {
+            Feature::SuperResolution => &["sl.dlss.dll", "nvngx_dlss.dll"],
+            Feature::RayReconstruction => &["sl.dlss_d.dll", "nvngx_dlssd.dll"],
+            Feature::FrameGeneration => &["sl.dlss_g.dll", "nvngx_dlssg.dll"],
+            Feature::Reflex => &["sl.reflex.dll", "sl.pcl.dll"],
         }
     }
 }
 
-#[repr(C)]
-struct Preferences {
-    base: Base,
-    show_console: bool,
-    log_level: u32,
-    paths_to_plugins: *const *const u16,
-    num_paths_to_plugins: u32,
-    path_to_logs_and_data: *const u16,
-    allocate_callback: *const c_void,
-    release_callback: *const c_void,
-    log_message_callback: Option<unsafe extern "C" fn(u32, *const c_char)>,
-    flags: u64,
-    features_to_load: *const u32,
-    num_features_to_load: u32,
-    application_id: u32,
-    engine: u32,
-    engine_version: *const c_char,
-    project_id: *const c_char,
-    render_api: u32,
+/// What was found of each feature: there, or why not.
+type Found = [Result<(), String>; FEATURES];
+
+/// The interposer's exports (`sl_core_api.h`).
+struct Core {
+    init: abi::SlInit,
+    is_feature_supported: abi::SlIsFeatureSupported,
+    set_feature_loaded: abi::SlSetFeatureLoaded,
+    evaluate_feature: abi::SlEvaluateFeature,
+    free_resources: abi::SlFreeResources,
+    set_tag_for_frame: abi::SlSetTagForFrame,
+    get_feature_requirements: abi::SlGetFeatureRequirements,
+    get_feature_version: abi::SlGetFeatureVersion,
+    upgrade_interface: abi::SlUpgradeInterface,
+    set_constants: abi::SlSetConstants,
+    get_native_interface: abi::SlGetNativeInterface,
+    get_feature_function: abi::SlGetFeatureFunction,
+    get_new_frame_token: abi::SlGetNewFrameToken,
+    set_d3d_device: abi::SlSetD3DDevice,
 }
 
-/// `sl::AdapterInfo`.
-#[repr(C)]
-struct AdapterInfo {
-    base: Base,
-    device_luid: *mut u8,
-    device_luid_size_in_bytes: u32,
-    vk_physical_device: *mut c_void,
-}
-
-#[repr(C)]
-struct Viewport {
-    base: Base,
-    value: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Extent {
-    pub top: u32,
-    pub left: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[repr(C)]
-struct Resource {
-    base: Base,
-    kind: u8,
-    native: *mut c_void,
-    memory: *mut c_void,
-    view: *mut c_void,
-    state: u32,
-    width: u32,
-    height: u32,
-    native_format: u32,
-    mip_levels: u32,
-    array_layers: u32,
-    gpu_virtual_address: u64,
-    flags: u32,
-    usage: u32,
-    internal_flags: u16,
-    reserved: u16,
-}
-
-#[repr(C)]
-struct ResourceTag {
-    base: Base,
-    resource: *mut Resource,
-    kind: u32,
-    lifecycle: u32,
-    extent: Extent,
-}
-
-/// `sl::Constants` (version 2). Matrices are row-major, without jitter.
-#[repr(C)]
-pub(crate) struct Constants {
-    base: Base,
-    pub view_to_clip: [[f32; 4]; 4],
-    pub clip_to_view: [[f32; 4]; 4],
-    pub clip_to_lens_clip: [[f32; 4]; 4],
-    pub clip_to_prev_clip: [[f32; 4]; 4],
-    pub prev_clip_to_clip: [[f32; 4]; 4],
-    /// In render pixels.
-    pub jitter: [f32; 2],
-    pub mvec_scale: [f32; 2],
-    pub pinhole_offset: [f32; 2],
-    pub position: [f32; 3],
-    pub up: [f32; 3],
-    pub right: [f32; 3],
-    pub forward: [f32; 3],
-    pub near: f32,
-    pub far: f32,
-    /// Vertical, radians.
-    pub fov: f32,
-    pub aspect: f32,
-    motion_vectors_invalid_value: f32,
-    pub depth_inverted: u8,
-    pub camera_motion_included: u8,
-    pub motion_vectors_3d: u8,
-    pub reset: u8,
-    pub orthographic: u8,
-    pub motion_vectors_dilated: u8,
-    pub motion_vectors_jittered: u8,
-    pub min_relative_linear_depth_object_separation: f32,
-}
-
-impl Default for Constants {
-    fn default() -> Self {
-        let identity = [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
-        Constants {
-            base: Base::new(
-                Guid(
-                    0xdcd35ad7,
-                    0x4e4a,
-                    0x4bad,
-                    [0xa9, 0x0c, 0xe0, 0xc4, 0x9e, 0xb2, 0x3a, 0xfe],
-                ),
-                2,
-            ),
-            view_to_clip: identity,
-            clip_to_view: identity,
-            clip_to_lens_clip: identity,
-            clip_to_prev_clip: identity,
-            prev_clip_to_clip: identity,
-            jitter: [0.0; 2],
-            mvec_scale: [1.0; 2],
-            pinhole_offset: [0.0; 2],
-            position: [0.0; 3],
-            up: [0.0, 1.0, 0.0],
-            right: [1.0, 0.0, 0.0],
-            forward: [0.0, 0.0, 1.0],
-            near: INVALID_FLOAT,
-            far: INVALID_FLOAT,
-            fov: INVALID_FLOAT,
-            aspect: INVALID_FLOAT,
-            motion_vectors_invalid_value: INVALID_FLOAT,
-            depth_inverted: 0,
-            camera_motion_included: 1,
-            motion_vectors_3d: 0,
-            reset: 0,
-            orthographic: 0,
-            motion_vectors_dilated: 0,
-            motion_vectors_jittered: 0,
-            min_relative_linear_depth_object_separation: 40.0,
-        }
-    }
-}
-
-/// `sl::DLSSGOptions` (version 5).
-#[repr(C)]
-struct DlssgOptions {
-    base: Base,
-    mode: u32,
-    num_frames_to_generate: u32,
-    flags: u32,
-    dynamic_res_width: u32,
-    dynamic_res_height: u32,
-    num_back_buffers: u32,
-    mvec_depth_width: u32,
-    mvec_depth_height: u32,
-    color_width: u32,
-    color_height: u32,
-    color_buffer_format: u32,
-    mvec_buffer_format: u32,
-    depth_buffer_format: u32,
-    hudless_buffer_format: u32,
-    ui_buffer_format: u32,
-    on_error_callback: *const c_void,
-    reserved15: u8,
-    queue_parallelism_mode: u32,
-    enable_user_interface_recomposition: u8,
-    dynamic_target_frame_rate: f32,
-}
-
-/// `sl::DLSSGState` (version 4).
-#[repr(C)]
-struct DlssgState {
-    base: Base,
-    estimated_vram_usage_in_bytes: u64,
-    status: u32,
-    min_width_or_height: u32,
-    num_frames_actually_presented: u32,
-    num_frames_to_generate_max: u32,
-    reserved4: u8,
-    is_vsync_support_available: u8,
-    inputs_processing_completion_fence: *mut c_void,
-    last_present_inputs_processing_completion_fence_value: u64,
-    is_dynamic_mfg_supported: u8,
-}
-
-/// `sl::ReflexOptions`.
-#[repr(C)]
-struct ReflexOptions {
-    base: Base,
-    mode: u32,
-    frame_limit_us: u32,
-    use_markers_to_optimize: bool,
-    virtual_key: u16,
-    id_thread: u32,
-}
-
-const _: () = {
-    assert!(size_of::<Base>() == 32);
-    assert!(size_of::<Preferences>() == 144);
-    assert!(size_of::<Viewport>() == 40);
-    assert!(size_of::<AdapterInfo>() == 56);
-    assert!(size_of::<Resource>() == 112);
-    assert!(size_of::<ResourceTag>() == 64);
-    assert!(size_of::<Constants>() == 456);
-    assert!(size_of::<DlssgOptions>() == 120);
-    assert!(size_of::<DlssgState>() == 88);
-    assert!(size_of::<ReflexOptions>() == 48);
-};
-
-type Token = *const c_void;
-
+/// Streamline with the host device handed over.
 struct Api {
-    upgrade_interface: unsafe extern "C" fn(*mut *mut c_void) -> i32,
-    new_frame_token: unsafe extern "C" fn(*mut Token, *const u32) -> i32,
-    set_constants: unsafe extern "C" fn(*const Constants, Token, *const Viewport) -> i32,
-    set_tag_for_frame:
-        unsafe extern "C" fn(Token, *const Viewport, *const ResourceTag, u32, *mut c_void) -> i32,
-    dlssg_set_options: unsafe extern "C" fn(*const Viewport, *const DlssgOptions) -> i32,
-    dlssg_get_state:
-        unsafe extern "C" fn(*const Viewport, *mut DlssgState, *const DlssgOptions) -> i32,
-    reflex_set_options: unsafe extern "C" fn(*const ReflexOptions) -> i32,
-    reflex_sleep: unsafe extern "C" fn(Token) -> i32,
-    pcl_set_marker: unsafe extern "C" fn(u32, Token) -> i32,
+    core: Core,
+    found: Found,
+    /// The versions of the features' models, where one is said.
+    models: [Option<String>; FEATURES],
+    super_resolution: Option<upscaling::SuperResolution>,
+    ray_reconstruction: Option<upscaling::RayReconstruction>,
+    generation: Option<generation::Functions>,
+    reflex: Option<reflex::Functions>,
 }
 
-// SAFETY: function pointers into a library loaded for the whole run.
-unsafe impl Send for Api {}
-unsafe impl Sync for Api {}
-
+/// Streamline, or why it is not there; set once, as the host device is made.
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
-
-/// Whether Streamline is set up: the swap chain is its proxy, Reflex goes
-/// through it and DLSS frame generation is there.
-pub fn active() -> bool {
-    matches!(API.get(), Some(Ok(_)))
-}
 
 fn api() -> Option<&'static Api> {
     API.get()?.as_ref().ok()
 }
 
-/// For the settings menu and the log: why Streamline is not set up, if it
-/// is not.
-pub fn status() -> Option<String> {
+/// `feature` can be used in this run, or why not.
+pub fn there(feature: Feature) -> Result<(), String> {
     match API.get() {
-        Some(Err(why)) => Some(why.clone()),
-        _ => None,
+        None => Err("no host device".to_owned()),
+        Some(Err(why)) => Err(why.clone()),
+        Some(Ok(api)) => api.found[feature as usize].clone(),
     }
 }
 
-/// Sets Streamline up for `device`: right after the host device is made,
-/// before any swap chain.
-/// `TEMPO_FG_BACKEND`: Streamline is the backend of DLSS frame generation
-/// where it says `streamline` or `sl` (any case); anything else, or nothing,
-/// is the layer's own through NGX.
-pub fn asked() -> bool {
-    static ASKED: OnceLock<bool> = OnceLock::new();
-    *ASKED.get_or_init(|| is_streamline(std::env::var("TEMPO_FG_BACKEND").ok().as_deref()))
+/// Streamline's calls that are not thread safe, one at a time.
+static CALLS: Mutex<()> = Mutex::new(());
+
+pub(crate) fn calls() -> MutexGuard<'static, ()> {
+    CALLS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn is_streamline(value: Option<&str>) -> bool {
-    value
-        .map(str::trim)
-        .is_some_and(|v| v.eq_ignore_ascii_case("streamline") || v.eq_ignore_ascii_case("sl"))
-}
-
-pub(crate) fn init(device: &ID3D12Device) {
-    if !asked() {
-        let _ = API.set(Err(
-            "not the backend: TEMPO_FG_BACKEND=streamline asks for it".to_owned(),
-        ));
-        tracing::info!(
-            "Streamline: not loaded; DLSS frame generation is tempo's own through NGX (shown and paced by tempo), \
-             Reflex the driver's own; TEMPO_FG_BACKEND=streamline for Streamline's"
-        );
-        return;
-    }
-    let found = API.get_or_init(|| load(device));
-    match found {
-        Ok(_) => tracing::info!(
-            "Streamline: on (TEMPO_FG_BACKEND=streamline); DLSS frame generation and Reflex go through it, the swap \
-             chain is its proxy"
-        ),
-        Err(why) => tracing::warn!(
-            "Streamline: not set up ({why}); DLSS frame generation is tempo's own through NGX, Reflex the driver's \
-             own, the swap chain the system's"
-        ),
-    }
-}
-
-fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
-    use std::os::windows::ffi::OsStrExt;
-    s.encode_wide().chain(Some(0)).collect()
-}
-
-unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
-    if message.is_null() {
-        return;
-    }
-    // SAFETY: Streamline's terminated message, for the call.
-    let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
-    let text = text.trim_end();
-    match kind {
-        2 => tracing::error!("Streamline: {text}"),
-        1 => tracing::warn!("Streamline: {text}"),
-        _ => tracing::debug!("Streamline: {text}"),
-    }
-}
-
-fn load(device: &ID3D12Device) -> Result<Api, String> {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    crate::vendor::nvidia_only()?;
-    let dir = tempo_core::vendor::STREAMLINE
+/// The folder of Streamline's files.
+fn folder() -> Result<PathBuf, String> {
+    tempo_core::vendor::STREAMLINE
         .of_this_run()
-        .ok_or("no folder for its files")?;
-    let interposer = dir.join("sl.interposer.dll");
+        .ok_or_else(|| "no folder for its files".to_owned())
+}
+
+/// Streamline loaded and initialised, before the host device is made.
+pub(crate) struct Loaded {
+    core: Core,
+    found: Found,
+}
+
+/// Loads Streamline and asks it for every feature whose files are there. To
+/// be called before the host device is made; `None` where the run goes on
+/// without it, and the log says why.
+pub(crate) fn load() -> Option<Loaded> {
+    let loaded = crate::vendor::nvidia_only().and_then(|()| set_up());
+    match loaded {
+        Ok(loaded) => Some(loaded),
+        Err(why) => {
+            tracing::info!("Streamline: not used ({why}): no DLSS, Reflex by the driver's own API");
+            let _ = API.set(Err(why));
+            None
+        }
+    }
+}
+
+fn set_up() -> Result<Loaded, String> {
+    let dir = folder()?;
+    let interposer = std::path::absolute(dir.join(INTERPOSER)).map_err(|e| e.to_string())?;
     if !interposer.is_file() {
         return Err(format!("no {}", interposer.display()));
     }
     tempo_core::signature::verify(&interposer)?;
-    let path = wide(interposer.as_os_str());
-    // SAFETY: a terminated full path to a signed library.
-    let module = unsafe { LoadLibraryW(path.as_ptr()) };
-    if module.is_null() {
-        return Err(format!("{} would not load", interposer.display()));
+    let core = open(&interposer)?;
+    let mut found: Found =
+        Feature::ALL.map(
+            |feature| match feature.files().iter().find(|f| !dir.join(f).is_file()) {
+                Some(missing) => Err(format!("no {missing} in {}", dir.display())),
+                None => Ok(()),
+            },
+        );
+    with_reflex(&mut found);
+    let asked: Vec<u32> = Feature::ALL
+        .into_iter()
+        .filter(|&f| found[f as usize].is_ok())
+        .flat_map(|f| f.ids().iter().copied())
+        .collect();
+    initialise(&core, &dir, &asked)?;
+    // The card the host device will be made on (`crate::host` chooses it).
+    let luid = crate::host::host_adapter_luid().ok_or("no graphics adapter")?;
+    let adapter = abi::AdapterInfo {
+        base: abi::BaseStructure::new(abi::ADAPTER_INFO, 1),
+        device_luid: std::ptr::from_ref(&luid).cast(),
+        device_luid_size: size_of_val(&luid) as u32,
+        vk_physical_device: std::ptr::null_mut(),
+    };
+    for feature in Feature::ALL {
+        if found[feature as usize].is_ok() {
+            found[feature as usize] = supported(&core, feature, &adapter);
+        }
     }
-    let export = |name: &CStr| {
-        // SAFETY: a loaded module and a terminated name.
-        unsafe { GetProcAddress(module, name.as_ptr().cast()) }
-            .map(|f| f as *mut c_void)
-            .ok_or_else(|| format!("sl.interposer.dll has no {}", name.to_string_lossy()))
-    };
-    type Init = unsafe extern "C" fn(*const Preferences, u64) -> i32;
-    type SetDevice = unsafe extern "C" fn(*mut c_void) -> i32;
-    type FeatureFunction = unsafe extern "C" fn(u32, *const c_char, *mut *mut c_void) -> i32;
-    type FeatureSupported = unsafe extern "C" fn(u32, *const AdapterInfo) -> i32;
-    type Shutdown = unsafe extern "C" fn() -> i32;
-    // SAFETY: each export is Streamline's function of that name, with its
-    // signature from the SDK's `sl_core_api.h`.
-    let (
-        sl_init,
-        shutdown,
-        supported,
-        set_device,
-        feature_function,
-        upgrade_interface,
-        new_frame_token,
-        set_constants,
-        set_tag_for_frame,
-    ) = unsafe {
-        (
-            std::mem::transmute::<*mut c_void, Init>(export(c"slInit")?),
-            std::mem::transmute::<*mut c_void, Shutdown>(export(c"slShutdown")?),
-            std::mem::transmute::<*mut c_void, FeatureSupported>(export(c"slIsFeatureSupported")?),
-            std::mem::transmute::<*mut c_void, SetDevice>(export(c"slSetD3DDevice")?),
-            std::mem::transmute::<*mut c_void, FeatureFunction>(export(c"slGetFeatureFunction")?),
-            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut *mut c_void) -> i32>(
-                export(c"slUpgradeInterface")?,
-            ),
-            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut Token, *const u32) -> i32>(
-                export(c"slGetNewFrameToken")?,
-            ),
-            std::mem::transmute::<
-                *mut c_void,
-                unsafe extern "C" fn(*const Constants, Token, *const Viewport) -> i32,
-            >(export(c"slSetConstants")?),
-            std::mem::transmute::<
-                *mut c_void,
-                unsafe extern "C" fn(
-                    Token,
-                    *const Viewport,
-                    *const ResourceTag,
-                    u32,
-                    *mut c_void,
-                ) -> i32,
-            >(export(c"slSetTagForFrame")?),
-        )
-    };
-    // Kept for the run: Streamline may read the preferences' strings later.
-    // Its own folder first, then DLSS's (the module's comment).
-    let dlss = std::env::var_os("TEMPO_DLSS_PATH").filter(|p| !p.is_empty());
-    let paths: &'static [*const u16] = Box::leak(
-        std::iter::once(dir.as_os_str())
-            .chain(dlss.as_deref())
-            .map(|p| Box::leak(wide(p).into_boxed_slice()).as_ptr())
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
-    );
-    let features: &'static [u32; 3] = &[FEATURE_DLSS_G, FEATURE_REFLEX, FEATURE_PCL];
-    let preferences = Preferences {
-        base: Base::new(
-            Guid(
-                0x1ca10965,
-                0xbf8e,
-                0x432b,
-                [0x8d, 0xa1, 0x67, 0x16, 0xd8, 0x79, 0xfb, 0x14],
-            ),
-            1,
-        ),
+    with_reflex(&mut found);
+    tracing::info!(library = %interposer.display(), sdk = "2.14.16", "Streamline: loaded (manual hooking)");
+    Ok(Loaded { core, found })
+}
+
+/// Frame generation does not run without Reflex.
+fn with_reflex(found: &mut Found) {
+    if let (Ok(()), Err(why)) = (
+        &found[Feature::FrameGeneration as usize],
+        &found[Feature::Reflex as usize],
+    ) {
+        let why = format!("it needs NVIDIA Reflex, which is not there: {why}");
+        found[Feature::FrameGeneration as usize] = Err(why);
+    }
+}
+
+/// `slInit` for the features `asked`, whose plugins and models are in `dir`.
+fn initialise(core: &Core, dir: &Path, asked: &[u32]) -> Result<(), String> {
+    let plugins = wide(dir);
+    let paths = [plugins.as_ptr()];
+    let log_dir = std::env::var_os("TEMPO_STREAMLINE_LOG")
+        .filter(|v| !v.is_empty() && v != "0")
+        .map(|v| wide(Path::new(&v)));
+    let preferences = abi::Preferences {
+        base: abi::BaseStructure::new(abi::PREFERENCES, 1),
         show_console: false,
-        log_level: 1,
+        log_level: if log_dir.is_some() {
+            abi::LOG_VERBOSE
+        } else {
+            abi::LOG_DEFAULT
+        },
         paths_to_plugins: paths.as_ptr(),
         num_paths_to_plugins: paths.len() as u32,
-        path_to_logs_and_data: std::ptr::null(),
+        path_to_logs_and_data: log_dir.as_ref().map_or(std::ptr::null(), |w| w.as_ptr()),
         allocate_callback: std::ptr::null(),
         release_callback: std::ptr::null(),
         log_message_callback: Some(log_message),
-        // No over-the-air updates: only the signed files in the folder.
-        flags: USE_MANUAL_HOOKING | DISABLE_CL_STATE_TRACKING | USE_FRAME_BASED_RESOURCE_TAGGING,
-        features_to_load: features.as_ptr(),
-        num_features_to_load: features.len() as u32,
+        // The lists' state is put back by the layer (`State::after_foreign`);
+        // no `eAllowOTA`: no optional update is asked of the driver's updater.
+        flags: abi::DISABLE_CL_STATE_TRACKING
+            | abi::DISABLE_DEBUG_TEXT
+            | abi::USE_MANUAL_HOOKING
+            | abi::USE_DXGI_FACTORY_PROXY
+            | abi::USE_FRAME_BASED_RESOURCE_TAGGING,
+        features_to_load: asked.as_ptr(),
+        num_features_to_load: asked.len() as u32,
         application_id: 0,
-        engine: 0,
-        engine_version: c"1.0".as_ptr(),
-        project_id: c"6f1a7c9e-2b54-4d3f-9a1e-7c2d5b8e4f31".as_ptr(),
-        render_api: 1,
+        engine: abi::ENGINE_CUSTOM,
+        engine_version: ENGINE_VERSION.as_ptr(),
+        project_id: PROJECT_ID.as_ptr(),
+        render_api: abi::RENDER_API_D3D12,
     };
-    // SAFETY: preferences of the SDK's layout, alive for the call (its
-    // pointers for the run).
-    let result = unsafe { sl_init(&preferences, SDK_VERSION) };
-    if result != 0 {
-        return Err(format!("slInit: result {result} (sl_result.h)"));
+    // SAFETY: filled preferences; the library copies what it keeps.
+    match unsafe { (core.init)(&preferences, abi::SDK_VERSION) } {
+        abi::RESULT_OK => Ok(()),
+        code => Err(failed("slInit", code)),
     }
-    // From here Streamline is initialised: all of it is there, or it is
-    // shut down again and the run goes on without it.
-    let set_up = || -> Result<Api, String> {
-        // Frame generation on this card, system and driver, before anything
-        // is made for it: the card the host device is on.
-        // SAFETY: the host device.
-        let mut luid = unsafe { device.GetAdapterLuid() };
-        let adapter = AdapterInfo {
-            base: Base::new(
-                Guid(
-                    0x0677315f,
-                    0xa746,
-                    0x4492,
-                    [0x9f, 0x42, 0xcb, 0x61, 0x42, 0xc9, 0xc3, 0xd4],
-                ),
-                1,
-            ),
-            device_luid: std::ptr::from_mut(&mut luid).cast(),
-            device_luid_size_in_bytes: size_of_val(&luid) as u32,
-            vk_physical_device: std::ptr::null_mut(),
-        };
-        // SAFETY: an adapter description of the SDK's layout, alive for the call.
-        let result = unsafe { supported(FEATURE_DLSS_G, &adapter) };
-        if result != 0 {
-            return Err(format!(
-                "DLSS frame generation is not supported here: slIsFeatureSupported result {result} (sl_result.h: 2 the \
-                 driver is too old, 3 the system is, 4 hardware-accelerated GPU scheduling is off, 6 or 7 not on this \
-                 card)"
-            ));
-        }
-        // SAFETY: the host device, which lives as long as the process.
-        let result = unsafe { set_device(device.as_raw()) };
-        if result != 0 {
-            return Err(format!("slSetD3DDevice: result {result}"));
-        }
-        let function = |feature: u32, name: &CStr| {
-            let mut f = std::ptr::null_mut();
-            // SAFETY: a feature number, a terminated name and the out pointer.
-            let result = unsafe { feature_function(feature, name.as_ptr(), &mut f) };
-            if result != 0 || f.is_null() {
-                Err(format!(
-                    "{}: result {result} (is its plugin in the folder?)",
-                    name.to_string_lossy()
-                ))
-            } else {
-                Ok(f)
-            }
-        };
-        // SAFETY: each is the feature's function of that name, with its
-        // signature from the SDK's `sl_dlss_g.h`, `sl_reflex.h` and `sl_pcl.h`.
-        let api = unsafe {
-            Api {
-                upgrade_interface,
-                new_frame_token,
-                set_constants,
-                set_tag_for_frame,
-                dlssg_set_options: std::mem::transmute::<
-                    *mut c_void,
-                    unsafe extern "C" fn(*const Viewport, *const DlssgOptions) -> i32,
-                >(function(
-                    FEATURE_DLSS_G,
-                    c"slDLSSGSetOptions",
-                )?),
-                dlssg_get_state: std::mem::transmute::<
-                    *mut c_void,
-                    unsafe extern "C" fn(
-                        *const Viewport,
-                        *mut DlssgState,
-                        *const DlssgOptions,
-                    ) -> i32,
-                >(function(FEATURE_DLSS_G, c"slDLSSGGetState")?),
-                reflex_set_options: std::mem::transmute::<
-                    *mut c_void,
-                    unsafe extern "C" fn(*const ReflexOptions) -> i32,
-                >(function(
-                    FEATURE_REFLEX,
-                    c"slReflexSetOptions",
-                )?),
-                reflex_sleep: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Token) -> i32>(
-                    function(FEATURE_REFLEX, c"slReflexSleep")?,
-                ),
-                pcl_set_marker: std::mem::transmute::<
-                    *mut c_void,
-                    unsafe extern "C" fn(u32, Token) -> i32,
-                >(function(FEATURE_PCL, c"slPCLSetMarker")?),
-            }
-        };
-        Ok(api)
-    };
-    let api = set_up();
-    if api.is_err() {
-        // SAFETY: Streamline's own shutdown, after its init; nothing of ours holds anything of it.
-        unsafe { shutdown() };
-    }
-    api
 }
 
-/// `factory` as Streamline's proxy, through which the swap chain is made;
-/// `None` without Streamline or if it refused.
-pub(crate) fn upgrade_factory(factory: &IDXGIFactory2) -> Option<IDXGIFactory2> {
+/// `call` answered `code`: for a message.
+fn failed(call: &str, code: i32) -> String {
+    format!("{call}: {} ({code})", abi::result_name(code))
+}
+
+/// Whether the card, its driver and the system have `feature`, or why not.
+fn supported(core: &Core, feature: Feature, adapter: &abi::AdapterInfo) -> Result<(), String> {
+    for &id in feature.ids() {
+        // SAFETY: an adapter description that lives through the call.
+        let code = unsafe { (core.is_feature_supported)(id, adapter) };
+        let needs = requirements(core, id);
+        if code != abi::RESULT_OK {
+            let hint = match code {
+                abi::RESULT_OS_DISABLED_HWS => {
+                    " (turn on Hardware-accelerated GPU scheduling in Windows' graphics settings)"
+                }
+                abi::RESULT_DRIVER_OUT_OF_DATE => " (update the NVIDIA driver)",
+                _ => "",
+            };
+            return Err(format!(
+                "not supported here: {} ({code}){hint}; {needs}",
+                abi::result_name(code)
+            ));
+        }
+        tracing::debug!(
+            id,
+            requirements = needs,
+            "Streamline: {} is supported",
+            feature.name()
+        );
+    }
+    Ok(())
+}
+
+fn requirements(core: &Core, id: u32) -> String {
+    // SAFETY: plain data; pointers null, counts zero.
+    let mut r: abi::FeatureRequirements = unsafe { std::mem::zeroed() };
+    r.base = abi::BaseStructure::new(abi::FEATURE_REQUIREMENTS, 2);
+    // SAFETY: a structure to fill.
+    if unsafe { (core.get_feature_requirements)(id, &mut r) } != abi::RESULT_OK {
+        return "requirements not known".into();
+    }
+    let also = |bit: u32, text: &'static str| if r.flags & bit != 0 { text } else { "" };
+    format!(
+        "OS {} (needs {}), driver {} (needs {}){}{}",
+        r.os_version_detected,
+        r.os_version_required,
+        r.driver_version_detected,
+        r.driver_version_required,
+        also(
+            abi::REQUIRES_HARDWARE_SCHEDULING,
+            ", hardware GPU scheduling"
+        ),
+        also(abi::REQUIRES_VSYNC_OFF, ", v-sync off"),
+    )
+}
+
+fn wide(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str().encode_wide().chain(Some(0)).collect()
+}
+
+/// The interposer at `path`, for the run, and its exports.
+fn open(path: &Path) -> Result<Core, String> {
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+        LoadLibraryExW,
+    };
+    let file = wide(path);
+    // Its own folder and System32 only, never the current folder.
+    // SAFETY: a terminated full path.
+    let module = unsafe {
+        LoadLibraryExW(
+            file.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    };
+    if module.is_null() {
+        return Err(format!(
+            "{INTERPOSER} did not load ({})",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let find = |name: &CStr| {
+        // SAFETY: a loaded module and a terminated name.
+        unsafe { GetProcAddress(module, name.as_ptr().cast()) }
+            .map(|f| f as *const c_void)
+            .ok_or_else(|| format!("{INTERPOSER} has no {}", name.to_string_lossy()))
+    };
+    macro_rules! get {
+        ($name:literal, $t:ty) => {
+            // SAFETY: the export of that name has the header's signature.
+            unsafe { std::mem::transmute::<*const c_void, $t>(find($name)?) }
+        };
+    }
+    Ok(Core {
+        init: get!(c"slInit", abi::SlInit),
+        is_feature_supported: get!(c"slIsFeatureSupported", abi::SlIsFeatureSupported),
+        set_feature_loaded: get!(c"slSetFeatureLoaded", abi::SlSetFeatureLoaded),
+        evaluate_feature: get!(c"slEvaluateFeature", abi::SlEvaluateFeature),
+        free_resources: get!(c"slFreeResources", abi::SlFreeResources),
+        set_tag_for_frame: get!(c"slSetTagForFrame", abi::SlSetTagForFrame),
+        get_feature_requirements: get!(c"slGetFeatureRequirements", abi::SlGetFeatureRequirements),
+        get_feature_version: get!(c"slGetFeatureVersion", abi::SlGetFeatureVersion),
+        upgrade_interface: get!(c"slUpgradeInterface", abi::SlUpgradeInterface),
+        set_constants: get!(c"slSetConstants", abi::SlSetConstants),
+        get_native_interface: get!(c"slGetNativeInterface", abi::SlGetNativeInterface),
+        get_feature_function: get!(c"slGetFeatureFunction", abi::SlGetFeatureFunction),
+        get_new_frame_token: get!(c"slGetNewFrameToken", abi::SlGetNewFrameToken),
+        set_d3d_device: get!(c"slSetD3DDevice", abi::SlSetD3DDevice),
+    })
+}
+
+/// A feature's own function (`slGetFeatureFunction`), as `$t`.
+macro_rules! function_of {
+    ($core:expr, $id:expr, $name:literal, $t:ty) => {
+        $crate::streamline::feature_function($core, $id, $name).map(|f| {
+            // SAFETY: the function of that name has the header's signature.
+            unsafe { std::mem::transmute::<*mut std::ffi::c_void, $t>(f) }
+        })
+    };
+}
+use function_of;
+
+fn feature_function(core: &Core, id: u32, name: &CStr) -> Result<*mut c_void, String> {
+    let mut f = std::ptr::null_mut();
+    // SAFETY: a terminated name and an out pointer.
+    let code = unsafe { (core.get_feature_function)(id, name.as_ptr(), &mut f) };
+    if code != abi::RESULT_OK || f.is_null() {
+        return Err(failed(&name.to_string_lossy(), code));
+    }
+    Ok(f)
+}
+
+impl Loaded {
+    /// The host device is made: Streamline is given it and the features'
+    /// functions are fetched. What it gives back is Streamline's proxy of the
+    /// device, to make the graphics queue through ([`queue_made`]); `None` to
+    /// make the queue as without Streamline.
+    pub(crate) fn device_made(self, device: &ID3D12Device) -> Option<ID3D12Device> {
+        let Loaded { core, mut found } = self;
+        // SAFETY: the native device, which lives as long as the process.
+        let code = unsafe { (core.set_d3d_device)(device.as_raw()) };
+        if code != abi::RESULT_OK {
+            let why = failed("slSetD3DDevice", code);
+            tracing::warn!("Streamline: {why}; the run goes on without it");
+            let _ = API.set(Err(why));
+            return None;
+        }
+        fn fetch<T>(
+            found: &mut Found,
+            feature: Feature,
+            functions: impl FnOnce() -> Result<T, String>,
+        ) -> Option<T> {
+            let found = &mut found[feature as usize];
+            found.as_ref().ok()?;
+            functions().map_err(|why| *found = Err(why)).ok()
+        }
+        let super_resolution = fetch(&mut found, Feature::SuperResolution, || {
+            upscaling::SuperResolution::of(&core)
+        });
+        let ray_reconstruction = fetch(&mut found, Feature::RayReconstruction, || {
+            upscaling::RayReconstruction::of(&core)
+        });
+        let generation = fetch(&mut found, Feature::FrameGeneration, || {
+            generation::Functions::of(&core)
+        });
+        let reflex = fetch(&mut found, Feature::Reflex, || reflex::Functions::of(&core));
+        with_reflex(&mut found);
+        let models = Feature::ALL.map(|feature| {
+            if let Err(why) = &found[feature as usize] {
+                tracing::warn!("Streamline: no {}: {why}", feature.name());
+                return None;
+            }
+            let (plugin, model) = versions(&core, feature.ids()[0])?;
+            let model = model.map(|model| model.to_string());
+            tracing::info!(
+                plugin = %plugin,
+                model = model.as_deref().unwrap_or("none"),
+                "Streamline: {} is there",
+                feature.name()
+            );
+            model
+        });
+        // The device through its proxy, whose queue Streamline knows.
+        let proxy = upgraded(&core, device);
+        let _ = API.set(Ok(Api {
+            core,
+            found,
+            models,
+            super_resolution,
+            ray_reconstruction,
+            generation,
+            reflex,
+        }));
+        let proxy = proxy
+            .inspect_err(|why| tracing::warn!("Streamline: the device has no proxy: {why}"))
+            .ok()?;
+        Some(DEVICE.get_or_init(|| Proxy(proxy)).0.clone())
+    }
+}
+
+/// Streamline's own version of a feature, and its model's where it has one.
+fn versions(core: &Core, id: u32) -> Option<(abi::Version, Option<abi::Version>)> {
+    let mut version = abi::FeatureVersion {
+        base: abi::BaseStructure::new(abi::FEATURE_VERSION, 1),
+        version_sl: abi::Version::default(),
+        version_ngx: abi::Version::default(),
+    };
+    // SAFETY: a structure to fill.
+    let code = unsafe { (core.get_feature_version)(id, &mut version) };
+    let model = version.version_ngx;
+    (code == abi::RESULT_OK).then(|| {
+        (
+            version.version_sl,
+            (model != abi::Version::default()).then_some(model),
+        )
+    })
+}
+
+/// The version of the model that does `feature`, where Streamline says one.
+pub(crate) fn model_version(feature: Feature) -> Option<String> {
+    api()?.models[feature as usize].clone()
+}
+
+/// Streamline's proxy of `object`, a DXGI or D3D12 interface.
+fn upgraded<T: Interface>(core: &Core, object: &T) -> Result<T, String> {
+    let mut raw = object.as_raw();
+    // SAFETY: a live object; on success `raw` is a new proxy that holds its
+    // own reference to it.
+    let code = unsafe { (core.upgrade_interface)(&mut raw) };
+    if code != abi::RESULT_OK || raw.is_null() || raw == object.as_raw() {
+        return Err(failed("slUpgradeInterface", code));
+    }
+    // SAFETY: the proxy's one reference, now ours.
+    Ok(unsafe { T::from_raw(raw) })
+}
+
+struct Proxy<T>(T);
+
+// SAFETY: D3D12 objects are free-threaded.
+unsafe impl<T> Send for Proxy<T> {}
+// SAFETY: as above.
+unsafe impl<T> Sync for Proxy<T> {}
+
+/// The host device's proxy, for the run: the queue's points at it without a
+/// reference of its own (`d3d12CommandQueue.cpp`, `m_device`).
+static DEVICE: OnceLock<Proxy<ID3D12Device>> = OnceLock::new();
+/// The graphics queue's proxy, which the swap chain is made on.
+static QUEUE: OnceLock<Proxy<ID3D12CommandQueue>> = OnceLock::new();
+
+/// `proxy` is the graphics queue made through the device's proxy
+/// ([`Loaded::device_made`]): the native one behind it, for all the host's
+/// work. `None` if there is none; the host then makes its own.
+pub(crate) fn queue_made(proxy: ID3D12CommandQueue) -> Option<ID3D12CommandQueue> {
     let api = api()?;
-    // The proxy takes over this reference.
-    let mut raw = factory.clone().into_raw();
-    // SAFETY: a DXGI factory's pointer with a reference of its own.
-    let result = unsafe { (api.upgrade_interface)(&mut raw) };
-    // SAFETY: on success the proxy, else the factory, each with that reference.
-    let upgraded = unsafe { IDXGIFactory2::from_raw(raw) };
-    if result != 0 {
-        tracing::error!(
-            result,
-            "Streamline: slUpgradeInterface refused the factory; the swap chain is the system's and DLSS frame generation shows no frames of its own"
+    let mut native = std::ptr::null_mut();
+    // SAFETY: a proxy queue; the native one comes back with a reference.
+    let code = unsafe { (api.core.get_native_interface)(proxy.as_raw(), &mut native) };
+    if code != abi::RESULT_OK || native.is_null() {
+        tracing::warn!(
+            "Streamline: no native queue behind its proxy: {}",
+            failed("slGetNativeInterface", code)
         );
         return None;
     }
-    Some(upgraded)
+    let _ = QUEUE.set(Proxy(proxy));
+    // SAFETY: the reference slGetNativeInterface added.
+    Some(unsafe { ID3D12CommandQueue::from_raw(native) })
 }
 
-fn token(api: &Api, frame: u64) -> Option<Token> {
-    let index = frame as u32;
-    let mut token: Token = std::ptr::null();
-    // SAFETY: the out pointer and the frame's number.
-    let result = unsafe { (api.new_frame_token)(&mut token, &index) };
-    (result == 0 && !token.is_null()).then_some(token)
-}
-
-fn viewport() -> Viewport {
-    Viewport {
-        base: Base::new(
-            Guid(
-                0x171b6435,
-                0x9b3c,
-                0x4fc8,
-                [0x99, 0x94, 0xfb, 0xe5, 0x25, 0x69, 0xaa, 0xa4],
-            ),
-            1,
-        ),
-        value: 0,
+/// For the swap chain: Streamline's proxy of `factory` and of the graphics
+/// queue, to make it through; `None` to make it as without Streamline.
+pub(crate) fn swap_chain_factory(
+    factory: &IDXGIFactory2,
+) -> Option<(IDXGIFactory2, ID3D12CommandQueue)> {
+    let queue = QUEUE.get()?.0.clone();
+    match upgraded(&api()?.core, factory) {
+        Ok(proxy) => Some((proxy, queue)),
+        Err(why) => {
+            tracing::warn!("Streamline: the DXGI factory has no proxy: {why}");
+            None
+        }
     }
 }
 
-/// From vodka (skuza-oss/vodka 901ec6c, GPL-3.0-or-later): frame generation's options and state
-/// calls still do their work when they answer `eWarnOutOfVRAM` (39, `sl_result.h`), as a card
-/// short of memory does; taken as a failure, the state looked stuck and frame generation was
-/// turned off while it worked.
-const RESULT_WARN_OUT_OF_VRAM: i32 = 39;
-
-const fn dlssg_result_ok(result: i32) -> bool {
-    result == 0 || result == RESULT_WARN_OUT_OF_VRAM
+/// A swap chain not made through [`swap_chain_factory`] (Intel's, whose
+/// presents generate frames), as Streamline's proxy of it. Streamline gives
+/// back what its features free, the models' memory with it, at the presents it
+/// sees and never without them: 0.5 GB at 4K for each change of DLSS's size or
+/// mode, 0.8 GB with Ray Reconstruction (`docs/notes/streamline.md`).
+pub(crate) fn swap_chain_of_another(swap_chain: IDXGISwapChain3) -> IDXGISwapChain3 {
+    let Some(api) = api() else {
+        return swap_chain;
+    };
+    match upgraded(&api.core, &swap_chain) {
+        Ok(proxy) => proxy,
+        Err(why) => {
+            tracing::warn!("Streamline: the swap chain has no proxy: {why}");
+            swap_chain
+        }
+    }
 }
 
-#[cfg(test)]
-#[test]
-fn dlssg_result_accepts_ok_and_out_of_vram_warning() {
-    assert!(dlssg_result_ok(0));
-    assert!(dlssg_result_ok(RESULT_WARN_OUT_OF_VRAM));
-    assert!(!dlssg_result_ok(24));
-    assert!(!dlssg_result_ok(1));
+/// The token of the frame numbered `index`. Streamline keeps few of them (a
+/// ring): used at once, never kept.
+fn token(core: &Core, index: u32) -> Option<*mut abi::FrameToken> {
+    let mut token = std::ptr::null_mut();
+    // SAFETY: an out pointer and an index.
+    let code = unsafe { (core.get_new_frame_token)(&mut token, &index) };
+    said("slGetNewFrameToken", code);
+    (code == abi::RESULT_OK && !token.is_null()).then_some(token)
 }
 
-/// Results other than success, said once each per call.
-fn said(call: &'static str, result: i32) {
-    use std::sync::Mutex;
+/// A frame of the title's as Streamline's constants tell it
+/// ([`Seen::constants`]).
+pub(crate) struct Seen<'a> {
+    pub view: &'a View,
+    /// The frame before's; its own where there was none.
+    pub before: &'a View,
+    /// In render pixels, as the upscaler is given it.
+    pub jitter: [f32; 2],
+    /// Multiplies the motion vectors into pixels of `vectors_size`.
+    pub vectors_scale: [f32; 2],
+    pub vectors_size: [u32; 2],
+    pub reset: bool,
+    pub depth_inverted: bool,
+    pub vectors_jittered: bool,
+}
+
+impl Seen<'_> {
+    /// `sl::Constants`: every value given (Streamline warns of one left
+    /// invalid), the matrices by rows and without jitter, the motion vectors'
+    /// scale to parts of the picture's size.
+    fn constants(&self) -> abi::Constants {
+        let view = self.view;
+        let [right, up, forward, position] = view.axes();
+        // No value that is not a number reaches a model (one spreads as
+        // pink and white blobs), nor a scale of 0. From ZerefDragnee1l
+        // (larp 3c88d8940 and 1fd05bbf0; GPL-3.0-or-later).
+        let jitter = self.jitter.map(|v| if v.is_finite() { v } else { 0.0 });
+        let scale = |i: usize| {
+            let scale = self.vectors_scale[i];
+            let sound = scale.is_finite() && scale != 0.0;
+            (if sound { scale } else { 1.0 }) / self.vectors_size[i].max(1) as f32
+        };
+        abi::Constants {
+            base: abi::BaseStructure::new(abi::CONSTANTS, 2),
+            camera_view_to_clip: single(&view.to_clip),
+            clip_to_camera_view: single(&view.from_clip),
+            clip_to_lens_clip: IDENTITY,
+            clip_to_prev_clip: single(&view.clip_to_clip_of(self.before)),
+            prev_clip_to_clip: single(&self.before.clip_to_clip_of(view)),
+            jitter_offset: jitter,
+            mvec_scale: [scale(0), scale(1)],
+            camera_pinhole_offset: [0.0, 0.0],
+            camera_pos: position,
+            camera_up: up,
+            camera_right: right,
+            camera_fwd: forward,
+            camera_near: view.near,
+            camera_far: view.far,
+            camera_fov: view.fov,
+            camera_aspect_ratio: view.aspect,
+            motion_vectors_invalid_value: abi::INVALID_FLOAT,
+            depth_inverted: abi::boolean(self.depth_inverted),
+            // The title's vectors hold the camera's motion too.
+            camera_motion_included: abi::TRUE,
+            motion_vectors_3d: abi::FALSE,
+            reset: abi::boolean(self.reset),
+            orthographic_projection: abi::FALSE,
+            motion_vectors_dilated: abi::FALSE,
+            motion_vectors_jittered: abi::boolean(self.vectors_jittered),
+            min_relative_linear_depth_object_separation: 40.0,
+        }
+    }
+}
+
+/// `call` answered `code`: said once for each failure of each call.
+fn said(call: &'static str, code: i32) {
     static SAID: Mutex<Vec<(&str, i32)>> = Mutex::new(Vec::new());
-    if result == 0 {
+    if abi::done(code) {
         return;
     }
-    let mut seen = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    if !seen.contains(&(call, result)) {
-        seen.push((call, result));
-        tracing::warn!(
-            result,
-            "Streamline: {call} did not succeed (sl_result.h; said once per result)"
-        );
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.contains(&(call, code)) {
+        said.push((call, code));
+        tracing::warn!("Streamline: {} (said once)", failed(call, code));
     }
 }
 
-/// Reflex's mode through Streamline: 0 off, 1 low latency, 2 with boost.
-/// False if Streamline refused it.
-pub(crate) fn reflex_mode(mode: u32) -> bool {
-    let Some(api) = api() else { return false };
-    let options = ReflexOptions {
-        base: Base::new(
-            Guid(
-                0xf03af81a,
-                0x6d0b,
-                0x4902,
-                [0xa6, 0x51, 0xc4, 0x96, 0x5e, 0x21, 0x54, 0x34],
-            ),
-            1,
-        ),
-        mode,
-        frame_limit_us: 0,
-        use_markers_to_optimize: true,
-        virtual_key: 0,
-        id_thread: 0,
-    };
-    // SAFETY: options of the SDK's layout, alive for the call.
-    let result = unsafe { (api.reflex_set_options)(&options) };
-    said("slReflexSetOptions", result);
-    result == 0
-}
+/// How often a line of Streamline's own log is written again.
+const EVERY: u64 = 1000;
 
-/// Reflex's sleep before the simulation of frame `frame`.
-pub(crate) fn reflex_sleep(frame: u64) -> bool {
-    let Some(api) = api() else { return false };
-    let Some(token) = token(api, frame) else {
-        return false;
-    };
-    // SAFETY: a token Streamline gave.
-    let result = unsafe { (api.reflex_sleep)(token) };
-    said("slReflexSleep", result);
-    result == 0
-}
-
-/// A latency marker (`PCLMarker`: 0 simulation start .. 5 present end) for
-/// frame `frame`.
-pub(crate) fn marker(kind: u32, frame: u64) -> bool {
-    let Some(api) = api() else { return false };
-    let Some(token) = token(api, frame) else {
-        return false;
-    };
-    // SAFETY: a marker of the enum and a token Streamline gave.
-    let result = unsafe { (api.pcl_set_marker)(kind, token) };
-    said("slPCLSetMarker", result);
-    result == 0
-}
-
-/// The camera of frame `frame`.
-pub(crate) fn set_constants(frame: u64, constants: &Constants) -> bool {
-    let Some(api) = api() else { return false };
-    let Some(token) = token(api, frame) else {
-        return false;
-    };
-    let viewport = viewport();
-    // SAFETY: constants of the SDK's layout and a token Streamline gave.
-    let result = unsafe { (api.set_constants)(constants, token, &viewport) };
-    said("slSetConstants", result);
-    result == 0
-}
-
-/// One of frame `frame`'s inputs: a texture of ours in legacy state
-/// `state`, and the part of it the frame uses.
-pub(crate) struct Tag<'a> {
-    pub texture: &'a ID3D12Resource,
-    pub state: u32,
-    pub extent: Extent,
-}
-
-/// Tags frame `frame`'s depth, motion vectors and (if there is one) its
-/// HUD-less picture on `list`, which runs before its present: Streamline
-/// copies each there.
-pub(crate) fn tag(
-    frame: u64,
-    list: &ID3D12GraphicsCommandList,
-    depth: Tag,
-    vectors: Tag,
-    hudless: Option<Tag>,
-) -> bool {
-    let Some(api) = api() else { return false };
-    let Some(token) = token(api, frame) else {
-        return false;
-    };
-    let resource = |t: &Tag| {
-        // SAFETY: a live texture of ours.
-        let desc = unsafe { t.texture.GetDesc() };
-        Resource {
-            base: Base::new(
-                Guid(
-                    0x3a9d70cf,
-                    0x2418,
-                    0x4b72,
-                    [0x83, 0x91, 0x13, 0xf8, 0x72, 0x1c, 0x72, 0x61],
-                ),
-                1,
-            ),
-            kind: 0,
-            native: t.texture.as_raw(),
-            memory: std::ptr::null_mut(),
-            view: std::ptr::null_mut(),
-            state: t.state,
-            width: desc.Width as u32,
-            height: desc.Height,
-            native_format: desc.Format.0 as u32,
-            mip_levels: u32::from(desc.MipLevels),
-            array_layers: u32::from(desc.DepthOrArraySize),
-            gpu_virtual_address: 0,
-            flags: desc.Flags.0 as u32,
-            usage: 0,
-            internal_flags: 0,
-            reserved: 0,
+/// Streamline's own log lines: errors and warnings in the log (each the first
+/// time and then every [`EVERY`]), the rest at debug. It calls this from a
+/// thread of its own, some time after the call the line is about.
+unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
+    if message.is_null() {
+        return;
+    }
+    // SAFETY: a terminated message for the call.
+    let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
+    let text = text.trim_end();
+    if !matches!(kind, abi::LOG_ERROR | abi::LOG_WARN) {
+        tracing::debug!(target: "streamline", "{text}");
+        return;
+    }
+    upscaling::heard(text);
+    static SEEN: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+    // Without its leading `[time][thread]` marks, which change.
+    let key = text.rsplit(']').next().unwrap_or(text).trim().to_owned();
+    let times = {
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = seen.get_or_insert_with(HashMap::new);
+        if seen.len() >= 4096 && !seen.contains_key(&key) {
+            1
+        } else {
+            let n = seen.entry(key).or_insert(0);
+            *n += 1;
+            *n
         }
     };
-    let mut resources: Vec<(Resource, u32, Extent)> = vec![
-        (resource(&depth), BUFFER_DEPTH, depth.extent),
-        (resource(&vectors), BUFFER_MOTION_VECTORS, vectors.extent),
-    ];
-    if let Some(h) = &hudless {
-        resources.push((resource(h), BUFFER_HUDLESS, h.extent));
+    if times != 1 && !times.is_multiple_of(EVERY) {
+        return;
     }
-    let tags: Vec<ResourceTag> = resources
-        .iter_mut()
-        .map(|(r, kind, extent)| ResourceTag {
-            base: Base::new(
-                Guid(
-                    0x4c6a5aad,
-                    0xb445,
-                    0x496c,
-                    [0x87, 0xff, 0x1a, 0xf3, 0x84, 0x5b, 0xe6, 0x53],
-                ),
-                1,
-            ),
-            resource: r,
-            kind: *kind,
-            lifecycle: ONLY_VALID_NOW,
-            extent: *extent,
-        })
-        .collect();
-    let viewport = viewport();
-    // SAFETY: tags of the SDK's layout over resources alive for the call;
-    // an open list of ours.
-    let result = unsafe {
-        (api.set_tag_for_frame)(
-            token,
-            &viewport,
-            tags.as_ptr(),
-            tags.len() as u32,
-            list.as_raw(),
-        )
-    };
-    said("slSetTagForFrame", result);
-    result == 0
-}
-
-/// The DLSS-G options last given: 0 for none yet, else 1 + mode * 8 +
-/// frames generated.
-static GIVEN: AtomicU32 = AtomicU32::new(0);
-
-/// DLSS-G on (`count` frames generated to each of the title's) or off,
-/// for the presents after this; given only where it changes. Its resources
-/// are kept while it is off, so it comes back without a stall.
-pub(crate) fn dlssg(on: bool, count: u32) -> bool {
-    let Some(api) = api() else { return false };
-    let key = 1 + u32::from(on) * 8 + count;
-    if GIVEN.load(Relaxed) == key {
-        return true;
+    if kind == abi::LOG_ERROR {
+        tracing::error!(target: "streamline", times, "{text}");
+    } else {
+        tracing::warn!(target: "streamline", times, "{text}");
     }
-    let options = DlssgOptions {
-        base: Base::new(
-            Guid(
-                0xfac5f1cb,
-                0x2dfd,
-                0x4f36,
-                [0xa1, 0xe6, 0x3a, 0x9e, 0x86, 0x52, 0x56, 0xc5],
-            ),
-            5,
-        ),
-        mode: u32::from(on),
-        num_frames_to_generate: count.max(1),
-        flags: RETAIN_RESOURCES_WHEN_OFF,
-        dynamic_res_width: 0,
-        dynamic_res_height: 0,
-        num_back_buffers: crate::dlssfg::swap_chain_buffers(),
-        mvec_depth_width: 0,
-        mvec_depth_height: 0,
-        color_width: 0,
-        color_height: 0,
-        color_buffer_format: 0,
-        mvec_buffer_format: 0,
-        depth_buffer_format: 0,
-        hudless_buffer_format: 0,
-        ui_buffer_format: 0,
-        on_error_callback: std::ptr::null(),
-        reserved15: 2,
-        queue_parallelism_mode: 0,
-        enable_user_interface_recomposition: 0,
-        dynamic_target_frame_rate: 0.0,
-    };
-    let viewport = viewport();
-    // SAFETY: options of the SDK's layout, alive for the call.
-    let result = unsafe { (api.dlssg_set_options)(&viewport, &options) };
-    said("slDLSSGSetOptions", result);
-    if dlssg_result_ok(result) {
-        GIVEN.store(key, Relaxed);
-        tracing::debug!(on, count, "Streamline: DLSS-G options given");
-    }
-    dlssg_result_ok(result)
-}
-
-/// DLSS-G's state: its status bits (`DLSSGStatus`, 0 fine), the frames it
-/// presented to each of the title's since the last ask, and the most it
-/// can generate to one.
-pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
-    let api = api()?;
-    let mut state = DlssgState {
-        base: Base::new(
-            Guid(
-                0xcc8ac8e1,
-                0xa179,
-                0x44f5,
-                [0x97, 0xfa, 0xe7, 0x41, 0x12, 0xf9, 0xbc, 0x61],
-            ),
-            4,
-        ),
-        estimated_vram_usage_in_bytes: 0,
-        status: 0,
-        min_width_or_height: 0,
-        num_frames_actually_presented: 0,
-        num_frames_to_generate_max: 0,
-        reserved4: 0,
-        is_vsync_support_available: 0,
-        inputs_processing_completion_fence: std::ptr::null_mut(),
-        last_present_inputs_processing_completion_fence_value: 0,
-        is_dynamic_mfg_supported: 0,
-    };
-    let viewport = viewport();
-    // SAFETY: a state of the SDK's layout for it to write; no options.
-    let result = unsafe { (api.dlssg_get_state)(&viewport, &mut state, std::ptr::null()) };
-    said("slDLSSGGetState", result);
-    dlssg_result_ok(result).then_some((
-        state.status,
-        state.num_frames_actually_presented,
-        state.num_frames_to_generate_max,
-    ))
 }
 
 #[cfg(test)]
-#[test]
-fn streamline_only_when_named() {
-    for named in ["streamline", "Streamline", " sl ", "SL"] {
-        assert!(is_streamline(Some(named)), "{named}");
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_value_that_is_not_a_number_reaches_a_model() {
+        let view = View::still([0.1, 5000.0], 1.0, 16.0 / 9.0, true);
+        let constants = |jitter, vectors_scale| {
+            Seen {
+                view: &view,
+                before: &view,
+                jitter,
+                vectors_scale,
+                vectors_size: [1, 1],
+                reset: false,
+                depth_inverted: true,
+                vectors_jittered: false,
+            }
+            .constants()
+        };
+        let c = constants([f32::NAN, f32::INFINITY], [f32::NAN, 0.0]);
+        assert_eq!((c.jitter_offset, c.mvec_scale), ([0.0; 2], [1.0; 2]));
+        let c = constants([0.25, -0.5], [-1.0, -0.5]);
+        assert_eq!(
+            (c.jitter_offset, c.mvec_scale),
+            ([0.25, -0.5], [-1.0, -0.5])
+        );
     }
-    // Unset, empty or anything else: tempo's own through NGX.
-    for other in [
-        None,
-        Some(""),
-        Some("ngx"),
-        Some("native"),
-        Some("dlss"),
-        Some("streamlined"),
-    ] {
-        assert!(!is_streamline(other), "{other:?}");
+
+    #[test]
+    fn the_constants_leave_no_value_unset() {
+        let view = View::still([0.1, 5000.0], 1.0, 16.0 / 9.0, true);
+        let c = Seen {
+            view: &view,
+            before: &view,
+            jitter: [0.25, -0.5],
+            vectors_scale: [1920.0, -1080.0],
+            vectors_size: [1920, 1080],
+            reset: true,
+            depth_inverted: true,
+            vectors_jittered: false,
+        }
+        .constants();
+        // Pixels to parts of the picture.
+        assert_eq!(c.mvec_scale, [1.0, -1.0]);
+        assert_eq!(c.jitter_offset, [0.25, -0.5]);
+        assert_eq!((c.reset, c.depth_inverted), (abi::TRUE, abi::TRUE));
+        assert_eq!(c.camera_motion_included, abi::TRUE);
+        for m in [
+            c.camera_view_to_clip,
+            c.clip_to_camera_view,
+            c.clip_to_prev_clip,
+            c.prev_clip_to_clip,
+        ] {
+            assert!(m.iter().flatten().all(|v| v.is_finite() && *v != f32::MAX));
+        }
+        for v in [c.camera_pos, c.camera_up, c.camera_right, c.camera_fwd] {
+            assert!(v.iter().all(|v| v.is_finite()));
+        }
+        // Inverted depth: the near plane is 1, the far one 0.
+        let clip = |z: f32| {
+            let m = c.camera_view_to_clip;
+            (z * m[2][2] + m[3][2]) / (z * m[2][3] + m[3][3])
+        };
+        assert!((clip(-0.1) - 1.0).abs() < 1e-4 && clip(-5000.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn each_feature_names_its_files_and_ids() {
+        for feature in Feature::ALL {
+            assert_eq!(Feature::ALL[feature as usize], feature);
+            assert!(!feature.files().is_empty() && !feature.ids().is_empty());
+        }
     }
 }

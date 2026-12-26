@@ -72,7 +72,7 @@ impl Component {
     }
 }
 
-pub const ALL: [Component; 6] = [
+pub const ALL: [Component; 5] = [
     Component {
         label: "DirectX 12 Agility SDK",
         version: "1.620.2",
@@ -101,7 +101,7 @@ pub const ALL: [Component; 6] = [
     Component {
         label: "NVIDIA Streamline",
         version: "2.14.16",
-        about: key("launcher.components.dlss_frame_generation_and_reflex_through"),
+        about: key("launcher.components.dlss_and_reflex_through"),
         licence: "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/license.txt",
         folder: vendor::STREAMLINE,
         source: Source::Archive {
@@ -121,6 +121,16 @@ pub const ALL: [Component; 6] = [
                 sha256: "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
             },
             File {
+                name: "sl.dlss.dll",
+                from: "bin/x64/sl.dlss.dll",
+                sha256: "18871eea87c90345da97d8109faa81ea7d5840e8d99b51b55b0e46cfa177f84e",
+            },
+            File {
+                name: "sl.dlss_d.dll",
+                from: "bin/x64/sl.dlss_d.dll",
+                sha256: "8dff36fd063094eb1f659e8d4dcd52c7423859a9c4a3df3796084c48412d60ac",
+            },
+            File {
                 name: "sl.dlss_g.dll",
                 from: "bin/x64/sl.dlss_g.dll",
                 sha256: "3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f",
@@ -136,25 +146,21 @@ pub const ALL: [Component; 6] = [
                 sha256: "5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770",
             },
             File {
+                name: "nvngx_dlss.dll",
+                from: "bin/x64/nvngx_dlss.dll",
+                sha256: "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+            },
+            File {
+                name: "nvngx_dlssd.dll",
+                from: "bin/x64/nvngx_dlssd.dll",
+                sha256: "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee",
+            },
+            File {
                 name: "nvngx_dlssg.dll",
                 from: "bin/x64/nvngx_dlssg.dll",
                 sha256: "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
             },
         ],
-        signed: true,
-    },
-    Component {
-        label: "NVIDIA DLSS",
-        version: "310.9.16",
-        about: key("launcher.components.the_dlss_upscaling_model_of_this"),
-        licence: "https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt",
-        folder: vendor::DLSS,
-        source: Source::Files { bytes: 58_956_912 },
-        files: &[File {
-            name: "nvngx_dlss.dll",
-            from: "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlss.dll",
-            sha256: "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
-        }],
         signed: true,
     },
     Component {

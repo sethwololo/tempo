@@ -22,6 +22,7 @@ use windows::core::{Interface, PCWSTR, w};
 use crate::askwhy::{Ask, Who};
 use crate::hostmem::Pool;
 use crate::own::Own;
+use crate::streamline::generation;
 
 // `Host`'s methods by what they do, each a child module (`host/`) with an `impl` block of its own.
 mod card;
@@ -2267,9 +2268,10 @@ fn create() -> windows::core::Result<Host> {
     // And NVIDIA's driver applies this program's profile to the process,
     // which has the shader heap setting from here on.
     crate::nvprofile::apply();
-    // And Skodar (Streamline), where its frame generation was chosen, takes
-    // the device and makes the graphics queue's proxy from it.
-    crate::skodar::init();
+    // And Streamline (DLSS, Reflex) on an NVIDIA card: it is there before
+    // the device and what is made on it.
+    crate::vendor::at_adapter(host_adapter_luid());
+    let streamline = crate::streamline::load();
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {
         // The debug layer under its switch, in every build: a fault that
@@ -2315,13 +2317,8 @@ fn create() -> windows::core::Result<Host> {
         // The card: the default one, or a discrete card beside an integrated
         // default (`host_device`, from larp-dilih).
         let device = host_device()?;
-        // The card's maker, before Streamline (`crate::vendor`).
-        crate::vendor::at_device(&device);
-        // Before any swap chain is made (`TEMPO_FG_BACKEND=streamline`); not with Intel's
-        // swap chain (`crate::xefg`), which takes the place of Streamline's.
-        if !crate::xefg::on() {
-            crate::streamline::init(&device);
-        }
+        // Its proxy of Streamline's, for the graphics queue below.
+        let proxy = streamline.and_then(|streamline| streamline.device_made(&device));
         // Before anything else has a static sampler.
         crate::pipeline::samplers::prime(&device);
         #[cfg(feature = "aftermath")]
@@ -2377,43 +2374,54 @@ fn create() -> windows::core::Result<Host> {
         // device refuses so is made as without the switch.
         crate::front::start();
         let priority = crate::front::queue_priority();
-        let make_queue =
-            |kind: D3D12_COMMAND_LIST_TYPE| -> windows::core::Result<ID3D12CommandQueue> {
-                let plain = D3D12_COMMAND_QUEUE_DESC {
-                    Type: kind,
-                    ..Default::default()
-                };
-                if priority == 0 {
-                    return device.CreateCommandQueue(&plain);
-                }
-                match device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-                    Priority: priority,
-                    ..plain
-                }) {
-                    Ok(queue) => {
-                        tracing::info!(
-                            "host device: a queue of type {} made at priority {priority} (TEMPO_GPU_PRIORITY)",
-                            kind.0
-                        );
-                        Ok(queue)
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "host device: no queue of type {} at priority {priority} (TEMPO_GPU_PRIORITY): made at normal priority", kind.0);
-                        device.CreateCommandQueue(&plain)
-                    }
-                }
+        let make_queue = |device: &ID3D12Device,
+                          kind: D3D12_COMMAND_LIST_TYPE|
+         -> windows::core::Result<ID3D12CommandQueue> {
+            let plain = D3D12_COMMAND_QUEUE_DESC {
+                Type: kind,
+                ..Default::default()
             };
-        // Through Skodar's (Streamline's) proxy of the device where its
-        // frame generation runs (the native queue behind it, for all of ours).
-        let queue: ID3D12CommandQueue = match crate::skodar::device_made(&device) {
-            Some(native) => native,
-            None => make_queue(D3D12_COMMAND_LIST_TYPE_DIRECT)?,
+            if priority == 0 {
+                return device.CreateCommandQueue(&plain);
+            }
+            match device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                Priority: priority,
+                ..plain
+            }) {
+                Ok(queue) => {
+                    tracing::info!(
+                        "host device: a queue of type {} made at priority {priority} (TEMPO_GPU_PRIORITY)",
+                        kind.0
+                    );
+                    Ok(queue)
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "host device: no queue of type {} at priority {priority} (TEMPO_GPU_PRIORITY): made at normal priority", kind.0);
+                    device.CreateCommandQueue(&plain)
+                }
+            }
         };
-        let compute: ID3D12CommandQueue = make_queue(crate::queues::compute_type())?;
+        // Through Streamline's proxy of the device where it is there: the
+        // swap chain is made on the queue's proxy, and everything of ours
+        // goes to the native queue behind it.
+        let proxied = proxy
+            .and_then(|proxy| {
+                make_queue(&proxy, D3D12_COMMAND_LIST_TYPE_DIRECT)
+                    .inspect_err(|e| {
+                        tracing::warn!(error = %e, "Streamline: its proxy of the device made no queue");
+                    })
+                    .ok()
+            })
+            .and_then(crate::streamline::queue_made);
+        let queue: ID3D12CommandQueue = match proxied {
+            Some(native) => native,
+            None => make_queue(&device, D3D12_COMMAND_LIST_TYPE_DIRECT)?,
+        };
+        let compute: ID3D12CommandQueue = make_queue(&device, crate::queues::compute_type())?;
         let fence: ID3D12Fence = device.par_made(8).CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let compute_fence: ID3D12Fence =
             device.par_made(8).CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let copy_queue: ID3D12CommandQueue = make_queue(D3D12_COMMAND_LIST_TYPE_COPY)?;
+        let copy_queue: ID3D12CommandQueue = make_queue(&device, D3D12_COMMAND_LIST_TYPE_COPY)?;
         let copy_fence: ID3D12Fence = device.par_made(8).CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let tiles_fence: ID3D12Fence = device.par_made(8).CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let event = CreateEventW(None, false, false, None)?;
@@ -2526,7 +2534,7 @@ fn host_device() -> windows::core::Result<ID3D12Device> {
 }
 
 /// The LUID of the card the host device is made on ([`host_device`]), for
-/// what asks before the device exists (Skodar's feature checks).
+/// what asks before the device exists (Streamline's checks, the card's maker).
 pub(crate) fn host_adapter_luid() -> Option<windows::Win32::Foundation::LUID> {
     let luid = *CHOSEN.get_or_init(choose_adapter);
     luid.or_else(|| {
@@ -2801,6 +2809,8 @@ pub(crate) struct HostList {
     repeat: std::sync::atomic::AtomicU8,
     /// The HUD-less copy recorded into the list (`crate::hudless`), 0 for none: taken at its submission.
     hudless: std::sync::atomic::AtomicU64,
+    /// On an HDR10 output, the scene kept in front of the title's interface composite, the same way.
+    hudless_scene: std::sync::atomic::AtomicU64,
     /// With [`fill_late`]: fills of this submission done on the card, in its
     /// prelude: the scratch chunk and the offset in it, the host copy and
     /// the offset in its buffer, the bytes.
@@ -7860,6 +7870,7 @@ impl Host {
                 rt_write: std::sync::atomic::AtomicBool::new(false),
                 repeat: std::sync::atomic::AtomicU8::new(0),
                 hudless: std::sync::atomic::AtomicU64::new(0),
+                hudless_scene: std::sync::atomic::AtomicU64::new(0),
                 card_fills: Mutex::default(),
                 card_declared: Mutex::default(),
                 card_closed: Mutex::default(),
@@ -8472,6 +8483,19 @@ impl HostList {
         self.hudless.swap(0, Ordering::Relaxed)
     }
 
+    /// The same three of the scene an HDR10 output's interface is composed over.
+    pub(crate) fn mark_hudless_scene(&self, id: u64) {
+        self.hudless_scene.store(id, Ordering::Relaxed);
+    }
+
+    pub(crate) fn hudless_scene(&self) -> u64 {
+        self.hudless_scene.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn take_hudless_scene(&self) -> u64 {
+        self.hudless_scene.swap(0, Ordering::Relaxed)
+    }
+
     /// The host layout `copy` is in at this point of the list's recording:
     /// the layouts the lists submitted so far left it in
     /// ([`crate::resource::HostTexture::layouts`]) with this list's own
@@ -8491,6 +8515,15 @@ impl HostList {
             }
         }
         Some(layout)
+    }
+
+    /// The layout `copy` is in at this point, where a program the list is
+    /// about to run reads it: [`HostList::layout_now`]'s if a read is made
+    /// from that one, else (a list submitted ahead of this one, not yet, takes
+    /// it there) the one the title's reads are made from.
+    pub(crate) fn layout_read(&self, copy: &std::sync::Arc<crate::resource::HostTexture>) -> u32 {
+        let now = self.layout_now(copy);
+        crate::barriers::read_from(now.unwrap_or(crate::barriers::LAYOUT_UNDEFINED))
     }
 
     /// Whether nothing recorded since the list was opened does any work:
@@ -9458,13 +9491,12 @@ pub fn ask_vsync(on: bool) {
     VSYNC.store(on, Ordering::Relaxed);
 }
 
-/// The interval and the flags of the next present. DLSS frame generation through Streamline
-/// spaces its frames itself and refuses an interval of 1 on some drivers: under V-sync its
-/// presents name no tearing instead.
+/// The interval and the flags of the next present. DLSS frame generation refuses an interval of 1
+/// where it says it has no vertical sync: under V-sync its presents then name no tearing instead.
 pub(crate) fn present_how() -> (u32, DXGI_PRESENT) {
     // (a benchmark's frames wait for no screen)
     match VSYNC.load(Ordering::Relaxed) && !crate::benchmark::on() {
-        true if crate::skodar::generating() > 0 => (0, DXGI_PRESENT(0)),
+        true if generation::generating() > 0 && !generation::takes_vsync() => (0, DXGI_PRESENT(0)),
         true => (1, DXGI_PRESENT(0)),
         false if TEARING.load(Ordering::Relaxed) => (0, DXGI_PRESENT_ALLOW_TEARING),
         false => (0, DXGI_PRESENT(0)),
@@ -10278,7 +10310,8 @@ impl Host {
         // through `planes`.
         let whole = own == (width, height)
             && !crate::planes::exposure_active()
-            && crate::planes::aspect_viewport([width, height]).is_none();
+            && crate::planes::picture_part([width, height])
+                == crate::planes::Part::whole([width, height]);
         if !over.is_empty() {
             static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !ONCE.swap(true, Ordering::Relaxed) {
@@ -10292,6 +10325,29 @@ impl Host {
             }
         }
         let mut presenter = self.presenter.lock().unwrap_or_else(|e| e.into_inner());
+        // DLSS frame generation has its place in a swap chain from its making
+        // (`crate::streamline::generation`): chosen or let go of, the window
+        // gets another.
+        if !generation::fits(crate::framegen::through_streamline())
+            && let Some(before) = presenter.take()
+        {
+            // Presents sent ahead hold back buffers until they have run.
+            settle_now(WHY_SYNC);
+            crate::framegen::before_new_swap_chain();
+            let (width, height, format, hwnd) =
+                (before.width, before.height, before.format, before.hwnd);
+            // A window has one swap chain at a time.
+            drop(before.swap_chain);
+            match self.swap_chain(hwnd, width, height, format) {
+                Ok(swap_chain) => {
+                    *presenter = Some(Presenter {
+                        swap_chain,
+                        ..before
+                    })
+                }
+                Err(e) => tracing::warn!(error = %e, "swap chain: not made again"),
+            }
+        }
         if presenter.is_none() {
             *presenter = match self.presenter(width, height, format) {
                 Ok(p) => Some(p),
@@ -10305,11 +10361,12 @@ impl Host {
         if (p.width, p.height, p.format) != (width, height, format) {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
-            crate::dlssfg::before_resize();
+            crate::framegen::before_resize();
+            // As many as it was made with (0).
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
-                    .ResizeBuffers(BUFFERS, width, height, format, swap_chain_flags())
+                    .ResizeBuffers(0, width, height, format, swap_chain_flags())
             };
             match resized {
                 Ok(()) => {
@@ -10333,8 +10390,9 @@ impl Host {
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
-        let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
-        if crate::dlssfg::present(
+        let laid: Vec<crate::framegen::Over> =
+            over.iter().map(|plane| (plane.0, plane.1)).collect();
+        if crate::framegen::present(
             self,
             &p.swap_chain,
             shown,
@@ -10410,7 +10468,10 @@ impl Host {
                 } else {
                     D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE
                 };
-                if let Some(inputs) = crate::xefg::tag(list, texture, state, [own.0, own.1]) {
+                let picture = (texture, state, format);
+                if let Some(inputs) =
+                    crate::xefg::tag(list, picture, whole, [width, height], format)
+                {
                     copy.hold(Box::new(inputs));
                 }
             }
@@ -10531,10 +10592,12 @@ impl Host {
                 let called = std::time::Instant::now();
                 crate::xefg::before_present();
                 let (interval, flags) = present_how();
+                let streamline = generation::present_guard();
                 presented(p.swap_chain.Present(interval, flags));
+                drop(streamline);
                 swap_present = called.elapsed();
                 crate::xefg::after_present();
-                crate::skodar::presented();
+                generation::presented();
                 // bandaid: how DXGI says the frames reach the screen, asked once a logged line.
                 crate::front::presented(&p.swap_chain);
                 if flown != 0 {
@@ -10553,27 +10616,20 @@ impl Host {
         }
     }
 
-    fn presenter(
+    /// A swap chain for the window `hwnd`, which has none, with DLSS frame
+    /// generation in it where that is chosen.
+    fn swap_chain(
         &self,
+        hwnd: HWND,
         width: u32,
         height: u32,
         format: DXGI_FORMAT,
-    ) -> windows::core::Result<Presenter> {
-        let hwnd = match title_window() {
-            Some(hwnd) => hwnd,
-            None => window(width, height)?,
-        };
+    ) -> windows::core::Result<IDXGISwapChain3> {
         self.log_video_memory("right before the swap chain is made");
+        generation::load(crate::framegen::through_streamline());
         // SAFETY: plain object creation for our window.
         unsafe {
-            let mut factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
-            // With Streamline, its proxy: the swap chain made through it is
-            // Streamline's, which presents and paces DLSS-G's frames.
-            if !crate::xefg::on()
-                && let Some(proxy) = crate::streamline::upgrade_factory(&factory)
-            {
-                factory = proxy;
-            }
+            let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
             // Presents that the screen's refresh does not hold, where the
             // system has them ([`TEARING`]).
             let mut tearing = windows::core::BOOL(0);
@@ -10594,14 +10650,12 @@ impl Host {
                     Quality: 0,
                 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                // Two, or more where DLSS generates 3x or 4x (`crate::dlssfg`).
-                BufferCount: BUFFERS.max(crate::dlssfg::swap_chain_buffers()),
+                // Two, or more where DLSS generates 3x or 4x (`crate::framegen`).
+                BufferCount: BUFFERS.max(crate::framegen::swap_chain_buffers()),
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
             };
-            // Through Skodar's (Streamline's) proxies where its frame
-            // generation runs: its swap chain then shows the frames it makes.
             // Intel's where XeSS frame generation is asked for (`crate::xefg`): its swap
             // chain generates and paces the frames at each present.
             let intel = crate::xefg::swap_chain(
@@ -10611,26 +10665,27 @@ impl Host {
                 hwnd,
                 &desc,
             );
-            let proxied = match intel {
-                Some(intel) => Some(Ok(intel)),
-                None => crate::skodar::swap_chain_factory(&factory).map(|(proxy, queue)| {
-                    proxy
-                        .CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None)
-                        .and_then(|s| s.cast::<IDXGISwapChain3>())
-                }),
+            // Else through Streamline's proxies where it is there, which
+            // shows the frames DLSS generates.
+            let proxied = match &intel {
+                Some(_) => None,
+                None => {
+                    crate::streamline::swap_chain_factory(&factory).and_then(|(proxy, queue)| {
+                        proxy
+                            .CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None)
+                            .and_then(|s| s.cast::<IDXGISwapChain3>())
+                            .inspect_err(|e| {
+                                tracing::warn!(error = %e, "Streamline: no swap chain through it");
+                            })
+                            .ok()
+                    })
+                }
             };
             let swap_chain = match proxied {
-                Some(Ok(swap_chain)) => {
-                    if !crate::xefg::presents() {
-                        crate::skodar::swap_chain_made(true, None);
-                    }
-                    swap_chain
-                }
-                made => {
-                    if let Some(Err(e)) = &made {
-                        crate::skodar::swap_chain_made(false, Some(e));
-                    }
-                    factory
+                Some(swap_chain) => swap_chain,
+                None => crate::streamline::swap_chain_of_another(match intel {
+                    Some(swap_chain) => swap_chain,
+                    None => factory
                         .CreateSwapChainForHwnd(
                             &self.queues[crate::queues::GRAPHICS],
                             hwnd,
@@ -10638,8 +10693,8 @@ impl Host {
                             None,
                             None,
                         )?
-                        .cast::<IDXGISwapChain3>()?
-                }
+                        .cast::<IDXGISwapChain3>()?,
+                }),
             };
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
@@ -10654,6 +10709,23 @@ impl Host {
             if let Err(e) = associated {
                 tracing::warn!(error = %e, "window: DXGI still handles Alt+Enter (its full-screen state shows nothing)");
             }
+            Ok(swap_chain)
+        }
+    }
+
+    fn presenter(
+        &self,
+        width: u32,
+        height: u32,
+        format: DXGI_FORMAT,
+    ) -> windows::core::Result<Presenter> {
+        let hwnd = match title_window() {
+            Some(hwnd) => hwnd,
+            None => window(width, height)?,
+        };
+        let swap_chain = self.swap_chain(hwnd, width, height, format)?;
+        // SAFETY: a message to our window.
+        unsafe {
             SHOWN_IN.store(hwnd.0 as usize, Ordering::Release);
             // `TEMPO_DISPLAY_MODE=borderless` (options.ini `display_mode`): the window starts as a borderless
             // window over its monitor, as Alt+Enter makes it; Alt+Enter switches back (larp-dilih's

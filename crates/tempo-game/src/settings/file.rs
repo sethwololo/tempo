@@ -193,6 +193,10 @@ const RENAMED: &[(&str, &str, &str)] = &[
     ("rt_reflection_rays", "full", "1 a pixel"),
     ("vehicle_camera", "title's", "the game's"),
     ("ds_triggers", "auto", "on"),
+    // DLSS's frame generation is Streamline's, whatever it was called.
+    ("frame_generator", "skodar", "dlss"),
+    ("frame_generator", "streamline", "dlss"),
+    ("frame_generator", "4", "dlss"),
     ("console", "pc (experimental)", "series x"),
     ("console", "devkit (experimental)", "series x"),
 ];

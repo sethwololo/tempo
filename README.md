@@ -43,7 +43,7 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
 3. **Open `tempo-launcher.exe`.** If Windows says *"Windows protected your PC"*, click *More info*,
    then *Run anyway* (the program is not signed).
 4. **Get the components** (recommended): under *System > Components*, install the DirectX 12 Agility
-   SDK, and the upscaler of your card: NVIDIA DLSS and NVIDIA Streamline (for frame generation),
+   SDK, and the upscaler of your card: NVIDIA Streamline (DLSS, frame generation and Reflex),
    AMD FidelityFX, or Intel XeSS (which works on any card). With a PlayStation controller, install
    SDL3 too. Each comes straight from its maker and is checked before it is used.
 5. **Choose the game**: on the *Play* page, click *Browse…* and pick the game's program in the
@@ -183,8 +183,8 @@ changes while the game runs, from the launcher or the F10 menu:
 | HDR tone mapper | *The game's*, or *RenoDRT*: shadows and mid tones stay the game's and highlights go up to the HDR peak brightness. With the game's own, a brightness under 50 also dims the highlights (at 25 they end under half the peak). |
 | *More options* under HDR | Contrast, highlights, shadows, black floor, saturation and highlight saturation under either tone mapper; blowout, hue correction and white clip under RenoDRT. Each does nothing at its default. |
 
-DLSS, DLSS frame generation, LumaSharpen and Vibrance were measured in HDR and work as in SDR;
-the other upscalers and frame generators have not been seen in HDR yet. What the game does in
+Every upscaler (DLSS with and without Ray Reconstruction, FSR, XeSS, the game's), every sharpener,
+Vibrance and every frame generator were measured in HDR and work as in SDR. What the game does in
 HDR, and the numbers measured, are in [docs/notes/hdr.md](docs/notes/hdr.md).
 
 ### Components
@@ -195,8 +195,7 @@ Authenticode signature (where its maker signs it), and put in a folder beside `t
 | Folder | What | Without it |
 | --- | --- | --- |
 | `D3D12\` | Microsoft's Agility SDK 1.620.2 (`D3D12Core.dll`, `d3d12SDKLayers.dll`, from nuget.org) | Windows' own Direct3D 12 runtime |
-| `streamline\` | NVIDIA Streamline 2.14.16 (`sl.*.dll`, `nvngx_dlssg.dll`) | no DLSS frame generation |
-| `dlss\` | NVIDIA DLSS 310.9.16 (`nvngx_dlss.dll`) | the model the driver keeps, if any |
+| `streamline\` | NVIDIA Streamline 2.14.16 (`sl.*.dll`) and its DLSS 310.9.16 models (`nvngx_*.dll`) | no DLSS, Ray Reconstruction or DLSS frame generation; Reflex is the driver's own |
 | `fsr\` | AMD FidelityFX 2.4.0 (loader, upscaler, frame generation) | no FSR |
 | `xess\` | Intel XeSS 3.0.2 (`libxess.dll`, `libxess_fg.dll`, `libxell.dll`) | no XeSS |
 | `sdl\` | SDL 3.4.22 (`SDL3.dll`, not signed: checked by its SHA-256 alone) | PlayStation controllers are not read |

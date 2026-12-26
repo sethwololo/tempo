@@ -4,14 +4,14 @@
 //! With the card idle part of each frame there is no queue in front of it to
 //! keep short, and the driver's sleep only delays the next frame. Left on
 //! without the sleep, the driver makes up for it by blocking inside
-//! `Present`, so the mode is paused with it (`NvAPI_D3D_SetSleepMode` with
-//! low latency and boost off) and given back at the frame that ends the
-//! stretch. The markers go on, and with them the driver's reports
-//! (`NvAPI_D3D_GetLatency`), which is what tells such a stretch: how long the
+//! `Present`, so the mode is paused with it (low latency and boost off) and
+//! given back at the frame that ends the stretch. The markers go on, and with
+//! them the driver's reports, which is what tells such a stretch: how long the
 //! card ran each of the last frames' work against the time from frame to
 //! frame. Frame generation, asked for or running, keeps the sleep on every
-//! tick. Through Streamline nothing of this applies: it asks for the sleep
-//! and the markers on every frame.
+//! tick. Through Streamline ([`super::Driver`]) its sleep is still called
+//! before a tick that goes without one, as NVIDIA's guide asks; with the mode
+//! off it returns at once.
 //!
 //! `TEMPO_REFLEX_CPU_SLEEP`: `auto` (the default) as above, `always` the
 //! sleep before every tick, `never` none and the mode paused from the first
@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use super::{ACTIVE, API, Api, GIVEN, LAST, Mode, REFUSED, version};
+use super::{ACTIVE, Api, Driver, GIVEN, LAST, Mode, REFUSED, version};
 
 /// `NV_LATENCY_RESULT_PARAMS_V1::FrameReport`: what the driver saw of one
 /// frame, by the number its markers carried.
@@ -56,6 +56,27 @@ struct FrameReport {
     /// From the `gpu_end` of the frame before to this one's.
     gpu_frame_us: u32,
     reserved: [u8; 120],
+}
+
+/// The reports as Streamline hands them on (`sl::ReflexReport`): the same
+/// ones, NVAPI's.
+impl From<&crate::streamline::abi::ReflexReport> for FrameReport {
+    fn from(r: &crate::streamline::abi::ReflexReport) -> Self {
+        Self {
+            frame: r.frame_id,
+            input_sample: r.input_sample_time,
+            simulation: [r.sim_start_time, r.sim_end_time],
+            submit: [r.render_submit_start_time, r.render_submit_end_time],
+            present: [r.present_start_time, r.present_end_time],
+            driver: [r.driver_start_time, r.driver_end_time],
+            os_queue: [r.os_render_queue_start_time, r.os_render_queue_end_time],
+            gpu_start: r.gpu_render_start_time,
+            gpu_end: r.gpu_render_end_time,
+            gpu_active_us: r.gpu_active_render_time_us,
+            gpu_frame_us: r.gpu_frame_time_us,
+            reserved: [0; 120],
+        }
+    }
 }
 
 impl FrameReport {
@@ -86,9 +107,34 @@ pub(super) struct LatencyResults {
 
 const REPORTS: usize = 64;
 
+impl LatencyResults {
+    /// By NVAPI (`NvAPI_D3D_GetLatency`): its status, `None` with a driver
+    /// that has no such call.
+    fn by_nvapi(&mut self, api: &Api) -> Option<i32> {
+        let latency = api.latency?;
+        self.version = version::<LatencyResults>();
+        // SAFETY: the host device and a structure of the version it names.
+        Some(unsafe { latency(api.device as *mut c_void, self) })
+    }
+
+    /// By Streamline (`slReflexGetState`): its result.
+    fn by_streamline(&mut self) -> i32 {
+        use crate::streamline::{abi, reflex};
+        let mut state = abi::ReflexState::default();
+        let code = reflex::reports(&mut state);
+        if abi::done(code) && state.latency_report_available {
+            for (ours, theirs) in self.reports.iter_mut().zip(&state.frame_report) {
+                *ours = theirs.into();
+            }
+        }
+        if abi::done(code) { 0 } else { code }
+    }
+}
+
 // The sizes and places a C++ compiler gives NVIDIA's `nvapi.h`.
 const _: () = {
     use std::mem::offset_of;
+    assert!(REPORTS == crate::streamline::abi::REFLEX_FRAME_REPORT_COUNT);
     assert!(size_of::<FrameReport>() == 240);
     assert!(offset_of!(FrameReport, simulation) == 16);
     assert!(offset_of!(FrameReport, submit) == 32);
@@ -107,7 +153,7 @@ const _: () = {
 };
 
 /// `TEMPO_REFLEX_CPU_SLEEP`: the driver's sleep while the processor limits
-/// the frame rate, through NVAPI only.
+/// the frame rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CpuSleep {
     /// None while [`CpuBound`] says so.
@@ -133,7 +179,7 @@ fn cpu_sleep_policy() -> CpuSleep {
     ))
 }
 
-/// Whether a tick sleeps through NVAPI. `held`: frame generation paces the
+/// Whether a tick sleeps. `held`: frame generation paces the
 /// frames by this sleep, so it stays in every policy.
 const fn should_sleep(policy: CpuSleep, cpu_bound: bool, held: bool) -> bool {
     held || match policy {
@@ -163,8 +209,8 @@ impl Pacing {
 
 fn sleep_held() -> bool {
     Pacing {
-        generating: crate::dlssfg::running().is_some(),
-        asked: crate::dlssfg::asked() != 0,
+        generating: crate::framegen::running().is_some(),
+        asked: crate::framegen::asked() != 0,
         xess: crate::xefg::on(),
     }
     .holds()
@@ -231,7 +277,7 @@ enum Unread {
     /// Not asked yet.
     Not,
     NoFunction,
-    /// NVAPI's status.
+    /// NVAPI's status or Streamline's result.
     Refused(i32),
     /// Too few frames finished since the mode was turned on.
     Few,
@@ -548,7 +594,7 @@ impl Pace {
         self.stamp.presented = self.stamp.presented.max(frame);
     }
 
-    /// Whether ticks sleep through NVAPI now ([`should_sleep`]), with the
+    /// Whether ticks sleep now ([`should_sleep`]), with the
     /// driver's low latency mode paused while they do not and back, with
     /// `boost`, when they do. No mode is given by that: the generation
     /// stays, so the readings and the verdict that led here go on.
@@ -557,10 +603,17 @@ impl Pace {
     ///
     /// A call the driver refused is made again at the next tick. Until then
     /// the sleep goes by the mode the driver really has.
-    fn pace(&mut self, api: &Api, boost: bool, policy: CpuSleep, verdict: u64, held: bool) -> bool {
+    fn pace(
+        &mut self,
+        driver: Driver,
+        boost: bool,
+        policy: CpuSleep,
+        verdict: u64,
+        held: bool,
+    ) -> bool {
         let sleeps = should_sleep(policy, cpu_bound_in(verdict, self.stamp.generation), held);
         if self.active && sleeps == self.paused {
-            if api.give_mode(sleeps, sleeps && boost) == 0 {
+            if driver.give_mode(sleeps, sleeps && boost) == 0 {
                 self.paused = !sleeps;
             } else {
                 REFUSED.fetch_add(1, Relaxed);
@@ -637,7 +690,7 @@ impl Watch {
     /// again after it, and a reading from across a change is dropped.
     fn frame(
         &mut self,
-        api: &Api,
+        driver: Driver,
         load: Load,
         held: bool,
         stamp: impl Fn() -> Stamp,
@@ -647,7 +700,7 @@ impl Watch {
             self.reset(now.generation, now.since);
         }
         if self.due() {
-            self.read(api, now.presented);
+            self.read(driver, now.presented);
             let after = stamp();
             if self.generation != after.generation {
                 self.reset(after.generation, after.since);
@@ -667,17 +720,18 @@ impl Watch {
     }
 
     /// Reads the reports, with `presented` as the last frame presented.
-    fn read(&mut self, api: &Api, presented: u64) {
-        let Some(latency) = api.latency else {
+    fn read(&mut self, driver: Driver, presented: u64) {
+        // Nothing of an earlier call is taken for this one's.
+        self.results.reports.fill(FrameReport::ZERO);
+        let before = Instant::now();
+        let status = match driver {
+            Driver::Nvapi(api) => self.results.by_nvapi(api),
+            Driver::Streamline => Some(self.results.by_streamline()),
+        };
+        let Some(status) = status else {
             self.reading = Err(Unread::NoFunction);
             return;
         };
-        // Nothing of an earlier call is taken for this one's.
-        self.results.reports.fill(FrameReport::ZERO);
-        self.results.version = version::<LatencyResults>();
-        let before = Instant::now();
-        // SAFETY: the host device and a structure of the version it names.
-        let status = unsafe { latency(api.device as *mut c_void, &mut self.results) };
         let us = before.elapsed().as_micros() as u64;
         self.read_us += us;
         self.read_longest_us = self.read_longest_us.max(us);
@@ -710,18 +764,10 @@ const fn cpu_bound_in(verdict: u64, generation: u64) -> bool {
     generation != 0 && verdict == generation
 }
 
-/// Whether [`CpuBound`] has a say in the sleep: with the mode on, through
-/// NVAPI and in the automatic policy.
-const fn follows_cpu_bound(active: bool, streamline: bool, policy: CpuSleep) -> bool {
-    active && !streamline && matches!(policy, CpuSleep::Auto)
-}
-
-fn follows_cpu_bound_now() -> bool {
-    follows_cpu_bound(
-        ACTIVE.load(Relaxed),
-        crate::streamline::active() || crate::skodar::reflex_ready(),
-        cpu_sleep_policy(),
-    )
+/// Whether [`CpuBound`] has a say in the sleep: with the mode on and in the
+/// automatic policy.
+fn follows_cpu_bound() -> bool {
+    ACTIVE.load(Relaxed) && cpu_sleep_policy() == CpuSleep::Auto
 }
 
 /// A frame of the title's was presented, with `present_us` inside the swap
@@ -739,18 +785,13 @@ fn frame_load(load: Load) {
         return;
     }
     let mut watch = WATCH.lock().unwrap_or_else(PoisonError::into_inner);
-    let api = if follows_cpu_bound_now() {
-        API.get().and_then(|api| api.as_ref().ok())
-    } else {
-        None
-    };
-    let Some(api) = api else {
+    let Some(driver) = super::driver().filter(|_| follows_cpu_bound()) else {
         CPU_BOUND.store(0, Relaxed);
         watch.reset(0, LAST.load(Relaxed));
         return;
     };
     // Lock order: [`WATCH`], then [`Pace`].
-    let Some(change) = watch.frame(api, load, sleep_held(), || pace().stamp) else {
+    let Some(change) = watch.frame(driver, load, sleep_held(), || pace().stamp) else {
         return;
     };
     CPU_BOUND.store(
@@ -763,7 +804,7 @@ fn frame_load(load: Load) {
     );
     // Now, not at the next tick: a busy card has its low latency mode back
     // for the frames already on their way.
-    sleeps_now(api);
+    sleeps_now(driver);
     let reading = watch.reading;
     let present_us = watch.bound.present_us();
     match change {
@@ -785,13 +826,13 @@ fn frame_load(load: Load) {
 }
 
 /// [`Pace::pace`] as things stand: whether the ticks sleep.
-pub(super) fn sleeps_now(api: &Api) -> bool {
+pub(super) fn sleeps_now(driver: Driver) -> bool {
     let held = sleep_held();
     let mut pace = pace();
     // [`super::give`] changes it under this lock.
     let boost = GIVEN.load(Relaxed) == Mode::Boost as u8;
     pace.pace(
-        api,
+        driver,
         boost,
         cpu_sleep_policy(),
         CPU_BOUND.load(Relaxed),
@@ -802,7 +843,7 @@ pub(super) fn sleeps_now(api: &Api) -> bool {
 /// The log's line of what the automatic policy went by since the last
 /// (`unslept`: the ticks that went without the sleep).
 pub(super) fn line(unslept: u64) {
-    if !follows_cpu_bound_now() {
+    if !follows_cpu_bound() {
         return;
     }
     let mut watch = WATCH.lock().unwrap_or_else(PoisonError::into_inner);
@@ -853,18 +894,6 @@ mod tests {
             should_sleep(CpuSleep::Always, true, false)
                 && !should_sleep(CpuSleep::Never, false, false)
         );
-    }
-
-    #[test]
-    fn only_nvapi_in_the_automatic_policy_follows_the_cpu_limit() {
-        assert!(follows_cpu_bound(true, false, CpuSleep::Auto));
-        for policy in [CpuSleep::Auto, CpuSleep::Always, CpuSleep::Never] {
-            // Streamline needs its sleep on every frame.
-            assert!(!follows_cpu_bound(true, true, policy));
-            assert!(!follows_cpu_bound(false, false, policy));
-        }
-        assert!(!follows_cpu_bound(true, false, CpuSleep::Always));
-        assert!(!follows_cpu_bound(true, false, CpuSleep::Never));
     }
 
     #[test]
@@ -1154,7 +1183,7 @@ mod tests {
     /// newest report is `newest`, at a fifth of the card's time.
     fn present(w: &mut Watch, stamp: Stamp, n: u64, newest: u64) -> Option<Change> {
         TELLS.set((newest, 5_000));
-        w.frame(&told(), FREE, false, || Stamp {
+        w.frame(Driver::Nvapi(&told()), FREE, false, || Stamp {
             presented: n,
             ..stamp
         })
@@ -1231,7 +1260,7 @@ mod tests {
         // The first frame at which the reports are read again.
         assert_eq!(w.next, 0);
         let asked = std::cell::Cell::new(0);
-        let change = w.frame(&told(), FREE, false, || {
+        let change = w.frame(Driver::Nvapi(&told()), FREE, false, || {
             asked.set(asked.get() + 1);
             if asked.get() == 1 {
                 Stamp {
@@ -1310,7 +1339,13 @@ mod tests {
         }
 
         fn pace(&mut self, policy: CpuSleep, held: bool) -> bool {
-            self.p.pace(&told(), self.boost, policy, self.verdict, held)
+            self.p.pace(
+                Driver::Nvapi(&told()),
+                self.boost,
+                policy,
+                self.verdict,
+                held,
+            )
         }
 
         /// Presents the next frame with the one before it reported.
@@ -1319,7 +1354,7 @@ mod tests {
             self.last += 1;
             self.p.presented(self.last);
             let stamp = self.p.stamp;
-            let change = self.w.frame(&told(), load, false, || stamp);
+            let change = self.w.frame(Driver::Nvapi(&told()), load, false, || stamp);
             if let Some(change) = change {
                 self.verdict = if change == Change::Begins {
                     self.w.generation
@@ -1539,14 +1574,14 @@ mod tests {
             latency: None,
         };
         let mut w = Watch::new();
-        w.read(&api, 200);
+        w.read(Driver::Nvapi(&api), 200);
         assert_eq!((w.reading, w.readings), (Err(Unread::NoFunction), 0));
         api.latency = Some(refuses);
-        w.read(&api, 200);
+        w.read(Driver::Nvapi(&api), 200);
         assert_eq!(w.reading, Err(Unread::Refused(-9)));
         // What the refused call left is not taken for the next one's.
         api.latency = Some(empty);
-        w.read(&api, 200);
+        w.read(Driver::Nvapi(&api), 200);
         assert_eq!(w.reading, Err(Unread::Few));
         assert_eq!((w.readings, w.usable), (2, 0));
     }
@@ -1818,7 +1853,7 @@ mod tests {
                 };
                 changes.extend(
                     self.w
-                        .frame(&api, FREE, false, stamp)
+                        .frame(Driver::Nvapi(&api), FREE, false, stamp)
                         .map(|change| (n, change)),
                 );
                 let (gpu_frame_us, gpu_active_us) = of(n);

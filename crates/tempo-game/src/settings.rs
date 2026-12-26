@@ -101,9 +101,10 @@ pub enum Target {
     /// A dial of one of them alone, each in its own range.
     SharpenerDial(SharpenerDial),
     /// The pictures frame generation makes to each of the title's frames
-    /// (`tempo_gpu::dlssfg`): 0 none, 1 to 3.
+    /// (`tempo_gpu::framegen`): 0 none, 1 to 3.
     FrameGeneration,
-    /// What generates them (`tempo_gpu::dlssfg`): 0 what fits the card, 1 DLSS, 2 FSR.
+    /// What generates them (`tempo_gpu::framegen`): 0 what fits the card, 1 DLSS, 2 FSR,
+    /// 3 MVFG, 5 XeSS.
     FrameGenerator,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`tempo_gpu::cardmem` `ask_texture_drop`): 0 to 2.
@@ -1007,14 +1008,13 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "frame_generator",
         label: "Generator",
-        about: "Auto is DLSS on an RTX 40 or 50 and FSR on the others. MVFG is tempo's own, for any card. XeSS is installed on the System page. XeSS and Skodar (DLSS through NVIDIA Streamline) are taken at the next start.",
+        about: "Auto is DLSS on an RTX 40 or 50 and FSR on the others. MVFG is tempo's own, for any card. XeSS is installed on the System page and taken at the next start.",
         target: Target::FrameGenerator,
         choices: &[
             c("auto", 0.0),
             c("dlss", 1.0),
             c("fsr", 2.0),
             c("mvfg", 3.0),
-            c("skodar", 4.0),
             c("xess", 5.0),
         ],
         when: When::Now,
@@ -1357,7 +1357,7 @@ pub const SETTINGS: &[Setting] = &[
     launch(
         "sr_model",
         "DLSS model",
-        "Auto takes M, and K for DLAA.",
+        "Auto is NVIDIA's choice for the mode: K, or M at half the size and L at a third.",
         "TEMPO_DLSS_PRESET",
         "auto",
         &[v("auto", 0.0, ""), c("k", 11.0), c("l", 12.0), c("m", 13.0)],
@@ -1369,14 +1369,6 @@ pub const SETTINGS: &[Setting] = &[
         "TEMPO_DLSS_RR_PRESET",
         "auto",
         &[v("auto", 0.0, ""), c("d", 4.0), c("e", 5.0), c("f", 6.0)],
-    ),
-    launch(
-        "fg_backend",
-        "DLSS through",
-        "How DLSS's frame generation reaches the card: directly, or through NVIDIA Streamline, whose files go in a streamline folder beside tempo.exe.",
-        "TEMPO_FG_BACKEND",
-        "native",
-        &[v("native", 0.0, ""), c("streamline", 1.0)],
     ),
     launch(
         "rt_reflection_rays",

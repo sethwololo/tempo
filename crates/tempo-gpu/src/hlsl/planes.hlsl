@@ -88,6 +88,11 @@ float4 fetch(Texture2D<float4> t, float2 uv) {
 float4 texel(Corner c) : SV_Target {
     return adjust_plane(fetch(plane, c.uv), exposure_mul, flags);
 }
+// How much the plane hides of the picture under it, in every channel: the target has the first alone,
+// the blend state reads the last.
+float4 opacity(Corner c) : SV_Target {
+    return saturate(fetch(plane, c.uv).a).xxxx;
+}
 // TEMPO_PLANE_COMPOSITE=1: the scene plane and the interface plane over it in one draw. The scene is
 // rounded to the back buffer's levels first (flags & 4: 10 bits), as the two draws round it when the
 // first writes the target, and the interface is blended as the second draw's blend state blends it.

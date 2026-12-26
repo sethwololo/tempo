@@ -67,7 +67,6 @@ pub fn shown(text: &str) -> String {
         "nis" | "cas" | "rcas" => text.to_uppercase(),
         "lumasharpen" => "LumaSharpen".to_owned(),
         "playstation" => "PlayStation".to_owned(),
-        "streamline" => "Streamline".to_owned(),
         "series x" => "Series X".to_owned(),
         "series s" => "Series S".to_owned(),
         // (the movies': not the button that starts the game)

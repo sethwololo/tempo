@@ -289,8 +289,6 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .ok()
             .filter(|r| (1..=1000).contains(r))
             .map(f64::from),
-        // The tempo-framegen build's name for Skodar.
-        Target::FrameGenerator if text.trim().eq_ignore_ascii_case("streamline") => Some(5.0),
         // One of the option's own values, by its text, or its number; off
         // also leaves the title's upscaler unhooked
         // (`tempo_gpu::upscale::wanted`).
@@ -402,7 +400,7 @@ fn ours(def: &Setting, value: Option<f64>) {
             _ => Mode::On,
         }),
         Target::FrameGeneration => {
-            tempo_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
+            tempo_gpu::framegen::ask(value.unwrap_or(0.0) as u32);
         }
         Target::Upscaler => tempo_gpu::upscale::ask_upscaler(value.map(|v| v as u32)),
         Target::RayReconstruction => tempo_gpu::upscale::ask_rr(value == Some(1.0)),
@@ -453,7 +451,7 @@ fn ours(def: &Setting, value: Option<f64>) {
                 Overlay::Opacity => perf::ask_opacity(value.unwrap_or(0.75) as f32),
             }
         }
-        Target::FrameGenerator => tempo_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
+        Target::FrameGenerator => tempo_gpu::framegen::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => tempo_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::Vsync => tempo_gpu::ask_vsync(value == Some(1.0)),
@@ -478,7 +476,7 @@ fn ours_status(def: &Setting) -> String {
         // The one option given at the launch that can say how it stands.
         Target::Launch { .. } if def.key == "hdr" => tempo_gpu::hdr::status(),
         Target::Reflex => tempo_gpu::reflex::status(),
-        Target::FrameGeneration => tempo_gpu::dlssfg::status(),
+        Target::FrameGeneration => tempo_gpu::framegen::status(),
         Target::Upscaler | Target::UpscalerScale => tempo_gpu::upscale::status(),
         Target::RayReconstruction => tempo_gpu::upscale::rr_status(),
         Target::Sharpener => tempo_gpu::sharpen::status(),
@@ -488,7 +486,7 @@ fn ours_status(def: &Setting) -> String {
         {
             tempo_theme::text::tr("status.not_in_this_version").to_owned()
         }
-        Target::FrameGenerator => tempo_gpu::dlssfg::status(),
+        Target::FrameGenerator => tempo_gpu::framegen::status(),
         Target::TextureDetail => tempo_gpu::cardmem::texture_drop_status(),
         _ => String::new(),
     }

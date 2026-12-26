@@ -344,7 +344,7 @@ fn batch_take(this: This, lists: &[This]) -> bool {
     batch.executes += 1;
     batch.last = Some(std::time::Instant::now());
     BATCH_STATS[B_EXECUTES].fetch_add(1, Ordering::Relaxed);
-    crate::dlssfg::submitted(lists);
+    crate::framegen::submitted(lists);
     BATCH_PENDING.store(true, Ordering::Release);
     if batch.lists >= BATCH_MOST {
         send_batch(&mut batch, F_SIZE);
@@ -534,7 +534,7 @@ fn submit_cut(this: This, lists: &[This]) {
     // An upscaler dispatch among them is the one the next present's frame
     // generation goes by, whether its list runs now or is held at a wait:
     // the present runs what the queues still hold before it shows anything.
-    crate::dlssfg::submitted(lists);
+    crate::framegen::submitted(lists);
     if first < lists.len() {
         let parts = crate::list::detach_parts(&lists[first..]);
         static SEEN: AtomicU64 = AtomicU64::new(0);
@@ -581,7 +581,7 @@ fn submit_behind(this: This, lists: &[This]) {
     };
     // An upscaler dispatch among them goes with the submission: the present
     // that takes its inputs is the line's too.
-    let inputs = crate::dlssfg::taken(lists);
+    let inputs = crate::framegen::taken(lists);
     crate::behind::submit(this as usize, head, parts, inputs);
 }
 
@@ -998,7 +998,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             let late = crate::list::detach_late(lists);
             _par.translated();
             // (An upscaler dispatch is recorded at the title's call, so its inputs are there.)
-            let inputs = crate::dlssfg::taken(lists);
+            let inputs = crate::framegen::taken(lists);
             crate::behind::submit_late(this as usize, late, inputs);
             return;
         }

@@ -64,13 +64,22 @@ const VIEWS: u32 = 64;
 /// What the planes are drawn with: the heap of their views, the root
 /// signature, and a pipeline for each back buffer format, blending or not
 /// (`None`: the host refused).
-/// What a draw of [`record_draw`] paints: one plane in place of the target, one blended over it, or the
-/// scene and interface planes in one draw ([`record_composite`]).
+/// What a draw of [`record_draw`] paints: one plane in place of the target, one blended over it, the
+/// scene and interface planes in one draw ([`record_composite`]), or how much one hides of what is under
+/// it ([`record_opacity`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Paint {
     Video,
     Overlay,
     Composite,
+    Opacity,
+}
+
+impl Paint {
+    /// A plane laid over what the target holds, by its alpha.
+    fn over(self) -> bool {
+        matches!(self, Paint::Overlay | Paint::Opacity)
+    }
 }
 
 struct Pass {
@@ -246,10 +255,14 @@ impl Pass {
         root: &ID3D12RootSignature,
     ) -> windows::core::Result<ID3D12PipelineState> {
         let vs = crate::hlsl::program!("planes.corner", SOURCE, "corner", "vs_5_1")?;
-        let ps = if paint == Paint::Composite {
-            crate::hlsl::program!("planes.composite", SOURCE, "composite", "ps_5_1")
-        } else {
-            crate::hlsl::program!("planes.texel", SOURCE, "texel", "ps_5_1")
+        let ps = match paint {
+            Paint::Composite => {
+                crate::hlsl::program!("planes.composite", SOURCE, "composite", "ps_5_1")
+            }
+            Paint::Opacity => crate::hlsl::program!("planes.opacity", SOURCE, "opacity", "ps_5_1"),
+            Paint::Video | Paint::Overlay => {
+                crate::hlsl::program!("planes.texel", SOURCE, "texel", "ps_5_1")
+            }
         }?;
         let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE {
             pShaderBytecode: bytes.as_ptr().cast(),
@@ -257,7 +270,7 @@ impl Pass {
         };
         let mut blending = D3D12_BLEND_DESC::default();
         blending.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
-            BlendEnable: (paint == Paint::Overlay).into(),
+            BlendEnable: paint.over().into(),
             SrcBlend: D3D12_BLEND_ONE,
             DestBlend: D3D12_BLEND_INV_SRC_ALPHA,
             BlendOp: D3D12_BLEND_OP_ADD,
@@ -298,54 +311,61 @@ impl Pass {
     }
 }
 
+/// A part of a texture, in whole pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Part {
+    pub at: [u32; 2],
+    pub size: [u32; 2],
+}
+
+impl Part {
+    /// All of one of `size`.
+    pub(crate) fn whole(size: [u32; 2]) -> Part {
+        Part { at: [0; 2], size }
+    }
+}
+
+/// The part of a back buffer of `buf` the title's picture is drawn in, for a window whose client area
+/// is `win`: the buffer is stretched over the window, so in one of another shape (1920x1200, 3440x1440)
+/// two of its sides are left black for the picture to keep its own (Issue #22). All of it where the
+/// shapes are within 1 % of each other.
+fn picture_part_for(buf: [u32; 2], win: [u32; 2]) -> Part {
+    let whole = Part::whole(buf);
+    if buf.contains(&0) || win.contains(&0) {
+        return whole;
+    }
+    let shape = |size: [u32; 2]| size[0] as f32 / size[1] as f32;
+    let wider = shape(win) / shape(buf);
+    if (wider - 1.0).abs() < 0.01 {
+        return whole;
+    }
+    // The axis with the black sides, and how much of it the picture takes.
+    let (axis, share) = if wider > 1.0 {
+        (0, 1.0 / wider)
+    } else {
+        (1, wider)
+    };
+    let side = (buf[axis] as f32 * (1.0 - share) * 0.5).round() as u32;
+    let mut part = whole;
+    part.at[axis] = side;
+    part.size[axis] = buf[axis] - 2 * side;
+    part
+}
+
+/// As [`picture_part_for`], in the window as it is now; all of the buffer under `TEMPO_STRETCH=1`.
+pub(crate) fn picture_part(buf: [u32; 2]) -> Part {
+    if tempo_switch::flag!("TEMPO_STRETCH") {
+        return Part::whole(buf);
+    }
+    crate::host::shown_client_size().map_or(Part::whole(buf), |win| picture_part_for(buf, win))
+}
+
 /// Records into `list`, a list of the layer's own, the draw of `plane`
 /// over all of `back`: `back` a render target of `size` and `format`,
 /// `plane` readable by pixel shaders and viewed as `viewed`; blended over
 /// what `back` holds (`blend`) or in place of it. The draw sets the list's
 /// descriptor heap, root signature, pipeline, target, viewport, scissor
 /// and topology and puts none of them back. False if nothing was drawn.
-/// Computes an aspect-preserving viewport inside `buf` (`[buf_w, buf_h]`) for a window
-/// client size `win` (`[win_w, win_h]`) so DWM's stretch onto 16:10 (`1920x1200`),
-/// 21:9 (`3440x1440`), or 32:9 (`5120x1440`) monitors produces unstretched square pixels
-/// with black letterbox/pillarbox bars (Issue #22). Returns `None` when the aspect ratio
-/// already matches within 1% (all 16:9 monitors) or when `TEMPO_STRETCH=1` is set.
-fn aspect_viewport_for(buf: [u32; 2], win: [u32; 2]) -> Option<D3D12_VIEWPORT> {
-    if buf[0] == 0 || buf[1] == 0 || win[0] == 0 || win[1] == 0 {
-        return None;
-    }
-    let buf_ar = buf[0] as f32 / buf[1] as f32;
-    let win_ar = win[0] as f32 / win[1] as f32;
-    if (win_ar - buf_ar).abs() / buf_ar < 0.01 {
-        return None;
-    }
-    let (bw, bh) = (buf[0] as f32, buf[1] as f32);
-    let (x, y, w, h) = if win_ar < buf_ar {
-        // Taller monitor (e.g. 1920x1200 16:10): letterbox top & bottom.
-        let h = bh * (win_ar / buf_ar);
-        (0.0, (bh - h) * 0.5, bw, h)
-    } else {
-        // Wider monitor (e.g. 3440x1440 21:9, 5120x1440 32:9): pillarbox left & right.
-        let w = bw * (buf_ar / win_ar);
-        ((bw - w) * 0.5, 0.0, w, bh)
-    };
-    Some(D3D12_VIEWPORT {
-        TopLeftX: x,
-        TopLeftY: y,
-        Width: w,
-        Height: h,
-        MinDepth: 0.0,
-        MaxDepth: 1.0,
-    })
-}
-
-pub(crate) fn aspect_viewport(buf: [u32; 2]) -> Option<D3D12_VIEWPORT> {
-    if tempo_switch::flag!("TEMPO_STRETCH") {
-        return None;
-    }
-    let win = crate::host::shown_client_size()?;
-    aspect_viewport_for(buf, win)
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record(
     host: &crate::host::Host,
@@ -359,6 +379,20 @@ pub(crate) fn record(
 ) -> bool {
     let paint = if blend { Paint::Overlay } else { Paint::Video };
     record_draw(host, list, back, size, format, (plane, viewed), None, paint)
+}
+
+/// As [`record`] of a plane blended over `target`, but of its alpha alone: `target`, of one channel and
+/// cleared before the first plane, then holds how much the planes hide of the picture under them.
+pub(crate) fn record_opacity(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    target: &ID3D12Resource,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: Surface<'_>,
+) -> bool {
+    let paint = Paint::Opacity;
+    record_draw(host, list, target, size, format, plane, None, paint)
 }
 
 type Surface<'a> = (&'a ID3D12Resource, DXGI_FORMAT);
@@ -442,7 +476,7 @@ fn record_draw(
     let Some(pipeline) = pass.pipeline(&host.device, format, paint, root) else {
         return false;
     };
-    let blend = paint == Paint::Overlay;
+    let blend = paint.over();
     let slot = 2 * (pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS);
     let mut view = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: video.1,
@@ -490,21 +524,21 @@ fn record_draw(
         ) << 2);
         let constants = [exposure_mul.to_bits(), paper_white.to_bits(), flags];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
-        let window_viewport = aspect_viewport(size);
-        let mut vp = window_viewport.unwrap_or(D3D12_VIEWPORT {
-            TopLeftX: 0.0,
-            TopLeftY: 0.0,
-            Width: size[0] as f32,
-            Height: size[1] as f32,
+        let part = picture_part(size);
+        let mut vp = D3D12_VIEWPORT {
+            TopLeftX: part.at[0] as f32,
+            TopLeftY: part.at[1] as f32,
+            Width: part.size[0] as f32,
+            Height: part.size[1] as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
-        });
+        };
         if blend && fit_ui_aspect(size, video.0) {
             let width = vp.Width * (size[1] as f32 * 16.0 / 9.0) / size[0] as f32;
             vp.TopLeftX += (vp.Width - width) * 0.5;
             vp.Width = width;
         }
-        if !blend && window_viewport.is_some() {
+        if !blend && part != Part::whole(size) {
             list.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0], None);
         }
         list.OMSetRenderTargets(1, Some(&target), false, None);
@@ -531,18 +565,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn aspect_viewport_matches_16_9_and_letterboxes_16_10_and_21_9() {
-        assert!(aspect_viewport_for([3840, 2160], [1920, 1080]).is_none());
-        assert!(aspect_viewport_for([3840, 2160], [2560, 1440]).is_none());
-        // 1920x1200 (16:10): letterboxed vertically so displayed image is 1920x1080
-        let vp = aspect_viewport_for([3840, 2160], [1920, 1200]).unwrap();
-        assert_eq!(vp.TopLeftX, 0.0);
-        assert!((vp.Height - 1944.0).abs() < 0.5);
-        assert!((vp.TopLeftY - 108.0).abs() < 0.5);
-        // 3440x1440 (21:9): pillarboxed horizontally so displayed image is 2560x1440
-        let uw = aspect_viewport_for([3840, 2160], [3440, 1440]).unwrap();
-        assert_eq!(uw.TopLeftY, 0.0);
-        assert!((uw.Width - 2857.67).abs() < 1.0);
+    fn a_picture_keeps_its_shape_in_a_window_of_another() {
+        let of = |win| picture_part_for([3840, 2160], win);
+        let whole = Part::whole([3840, 2160]);
+        assert_eq!(of([1920, 1080]), whole);
+        assert_eq!(of([2560, 1440]), whole);
+        // (a pixel less for its height, as a fitted window's)
+        assert_eq!(of([2490, 1401]), whole);
+        // 16:10: above and below, 1920x1080 as shown.
+        let part = |at, size| Part { at, size };
+        assert_eq!(of([1920, 1200]), part([0, 108], [3840, 1944]));
+        // 21:9: left and right, 2560x1440 as shown.
+        assert_eq!(of([3440, 1440]), part([491, 0], [2858, 2160]));
     }
 
     #[test]
@@ -551,5 +585,6 @@ mod tests {
         assert!(crate::hlsl::fxc(SOURCE, s!("corner"), s!("vs_5_1")).is_ok());
         assert!(crate::hlsl::fxc(SOURCE, s!("texel"), s!("ps_5_1")).is_ok());
         assert!(crate::hlsl::fxc(SOURCE, s!("composite"), s!("ps_5_1")).is_ok());
+        assert!(crate::hlsl::fxc(SOURCE, s!("opacity"), s!("ps_5_1")).is_ok());
     }
 }

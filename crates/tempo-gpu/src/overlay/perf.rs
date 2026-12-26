@@ -171,7 +171,7 @@ pub fn ask_opacity(opacity: f32) {
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
 
 /// Frames shown by a present beyond the one it was given: those Streamline's
-/// frame generation adds to it (`crate::skodar`).
+/// frame generation adds to it (`crate::streamline::generation`).
 pub(crate) fn presented_more(n: u64) {
     PRESENTS.fetch_add(n, Ordering::Relaxed);
 }
@@ -576,7 +576,7 @@ mod sampler {
     impl Sampler {
         fn reading(&self) -> Reading {
             // What the swap chain was given, while frame generation runs.
-            let each = crate::dlssfg::generated_each();
+            let each = crate::framegen::generated_each();
             // (Intel's swap chain shows its own frames: the presents times what it shows to each)
             let xess = crate::xefg::status().map(|(_, shown_each)| shown_each);
             let shown = match (self.presents.front(), self.presents.back()) {

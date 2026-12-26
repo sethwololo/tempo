@@ -441,7 +441,7 @@ pub(crate) fn record(
 }
 
 /// The shader's camera words, from the matrices handed to the feature
-/// (vectors are rows, `crate::dlssfg`): the projection's scale across and
+/// (vectors are rows, `crate::framegen`): the projection's scale across and
 /// up, a padding word, then the camera's right, up and forward axes in the
 /// world, each with a fourth word. The world-to-view rotation's columns are
 /// the camera's right, up and back axes; it looks down the back axis's

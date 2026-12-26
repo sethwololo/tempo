@@ -109,6 +109,7 @@ pub fn install_for(blake3_hex: &str, base: usize) {
     if blake3_hex == BUILD {
         crate::vehicle::set_base(base);
         SCREENS.store(base, Ordering::Release);
+        tempo_gpu::framegen::set_menu(menu_covers_the_screen);
     }
     let Some(aim) =
         crate::modules::gameinput::aim_settings().or_else(crate::modules::gameinput::direct_aim)
@@ -574,6 +575,22 @@ pub fn menu_or_paused() -> Option<&'static str> {
 pub(crate) fn playing_with_pad() -> bool {
     let base = SCREENS.load(Ordering::Acquire);
     base != 0 && screen_shown(base, true).is_none()
+}
+
+/// Whether the title stands behind its pause menu, its map or its frontend, for frame generation.
+fn menu_covers_the_screen() -> bool {
+    let base = SCREENS.load(Ordering::Acquire);
+    if base == 0 || map_active() {
+        return base != 0;
+    }
+    // SAFETY: `SCREENS` is set only for the image of [`BUILD`].
+    unsafe {
+        let stopped = [UI_FRONTEND_ACTIVE, USER_PAUSE, MENU_PAUSE, SYS_PAUSE];
+        stopped.iter().any(|at| *((base + at) as *const u8) != 0)
+            || hud_table(base).is_some_and(|(entries, count)| {
+                hud_comp_visible(base, entries, count, HUD_PAUSE_MENU) == Some(true)
+            })
+    }
 }
 
 /// The title's screen that shows, for the mouse or (`pad`) the pad: the mouse aims through the

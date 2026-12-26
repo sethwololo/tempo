@@ -53,7 +53,7 @@
 //!
 //! Frame generation goes by the inputs of the upscaler dispatch last
 //! submitted before a present. They are taken at the title's call and travel
-//! with the submission (`crate::dlssfg::taken` and `given`), so the line's
+//! with the submission (`crate::framegen::taken` and `given`), so the line's
 //! present finds its own frame's and not those of a frame the title has
 //! submitted since. Reflex's markers of a present name the frame the title's
 //! submit thread was at when it called (`crate::reflex::present_called`), not
@@ -86,8 +86,8 @@ pub(crate) enum Job {
         head: Option<(Vec<crate::list::Detached>, Vec<usize>)>,
         parts: crate::list::Parts,
         /// What frame generation goes by, if an upscaler dispatch is among
-        /// the lists (`crate::dlssfg::taken`).
-        inputs: Option<crate::dlssfg::Inputs>,
+        /// the lists (`crate::framegen::taken`).
+        inputs: Option<crate::framegen::Inputs>,
         /// bandaid experiment (`crate::defer::late_on`): in place of `head`, the lists as the
         /// title's call left them, some not yet translated (`crate::list::detach_late`).
         late: Option<Box<crate::list::Late>>,
@@ -384,7 +384,7 @@ fn serve() {
                     None => head,
                 };
                 if let Some(inputs) = inputs {
-                    crate::dlssfg::given(inputs);
+                    crate::framegen::given(inputs);
                 }
                 crate::queue::line_submit(queue as This, head, parts);
                 crate::parwaits::line(false);
@@ -510,7 +510,7 @@ pub(crate) fn submit(
     queue: usize,
     head: Option<(Vec<crate::list::Detached>, Vec<usize>)>,
     parts: crate::list::Parts,
-    inputs: Option<crate::dlssfg::Inputs>,
+    inputs: Option<crate::framegen::Inputs>,
 ) {
     submit_job(Job::Submit {
         queue,
@@ -527,7 +527,7 @@ pub(crate) fn submit(
 pub(crate) fn submit_late(
     queue: usize,
     late: crate::list::Late,
-    inputs: Option<crate::dlssfg::Inputs>,
+    inputs: Option<crate::framegen::Inputs>,
 ) {
     submit_job(Job::Submit {
         queue,

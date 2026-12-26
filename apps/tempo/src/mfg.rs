@@ -1,5 +1,5 @@
 //! MFG Unlocker (github.com/dashdogy/MFG-Unlocker, a third party's `winmm.dll`; not shipped): loaded before the
-//! D3D12 device, NGX and Streamline are made, for DLSS frame generation on cards NVIDIA does not offer it on
+//! D3D12 device and Streamline are made, for DLSS frame generation on cards NVIDIA does not offer it on
 //! (RTX 20 and 30). `TEMPO_MFG_UNLOCKER=1` (options.ini `mfg_unlocker = on`) looks for it beside tempo.exe, in
 //! `mfg\` there or in the folder above, or in `%LOCALAPPDATA%\tempo\mfg\`; `TEMPO_MFG_UNLOCKER_DLL=<path>` names it.
 //! The game then asks NVIDIA's driver whether frame generation is there, and falls back to FSR frame generation by
@@ -87,7 +87,6 @@ pub fn load() {
     };
     match load_library(&dll) {
         Ok(()) => {
-            tempo_hle::dlss::mfg_unlocker(&dll.display().to_string());
             tracing::info!(path = %dll.display(), "MFG Unlocker loaded");
             println!("mfg unlocker   loaded from {}", dll.display());
         }

@@ -445,12 +445,12 @@ fn upscaler(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
         tracing::debug!("hook: {symbol} (TEMPO_UPSCALER)");
     }
     if crate::hooks::upscaler_mode(image.base(), &mode) {
-        // Frame generation goes by the upscaler dispatch's inputs.
+        // DLSS and frame generation go by the camera of the dispatch.
         crate::hooks::camera_source(hash, image.base());
         // Each generator's answer: DLSS's where Streamline is set up,
         // AMD's where its runtime loads (`tempo_hle::ffx::prepare`).
-        for line in tempo_hle::dlssfg::prepare() {
-            println!("dlss           {line}");
+        for line in tempo_hle::framegen::prepare() {
+            println!("frames         {line}");
         }
     }
     Ok(())

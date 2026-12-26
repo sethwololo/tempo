@@ -275,7 +275,7 @@ pub struct WatchedRings {
 /// The title's viewport records (`g_frame_viewports_q`), from which its
 /// post-processing pass takes the planes and the field of view it gives
 /// its upscaler: the camera of the frame being drawn, for frame generation
-/// (`tempo_gpu::dlssfg`).
+/// (`tempo_gpu::framegen`).
 #[derive(Debug, Clone, Copy)]
 pub struct Viewports {
     /// Offset in the image of the records, and the size of one.

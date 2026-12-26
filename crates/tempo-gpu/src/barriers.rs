@@ -346,6 +346,15 @@ fn side(layout: u32, access: u32, sync: u32, depth_unordered: bool) -> (u32, u32
     (layout, access, sync)
 }
 
+/// `layout` if a shader's read of a title texture is made from it on the
+/// host, else the one [`side`] gives most of them.
+pub(crate) fn read_from(layout: u32) -> u32 {
+    match layout {
+        LAYOUT_COMMON | LAYOUT_GENERIC_READ | LAYOUT_DIRECT_GENERIC_READ => layout,
+        _ => LAYOUT_GENERIC_READ,
+    }
+}
+
 /// The layout a title texture's host texture is made in for the layout the
 /// title creates it with ([`side`]'s; a texture the title creates in no
 /// layout, a member of its alias pool, in the common one: the first
@@ -2656,6 +2665,27 @@ mod tests {
             side(LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE, false),
             (LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE),
         );
+    }
+
+    #[test]
+    fn a_read_is_taken_from_the_layout_the_titles_reads_become() {
+        let (common, _, _) = side(
+            LAYOUT_SHADER_RESOURCE,
+            ACCESS_SHADER_RESOURCE,
+            SYNC_ALL,
+            false,
+        );
+        for layout in [
+            LAYOUT_UNDEFINED,
+            LAYOUT_RENDER_TARGET,
+            LAYOUT_COPY_DEST,
+            common,
+        ] {
+            assert_eq!(read_from(layout), common);
+        }
+        for layout in [LAYOUT_COMMON, LAYOUT_DIRECT_GENERIC_READ] {
+            assert_eq!(read_from(layout), layout);
+        }
     }
 
     #[test]

@@ -74,6 +74,12 @@ pub(crate) trait Runtime: Sync {
         })
     }
 
+    /// The part of the output to render at in place of `size`, where it refuses
+    /// that size for an output of `output`; `None` where it takes it.
+    fn scale_instead(&self, _size: (i32, i32), _output: (i32, i32)) -> Option<f64> {
+        None
+    }
+
     /// Its side of a context of the title's, and FidelityFX's result for it. A
     /// context is given whatever the result: one the runtime refused records
     /// nothing.
@@ -472,11 +478,13 @@ pub fn answers() -> bool {
 /// The render size on the path one of ours answers for an output of `width` x
 /// `height`: each side the scale taken, held to what the title's lighting
 /// reaches ([`held_scale`]), of the output's, to the nearest line of the
-/// title's grid ([`GRID`]) that is not past the output's.
+/// title's grid ([`GRID`]) that is not past the output's; at the scale the
+/// runtime needs instead where it refuses that size.
 pub fn render_size(width: i32, height: i32) -> (i32, i32) {
-    let asked = f64::from(f32::from_bits(taken() as u32));
+    let taken = taken();
+    let asked = f64::from(f32::from_bits(taken as u32));
     let scale = held_scale(width, height, asked);
-    let size = (render_side(width, scale), render_side(height, scale));
+    let size = sized(upscaler_of(taken), (width, height), asked);
     if scale < asked {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
@@ -488,6 +496,34 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
                 "upscaler: render size held to 4096 pixels a side, the widest the title's tiled lighting covers (said once)"
             );
         }
+    }
+    size
+}
+
+/// [`render_size`] for `upscaler` at the scale `asked`.
+pub(crate) fn sized(upscaler: Upscaler, output: (i32, i32), asked: f64) -> (i32, i32) {
+    let at = |scale| {
+        let scale = held_scale(output.0, output.1, scale);
+        (render_side(output.0, scale), render_side(output.1, scale))
+    };
+    let size = at(asked);
+    let instead = upscaler
+        .runtime()
+        .and_then(|runtime| runtime.scale_instead(size, output));
+    let Some(scale) = instead else {
+        return size;
+    };
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let size = at(scale);
+    if !SAID.swap(true, Relaxed) {
+        tracing::info!(
+            asked,
+            scale,
+            output = format_args!("{}x{}", output.0, output.1),
+            render = format_args!("{}x{}", size.0, size.1),
+            "upscaler: {} refuses the size asked for this output (said once)",
+            upscaler.name()
+        );
     }
     size
 }
@@ -970,10 +1006,10 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         RESETS.fetch_add(u64::from(frame.reset), Relaxed);
         // The frame's depth, motion vectors and camera, for the frame
         // generated at its present.
-        crate::dlssfg::dispatched(
+        crate::framegen::dispatched(
             list,
             title_list,
-            &crate::dlssfg::Dispatched {
+            &crate::framegen::Dispatched {
                 depth: frame.depth,
                 vectors: frame.vectors,
                 render: frame.render,

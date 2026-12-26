@@ -203,15 +203,37 @@ given each colour as it is coded over the peak's; NVIDIA Image Scaling has a mod
 picture in nits, which takes 80 of them as 1.0.
 Used by: `tempo_gpu::postfx` (`white_of`, `constants`), `tempo_gpu::sharpen` (`config`).
 
-## DLSS frame generation runs on the HDR10 swap chain as it does in SDR, through Streamline too
+## Upscalers, sharpeners and frame generators leave the light as it is
 
-With the HDR output on and frame generation at 2x, two frames were presented to each of the
-title's on each of the layer's three paths of DLSS frame generation: its own (NGX, told the
-colour buffers are HDR; none dropped), Streamline's (status 0) and Skodar's (switched on with
-code 0). The last two are told nothing of HDR and read the swap chain Streamline proxies. The
-frames captured hold the same light as without it (brightest 1,190 nits under RenoDRT on all
-three).
+One view held for each, a street under neon at night, 1920x1080 from a render at quality, changed while
+the title ran: the light of the frames captured (10-bit PQ, in nits) and their sharpness (the mean absolute
+Laplacian of the PQ luma, in codes), the median of the 3 to 6 frames of each step.
 
-Source: observed — 2026-12-18, RTX 4090, driver's DLSS-G, Streamline 2.14: three runs of the
-night street, the layer's log of the generator's state.
-Used by: `tempo_gpu::dlssfg`, `tempo_gpu::streamline` (no HDR mark is given there).
+| Step | Median | 99.9 % | Brightest | Sharpness |
+|---|---|---|---|---|
+| DLSS, no sharpener (at the start; after the sharpeners; after the upscalers) | 0.84; 0.97; 0.84 | 879; 881; 885 | 955 | 41.4; 42.0; 41.7 |
+| NVIDIA Image Scaling | 0.87 | 936 | 1,022 | 56.2 |
+| CAS | 0.90 | 891 | 965 | 47.6 |
+| RCAS | 0.94 | 885 | 984 | 47.6 |
+| LumaSharpen | 0.94 | 913 | 972 | 51.8 |
+| XeSS, no sharpener | 0.95 | 908 | 956 | 34.3 |
+| FSR | 0.88 | 837 | 956 | 37.9 |
+| the title's upscaler | 0.72 | 619 | 955 | 32.4 |
+| DLSS, frame generation by DLSS | 0.83; 0.85 | 884; 885 | 957 | 41.0; 41.4 |
+| the same by FSR | 0.82 | 882 | 955 | 41.0 |
+| the same by MVFG | 0.82 | 885 | 955 | 41.4 |
+| DLSS Ray Reconstruction | 0.94 | 911 | 955 | 37.3 |
+
+With the native path on, the same schedule gave the same numbers, the sharpness within 1 of these.
+
+(The median follows the scene: people and lights move in it, and it rose and fell by as much with nothing
+changed.) 1.97 to 2.00 frames were shown for each of the title's with every generator, XeSS's in a run of
+its own among them. The frames as
+the display was given them, the generated ones among them, were recorded while the camera moved, for
+DLSS's generator and FSR's: the light does not alternate between a frame of the title's and one
+generated (0.4 % at most).
+
+Source: observed — 2026-12-26, RTX 4090, Windows' HDR on, the display's peak 1400 nits: two runs of the
+same schedule and two of a drive.
+Used by: `tempo_gpu::streamline::generation` (no HDR mark is given there), `tempo_gpu::sharpen`,
+`tempo_gpu::upscale`.

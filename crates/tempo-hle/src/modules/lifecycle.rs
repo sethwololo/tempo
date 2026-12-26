@@ -284,6 +284,11 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // NVIDIA's tools ask when a message was seen, to measure the time from it
+    // to the screen (`tempo_gpu::reflex::pinged`).
+    if tempo_gpu::reflex::pinged(message) {
+        return 0;
+    }
     // A user close (close button, Alt+F4, window or taskbar menu), or another
     // program's (`taskkill`, a WM_CLOSE posted); a console title never sees
     // one. Left to the title's procedure, a WM_CLOSE destroys the window and

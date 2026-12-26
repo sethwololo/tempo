@@ -153,7 +153,7 @@ const HDR: &[Need] = &[Need::Chosen("hdr", ON)];
 const RENODRT: &[Need] = &[Need::Chosen("hdr_tonemap", &["RenoDRT"])];
 const THE_GAMES_UPSCALER: &[Need] = &[Need::Chosen("upscaler", &["the game's"])];
 /// Every upscaler of the layer's: frame generation needs one too, for the motion and the depth
-/// the title hands to it (`tempo_gpu::dlssfg`).
+/// the title hands to it (`tempo_gpu::framegen`).
 const AN_UPSCALER: &[Need] = &[Need::Chosen("upscaler", &["dlss", "fsr", "xess"])];
 const DLSS: &[Need] = &[Need::Chosen("upscaler", &["dlss"])];
 const RAY_RECONSTRUCTION: &[Need] = &[Need::Chosen("ray_reconstruction", ON)];
@@ -229,7 +229,6 @@ pub const SECTIONS: &[Section] = &[
         &[
             row("frame_generation").with(AN_UPSCALER),
             row("frame_generator").with(&[Need::Chosen("frame_generation", &["2x", "3x", "4x"])]),
-            more("fg_backend").with(&[Need::Chosen("frame_generator", &["auto", "dlss"])]),
         ],
     ),
     section(

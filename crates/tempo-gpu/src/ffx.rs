@@ -3,7 +3,7 @@
 //! (`amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`),
 //! from the folder `fsr` beside the program, or the one `TEMPO_FSR_PATH`
 //! names ([`tempo_core::vendor::FSR`]). FSR upscaling ([`crate::dlss`])
-//! and FSR frame generation ([`crate::dlssfg`]) call it through [`api`].
+//! and FSR frame generation ([`crate::framegen`]) call it through [`api`].
 //!
 //! The runtime is loaded and called by function pointer, not linked:
 //! nothing of AMD's is part of this program. Its API is the public one of

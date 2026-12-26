@@ -18,8 +18,7 @@ looks like a slip, and with what became of it where it was a switch once (`tempo
 | `TEMPO_DATA_DIR` | What the title writes and keeps: saves, settings, profiles, the launcher's choices and logs. Default: the folder chosen in the launcher (*System > Folders*, kept in `%LOCALAPPDATA%\tempo\folders.ini`), else `%LOCALAPPDATA%\tempo\data`. |
 | `TEMPO_CACHE_DIR` | What the layer derives and can make again: shader translations, pipelines, prepared programs, decoded DirectStorage data. Default: as above, else `%LOCALAPPDATA%\tempo\cache`. |
 | `TEMPO_GAME_DIR` | The title's folder, for the commands that take none on the command line. |
-| `TEMPO_STREAMLINE_DIR` | NVIDIA Streamline's files, in place of `streamline\` beside `tempo.exe` (`tempo_core::vendor`). |
-| `TEMPO_DLSS_PATH` | The DLSS model's folder, in place of `dlss\` beside `tempo.exe`. |
+| `TEMPO_STREAMLINE_DIR` | NVIDIA Streamline's files, with the DLSS models, in place of `streamline\` beside `tempo.exe` (`tempo_core::vendor`). |
 | `TEMPO_FSR_PATH` | AMD FidelityFX's folder, in place of `fsr\` beside `tempo.exe`. |
 | `TEMPO_XESS_PATH` | Intel XeSS's folder (`libxess.dll`; for its frame generation `libxess_fg.dll` and `libxell.dll`), in place of `xess\` beside `tempo.exe`. |
 | `TEMPO_SDL_PATH` | The folder of `SDL3.dll` for host pads, in place of `sdl\` beside `tempo.exe`. |
@@ -27,7 +26,6 @@ looks like a slip, and with what became of it where it was a switch once (`tempo
 | `TEMPO_SHADERS_DIR` | At build time: the local folder holding `replace\` (replacement shader sources, kept out of the repository), compiled into `target\shader-replace`. |
 | `TEMPO_AFTERMATH_PATH` | NVIDIA Aftermath's library, in place of the executable's folder (builds with the `aftermath` feature). |
 | `TEMPO_DXIL` | The `dxil.dll` that validates emitted shaders, in place of the newest Windows SDK's. |
-| `TEMPO_SKODAR_PATH`, `TEMPO_STREAMLINE_PATH` | Streamline's files for the Skodar frame generation path, before `TEMPO_STREAMLINE_DIR` and `streamline\` beside the program (`crate::skodar`). |
 | `TEMPO_MFG_UNLOCKER_DLL` | The frame generation unlocker `TEMPO_MFG_UNLOCKER=1` loads, in place of the folders it looks in (`apps/tempo/src/mfg.rs`). |
 | `TEMPO_PANEL_SHADER_NAMES` | The file of program names the panels show (default `shader-names.tsv` beside the executable). |
 | `TEMPO_PANEL_SHADER_SOURCES` | The folder of `.hlsl` files whose names the panels show for programs (default `shaders\replace` of the build tree). |
@@ -72,7 +70,6 @@ start.
 | `TEMPO_RT_YOUNG_LIGHT` | What the title's denoisers of its global illumination and of its opaque reflections take for a pixel that came into view a few frames ago. By default the mean of 16 more pixels or rays around it on the same plane, until its history is full (for its first 3 frames where the reflections have a ray a pixel). `title`: the title's own, which shows the few rays it has as grain after a cut and as smoke on a polished floor behind someone who walks (`docs/notes/rt-reflection-denoiser.md`, `docs/notes/screen-probe-history.md`). |
 | `TEMPO_CONTACT_SHADOWS` | Where the march of the lamps' contact shadows starts. By default two pixels off the surface where that is more than the title's distance. `title`: the title's own, 2 to 4 mm, which is less than a pixel on far walls and at low render resolutions: the wall shadows itself in dark dashes that jump every frame (`docs/notes/contact-shadow-start.md`). |
 | `TEMPO_RT_CACHE_CELLS` | The life of the cells of the title's irradiance cache that only the cache's own rays mark: `long` is 255 frames (the title's own, by default: 64), so what a reflection shows far away keeps its sun where the view is wide. The `rt_cache_cells` row (`docs/notes/irradiance-cache-cells.md`). |
-| `TEMPO_FG_BACKEND` | DLSS frame generation's path: the layer's own (`native`, the default) or `streamline`. |
 | `TEMPO_NO_VIGNETTE=1` | The title's darkening toward the corners left out. |
 | `TEMPO_NO_SCREEN_GRADIENT=1` | The title's dark top and bottom edges left out. |
 | `TEMPO_NO_SCREEN_OVERLAY=1` | The title's whole-screen overlay left out. |
@@ -106,7 +103,7 @@ start.
 | `TEMPO_RT_STRUCTURE_POSITIONS=0` | On NVIDIA's cards, keeps the pool's copy of each bottom level's positions for the programs that read a hit triangle. By default they read them from the ray-tracing structure itself (the driver's shader extension), where a check at start finds that it gives a known triangle: 145 MB less on the card at the balcony view, the same speed ([note](notes/host-structure-positions.md)). |
 | `TEMPO_MESH_EDGE_FLAGS=1` | A mesh primitive's corner index is read as 9 bits with an edge flag above, not as 10 bits. |
 | `TEMPO_SKIP_PIPELINES` | Pipelines with a shader of these hashes (16 hex digits, comma-separated) are not made; their draws are skipped. |
-| `TEMPO_DLSS_PRESET` | The DLSS preset: a letter or its number (default M, K for DLAA). The Display page's "DLSS model" row sets it. |
+| `TEMPO_DLSS_PRESET` | The DLSS model, by its preset: a letter from `j` to `o` or its number (by default NVIDIA's choice for each mode). The Display page's "DLSS model" row sets it. |
 | `TEMPO_DLSS_JITTER=negate` | DLSS is given the title's jitter with its sign turned. |
 | `TEMPO_DLSS_REACTIVE_MASK=0` | DLSS is not given the title's reactive mask (the mask FSR is given: where the picture follows the current frame). |
 | `TEMPO_DSTORAGE_CACHE_GB` | The most decoded DirectStorage data kept across runs (default 256). |
@@ -116,7 +113,7 @@ start.
 | `TEMPO_ONE_QUEUE=1` | The title's compute submissions run on the graphics queue, in order, to tell whether a fault needs two queues. |
 | `TEMPO_MNK_BINDINGS` | A `bindings.ini` that maps mouse and keyboard to the pad. |
 | `TEMPO_INPUT_SCRIPT` | A script of timed pad input played on slot 0, for runs nobody plays. |
-| `TEMPO_REFLEX_CPU_SLEEP` | Reflex through NVAPI while the processor limits the frame rate. `auto` (the default): the game tick goes without the driver's sleep and the driver's low latency mode is paused while the card is idle part of each frame by the driver's own reports (`crate::reflex::cpu_bound`), and both are back at the frame that finds the card busy, a wait for it, a blocked present or the frame cap; frame generation, asked for or running, keeps the sleep. `always`: the sleep before every tick, as before. `never`: no sleep, and the mode paused from the first tick. Through Streamline the sleep stays on every frame. |
+| `TEMPO_REFLEX_CPU_SLEEP` | Reflex while the processor limits the frame rate. `auto` (the default): the game tick goes without the driver's sleep and the driver's low latency mode is paused while the card is idle part of each frame by the driver's own reports (`crate::reflex::cpu_bound`), and both are back at the frame that finds the card busy, a wait for it, a blocked present or the frame cap; frame generation, asked for or running, keeps the sleep. `always`: the sleep before every tick, as before. `never`: no sleep, and the mode paused from the first tick. With Streamline the sleep is called every frame all the same, as NVIDIA asks, and does not wait while the mode is paused. |
 
 ## Diagnostics
 
@@ -128,7 +125,6 @@ start.
 | `TEMPO_D3D12_DRED` | Device-removed data: the faulting address and the command each list stopped at. |
 | `TEMPO_NAME_OBJECTS` | Host objects named, for a fault report taken outside the program. |
 | `TEMPO_AFTERMATH=<folder>` | NVIDIA Aftermath crash dumps into the folder (builds with the `aftermath` feature). |
-| `TEMPO_DLSS_LOG=1` | NGX's own log lines. |
 | `TEMPO_PIX=1` | PIX's capture libraries loaded before the device is made. With `TEMPO_CAPTURE=<folder>` too, a file named `pix` put in the folder has the frame after the next present written whole to `frame-<n>.wpix` there, for PIX or `pixtool` to replay ([note](notes/frame-replay.md)). Ray-tracing buffers are then whole and every ray-tracing structure has a buffer of its own. |
 | `TEMPO_LAYER_FXC=1` | Experiment: the layer's own passes (`tempo-gpu/src/hlsl/`) are compiled in the game by the older compiler (`D3DCompile`, DXBC), as they were, in place of the DXIL the build made of the same text with `dxc`. For telling a difference of the two compilers from one of the layer. |
 | `TEMPO_GPU_TIMING` | Each list timed on its own, slow ones logged with their commands (diagnostics). |
@@ -349,9 +345,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_RR_GLASS_BLEND` | With the `rr_glass` row on (or `TEMPO_RR_SIGNALS=glass`): the cap of the history weight of the glass's reflection resolve, as `TEMPO_RR_RT_BLEND` is the opaque one's (unset: `0.9`). For an A/B. |
 | `TEMPO_FG_HUDLESS=0` | Frame generation without the picture captured before the interface. |
 | `TEMPO_FG_PACE_MADE=0` | Generated frames paced from the title's present, as before (on: from the first generated one). |
-| `TEMPO_SLFG_CAMERA`, `TEMPO_SLFG_DILATED`, `TEMPO_SLFG_JITTERED` | DLSS frame generation's flags for camera motion and dilated or jittered vectors, `0` or `1`. |
-| `TEMPO_SKODAR_AUTO=0` | Automatic frame generation keeps the layer's own path in place of Skodar. |
-| `TEMPO_STREAMLINE_LOG=<dir>` | Streamline's log written to that folder. |
+| `TEMPO_STREAMLINE_LOG=<dir>` | Streamline's log, with NGX's lines, written to that folder in full. |
 | `TEMPO_MFG_UNLOCKER=1` | A frame generation unlocker loaded for RTX 20 and 30 cards (`mfg_unlocker`). |
 | `TEMPO_MVFG_OFF` | Rules of the motion vector fix left out for comparing, by name, comma-separated. |
 | `TEMPO_VIBRANCE_BALANCE=r,g,b` | Vibrance's weight per channel, 0 to 4 each. |

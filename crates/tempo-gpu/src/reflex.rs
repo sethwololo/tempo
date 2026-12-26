@@ -39,8 +39,12 @@
 //! A tick that builds no frame (a change of the game's state) marks a
 //! simulation whose number no present takes.
 //!
-//! The calls are NVAPI's (`nvapi64.dll`): the driver's own on Windows, and
-//! under Proton dxvk-nvapi's, which hands them to vkd3d-proton's low latency
+//! The calls are Streamline's ([`crate::streamline`]) where it is there:
+//! DLSS frame generation takes only the sleep and the markers made through
+//! it, on every frame, and does not run without the mode, which is on while
+//! it is chosen whatever is asked for. Without it they are NVAPI's
+//! (`nvapi64.dll`), made while the mode is on: the driver's own on Windows,
+//! and under Proton dxvk-nvapi's, which hands them to vkd3d-proton's low latency
 //! device (`VK_NV_low_latency2`). dxvk-nvapi numbers the frames anew in the
 //! order it first sees each; vkd3d-proton takes the number 0 as none,
 //! expects the presents' numbers to rise, and gives each submission the
@@ -54,8 +58,7 @@
 //! the card to keep short, and the driver's sleep only delays the next
 //! frame. [`cpu_bound`] tells such stretches by the card's idle time, and
 //! the tick then goes without the sleep, with the driver's low latency mode
-//! paused. Only NVAPI allows that: Streamline asks for the sleep and the
-//! markers on every frame.
+//! paused.
 //!
 //! The mode is asked for ([`set`]: off, on, or on with boost, which also
 //! holds the card at its highest clock whatever the load) by the layer's
@@ -139,6 +142,9 @@ enum Kind {
     SubmitEnd = 3,
     PresentStart = 4,
     PresentEnd = 5,
+    /// Streamline's alone: the frame that takes the input NVIDIA's overlay
+    /// times ([`pinged`]).
+    Ping = crate::streamline::abi::PC_LATENCY_PING,
 }
 
 struct Api {
@@ -199,38 +205,79 @@ pub fn status() -> String {
     }
 }
 
-/// Where the calls go: Streamline's where it is set up
-/// (`crate::streamline`: DLSS frame generation needs Reflex to go through
-/// it), else NVAPI's.
+/// Where the calls go.
 #[derive(Clone, Copy)]
-enum Backend {
-    Nvapi(&'static Api),
+enum Driver<'a> {
+    Nvapi(&'a Api),
     Streamline,
-    /// Streamline's Reflex and PCL as Skodar loaded them (`crate::skodar`).
-    Skodar,
 }
 
-/// The calls while the mode is on. A change of what is asked for is given
-/// to the driver first.
-fn api() -> Option<Backend> {
-    let wanted = WANTED.load(Relaxed);
+impl Driver<'_> {
+    /// Gives the driver its low latency mode: 0 where it took it, else
+    /// NVAPI's status or Streamline's result.
+    fn give_mode(self, low_latency: bool, boost: bool) -> i32 {
+        match self {
+            Driver::Nvapi(api) => api.give_mode(low_latency, boost),
+            Driver::Streamline => {
+                use crate::streamline::{abi, reflex};
+                let code = reflex::mode(match (low_latency, boost) {
+                    (false, _) => abi::REFLEX_OFF,
+                    (true, false) => abi::REFLEX_LOW_LATENCY,
+                    (true, true) => abi::REFLEX_LOW_LATENCY_WITH_BOOST,
+                });
+                if abi::done(code) { 0 } else { code }
+            }
+        }
+    }
+
+    /// The driver's sleep before the simulation of `frame`. Whether the call
+    /// was taken.
+    fn sleep(self, frame: u64) -> bool {
+        match self {
+            // SAFETY: the host device.
+            Driver::Nvapi(api) => unsafe { (api.sleep)(api.device as *mut c_void) == 0 },
+            Driver::Streamline => crate::streamline::reflex::sleep(frame),
+        }
+    }
+}
+
+/// Where this run's calls go: Streamline's where its Reflex is there, else
+/// NVAPI's once it is loaded.
+fn driver() -> Option<Driver<'static>> {
+    if crate::streamline::reflex::there() {
+        return Some(Driver::Streamline);
+    }
+    API.get()?.as_ref().ok().map(Driver::Nvapi)
+}
+
+/// Where a frame's sleep and markers go: Streamline's whatever the mode,
+/// NVAPI's while it is on.
+fn follows() -> Option<Driver<'static>> {
+    driver().filter(|driver| matches!(driver, Driver::Streamline) || ACTIVE.load(Relaxed))
+}
+
+/// [`follows`], after the driver is given a change of what is asked for.
+fn followed() -> Option<Driver<'static>> {
+    let wanted = wanted();
     if GIVEN.load(Relaxed) != wanted {
         give(wanted);
     }
-    if !ACTIVE.load(Relaxed) {
-        return None;
+    follows()
+}
+
+/// The mode for the driver: the one asked for, and on at the least while DLSS
+/// frame generation is chosen, which does not run without.
+fn wanted() -> u8 {
+    let asked = WANTED.load(Relaxed);
+    if asked == Mode::Off as u8 && crate::framegen::through_streamline() {
+        Mode::On as u8
+    } else {
+        asked
     }
-    if crate::streamline::active() {
-        return Some(Backend::Streamline);
-    }
-    if crate::skodar::reflex_ready() {
-        return Some(Backend::Skodar);
-    }
-    API.get()?.as_ref().ok().map(Backend::Nvapi)
 }
 
 /// The frame the present being made carries (0: none), for its constants
-/// (`crate::dlssfg`, with Streamline).
+/// (`crate::framegen`, with Streamline).
 static PRESENTING: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn presenting_frame() -> u64 {
@@ -238,9 +285,9 @@ pub(crate) fn presenting_frame() -> u64 {
 }
 
 /// Gives the mode asked for to the driver: one thread at a time. The call
-/// that gives it through NVAPI is made under the lock of [`cpu_bound::Pace`],
-/// as a pause and its end are, and any mode given starts a new generation
-/// there. NVAPI is loaded before that lock is taken.
+/// is made under the lock of [`cpu_bound::Pace`], as a pause and its end are,
+/// and any mode given starts a new generation there. NVAPI is loaded before
+/// that lock is taken, and only for a mode that is on.
 #[cold]
 fn give(wanted: u8) {
     static GIVING: Mutex<()> = Mutex::new(());
@@ -248,79 +295,34 @@ fn give(wanted: u8) {
     if GIVEN.load(Relaxed) == wanted {
         return;
     }
-    let on = wanted != Mode::Off as u8;
-    if crate::streamline::active() {
-        // Through Streamline, whose markers DLSS-G needs whatever the mode:
-        // they are given with the mode off too.
-        let given = crate::streamline::reflex_mode(u32::from(wanted));
-        if given {
-            tracing::info!(
-                mode = ?[Mode::Off, Mode::On, Mode::Boost][usize::from(wanted.min(2))],
-                "Reflex: through Streamline; the update thread sleeps before each game tick as it says"
-            );
-        } else {
-            tracing::warn!("Reflex: Streamline refused the mode; no sleep and no markers");
-        }
-        cpu_bound::pace().given(given, LAST.load(Relaxed));
-        ACTIVE.store(given, Relaxed);
-        GIVEN.store(wanted, Relaxed);
-        return;
+    let (on, boost) = (wanted != Mode::Off as u8, wanted == Mode::Boost as u8);
+    if on
+        && !crate::streamline::reflex::there()
+        && let Err(why) = API.get_or_init(load)
+    {
+        tracing::info!("Reflex: not available: {why}");
     }
-    if crate::skodar::reflex_ready() {
-        // Through Skodar's Streamline, whose frame generation sees only its
-        // own sleep and markers: given with the mode off too.
-        let status = crate::skodar::reflex_mode(u32::from(wanted));
-        let given = status == 0;
-        if given {
-            tracing::info!(
-                mode = ?[Mode::Off, Mode::On, Mode::Boost][usize::from(wanted.min(2))],
-                "Reflex: through Skodar's Streamline; the update thread sleeps before each game tick as it says"
-            );
-        } else {
-            tracing::warn!(
-                status,
-                "Reflex: Skodar's Streamline refused the mode (slReflexSetOptions); no sleep and no markers"
-            );
-        }
-        cpu_bound::pace().given(given, LAST.load(Relaxed));
-        ACTIVE.store(given, Relaxed);
-        GIVEN.store(wanted, Relaxed);
-        return;
-    }
-    // Off with NVAPI never loaded: nothing to tell the driver.
-    let api = if on {
-        Some(API.get_or_init(load))
-    } else {
-        API.get()
-    };
     let mut pace = cpu_bound::pace();
-    let active = match api {
+    let active = match driver() {
         None => false,
-        Some(Err(why)) => {
-            if on {
-                tracing::info!("Reflex: not available: {why}");
-            }
-            false
-        }
-        Some(Ok(api)) => {
-            let boost = wanted == Mode::Boost as u8;
-            let status = api.give_mode(on, boost);
+        Some(driver) => {
+            let status = driver.give_mode(on, boost);
             if status != 0 {
                 tracing::warn!(
                     status,
-                    "Reflex: NvAPI_D3D_SetSleepMode refused the low latency mode (status -3: the driver has none)"
+                    "Reflex: the driver refused the low latency mode (NVAPI's status or Streamline's result)"
                 );
-                false
             } else if on {
                 tracing::info!(
                     boost,
+                    asked = WANTED.load(Relaxed) == wanted,
+                    streamline = matches!(driver, Driver::Streamline),
                     "Reflex: low latency mode on; the update thread sleeps before each game tick for as long as the driver says"
                 );
-                true
             } else {
                 tracing::info!("Reflex: low latency mode off");
-                false
             }
+            status == 0 && on
         }
     };
     pace.given(active, LAST.load(Relaxed));
@@ -480,11 +482,10 @@ pub(crate) fn slept_us() -> u64 {
     SLEPT_EVER_US.load(Relaxed)
 }
 
-fn mark(api: Backend, frame: u64, kind: Kind) {
-    let given = match api {
-        Backend::Streamline => crate::streamline::marker(kind as u32, frame),
-        Backend::Skodar => crate::skodar::reflex_marker(kind as u32, frame) == 0,
-        Backend::Nvapi(api) => {
+fn mark(driver: Driver, frame: u64, kind: Kind) {
+    let given = match driver {
+        Driver::Streamline => crate::streamline::reflex::marker(kind as u32, frame),
+        Driver::Nvapi(api) => {
             let mut marker = Marker {
                 version: version::<Marker>(),
                 frame,
@@ -504,25 +505,17 @@ fn mark(api: Backend, frame: u64, kind: Kind) {
 /// The title's update thread is about to run a game tick: the driver's
 /// sleep, then the simulation of a new frame begins.
 pub fn tick_begin() {
-    let Some(api) = api() else { return };
-    let sleeps = match api {
-        Backend::Nvapi(api) => cpu_bound::sleeps_now(api),
-        Backend::Streamline | Backend::Skodar => true,
-    };
+    let Some(driver) = followed() else { return };
     // Numbered first: Streamline's sleep is for the frame about to begin.
     let frame = number();
+    let sleeps = cpu_bound::sleeps_now(driver);
     if !sleeps {
         UNSLEPT.fetch_add(1, Relaxed);
-    } else {
+    }
+    if sleeps || matches!(driver, Driver::Streamline) {
         let _zone = tempo_tracy::zone!("Reflex: the driver's sleep before the game tick");
         let before = Instant::now();
-        let slept_ok = match api {
-            Backend::Streamline => crate::streamline::reflex_sleep(frame),
-            Backend::Skodar => crate::skodar::reflex_sleep(frame) == 0,
-            // SAFETY: the host device.
-            Backend::Nvapi(api) => unsafe { (api.sleep)(api.device as *mut c_void) == 0 },
-        };
-        if !slept_ok {
+        if !driver.sleep(frame) {
             REFUSED.fetch_add(1, Relaxed);
         }
         let slept = before.elapsed().as_micros() as u64;
@@ -532,16 +525,27 @@ pub fn tick_begin() {
         LONGEST_US.fetch_max(slept, Relaxed);
     }
     TICK.store(frame, Relaxed);
-    mark(api, frame, Kind::SimulationStart);
+    mark(driver, frame, Kind::SimulationStart);
+}
+
+/// NVIDIA's overlay times an input by a message to the picture's window
+/// (`message`): the next game tick reads the input it stands for, so that
+/// tick's frame is marked. False for any other message.
+pub fn pinged(message: u32) -> bool {
+    let ping = crate::streamline::reflex::is_ping(message);
+    if ping {
+        mark(Driver::Streamline, LAST.load(Relaxed) + 1, Kind::Ping);
+    }
+    ping
 }
 
 /// The game tick [`tick_begin`] opened has returned.
 pub fn tick_end() {
     let frame = TICK.swap(0, Relaxed);
     if frame != 0
-        && let Some(api) = api()
+        && let Some(driver) = followed()
     {
-        mark(api, frame, Kind::SimulationEnd);
+        mark(driver, frame, Kind::SimulationEnd);
     }
 }
 
@@ -565,7 +569,7 @@ pub fn frame_posted(token: u64) {
         NOT_BEGUN.fetch_add(u64::from(built != 0), Relaxed);
         return;
     }
-    if !ACTIVE.load(Relaxed) {
+    if follows().is_none() {
         return;
     }
     let frame = if built != 0 {
@@ -591,11 +595,11 @@ pub fn frame_posted(token: u64) {
 /// so a marker made here left the frame before without any work on the card
 /// in the driver's reports (one frame in four to eight of a run at 48 fps:
 /// its present's start, and no time of the driver's or the card's), and its
-/// work counted in this one. Through NVAPI the marker is therefore made by
+/// work counted in this one. The marker is therefore made by
 /// the line's thread, in the line's order ([`submit_begun`]). See
 /// `docs/notes/host-reflex-reports.md`.
 pub(crate) fn submit_begin() {
-    let Some(api) = api() else { return };
+    let Some(driver) = followed() else { return };
     let frame = {
         let mut submitting = submitting();
         let frame = submitting
@@ -605,23 +609,23 @@ pub(crate) fn submit_begin() {
         submitting.current = Some(frame);
         frame.0
     };
-    if matches!(api, Backend::Nvapi(_)) && crate::behind::on() {
+    if crate::behind::on() {
         crate::behind::begin(frame);
     } else {
-        mark(api, frame, Kind::SubmitStart);
+        mark(driver, frame, Kind::SubmitStart);
     }
 }
 
 /// The line's thread comes to the submissions of `frame`
 /// ([`submit_begin`]).
 pub(crate) fn submit_begun(frame: u64) {
-    if let Some(api) = api() {
-        mark(api, frame, Kind::SubmitStart);
+    if let Some(driver) = followed() {
+        mark(driver, frame, Kind::SubmitStart);
     }
 }
 
 /// The title presents: the frame its submission ends and its present
-/// begins with, for [`present_end`]; 0 without the mode.
+/// begins with, for [`present_end`]; 0 where none is marked ([`follows`]).
 pub(crate) fn present_begin() -> u64 {
     present_begin_of(present_called())
 }
@@ -631,17 +635,19 @@ pub(crate) fn present_begin() -> u64 {
 /// [`present_begin_of`] there. The title's submit thread may have begun the
 /// next frame by the time the present is made.
 pub(crate) fn present_called() -> Option<(u64, bool)> {
-    api()?;
+    followed()?;
     submitting().current.take()
 }
 
 /// [`present_begin`] for the frame [`present_called`] found.
 pub(crate) fn present_begin_of(called: Option<(u64, bool)>) -> u64 {
-    let Some(api) = api() else { return 0 };
+    let Some(driver) = followed() else {
+        return 0;
+    };
     let (frame, ticked) = called.unwrap_or_else(|| (number(), false));
     if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
-    mark(api, frame, Kind::SubmitEnd);
-    mark(api, frame, Kind::PresentStart);
+    mark(driver, frame, Kind::SubmitEnd);
+    mark(driver, frame, Kind::PresentStart);
     cpu_bound::pace().presented(frame);
     PRESENTING.store(frame, Relaxed);
     frame
@@ -651,9 +657,9 @@ pub(crate) fn present_begin_of(called: Option<(u64, bool)>) -> u64 {
 pub(crate) fn present_end(frame: u64) {
     PRESENTING.store(0, Relaxed);
     if frame != 0
-        && let Some(api) = api()
+        && let Some(driver) = followed()
     {
-        mark(api, frame, Kind::PresentEnd);
+        mark(driver, frame, Kind::PresentEnd);
     }
 }
 

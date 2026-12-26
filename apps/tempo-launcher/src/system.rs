@@ -186,19 +186,17 @@ impl System {
                 tr("launcher.system.windows_own_direct3d_12_runtime_is").to_owned(),
             ));
         }
-        if let Some(why) = self.get("dlss").and_then(|v| v.strip_prefix("no: ")) {
+        let lacks = |what| self.get(what).and_then(|v| v.strip_prefix("no: "));
+        // Without DLSS there is no frame generation of its either, for the same reason.
+        if let Some(why) = lacks("dlss") {
             out.push((
                 Weight::Notes,
                 trf("launcher.system.no_dlss_upscaling", &[&why]),
             ));
-        }
-        if let Some(why) = self.get("streamline").and_then(|v| v.strip_prefix("no: ")) {
+        } else if let Some(why) = lacks("dlss-fg") {
             out.push((
                 Weight::Notes,
-                trf(
-                    "launcher.system.no_dlss_frame_generation_which_needs",
-                    &[&why],
-                ),
+                trf("launcher.system.no_dlss_frame_generation", &[&why]),
             ));
         }
         out
@@ -324,7 +322,8 @@ device         yes
 barriers       yes
 mesh           yes
 dlss           yes
-streamline     yes
+dlss-rr        yes
+dlss-fg        yes
 fsr            no: no FidelityFX loader at x
 shader-heap    yes: 1024 MiB
 windows        26300

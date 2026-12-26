@@ -219,7 +219,7 @@ pub fn waiting() -> u64 {
 fn shown_to_a_present() -> Option<f64> {
     match crate::xefg::status() {
         Some((_, each)) => Some(f64::from(each)),
-        None => (crate::dlssfg::generated_each() > 0).then_some(1.0),
+        None => (crate::framegen::generated_each() > 0).then_some(1.0),
     }
 }
 

@@ -36,6 +36,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use egui::{Color32, FontId, Pos2, Rect, vec2};
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 use tempo_theme::colour as theme;
+use windows::Win32::Foundation::RECT;
 
 /// The colour of a span of text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,6 +203,21 @@ fn panels_changed() {
 /// Where each place's picture was last copied into the output: its left,
 /// top, width and height, and the output's width and height, in pixels.
 static PLACED: [Mutex<Option<[u32; 6]>>; 4] = [const { Mutex::new(None) }; 4];
+
+/// The parts of an output of `size` the panels hide, as last drawn.
+pub(crate) fn covered(size: [u32; 2]) -> Vec<RECT> {
+    let placed = PLACED.iter().filter_map(|placed| {
+        let placed = *placed.lock().unwrap_or_else(|e| e.into_inner());
+        let [x, y, width, height, ..] = placed.filter(|p| p[4..] == size)?;
+        Some(RECT {
+            left: x as i32,
+            top: y as i32,
+            right: (x + width) as i32,
+            bottom: (y + height) as i32,
+        })
+    });
+    placed.collect()
+}
 
 /// The point of `place`'s picture, in points, under the point of the
 /// output at `fx`, `fy` (fractions of its width and height), if it is on
@@ -1114,6 +1130,9 @@ mod copy {
             Corner::BottomLeft => (inset, height - h - inset),
             Corner::BottomRight => (width - w - inset, height - h - inset),
         };
+        *super::PLACED[Place::Corner as usize]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some([at.0, at.1, *w, *h, width, height]);
         super::glass::record(host, list, back, format, buffer, (*w, *h), at).then(|| buffer.clone())
     }
 }

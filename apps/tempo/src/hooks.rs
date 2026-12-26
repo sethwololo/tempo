@@ -1756,9 +1756,9 @@ pub(crate) fn title_tls_block() -> usize {
 /// The camera of the frame the calling thread draws, from the title's
 /// viewport record: the one `pass_postfx_chain_q` takes its upscaler's
 /// planes and field of view from, picked as it picks it (by the thread's
-/// flags). For frame generation (`tempo_gpu::dlssfg`), which checks it
+/// flags). For DLSS and frame generation (`tempo_gpu::camera`), which check it
 /// against the dispatch.
-fn camera() -> Option<tempo_hle::dlssfg::Camera> {
+fn camera() -> Option<tempo_hle::camera::Camera> {
     let (v, base, tls_index) = VIEWPORTS.get()?;
     let array: usize;
     // SAFETY: reads the TEB's pointer to the calling thread's TLS array.
@@ -1787,7 +1787,7 @@ fn camera() -> Option<tempo_hle::dlssfg::Camera> {
         let matrix = ((record + v.camera) as *const [[f32; 4]; 4]).read_volatile();
         let [near, far, fov_degrees, aspect] =
             ((record + v.perspective) as *const [f32; 4]).read_volatile();
-        Some(tempo_hle::dlssfg::Camera {
+        Some(tempo_hle::camera::Camera {
             matrix,
             near,
             far,
@@ -1797,7 +1797,7 @@ fn camera() -> Option<tempo_hle::dlssfg::Camera> {
     }
 }
 
-/// Gives frame generation the title's camera, if this build's viewport
+/// Gives the layer the title's camera, if this build's viewport
 /// records are known; false if not. Call before the title runs.
 pub fn camera_source(blake3_hex: &str, base: usize) -> bool {
     let Some(viewports) = tempo_game::hooks::hooks(blake3_hex).and_then(|h| h.viewports) else {
@@ -1807,7 +1807,7 @@ pub fn camera_source(blake3_hex: &str, base: usize) -> bool {
         return false;
     };
     let _ = VIEWPORTS.set((viewports, base, tls_index));
-    tempo_hle::dlssfg::set_camera_source(camera);
+    tempo_hle::camera::set_source(camera);
     true
 }
 

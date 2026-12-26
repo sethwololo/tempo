@@ -65,27 +65,23 @@ pub fn run() -> Result<()> {
 }
 
 /// The vendors' runtimes as a run finds them (`tempo_core::vendor`), on the
-/// host device a run makes: DLSS upscaling, Streamline's frame generation
-/// (set up with the device), AMD's FidelityFX and, on an `intel` card,
+/// host device a run makes: DLSS's three parts (Streamline, set up with the
+/// device), AMD's FidelityFX and, on an `intel` card,
 /// Intel's XeSS (asking loads it, which another card has no use for).
 fn upscalers(intel: bool) {
+    use tempo_gpu::streamline::{Feature, there};
     use tempo_gpu::upscale::Upscaler;
     let answer = |found: Result<String, String>| match found {
         Ok(_) => "yes".to_owned(),
         Err(why) => format!("no: {why}"),
     };
     println!("dlss           {}", answer(Upscaler::Dlss.prepare()));
-    // Not asked for, Streamline is off, not missing: DLSS frame generation
-    // is the layer's own through NGX (`tempo_gpu::dlssfg`).
-    let streamline = match tempo_gpu::streamline::status() {
-        _ if tempo_gpu::streamline::active() => "yes".to_owned(),
-        _ if !tempo_gpu::streamline::asked() => {
-            "off: DLSS frame generation is tempo's own, through NGX".to_owned()
-        }
-        Some(why) => answer(Err(why)),
-        None => answer(Err("no host device".to_owned())),
-    };
-    println!("streamline     {streamline}");
+    for (name, part) in [
+        ("dlss-rr", Feature::RayReconstruction),
+        ("dlss-fg", Feature::FrameGeneration),
+    ] {
+        println!("{name:<14} {}", answer(there(part).map(|()| String::new())));
+    }
     println!("fsr            {}", answer(Upscaler::Fsr.prepare()));
     if intel {
         println!("xess           {}", answer(Upscaler::Xess.prepare()));

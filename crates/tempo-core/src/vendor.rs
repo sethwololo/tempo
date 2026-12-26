@@ -19,15 +19,10 @@ pub const AGILITY: Folder = Folder {
     name: "D3D12",
     variable: None,
 };
-/// NVIDIA Streamline with DLSS frame generation and Reflex.
+/// NVIDIA Streamline: DLSS, its frame generation and Reflex, with the models.
 pub const STREAMLINE: Folder = Folder {
     name: "streamline",
     variable: Some("TEMPO_STREAMLINE_DIR"),
-};
-/// NVIDIA's DLSS model, `nvngx_dlss.dll`.
-pub const DLSS: Folder = Folder {
-    name: "dlss",
-    variable: Some("TEMPO_DLSS_PATH"),
 };
 /// AMD's FidelityFX runtime, its loader and effects.
 pub const FSR: Folder = Folder {

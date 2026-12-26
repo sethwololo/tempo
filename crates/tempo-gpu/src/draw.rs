@@ -6159,6 +6159,8 @@ impl State {
         }
         #[cfg(feature = "diagnostics")]
         list.note_op(|| self.op_text(format!("dispatch {x}x{y}x{z}"), true));
+        #[cfg(feature = "diagnostics")]
+        self.draw_bytes(list, None);
         #[cfg(not(feature = "diagnostics"))]
         list.note_program(|| self.program_text("dispatch"));
         #[cfg(feature = "diagnostics")]
@@ -9364,7 +9366,71 @@ impl State {
         if p.compute || p.mesh {
             return;
         }
-        crate::hudless::before_target_draw(list, target as This, p, triangle);
+        crate::hudless::before_target_draw(list, target as This, p, triangle, || {
+            self.picture_read(p)
+        });
+    }
+
+    /// With frame generation on an HDR10 output, the title's blit `draw`
+    /// about to be recorded, all of its state set: where an interface was
+    /// composed in what it reads, the draw is made of the scene without it
+    /// first, into a texture of ours (`crate::hudless::Coded`).
+    fn coded_without_interface(&mut self, list: &HostList, draw: impl Fn()) {
+        let (Some(host), Some(p)) = (
+            crate::host::host(),
+            crate::pipeline::host_pipeline(self.pipeline as This),
+        ) else {
+            return;
+        };
+        let &[target] = self.targets.as_slice() else {
+            return;
+        };
+        if !p
+            .stages
+            .iter()
+            .any(|s| s.shader.hash == crate::tonemap::BLIT)
+        {
+            return;
+        }
+        let Some(coded) = self
+            .picture_read(p)
+            .and_then(|read| crate::hudless::Coded::of(list, target as This, read))
+        else {
+            return;
+        };
+        let view = host.rtv(0, Some(&coded.picture), None);
+        // SAFETY: an open list with the title's draw set; the target is ours,
+        // of the size of the title's, which is set again after.
+        unsafe {
+            list.list.OMSetRenderTargets(1, Some(&view), false, None);
+            list.list.ClearRenderTargetView(view, &[0.0; 4], None);
+        }
+        draw();
+        coded.done(list);
+        // (the list was given another since the title's)
+        self.fixed.at(list).targets = None;
+        self.targets_viewed(list);
+    }
+
+    /// The first of the title's textures `p`'s programs read, through the
+    /// tables bound now, that is a picture: one of two dimensions with one
+    /// level and one slice.
+    fn picture_read(&self, p: &HostPipeline) -> Option<This> {
+        let used = p.stages.iter().flat_map(|stage| &stage.translated().used);
+        used.filter(|u| u.root == RootType::Table && u.kind == ResourceType::Srv)
+            .filter_map(|u| {
+                let Some(Root::Table(table)) = self.roots_ref(false).get(usize::from(u.slot))
+                else {
+                    return None;
+                };
+                match crate::descriptor::view(table + u64::from(u.table_offset_dwords) * 4)? {
+                    View::Shader(resource, _) if resource != 0 => Some(resource as This),
+                    _ => None,
+                }
+            })
+            .find(|&read| {
+                crate::resource::host_copy(read).is_some_and(|held| held.shape() == [1, 1, 1])
+            })
     }
 
     pub(crate) fn draw(
@@ -9429,13 +9495,19 @@ impl State {
             if let Some(viewport) = frontend {
                 viewports(list, &[viewport]);
             }
-            // SAFETY: an open list with everything set.
-            let _driver = crate::tparts::part(crate::tparts::DRIVER_DRAW);
-            unsafe {
-                list.list
-                    .DrawInstanced(count, instances, from, first_instance)
+            let draw = || {
+                let _driver = crate::tparts::part(crate::tparts::DRIVER_DRAW);
+                // SAFETY: an open list with everything set.
+                unsafe {
+                    list.list
+                        .DrawInstanced(count, instances, from, first_instance)
+                };
             };
-            drop(_driver);
+            if count == 3 && instances == 1 && crate::hdr::hdr_active() && crate::hudless::wanted()
+            {
+                self.coded_without_interface(list, draw);
+            }
+            draw();
             if hud.is_some() {
                 scissors(list, &self.scissors);
             }

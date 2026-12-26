@@ -120,6 +120,13 @@ const PROGRAMS: &[Program] = &[
     ("planes.corner", "hlsl/planes.hlsl", "corner", "vs_6_0", &[]),
     ("planes.texel", "hlsl/planes.hlsl", "texel", "ps_6_0", &[]),
     (
+        "planes.opacity",
+        "hlsl/planes.hlsl",
+        "opacity",
+        "ps_6_0",
+        &[],
+    ),
+    (
         "planes.composite",
         "hlsl/planes.hlsl",
         "composite",
