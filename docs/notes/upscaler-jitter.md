@@ -15,7 +15,7 @@ upscaler has a function of its own (`<exe>+0x6E30D0`, one of three sequences).
 
 Source: observed — 2026-12-21, the two functions disassembled; the offset of every dispatch of two
 runs logged, a period of 8 with DLAA and of 32 with Performance.
-Used by: `tempo_gpu::dlss::query`.
+Used by: `tempo_gpu::upscale::query`.
 
 ## A count of phases out of step with the global illumination's 32 frames makes the light drift
 
@@ -38,7 +38,7 @@ ratio asks for.
 
 Source: measured — 2026-12-22, GeForce RTX 4090, 2560x1440, the view and the bursts of
 [screen-probe-history.md](screen-probe-history.md), one run each.
-Used by: `tempo_gpu::dlss::jitter_phases`.
+Used by: `tempo_gpu::upscale::jitter_phases`.
 
 ## The sequence repeats in step with the reflections' four phases, and undoing that changes nothing
 

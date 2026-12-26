@@ -252,11 +252,11 @@ fn console() -> Console {
 
 /// The computer, for what it speaks for.
 fn machine() -> Machine {
-    use tempo_gpu::dlss::{DLSS, FSR, XESS, there};
+    use tempo_gpu::upscale::Upscaler::{Dlss, Fsr, Xess};
     static CARD: std::sync::OnceLock<Machine> = std::sync::OnceLock::new();
     let card = CARD.get_or_init(|| {
         let adapter = tempo_gpu::check::default_adapter();
-        let upscalers = [("dlss", DLSS), ("fsr", FSR), ("xess", XESS)];
+        let upscalers = [("dlss", Dlss), ("fsr", Fsr), ("xess", Xess)];
         Machine {
             card: adapter.as_ref().map_or(String::new(), |a| a.name.clone()),
             vendor: adapter.as_ref().map_or(0, |a| a.vendor),
@@ -264,7 +264,7 @@ fn machine() -> Machine {
             fast_cores: tempo_gpu::cpus::Topology::detect().fast_cores,
             upscalers: upscalers
                 .into_iter()
-                .filter(|u| there(u.1))
+                .filter(|u| u.1.there())
                 .map(|u| u.0)
                 .collect(),
             ..Machine::default()

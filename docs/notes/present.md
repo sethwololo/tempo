@@ -67,4 +67,4 @@ names one elsewhere (rain, night, a vehicle) is not known, and the line says it 
 Source: observed: `upscaler: the masks the title's dispatch names` logged by `tempo run`
 (2026-12-17, one line, `reactive=false composition=false`); public: FidelityFX SDK,
 `ffx-api/include/ffx_api/ffx_upscale.h` (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK).
-Used by: `tempo_gpu::dlss::dispatch`, `tempo_gpu::dlss::reactive_input`.
+Used by: `tempo_gpu::upscale::dispatch`, `tempo_gpu::dlss::reactive_input`.

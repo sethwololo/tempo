@@ -59,7 +59,6 @@ pub use tempo_gpu::descriptor::view_slot_freeing;
 pub use tempo_gpu::dlss;
 pub use tempo_gpu::dlssfg;
 pub use tempo_gpu::ffx;
-pub use tempo_gpu::fsr;
 pub use tempo_gpu::heapfeed;
 pub use tempo_gpu::mips;
 pub use tempo_gpu::pager;
@@ -74,9 +73,9 @@ pub use tempo_gpu::tablefill;
 pub use tempo_gpu::tableslots;
 pub use tempo_gpu::texevents;
 pub use tempo_gpu::title_wc_heap;
+pub use tempo_gpu::upscale;
 pub use tempo_gpu::wcdemand;
 pub use tempo_gpu::wcheap;
-pub use tempo_gpu::xess;
 
 use tempo_loader::{ImportResolver, Provenance, Resolution};
 use tempo_pe::ImportSymbol;

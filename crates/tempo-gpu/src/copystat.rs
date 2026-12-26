@@ -1515,7 +1515,7 @@ pub(crate) fn log(frames: f64) {
     crate::vmcalls::report(frames);
     crate::pieces::report(frames);
     crate::bvh::report(frames);
-    crate::dlss::report(frames);
+    crate::upscale::report(frames);
     crate::sharpen::report(frames);
     crate::postfx::report(frames);
     crate::dlssfg::report(frames);

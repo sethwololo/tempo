@@ -38,7 +38,7 @@ frame (`+0x22448C0`), but writing 0 over its 0 is no change, so the layer asks f
 
 Source: observed — 2026-12-21, the functions named, disassembled; the sizes the two entries were
 asked for and gave, logged by the layer (`render size` in the log) at an output of 3840x2160.
-Used by: `tempo_game::hooks::UpscalerMode`, `tempo_gpu::dlss::ask_own_scale`, `apps/tempo`
+Used by: `tempo_game::hooks::UpscalerMode`, `tempo_gpu::upscale::ask_own_scale`, `apps/tempo`
 `upscaler_mode_picked`.
 
 ## The title's own upscaler works at other ratios, up to the output's size
@@ -63,7 +63,7 @@ Nothing was seen in the picture.
 
 Source: measured — 2026-12-21, GeForce RTX 4090, VIrage 0.7.3's jason-house zone, one run of each
 part; the changes made in the F10 menu, two and three a run.
-Used by: `tempo_gpu::dlss::own_render_size`.
+Used by: `tempo_gpu::upscale::own_render_size`.
 
 ## A change of the output's size while the title runs
 
@@ -91,4 +91,4 @@ wait for the next start.
 
 Source: observed — 2026-12-21, GeForce RTX 4090, five runs, the changes made in the F10 menu; the
 callback (`+0x26192A0`, `+0x1DE4030`) disassembled.
-Used by: `tempo_gpu::dlss::own_upscaled_size`, `tempo_hle::settings` (`output_fits`, `sizes_set`).
+Used by: `tempo_gpu::upscale::own_upscaled_size`, `tempo_hle::settings` (`output_fits`, `sizes_set`).

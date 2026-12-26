@@ -1,6 +1,5 @@
-//! AMD FSR in place of the title's FidelityFX upscaler: the second answer
-//! of [`crate::dlss`], whose four entry points pass a context made for FSR
-//! here. The title's descriptions are FidelityFX's public API, the same
+//! AMD FSR in place of the title's FidelityFX upscaler: one of the runtimes
+//! [`crate::upscale`] hands the title's calls to. The title's descriptions are FidelityFX's public API, the same
 //! structures AMD's PC runtime takes ([`crate::ffx`]), so FSR is the title's
 //! own calls passed on with what names the console replaced by the host's:
 //! the backend description, the command list and the resources.
@@ -29,8 +28,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::core::Interface;
 
+use crate::draw::State;
 use crate::ffx::{self, Header};
+use crate::host::HostList;
 use crate::object::This;
+use crate::upscale::{self, Asked, Frame};
 
 /// `ffxCreateContextDescUpscale`.
 #[repr(C)]
@@ -93,13 +95,6 @@ const OUTPUT: usize = 6;
 /// vectors.
 const REQUIRED: [usize; 3] = [0, 1, 2];
 
-/// `FFX_UPSCALE_ENABLE_*` create flags the frame generation is told.
-const DISPLAY_RESOLUTION_MV: u32 = 1 << 1;
-const MV_JITTERED: u32 = 1 << 2;
-const DEPTH_INVERTED: u32 = 1 << 3;
-/// `FFX_UPSCALE_ENABLE_AUTO_EXPOSURE`.
-const AUTO_EXPOSURE: u32 = 1 << 5;
-
 /// `TEMPO_FSR_AUTO_EXPOSURE=0`: the upscaler made without the title's auto
 /// exposure (FSR 4's dark, half-bright shadows on RDNA 3 and 4; lobomfz's xmem fork
 /// PR #442, homie amd-test e576f3f25). Off unless asked.
@@ -153,62 +148,68 @@ fn override_version() -> Option<ffx::OverrideVersion> {
 /// The runtime's answer, at the first ask.
 static PREPARED: OnceLock<Result<String, String>> = OnceLock::new();
 
-/// Makes the runtime ready ([`crate::ffx::prepare`]) and checks that it
-/// offers an upscaler on the host device. Ok: the line to print; Err: why
-/// it is not used.
-pub fn prepare() -> Result<String, String> {
-    PREPARED
-        .get_or_init(|| {
-            let line = ffx::prepare()?;
-            if ffx::versions(ffx::CREATE_UPSCALE).is_empty() {
-                return Err(format!(
-                    "the FidelityFX runtime offers no upscaler on this device ({line})"
-                ));
-            }
-            Ok(line)
-        })
-        .clone()
-}
-
-/// The runtime can answer: [`prepare`] found it and an upscaler.
-pub fn ready() -> bool {
-    PREPARED.get().is_some_and(Result::is_ok)
-}
-
 /// The version the last context made runs, as the runtime names it.
 static RUNNING: Mutex<Option<String>> = Mutex::new(None);
 
-/// The version that answers: the one the last context made runs, else the
-/// newest the runtime offers (the one it picks).
-pub fn version() -> Option<String> {
-    let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    running.or_else(|| {
-        if ready() {
-            ffx::versions(ffx::CREATE_UPSCALE)
-                .into_iter()
-                .next()
-                .map(|v| v.1)
-        } else {
-            None
-        }
-    })
+/// FSR as the title's upscaler.
+pub(crate) struct Fsr;
+
+impl upscale::Runtime for Fsr {
+    fn name(&self) -> &'static str {
+        "FSR"
+    }
+
+    /// The runtime made ready ([`crate::ffx::prepare`]), and an upscaler it
+    /// offers on the host device.
+    fn prepare(&self) -> Result<String, String> {
+        PREPARED
+            .get_or_init(|| {
+                let line = ffx::prepare()?;
+                if ffx::versions(ffx::CREATE_UPSCALE).is_empty() {
+                    return Err(format!(
+                        "the FidelityFX runtime offers no upscaler on this device ({line})"
+                    ));
+                }
+                Ok(line)
+            })
+            .clone()
+    }
+
+    fn ready(&self) -> bool {
+        PREPARED.get().is_some_and(Result::is_ok)
+    }
+
+    /// The one the last context made runs, else the newest the runtime offers
+    /// (the one it picks).
+    fn version(&self) -> Option<String> {
+        let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        running.or_else(|| {
+            let offered = self.ready().then(|| ffx::versions(ffx::CREATE_UPSCALE))?;
+            offered.into_iter().next().map(|v| v.1)
+        })
+    }
+
+    fn create(&self, asked: &Asked) -> (Box<dyn upscale::Context>, u32) {
+        let (context, code) = create(asked.desc);
+        (Box::new(context), code)
+    }
 }
 
-/// The runtime's context. Destroyed when the last share goes: the title's
+/// A context of the runtime's. Destroyed when the last share goes: the title's
 /// context's, and each host list's that recorded a dispatch of it
 /// ([`crate::host::HostList::hold`]), let go once it has run: the runtime
 /// releases its resources at once.
-struct Runtime {
+struct Held {
     /// One caller at a time (`crate::ffx::Api`).
     context: Mutex<ffx::Context>,
 }
 
 // SAFETY: the runtime's handle, used under its lock.
-unsafe impl Send for Runtime {}
+unsafe impl Send for Held {}
 // SAFETY: as above.
-unsafe impl Sync for Runtime {}
+unsafe impl Sync for Held {}
 
-impl Drop for Runtime {
+impl Drop for Held {
     fn drop(&mut self) {
         let Some(api) = ffx::api() else {
             return;
@@ -227,8 +228,8 @@ impl Drop for Runtime {
 }
 
 /// The FSR side of a context the title made: the runtime's, if it made one.
-pub(crate) struct Context {
-    runtime: Option<Arc<Runtime>>,
+struct Context {
+    runtime: Option<Arc<Held>>,
 }
 
 /// Since the start: contexts made and destroyed, and refused.
@@ -236,7 +237,7 @@ static CREATED: AtomicU64 = AtomicU64::new(0);
 static DESTROYED: AtomicU64 = AtomicU64::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
 /// Since the last report: dispatches recorded, failed, and with nothing
-/// recorded (no host list, resource or context).
+/// recorded (no resource or context).
 static EVALUATED: AtomicU64 = AtomicU64::new(0);
 static FAILED: AtomicU64 = AtomicU64::new(0);
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
@@ -288,7 +289,7 @@ fn title_version(desc: *const u8) -> Option<u32> {
 /// place of its console's, and a message callback of ours (the title gives
 /// none). Returns the context and the runtime's result; a refused context
 /// has no runtime, and its dispatches record nothing.
-pub(crate) fn create(desc: *const u8) -> (Context, u32) {
+fn create(desc: *const u8) -> (Context, u32) {
     let _zone = tempo_tracy::zone!("upscaler: FidelityFX context");
     // SAFETY: the title's description of this type.
     let title = unsafe { desc.cast::<CreateUpscale>().read_unaligned() };
@@ -330,7 +331,7 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
         last.next = &mut o.header;
     }
     let flags = if without_auto_exposure() {
-        title.flags & !AUTO_EXPOSURE
+        title.flags & !upscale::FFX_AUTO_EXPOSURE
     } else {
         title.flags
     };
@@ -378,39 +379,12 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = running;
     (
         Context {
-            runtime: Some(Arc::new(Runtime {
+            runtime: Some(Arc::new(Held {
                 context: Mutex::new(context),
             })),
         },
         ffx::OK,
     )
-}
-
-/// `ffxQuery` on an FSR context: the jitter phase count, jitter offset and
-/// memory queries passed to the runtime on its context, with no chain (each
-/// is a header, plain values and out pointers into the title's memory).
-/// None: not passed (no runtime context, or another query), for
-/// [`crate::dlss::query`] to answer.
-pub(crate) fn query(ctx: &Context, desc: *mut u8) -> Option<u32> {
-    let runtime = ctx.runtime.as_ref()?;
-    let api = ffx::api()?;
-    // SAFETY: the title's description, its header first.
-    let kind = unsafe { desc.cast::<Header>().read_unaligned() }.kind;
-    let size = match kind {
-        ffx::QUERY_UPSCALE_JITTER_PHASE_COUNT => 0x20,
-        ffx::QUERY_UPSCALE_JITTER_OFFSET => 0x28,
-        ffx::QUERY_UPSCALE_GPU_MEMORY => 0x18,
-        _ => return None,
-    };
-    let mut copy = [0u64; 5];
-    // SAFETY: the title's description of `size` bytes, into ours of 40.
-    unsafe {
-        std::ptr::copy_nonoverlapping(desc.cast_const(), copy.as_mut_ptr().cast::<u8>(), size)
-    };
-    copy[1] = 0;
-    let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: the runtime's context and a description of the type it names.
-    Some(unsafe { (api.query)(&mut *context, copy.as_mut_ptr().cast()) })
 }
 
 fn once_failed(what: &str, result: u32) {
@@ -425,139 +399,137 @@ fn once_failed(what: &str, result: u32) {
     }
 }
 
-/// `ffxDispatch` on an FSR context: the title's description recorded by the
-/// runtime into the title's host list where the dispatch stands, with the
-/// host list and host resources in place of the title's (each described as
-/// the host texture is, the runtime's views being made of it), and the
-/// layer's sharpening ([`crate::sharpen`]; the title asks none).
-pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_list: This) -> u32 {
-    let _zone = tempo_tracy::zone!("upscaler: FSR dispatch");
-    // SAFETY: the title's description of this type.
-    let title = unsafe { desc.cast::<DispatchUpscale>().read_unaligned() };
-    let Some(runtime) = ctx.runtime.clone() else {
-        SKIPPED.fetch_add(1, Relaxed);
-        return ffx::ERROR;
-    };
-    let Some(api) = ffx::api() else {
-        return ffx::ERROR;
-    };
-    let mut code = ffx::ERROR;
-    let mut ran = false;
-    crate::list::with_state(title_list, |list, state| {
-        ran = true;
-        // Time the dispatch as its own zone in the `TEMPO_CARD_TIMES` sums.
-        crate::cardzones::own(list, "layer: upscaler (FSR)");
-        let named = title.resources.map(|r| r.resource as This);
-        // Each resource stated as the title states it, where that holds
-        // the runtime's use; else moved for the dispatch (module comment).
-        let needs = |i: usize| {
-            if i == OUTPUT {
-                ffx::STATE_UNORDERED_ACCESS
-            } else {
-                ffx::STATE_COMPUTE_READ
-            }
+impl upscale::Context for Context {
+    /// `ffxQuery` on an FSR context: the jitter phase count, jitter offset and
+    /// memory queries passed to the runtime on its context, with no chain (each
+    /// is a header, plain values and out pointers into the title's memory).
+    /// None: not passed (no runtime context, or another query).
+    fn query(&self, desc: *mut u8) -> Option<u32> {
+        let runtime = self.runtime.as_ref()?;
+        let api = ffx::api()?;
+        // SAFETY: the title's description, its header first.
+        let kind = unsafe { desc.cast::<Header>().read_unaligned() }.kind;
+        let size = match kind {
+            ffx::QUERY_UPSCALE_JITTER_PHASE_COUNT => 0x20,
+            ffx::QUERY_UPSCALE_JITTER_OFFSET => 0x28,
+            ffx::QUERY_UPSCALE_GPU_MEMORY => 0x18,
+            _ => return None,
         };
-        let moved: Vec<(usize, u32, u32)> = (0..7)
-            .filter(|&i| !named[i].is_null() && crate::resource::host_side(named[i]).is_some())
-            .filter(|&i| title.resources[i].state & needs(i) == 0)
-            .map(|i| {
-                (
-                    i,
-                    ffx::legacy_state(title.resources[i].state),
-                    ffx::legacy_state(needs(i)),
-                )
-            })
-            .collect();
-        for &(i, from, to) in &moved {
-            crate::barriers::title_transition(list, named[i] as usize, u32::MAX, from, to);
-        }
-        let host: Vec<_> = (0..7)
-            .map(|i| match i {
-                OUTPUT => crate::dlss::output_resource(list, named[i]),
-                _ => crate::dlss::input_resource(list, named[i]),
-            })
-            .collect();
-        let missing: Vec<usize> = REQUIRED
-            .into_iter()
-            .chain([OUTPUT])
-            .filter(|&i| host[i].is_none())
-            .collect();
-        let mut result = None;
-        if missing.is_empty() {
-            let mut d = title;
-            d.header.next = std::ptr::null_mut();
-            d.command_list = list.list.as_raw();
-            for (i, resource) in d.resources.iter_mut().enumerate() {
-                let stated = if moved.iter().any(|m| m.0 == i) {
-                    needs(i)
-                } else {
-                    title.resources[i].state
-                };
-                *resource = match host[i] {
-                    Some(h) => ffx::resource(h, stated),
-                    None => ffx::Resource::NONE,
-                };
-            }
-            let sharpness = crate::sharpen::strength();
-            d.sharpen = u8::from(sharpness > 0.0);
-            d.sharpness = sharpness;
-            if let Some(pre) = pre_exposure() {
-                d.pre_exposure = pre;
-            }
-            let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
-            // SAFETY: the runtime's context, an open host list and live
-            // host resources.
-            result = Some(unsafe { (api.dispatch)(&mut *context, &d.header) });
-        } else {
-            SKIPPED.fetch_add(1, Relaxed);
-            static SAID: AtomicBool = AtomicBool::new(false);
-            if !SAID.swap(true, Relaxed) {
-                tracing::warn!(
-                    missing = ?missing,
-                    "upscaler (FidelityFX): a dispatch recorded nothing; a resource the title named (by its place: colour 0, depth 1, \
-                     motion vectors 2, output 6) has no host copy, and the output keeps what it had (said once; counted)"
-                );
-            }
-        }
-        for &(i, from, to) in &moved {
-            crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
-        }
-        let Some(result) = result else { return };
-        // The runtime left the list in a state of its own.
-        state.after_foreign(list);
-        // The list's run needs the context: destroyed only after it.
-        list.hold(Box::new(runtime.clone()));
-        if result != ffx::OK {
-            once_failed("dispatching", result);
-            return;
-        }
-        EVALUATED.fetch_add(1, Relaxed);
-        code = ffx::OK;
-        // The frame's depth, motion vectors and camera, for the frame
-        // generated at its present.
-        crate::dlssfg::dispatched(
-            list,
-            title_list,
-            &crate::dlssfg::Dispatched {
-                depth: named[1],
-                vectors: named[2],
-                render: title.render,
-                upscale: title.upscale,
-                vectors_scale: title.vectors_scale,
-                jitter: title.jitter,
-                reset: title.reset != 0,
-                planes: title.planes,
-                fov: title.fov,
-                depth_inverted: ctx_flags & DEPTH_INVERTED != 0,
-                vectors_jittered: ctx_flags & MV_JITTERED != 0,
-                vectors_at_output: ctx_flags & DISPLAY_RESOLUTION_MV != 0,
-            },
-        );
-    });
-    if !ran {
-        SKIPPED.fetch_add(1, Relaxed);
+        let mut copy = [0u64; 5];
+        // SAFETY: the title's description of `size` bytes, into ours of 40.
+        unsafe {
+            std::ptr::copy_nonoverlapping(desc.cast_const(), copy.as_mut_ptr().cast::<u8>(), size)
+        };
+        copy[1] = 0;
+        let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the runtime's context and a description of the type it names.
+        Some(unsafe { (api.query)(&mut *context, copy.as_mut_ptr().cast()) })
     }
-    code
+
+    /// `ffxDispatch` on an FSR context: the title's description recorded by the
+    /// runtime into the title's host list where the dispatch stands, with the
+    /// host list and host resources in place of the title's (each described as
+    /// the host texture is, the runtime's views being made of it), and the
+    /// layer's sharpening ([`crate::sharpen`]; the title asks none).
+    fn record(&self, list: &HostList, state: &mut State, frame: &Frame) -> Result<(), ()> {
+        let _zone = tempo_tracy::zone!("upscaler: FSR dispatch");
+        // SAFETY: the title's description of this type.
+        let title = unsafe { frame.desc.cast::<DispatchUpscale>().read_unaligned() };
+        let (Some(runtime), Some(api)) = (self.runtime.clone(), ffx::api()) else {
+            SKIPPED.fetch_add(1, Relaxed);
+            return Err(());
+        };
+        {
+            // Time the dispatch as its own zone in the `TEMPO_CARD_TIMES` sums.
+            crate::cardzones::own(list, "layer: upscaler (FSR)");
+            let named = title.resources.map(|r| r.resource as This);
+            // Each resource stated as the title states it, where that holds
+            // the runtime's use; else moved for the dispatch (module comment).
+            let needs = |i: usize| {
+                if i == OUTPUT {
+                    ffx::STATE_UNORDERED_ACCESS
+                } else {
+                    ffx::STATE_COMPUTE_READ
+                }
+            };
+            let moved: Vec<(usize, u32, u32)> = (0..7)
+                .filter(|&i| !named[i].is_null() && crate::resource::host_side(named[i]).is_some())
+                .filter(|&i| title.resources[i].state & needs(i) == 0)
+                .map(|i| {
+                    (
+                        i,
+                        ffx::legacy_state(title.resources[i].state),
+                        ffx::legacy_state(needs(i)),
+                    )
+                })
+                .collect();
+            for &(i, from, to) in &moved {
+                crate::barriers::title_transition(list, named[i] as usize, u32::MAX, from, to);
+            }
+            let host: Vec<_> = (0..7)
+                .map(|i| match i {
+                    OUTPUT => upscale::output(list, named[i]),
+                    _ => upscale::input(list, named[i]),
+                })
+                .collect();
+            let missing: Vec<usize> = REQUIRED
+                .into_iter()
+                .chain([OUTPUT])
+                .filter(|&i| host[i].is_none())
+                .collect();
+            let mut result = None;
+            if missing.is_empty() {
+                let mut d = title;
+                d.header.next = std::ptr::null_mut();
+                d.command_list = list.list.as_raw();
+                for (i, resource) in d.resources.iter_mut().enumerate() {
+                    let stated = if moved.iter().any(|m| m.0 == i) {
+                        needs(i)
+                    } else {
+                        title.resources[i].state
+                    };
+                    *resource = match host[i] {
+                        Some(h) => ffx::resource(h, stated),
+                        None => ffx::Resource::NONE,
+                    };
+                }
+                let sharpness = crate::sharpen::strength();
+                d.sharpen = u8::from(sharpness > 0.0);
+                d.sharpness = sharpness;
+                if let Some(pre) = pre_exposure() {
+                    d.pre_exposure = pre;
+                }
+                let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
+                // SAFETY: the runtime's context, an open host list and live
+                // host resources.
+                result = Some(unsafe { (api.dispatch)(&mut *context, &d.header) });
+            } else {
+                SKIPPED.fetch_add(1, Relaxed);
+                static SAID: AtomicBool = AtomicBool::new(false);
+                if !SAID.swap(true, Relaxed) {
+                    tracing::warn!(
+                        missing = ?missing,
+                        "upscaler (FidelityFX): a dispatch recorded nothing; a resource the title named (by its place: colour 0, depth 1, \
+                         motion vectors 2, output 6) has no host copy, and the output keeps what it had (said once; counted)"
+                    );
+                }
+            }
+            for &(i, from, to) in &moved {
+                crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
+            }
+            let result = result.ok_or(())?;
+            // The runtime left the list in a state of its own.
+            state.after_foreign(list);
+            // The list's run needs the context: destroyed only after it.
+            list.hold(Box::new(runtime.clone()));
+            if result != ffx::OK {
+                once_failed("dispatching", result);
+                return Err(());
+            }
+            EVALUATED.fetch_add(1, Relaxed);
+            Ok(())
+        }
+    }
 }
 
 /// The FSR part of the upscaler's report line (diagnostics builds).
@@ -565,7 +537,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
 pub(crate) fn report(frames: f64) -> String {
     let per = |v: &AtomicU64| v.swap(0, Relaxed) as f64 / frames;
     format!(
-        "FidelityFX (FSR) {:.2} dispatched, {:.2} failed, {:.2} with nothing recorded (no host list, resource or context); since \
+        "FidelityFX (FSR) {:.2} dispatched, {:.2} failed, {:.2} with nothing recorded (no resource or context); since \
          the start {} contexts made, {} destroyed, {} refused",
         per(&EVALUATED),
         per(&FAILED),

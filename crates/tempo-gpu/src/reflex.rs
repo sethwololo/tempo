@@ -193,7 +193,7 @@ pub fn status() -> String {
     let wanted = WANTED.load(Relaxed);
     let refused = matches!(API.get(), Some(Err(_))) || !ACTIVE.load(Relaxed);
     if wanted != Mode::Off as u8 && GIVEN.load(Relaxed) == wanted && refused {
-        crate::dlss::not_available("NVIDIA Reflex")
+        crate::upscale::not_available("NVIDIA Reflex")
     } else {
         String::new()
     }

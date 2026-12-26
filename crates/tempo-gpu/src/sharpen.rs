@@ -580,7 +580,7 @@ pub(crate) fn record(
 /// For the settings menu: a sharpener given up; empty with nothing to say.
 pub fn status() -> String {
     if strength() > 0.0 && GIVEN_UP.get().is_some() {
-        crate::dlss::not_available("NVIDIA Image Scaling")
+        crate::upscale::not_available("NVIDIA Image Scaling")
     } else {
         String::new()
     }

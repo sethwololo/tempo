@@ -280,7 +280,7 @@ pub fn run(
     crate::hooks::descriptor_tables(&hash, image.base());
     crate::native::install(&hash, image.base());
     crate::hooks::wcheap_final(&hash, image.base());
-    dlss(&hash, &image)?;
+    upscaler(&hash, &image)?;
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
@@ -377,14 +377,14 @@ fn bvh_builder(image: &tempo_loader::LoadedImage, hash: &str) -> Result<()> {
 }
 
 /// Unless `TEMPO_UPSCALER=off`: the title's FidelityFX upscaler is answered
-/// by DLSS or FSR (`tempo_gpu::dlss`, `tempo_gpu::fsr`): the four
+/// by one of the layer's (`tempo_gpu::upscale`): the four
 /// FidelityFX imports go to the layer and the title's upscaler pick is
 /// detoured to the FidelityFX path. Everything is checked first (the build's
-/// hooks, the imports, NGX and AMD's runtime on the host device); each of
-/// the two missing is said, and with neither the title is left as it is.
-fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
-    use tempo_hle::dlss;
-    if !dlss::wanted() {
+/// hooks, the imports, each vendor's runtime on the host device); each one
+/// missing is said, and with none the title is left as it is.
+fn upscaler(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
+    use tempo_hle::upscale::{self, Upscaler};
+    if !upscale::wanted() {
         // The title's own temporal upscaler, never its FidelityFX (`hooks::upscaler_own`).
         if let Some(mode) = tempo_game::hooks::hooks(hash).and_then(|h| h.upscaler_mode) {
             crate::hooks::upscaler_own(image.base(), &mode);
@@ -393,7 +393,7 @@ fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
     }
     let not_used = |why: &str| {
         println!("dlss           not used: {why}");
-        dlss::not_used(why);
+        upscale::not_used();
     };
     const DLL: &str = "amd_fidelityfx_loader_xbox";
     let Some(mode) = tempo_game::hooks::hooks(hash).and_then(|h| h.upscaler_mode) else {
@@ -403,14 +403,14 @@ fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
     let imports = [
         (
             "ffxCreateContext",
-            dlss::create_context as *const () as usize,
+            upscale::create_context as *const () as usize,
         ),
         (
             "ffxDestroyContext",
-            dlss::destroy_context as *const () as usize,
+            upscale::destroy_context as *const () as usize,
         ),
-        ("ffxDispatch", dlss::dispatch as *const () as usize),
-        ("ffxQuery", dlss::query as *const () as usize),
+        ("ffxDispatch", upscale::dispatch as *const () as usize),
+        ("ffxQuery", upscale::query as *const () as usize),
     ];
     if let Some((missing, _)) = imports
         .iter()
@@ -421,20 +421,14 @@ fn dlss(hash: &str, image: &tempo_loader::LoadedImage) -> Result<()> {
     }
     // Each upscaler readied by itself: one missing leaves the other.
     let mut ready = false;
-    for (upscaler, name, prepared) in [
-        (dlss::DLSS, "DLSS", dlss::prepare()),
-        (dlss::FSR, "FSR", tempo_hle::fsr::prepare()),
-        (dlss::XESS, "XeSS", tempo_hle::xess::prepare()),
-    ] {
-        match prepared {
+    for upscaler in Upscaler::OURS {
+        let name = upscaler.name();
+        match upscaler.prepare() {
             Ok(line) => {
                 println!("dlss           {name}: {line}");
                 ready = true;
             }
-            Err(why) => {
-                println!("dlss           {name} not there: {why}");
-                dlss::missing(upscaler, &why);
-            }
+            Err(why) => println!("dlss           {name} not there: {why}"),
         }
     }
     if !ready {

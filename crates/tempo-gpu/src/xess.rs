@@ -1,8 +1,7 @@
 //! From vodka (skuza-oss/vodka b199bad, GPL-3.0-or-later).
 //!
 //! Intel XeSS super resolution in place of the title's FidelityFX upscaler:
-//! the third answer of [`crate::dlss`], whose entry points pass a context
-//! made for XeSS here. XeSS takes what DLSS takes (colour, depth, motion
+//! one of the runtimes [`crate::upscale`] hands the title's calls to. XeSS takes what DLSS takes (colour, depth, motion
 //! vectors at the render size, the jitter in pixels, a reset), so a
 //! dispatch is the title's FidelityFX description read as the DLSS path
 //! reads it and recorded by Intel's runtime into the title's host list
@@ -17,7 +16,7 @@
 //! how the title's description gives it:
 //! - inputs in `NON_PIXEL_SHADER_RESOURCE`, the output in
 //!   `UNORDERED_ACCESS`: the states the DLSS path puts them in
-//!   ([`crate::dlss::input_resource`], [`crate::dlss::output_resource`]);
+//!   ([`crate::upscale::input`], [`crate::upscale::output`]);
 //!   the runtime records no barriers of its own on them.
 //! - the jitter in pixels, in `[-0.5, 0.5]`, as applied to the projection
 //!   (`[2][0] += Jx * 2 / W`, `[2][1] -= Jy * 2 / H`): FidelityFX's
@@ -42,7 +41,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::core::Interface;
 
-use crate::object::This;
+use crate::draw::State;
+use crate::host::HostList;
+use crate::upscale::{
+    self, Asked, FFX_AUTO_EXPOSURE, FFX_DEPTH_INVERTED, FFX_DISPLAY_RESOLUTION_MV, FFX_ERROR,
+    FFX_HDR, FFX_MV_JITTERED, FFX_OK, Frame, input, output,
+};
 
 /// `xess_context_handle_t`.
 type Handle = *mut c_void;
@@ -116,17 +120,6 @@ const LDR_INPUT_COLOR: u32 = 1 << 6;
 const JITTERED_MV: u32 = 1 << 7;
 const ENABLE_AUTOEXPOSURE: u32 = 1 << 8;
 
-/// `FFX_UPSCALE_ENABLE_*` create flags of the title's description.
-const FFX_HDR: u32 = 1 << 0;
-const FFX_DISPLAY_RESOLUTION_MV: u32 = 1 << 1;
-const FFX_MV_JITTERED: u32 = 1 << 2;
-const FFX_DEPTH_INVERTED: u32 = 1 << 3;
-const FFX_AUTO_EXPOSURE: u32 = 1 << 5;
-
-/// `ffxReturnCode_t` values the title is answered with.
-const FFX_OK: u32 = 0;
-const FFX_ERROR: u32 = 1;
-
 type GetVersion = unsafe extern "C" fn(*mut Version) -> i32;
 type CreateContext = unsafe extern "C" fn(device: *mut c_void, context: *mut Handle) -> i32;
 type BuildPipelines =
@@ -155,15 +148,6 @@ static API: OnceLock<Api> = OnceLock::new();
 
 /// The runtime's version, as `xessGetVersion` names it.
 static VERSION: OnceLock<String> = OnceLock::new();
-
-/// The version of the runtime [`prepare`] loaded, where it is ready.
-pub fn version() -> Option<String> {
-    if ready() {
-        VERSION.get().cloned()
-    } else {
-        None
-    }
-}
 
 /// Since the start: contexts made, refused, released; since the last
 /// report: executions, failed ones, ones with nothing recorded.
@@ -202,29 +186,39 @@ fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
     }
 }
 
-/// Loads the runtime once the host device is made and makes a context on
-/// it to see that the card takes XeSS. Ok: the line to print; Err: why
-/// XeSS is not used. Calling again returns the first answer.
-pub fn prepare() -> Result<String, String> {
-    static ANSWER: OnceLock<Result<String, String>> = OnceLock::new();
-    // (asked before the host device is made: not answered for good, as
-    // the next ask may come once it is)
-    if ANSWER.get().is_none() && crate::host::host().is_none() {
-        return Err("no host D3D12 device yet".to_owned());
+/// XeSS as the title's upscaler.
+pub(crate) struct Xess;
+
+impl upscale::Runtime for Xess {
+    fn name(&self) -> &'static str {
+        "XeSS"
     }
-    ANSWER.get_or_init(load).clone()
-}
 
-/// XeSS can answer: [`prepare`] found the runtime and the card takes it.
-/// The first call loads it (tempo loads XeSS only once it is asked for, so
-/// a run that never picks it never touches Intel's runtime).
-pub fn ready() -> bool {
-    prepare().is_ok()
-}
+    /// Loads the runtime once the host device is made and makes a context on
+    /// it to see that the card takes XeSS. Calling again gives the first
+    /// answer.
+    fn prepare(&self) -> Result<String, String> {
+        static ANSWER: OnceLock<Result<String, String>> = OnceLock::new();
+        // (asked before the host device is made: not answered for good, as
+        // the next ask may come once it is)
+        if ANSWER.get().is_none() && crate::host::host().is_none() {
+            return Err("no host D3D12 device yet".to_owned());
+        }
+        ANSWER.get_or_init(load).clone()
+    }
 
-/// The runtime is loaded (a [`prepare`] went well); never loads it.
-pub fn loaded() -> bool {
-    API.get().is_some()
+    fn ready(&self) -> bool {
+        self.prepare().is_ok()
+    }
+
+    fn version(&self) -> Option<String> {
+        VERSION.get().filter(|_| self.ready()).cloned()
+    }
+
+    fn create(&self, asked: &Asked) -> (Box<dyn upscale::Context>, u32) {
+        let (context, code) = create(asked);
+        (Box::new(context), code)
+    }
 }
 
 fn load() -> Result<String, String> {
@@ -357,15 +351,15 @@ fn preset(ratio: f32) -> (i32, &'static str) {
 
 /// A context of the runtime's, destroyed when the last list that recorded
 /// with it has run (each holds a share).
-struct Runtime {
+struct Held {
     handle: Handle,
     /// What the context runs with, once initialised: its init flags, and
     /// the last velocity scale and exposure multiplier set.
-    state: Mutex<State>,
+    state: Mutex<Kept>,
 }
 
 #[derive(Default)]
-struct State {
+struct Kept {
     initialised: Option<u32>,
     velocity_scale: [f32; 2],
     exposure_multiplier: f32,
@@ -375,10 +369,10 @@ struct State {
 }
 
 // SAFETY: the runtime's context is used under `state`'s lock alone.
-unsafe impl Send for Runtime {}
-unsafe impl Sync for Runtime {}
+unsafe impl Send for Held {}
+unsafe impl Sync for Held {}
 
-impl Drop for Runtime {
+impl Drop for Held {
     fn drop(&mut self) {
         if let Some(api) = API.get() {
             // SAFETY: a context the runtime made; no list that recorded
@@ -391,8 +385,8 @@ impl Drop for Runtime {
 
 /// The XeSS side of a context the title made: none where the runtime
 /// refused it.
-pub(crate) struct Context {
-    runtime: Option<Arc<Runtime>>,
+struct Context {
+    runtime: Option<Arc<Held>>,
     /// The title's create flags, largest render size and output size.
     flags: u32,
     max_render: [u32; 2],
@@ -424,17 +418,10 @@ fn init_flags(ffx_flags: u32, exposure_texture: bool) -> u32 {
     flags
 }
 
-/// `ffxCreateContext` for XeSS: a runtime context for the title's flags and
-/// sizes (`ffxCreateContextDescUpscale`: flags at 0x10, the largest render
-/// size at 0x14, the output size at 0x1C), its pipelines built now.
-pub(crate) fn create(desc: *const u8) -> (Context, u32) {
-    let read = |offset: usize| -> u32 {
-        // SAFETY: a field of the title's description.
-        unsafe { desc.add(offset).cast::<u32>().read_unaligned() }
-    };
-    let flags = read(0x10);
-    let max_render = [read(0x14), read(0x18)];
-    let output = [read(0x1C), read(0x20)];
+/// A runtime context for the title's flags and sizes, its pipelines built
+/// now.
+fn create(asked: &Asked) -> (Context, u32) {
+    let (flags, max_render, output) = (asked.flags, asked.max_render, asked.max_upscale);
     let ratio = (output[0] as f32 / max_render[0].max(1) as f32)
         .max(output[1] as f32 / max_render[1].max(1) as f32);
     let (quality, quality_name) = preset(ratio);
@@ -464,9 +451,9 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     }
     // SAFETY: the context just made; a callback that lives for the program.
     unsafe { (api.logging)(handle, 2, Some(log)) };
-    let runtime = Arc::new(Runtime {
+    let runtime = Arc::new(Held {
         handle,
-        state: Mutex::new(State::default()),
+        state: Mutex::new(Kept::default()),
     });
     CREATED.fetch_add(1, Relaxed);
     // The pipelines for the flags the first dispatch most likely asks (no
@@ -501,213 +488,194 @@ fn once_failed(what: &str, result: i32) {
     }
 }
 
-/// What a dispatch hands XeSS, read from the title's description by
-/// [`crate::dlss::dispatch`].
-pub(crate) struct Dispatch {
-    pub color: This,
-    pub depth: This,
-    pub vectors: This,
-    pub exposure: This,
-    pub output: This,
-    pub jitter: [f32; 2],
-    pub vectors_scale: [f32; 2],
-    pub render: [u32; 2],
-    pub upscale: [u32; 2],
-    pub pre_exposure: f32,
-    pub reset: bool,
-}
-
 /// The jitter as passed: the title's, or flipped (`TEMPO_XESS_JITTER=negate`).
 fn negate_jitter() -> bool {
     static NEGATE: OnceLock<bool> = OnceLock::new();
     *NEGATE.get_or_init(|| std::env::var("TEMPO_XESS_JITTER").as_deref() == Ok("negate"))
 }
 
-/// Records XeSS into the title's host list where its dispatch stands. Ok:
-/// recorded (the list then holds the context's share); the caller does the
-/// rest a recorded upscale is followed by.
-pub(crate) fn dispatch(
-    ctx: &Context,
-    list: &crate::host::HostList,
-    state: &mut crate::draw::State,
-    d: &Dispatch,
-) -> Result<(), ()> {
-    let _zone = tempo_tracy::zone!("upscaler: XeSS execute");
-    let (Some(api), Some(runtime)) = (API.get(), ctx.runtime.as_ref()) else {
-        SKIPPED.fetch_add(1, Relaxed);
-        return Err(());
-    };
-    if d.upscale != ctx.output || d.render[0] > ctx.max_render[0] || d.render[1] > ctx.max_render[1]
-    {
-        SKIPPED.fetch_add(1, Relaxed);
-        static SAID: AtomicBool = AtomicBool::new(false);
-        if !SAID.swap(true, Relaxed) {
-            tracing::warn!(
-                render = format_args!("{}x{}", d.render[0], d.render[1]),
-                upscale = format_args!("{}x{}", d.upscale[0], d.upscale[1]),
-                made_for = format_args!(
-                    "{}x{} to {}x{}",
-                    ctx.max_render[0], ctx.max_render[1], ctx.output[0], ctx.output[1]
-                ),
-                "XeSS: a dispatch asks sizes the context was not made for; nothing recorded (said once; counted)"
-            );
+impl upscale::Context for Context {
+    /// An XeSS execution where the dispatch stands.
+    fn record(&self, list: &HostList, state: &mut State, d: &Frame) -> Result<(), ()> {
+        let _zone = tempo_tracy::zone!("upscaler: XeSS execute");
+        let (Some(api), Some(runtime)) = (API.get(), self.runtime.as_ref()) else {
+            SKIPPED.fetch_add(1, Relaxed);
+            return Err(());
+        };
+        if d.upscale != self.output
+            || d.render[0] > self.max_render[0]
+            || d.render[1] > self.max_render[1]
+        {
+            SKIPPED.fetch_add(1, Relaxed);
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::warn!(
+                    render = format_args!("{}x{}", d.render[0], d.render[1]),
+                    upscale = format_args!("{}x{}", d.upscale[0], d.upscale[1]),
+                    made_for = format_args!(
+                        "{}x{} to {}x{}",
+                        self.max_render[0], self.max_render[1], self.output[0], self.output[1]
+                    ),
+                    "XeSS: a dispatch asks sizes the context was not made for; nothing recorded (said once; counted)"
+                );
+            }
+            return Err(());
         }
-        return Err(());
-    }
-    let found = (
-        crate::dlss::input_resource(list, d.color),
-        crate::dlss::input_resource(list, d.depth),
-        crate::dlss::input_resource(list, d.vectors),
-        crate::dlss::output_resource(list, d.output),
-    );
-    let (Some(color), Some(depth), Some(vectors), Some(output)) = found else {
-        SKIPPED.fetch_add(1, Relaxed);
-        static SAID: AtomicBool = AtomicBool::new(false);
-        if !SAID.swap(true, Relaxed) {
-            tracing::warn!(
-                colour = found.0.is_some(),
-                depth = found.1.is_some(),
-                motion_vectors = found.2.is_some(),
-                output = found.3.is_some(),
-                "XeSS: a dispatch recorded nothing; a resource the title named has no host copy (false), and the \
+        let found = (
+            input(list, d.color),
+            input(list, d.depth),
+            input(list, d.vectors),
+            output(list, d.output),
+        );
+        let (Some(color), Some(depth), Some(vectors), Some(output)) = found else {
+            SKIPPED.fetch_add(1, Relaxed);
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::warn!(
+                    colour = found.0.is_some(),
+                    depth = found.1.is_some(),
+                    motion_vectors = found.2.is_some(),
+                    output = found.3.is_some(),
+                    "XeSS: a dispatch recorded nothing; a resource the title named has no host copy (false), and the \
                  output keeps what it had (said once; counted)"
-            );
-        }
-        return Err(());
-    };
-    let exposure = crate::dlss::input_resource(list, d.exposure);
-    let mut s = runtime.state.lock().unwrap_or_else(|e| e.into_inner());
-    let flags = match s.initialised {
-        Some(flags) => flags,
-        None => {
-            let flags = init_flags(ctx.flags, exposure.is_some());
-            let params = InitParams {
-                output: ctx.output,
-                quality: ctx.quality,
-                flags,
-                creation_node_mask: 1,
-                visible_node_mask: 1,
-                temp_buffer_heap: std::ptr::null_mut(),
-                buffer_heap_offset: 0,
-                temp_texture_heap: std::ptr::null_mut(),
-                texture_heap_offset: 0,
-                pipeline_library: std::ptr::null_mut(),
-            };
-            let memory = |when| {
-                if let Some(host) = crate::host::host() {
-                    host.log_video_memory(when);
-                }
-            };
-            memory("right before the XeSS context is initialised");
-            // SAFETY: a context the runtime made and parameters alive for
-            // the call.
-            let result = unsafe { (api.init)(runtime.handle, &params) };
-            memory("right after the XeSS context is initialised");
-            if result < SUCCESS {
-                once_failed("initialising", result);
-                return Err(());
+                );
             }
-            tracing::info!(
-                init_flags = format_args!("{flags:#x}"),
-                exposure_texture = flags & EXPOSURE_SCALE_TEXTURE != 0,
-                auto_exposure = flags & ENABLE_AUTOEXPOSURE != 0,
-                result = %result_name(result),
-                "XeSS: context initialised"
-            );
-            s.initialised = Some(flags);
-            flags
-        }
-    };
-    let scale = [
-        if d.vectors_scale[0] == 0.0 {
-            1.0
-        } else {
-            d.vectors_scale[0]
-        },
-        if d.vectors_scale[1] == 0.0 {
-            1.0
-        } else {
-            d.vectors_scale[1]
-        },
-    ];
-    if s.velocity_scale != scale {
-        // SAFETY: an initialised context.
-        unsafe { (api.velocity_scale)(runtime.handle, scale[0], scale[1]) };
-        s.velocity_scale = scale;
-    }
-    let multiplier = if d.pre_exposure.is_finite() && d.pre_exposure > 0.0 {
-        1.0 / d.pre_exposure
-    } else {
-        1.0
-    };
-    if s.exposure_multiplier != multiplier {
-        // SAFETY: an initialised context.
-        unsafe { (api.exposure_multiplier)(runtime.handle, multiplier) };
-        s.exposure_multiplier = multiplier;
-    }
-    let jitter = if negate_jitter() {
-        [-d.jitter[0], -d.jitter[1]]
-    } else {
-        d.jitter
-    };
-    let exposure_texture = if flags & EXPOSURE_SCALE_TEXTURE != 0 {
-        match exposure {
-            Some(e) => e.as_raw(),
+            return Err(());
+        };
+        let exposure = input(list, d.exposure);
+        let mut s = runtime.state.lock().unwrap_or_else(|e| e.into_inner());
+        let flags = match s.initialised {
+            Some(flags) => flags,
             None => {
-                SKIPPED.fetch_add(1, Relaxed);
-                static SAID: AtomicBool = AtomicBool::new(false);
-                if !SAID.swap(true, Relaxed) {
-                    tracing::warn!(
-                        "XeSS: a dispatch without the exposure texture the context was initialised for recorded \
-                         nothing (said once; counted)"
-                    );
+                let flags = init_flags(self.flags, exposure.is_some());
+                let params = InitParams {
+                    output: self.output,
+                    quality: self.quality,
+                    flags,
+                    creation_node_mask: 1,
+                    visible_node_mask: 1,
+                    temp_buffer_heap: std::ptr::null_mut(),
+                    buffer_heap_offset: 0,
+                    temp_texture_heap: std::ptr::null_mut(),
+                    texture_heap_offset: 0,
+                    pipeline_library: std::ptr::null_mut(),
+                };
+                let memory = |when| {
+                    if let Some(host) = crate::host::host() {
+                        host.log_video_memory(when);
+                    }
+                };
+                memory("right before the XeSS context is initialised");
+                // SAFETY: a context the runtime made and parameters alive for
+                // the call.
+                let result = unsafe { (api.init)(runtime.handle, &params) };
+                memory("right after the XeSS context is initialised");
+                if result < SUCCESS {
+                    once_failed("initialising", result);
+                    return Err(());
                 }
-                return Err(());
+                tracing::info!(
+                    init_flags = format_args!("{flags:#x}"),
+                    exposure_texture = flags & EXPOSURE_SCALE_TEXTURE != 0,
+                    auto_exposure = flags & ENABLE_AUTOEXPOSURE != 0,
+                    result = %result_name(result),
+                    "XeSS: context initialised"
+                );
+                s.initialised = Some(flags);
+                flags
             }
+        };
+        let scale = [
+            if d.vectors_scale[0] == 0.0 {
+                1.0
+            } else {
+                d.vectors_scale[0]
+            },
+            if d.vectors_scale[1] == 0.0 {
+                1.0
+            } else {
+                d.vectors_scale[1]
+            },
+        ];
+        if s.velocity_scale != scale {
+            // SAFETY: an initialised context.
+            unsafe { (api.velocity_scale)(runtime.handle, scale[0], scale[1]) };
+            s.velocity_scale = scale;
         }
-    } else {
-        std::ptr::null_mut()
-    };
-    let params = ExecuteParams {
-        color: color.as_raw(),
-        velocity: vectors.as_raw(),
-        depth: depth.as_raw(),
-        exposure_scale: exposure_texture,
-        responsive_mask: std::ptr::null_mut(),
-        output: output.as_raw(),
-        jitter,
-        exposure: 1.0,
-        reset_history: u32::from(d.reset || !s.evaluated),
-        input: d.render,
-        color_base: [0, 0],
-        velocity_base: [0, 0],
-        depth_base: [0, 0],
-        responsive_mask_base: [0, 0],
-        reserved0: [0, 0],
-        output_base: [0, 0],
-        descriptor_heap: std::ptr::null_mut(),
-        descriptor_heap_offset: 0,
-    };
-    crate::cardzones::own(list, "layer: upscaler (XeSS)");
-    // SAFETY: an initialised context, an open host list and live host
-    // resources in the states the runtime asks.
-    let result = unsafe { (api.execute)(runtime.handle, list.list.as_raw(), &params) };
-    drop(s);
-    // The runtime set its own heaps, root signature and pipeline.
-    state.after_foreign(list);
-    // The list's run needs the context: destroyed only after it.
-    list.hold(Box::new(runtime.clone()));
-    if result < SUCCESS {
-        once_failed("executing", result);
-        return Err(());
+        let multiplier = if d.pre_exposure.is_finite() && d.pre_exposure > 0.0 {
+            1.0 / d.pre_exposure
+        } else {
+            1.0
+        };
+        if s.exposure_multiplier != multiplier {
+            // SAFETY: an initialised context.
+            unsafe { (api.exposure_multiplier)(runtime.handle, multiplier) };
+            s.exposure_multiplier = multiplier;
+        }
+        let jitter = if negate_jitter() {
+            [-d.jitter[0], -d.jitter[1]]
+        } else {
+            d.jitter
+        };
+        let exposure_texture = if flags & EXPOSURE_SCALE_TEXTURE != 0 {
+            match exposure {
+                Some(e) => e.as_raw(),
+                None => {
+                    SKIPPED.fetch_add(1, Relaxed);
+                    static SAID: AtomicBool = AtomicBool::new(false);
+                    if !SAID.swap(true, Relaxed) {
+                        tracing::warn!(
+                            "XeSS: a dispatch without the exposure texture the context was initialised for recorded \
+                         nothing (said once; counted)"
+                        );
+                    }
+                    return Err(());
+                }
+            }
+        } else {
+            std::ptr::null_mut()
+        };
+        let params = ExecuteParams {
+            color: color.as_raw(),
+            velocity: vectors.as_raw(),
+            depth: depth.as_raw(),
+            exposure_scale: exposure_texture,
+            responsive_mask: std::ptr::null_mut(),
+            output: output.as_raw(),
+            jitter,
+            exposure: 1.0,
+            reset_history: u32::from(d.reset || !s.evaluated),
+            input: d.render,
+            color_base: [0, 0],
+            velocity_base: [0, 0],
+            depth_base: [0, 0],
+            responsive_mask_base: [0, 0],
+            reserved0: [0, 0],
+            output_base: [0, 0],
+            descriptor_heap: std::ptr::null_mut(),
+            descriptor_heap_offset: 0,
+        };
+        crate::cardzones::own(list, "layer: upscaler (XeSS)");
+        // SAFETY: an initialised context, an open host list and live host
+        // resources in the states the runtime asks.
+        let result = unsafe { (api.execute)(runtime.handle, list.list.as_raw(), &params) };
+        drop(s);
+        // The runtime set its own heaps, root signature and pipeline.
+        state.after_foreign(list);
+        // The list's run needs the context: destroyed only after it.
+        list.hold(Box::new(runtime.clone()));
+        if result < SUCCESS {
+            once_failed("executing", result);
+            return Err(());
+        }
+        runtime
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .evaluated = true;
+        EVALUATED.fetch_add(1, Relaxed);
+        Ok(())
     }
-    runtime
-        .state
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .evaluated = true;
-    EVALUATED.fetch_add(1, Relaxed);
-    Ok(())
 }
 
 /// The XeSS part of the upscaler's report line (diagnostics builds).

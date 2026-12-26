@@ -385,7 +385,7 @@ const SKODAR_BUFFERS: u32 = 3;
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
-    use crate::dlss::{in_use, not_available};
+    use crate::upscale::{in_use, not_available};
     if crate::xefg::presents() {
         let mut said = vec![tr("status.xess_until_the_game_closes").to_owned()];
         if let Some((version, shown)) = crate::xefg::status() {
@@ -399,7 +399,7 @@ pub fn status() -> String {
     let asked = asked();
     // (without the layer's upscaler, whose dispatch gives the inputs, the option is not listed:
     // as the title was last told, without fixing what it is told first)
-    if asked == 0 || !crate::dlss::on() {
+    if asked == 0 || !crate::upscale::on() {
         return String::new();
     }
     let Ok((generator, most)) = offered() else {

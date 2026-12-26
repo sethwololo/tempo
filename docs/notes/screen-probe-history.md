@@ -20,7 +20,7 @@ reflections' mask changed nothing happens to it.
 Source: observed — 2026-12-22, the two functions disassembled, the constants of the frame's compute
 programs copied back over frames in a row, and runs with either mask changed (experiments, not
 kept).
-Used by: `tempo_gpu::dlss::jitter_phases`.
+Used by: `tempo_gpu::upscale::jitter_phases`.
 
 ## The probes' temporal resolve averages 16 frames at most, so a third of the wave passes
 

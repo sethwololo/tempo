@@ -86,7 +86,7 @@ mod fillwords;
 mod finals;
 mod formatviews;
 pub mod frame;
-pub mod fsr;
+mod fsr;
 mod fsrfg;
 mod gbuffer;
 mod halves;
@@ -166,7 +166,7 @@ mod texture;
 mod titleviews;
 pub mod tonemap;
 pub(crate) mod xefg;
-pub mod xess;
+mod xess;
 // Frame generation from larp-dilih 1.2.3 (GPL-3.0-or-later): MVFG, the layer's own from the title's motion
 // vectors; Skodar, DLSS frame generation through NVIDIA Streamline; the title's picture without its interface; the
 // card's maker for what only NVIDIA's cards have.
@@ -178,6 +178,7 @@ mod start_screen;
 pub mod streamed;
 pub mod streamline;
 pub mod tablefill;
+pub mod upscale;
 pub mod vendor;
 mod vmcalls;
 mod watch;

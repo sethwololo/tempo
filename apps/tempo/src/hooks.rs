@@ -1075,7 +1075,7 @@ extern "system" fn frame_token_posting(token: u64) -> u64 {
     let original: extern "system" fn(u64) -> u64 =
         unsafe { std::mem::transmute(POST_FRAME_TOKEN.load(Ordering::Acquire)) };
     tempo_hle::reflex::frame_posted(token);
-    tempo_hle::dlss::render_frame_begins();
+    tempo_hle::upscale::render_frame_begins();
     original(token)
 }
 
@@ -1119,7 +1119,7 @@ pub fn reflex(blake3_hex: &str, base: usize) {
             Ok(()) => {
                 tracing::debug!("hook: {name} at title+{:#x} (Reflex)", f.rva);
                 if std::ptr::eq(original, &POST_FRAME_TOKEN) {
-                    tempo_hle::dlss::render_thread_hooked();
+                    tempo_hle::upscale::render_thread_hooked();
                 }
             }
             Err(e) => tracing::warn!(
@@ -1720,13 +1720,13 @@ extern "system" fn upscaler_mode_picked() -> u32 {
     let picked = original();
     // SAFETY: the title's global, a byte in its mapped image.
     let caps = unsafe { (UPSCALER_CAPS.load(Ordering::Relaxed) as *const u8).read_volatile() };
-    let ours = !UPSCALER_OWN.load(Ordering::Relaxed) && tempo_hle::dlss::answers();
+    let ours = !UPSCALER_OWN.load(Ordering::Relaxed) && tempo_hle::upscale::answers();
     let answered = match picked {
         6 if ours && caps & 0x40 != 0 => 7,
         7 if !ours => 6,
         _ => picked,
     };
-    tempo_hle::dlss::mode_picked(picked, answered);
+    tempo_hle::upscale::mode_picked(picked, answered);
     answered
 }
 
@@ -1825,7 +1825,7 @@ static INTERFACE_SIZE: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 /// callback of the reset after it; then the interface's size, where the output is
 /// no longer the back buffers' size (`tempo_hle::settings` `sizes_set`).
 extern "system" fn reset_sizes() {
-    tempo_hle::dlss::resetting();
+    tempo_hle::upscale::resetting();
     tempo_hle::settings::resetting();
     // SAFETY: what the detour stored before this could be reached: the
     // function as it was, which takes nothing and returns nothing.
@@ -1862,13 +1862,13 @@ extern "system" fn fsr_render_size(
     let original: Original =
         unsafe { std::mem::transmute(FSR_RENDER_SIZE.load(Ordering::Acquire)) };
     original(fsr, width, height, out_width, out_height);
-    let (w, h) = tempo_hle::dlss::render_size(out_width, out_height);
+    let (w, h) = tempo_hle::upscale::render_size(out_width, out_height);
     // SAFETY: the two results the title's function has just written.
     unsafe {
         width.write(w);
         height.write(h);
     }
-    tempo_hle::dlss::sizes((w, h), None, (out_width, out_height));
+    tempo_hle::upscale::sizes((w, h), None, (out_width, out_height));
     h
 }
 
@@ -1898,7 +1898,7 @@ extern "system" fn own_render_size(
     out_height: i32,
 ) {
     let title = title_size(&OWN_RENDER_SIZE, upscaler, out_width, out_height);
-    let (w, h) = tempo_hle::dlss::own_render_size(title, out_width, out_height);
+    let (w, h) = tempo_hle::upscale::own_render_size(title, out_width, out_height);
     // SAFETY: the caller's two results, which the title's function writes.
     unsafe {
         width.write(w);
@@ -1916,14 +1916,14 @@ extern "system" fn own_upscaled_size(
 ) {
     let title = title_size(&OWN_UPSCALED_SIZE, upscaler, out_width, out_height);
     let rendered = title_size(&OWN_RENDER_SIZE, upscaler, out_width, out_height);
-    let rendered = tempo_hle::dlss::own_render_size(rendered, out_width, out_height);
-    let (w, h) = tempo_hle::dlss::own_upscaled_size(title, rendered, out_width, out_height);
+    let rendered = tempo_hle::upscale::own_render_size(rendered, out_width, out_height);
+    let (w, h) = tempo_hle::upscale::own_upscaled_size(title, rendered, out_width, out_height);
     // SAFETY: as above.
     unsafe {
         width.write(w);
         height.write(h);
     }
-    tempo_hle::dlss::sizes(rendered, Some((w, h)), (out_width, out_height));
+    tempo_hle::upscale::sizes(rendered, Some((w, h)), (out_width, out_height));
 }
 
 /// Detours the two sizes of the title's own upscaler in the image at `base`, for the settings'
@@ -1975,7 +1975,7 @@ fn reset_hook(base: usize, mode: &tempo_game::hooks::UpscalerMode) {
         tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &RESET_SIZES)
     } {
         Ok(()) => {
-            tempo_hle::dlss::reset_hooked(base + mode.reset_request);
+            tempo_hle::upscale::reset_hooked(base + mode.reset_request);
             tracing::debug!(
                 "hook: frame_reset_cb_output_render_size at title+{:#x} (TEMPO_UPSCALER): the settings' upscaler and \
                  render size taken at the title's frame reset",
@@ -2048,7 +2048,7 @@ pub fn upscaler_mode(base: usize, mode: &tempo_game::hooks::UpscalerMode) -> boo
                 "dlss           not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}",
                 f.rva
             );
-            tempo_hle::dlss::not_used("a hook of the title's upscaler was not placed");
+            tempo_hle::upscale::not_used();
             return false;
         }
     }
@@ -2073,7 +2073,7 @@ pub fn upscaler_mode(base: usize, mode: &tempo_game::hooks::UpscalerMode) -> boo
                 "dlss           not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}",
                 f.rva
             );
-            tempo_hle::dlss::not_used("a hook of the title's upscaler was not placed");
+            tempo_hle::upscale::not_used();
             false
         }
     }

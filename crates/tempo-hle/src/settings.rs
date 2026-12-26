@@ -74,7 +74,7 @@ impl Opt {
         if matches!(self.def.target, Target::OutputSize { .. }) {
             // The table has it at the start, which is when the launcher gives it.
             return match self.output(to) {
-                Some(to) if live && tempo_gpu::dlss::live() && output_fits(to) => When::Reset,
+                Some(to) if live && tempo_gpu::upscale::live() && output_fits(to) => When::Reset,
                 _ => When::Start,
             };
         }
@@ -92,7 +92,7 @@ impl Opt {
                 if matches!(
                     self.def.target,
                     Target::Upscaler | Target::UpscalerScale | Target::RayReconstruction
-                ) && !tempo_gpu::dlss::live() =>
+                ) && !tempo_gpu::upscale::live() =>
             {
                 When::Start
             }
@@ -292,8 +292,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::FrameGenerator if text.trim().eq_ignore_ascii_case("streamline") => Some(5.0),
         // One of the option's own values, by its text, or its number; off
         // also leaves the title's upscaler unhooked
-        // (`tempo_gpu::dlss::wanted`).
-        // (The earlier name for DLSS with Ray Reconstruction: `tempo_gpu::dlss::ask_upscaler`
+        // (`tempo_gpu::upscale::wanted`).
+        // (The earlier name for DLSS with Ray Reconstruction: `tempo_gpu::upscale::ask_upscaler`
         // turns it on.)
         Target::Upscaler if text.trim().eq_ignore_ascii_case("dlss-rr") => Some(3.0),
         // (and by a name the file knew it by: `off` for the title's own upscaler)
@@ -394,7 +394,7 @@ fn ours(def: &Setting, value: Option<f64>) {
     match def.target {
         // The title's own upscaler renders at two thirds whatever this field says.
         Target::Field { .. } if def.key == "scaling_mode" => {
-            tempo_gpu::dlss::ask_own_scale(value.and_then(|v| def.part(v)));
+            tempo_gpu::upscale::ask_own_scale(value.and_then(|v| def.part(v)));
         }
         Target::Reflex => reflex::set(match value {
             Some(0.0) => Mode::Off,
@@ -404,12 +404,12 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::FrameGeneration => {
             tempo_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
-        Target::Upscaler => tempo_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
-        Target::RayReconstruction => tempo_gpu::dlss::ask_rr(value == Some(1.0)),
+        Target::Upscaler => tempo_gpu::upscale::ask_upscaler(value.map(|v| v as u32)),
+        Target::RayReconstruction => tempo_gpu::upscale::ask_rr(value == Some(1.0)),
         Target::RrGlass => {
             tempo_gpu::rrsignal::ask(tempo_gpu::rrsignal::RrSignal::Glass, value == Some(1.0))
         }
-        Target::UpscalerScale => tempo_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
+        Target::UpscalerScale => tempo_gpu::upscale::ask_scale(value.unwrap_or(0.5)),
         Target::Sharpening => tempo_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::Exposure => tempo_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
         Target::HdrPaperWhite => tempo_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
@@ -466,8 +466,8 @@ fn ours_status(def: &Setting) -> String {
         Target::Launch { .. } if def.key == "hdr" => tempo_gpu::hdr::status(),
         Target::Reflex => tempo_gpu::reflex::status(),
         Target::FrameGeneration => tempo_gpu::dlssfg::status(),
-        Target::Upscaler | Target::UpscalerScale => tempo_gpu::dlss::status(),
-        Target::RayReconstruction => tempo_gpu::dlss::rr_status(),
+        Target::Upscaler | Target::UpscalerScale => tempo_gpu::upscale::status(),
+        Target::RayReconstruction => tempo_gpu::upscale::rr_status(),
         Target::Sharpening => tempo_gpu::sharpen::status(),
         Target::HdrTonemap => tempo_gpu::tonemap::status(),
         Target::PeopleDensity | Target::TrafficDensity

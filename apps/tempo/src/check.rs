@@ -69,11 +69,12 @@ pub fn run() -> Result<()> {
 /// (set up with the device), AMD's FidelityFX and, on an `intel` card,
 /// Intel's XeSS (asking loads it, which another card has no use for).
 fn upscalers(intel: bool) {
+    use tempo_gpu::upscale::Upscaler;
     let answer = |found: Result<String, String>| match found {
         Ok(_) => "yes".to_owned(),
         Err(why) => format!("no: {why}"),
     };
-    println!("dlss           {}", answer(tempo_gpu::dlss::prepare()));
+    println!("dlss           {}", answer(Upscaler::Dlss.prepare()));
     // Not asked for, Streamline is off, not missing: DLSS frame generation
     // is the layer's own through NGX (`tempo_gpu::dlssfg`).
     let streamline = match tempo_gpu::streamline::status() {
@@ -85,9 +86,9 @@ fn upscalers(intel: bool) {
         None => answer(Err("no host device".to_owned())),
     };
     println!("streamline     {streamline}");
-    println!("fsr            {}", answer(tempo_gpu::fsr::prepare()));
+    println!("fsr            {}", answer(Upscaler::Fsr.prepare()));
     if intel {
-        println!("xess           {}", answer(tempo_gpu::xess::prepare()));
+        println!("xess           {}", answer(Upscaler::Xess.prepare()));
     }
 }
 
