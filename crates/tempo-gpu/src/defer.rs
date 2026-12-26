@@ -703,13 +703,17 @@ pub(crate) fn piece_state<'a>(list: usize) -> Option<&'a Mutex<crate::draw::Stat
 
 /// The draws after which a list's recording is cut by default. A long list closed just before
 /// the title's execute kept that execute standing until one thread had translated it all (the
-/// longest list of a frame took ~5 ms), and the card stood idle meanwhile; cut every 256
-/// draws, its pieces are translated side by side while the title records the rest. Measured
-/// at 3840x2160 with no upscaler, standing still, 30 s a run (RTX 4090): the title's executes
-/// stood 3.9 ms a frame with no pieces, 1.4 with 256; the card idle for want of work 1.5 ms,
-/// 0.1; 38.8 fps, 42.1. Smaller pieces cost the card more than they save (64: 37.3 fps, the
-/// card's work +2.3 ms); larger ones leave the execute standing again (512: 2.9 ms).
-pub(crate) const PIECE_DRAWS: u32 = 256;
+/// longest list of a frame took ~5 ms), and the card stood idle meanwhile; cut, its pieces are
+/// translated side by side while the title records the rest. Pieces of 64 cost the card more than
+/// they save (37.3 fps against the 42.1 of 256, at 3840x2160 on an RTX 4090).
+///
+/// Each piece is a host list, and a pipeline's first bind in a host list costs some three times a
+/// later one, so larger pieces cost the processor less. They were 256 while an execute stood for
+/// its lists' translation; since it does not (`TEMPO_BEHIND_LATE`), 512 is better: in turns in one
+/// run (`TEMPO_AB`), on a street of 9,600 draws, the frame is 0.16 and 0.18 ms shorter of 16 with
+/// 12 processors at 1920x1080 (two runs), and 0.06 shorter, within the noise, with 16 at
+/// 3840x2160; 1,024 and 4,096 give no more.
+pub(crate) const PIECE_DRAWS: u32 = 512;
 
 /// After how many draws a list's recording is cut (`TEMPO_DEFER_PIECE`; 0: never). By default
 /// [`PIECE_DRAWS`].

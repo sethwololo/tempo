@@ -272,10 +272,10 @@ pub use watch::{
     title_memory_view_short,
 };
 
-/// bandaid (test runs only): draws a frame in the last frame line's stretch, for the input
-/// script's `TEMPO_PAR_INPUT_UNTIL_DRAWS` (after tempo-rec's helper of the same kind).
 /// bandaid: frames since its lines were last written (`crate::host`).
 pub(crate) static PAR_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// bandaid (test runs only): draws a frame in the last frame line's stretch, for the input
+/// script's `TEMPO_PAR_INPUT_UNTIL_DRAWS` (after tempo-rec's helper of the same kind).
 pub static PAR_DRAWS_A_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// bandaid: a storage request of `bytes` destination bytes finished (counted per frame with `TEMPO_PAR_WAITS=1`).

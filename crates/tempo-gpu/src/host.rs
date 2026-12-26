@@ -10012,6 +10012,9 @@ impl Meter {
         let drops = crate::pipeline::take_drops();
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
+            // The frames since the last of these lines, for the counts that only they take
+            // (`frames` is the last second's, for those taken above).
+            let since = crate::PAR_FRAMES.load(Ordering::Relaxed) as f64;
             self.intervals_line();
             crate::front::line();
             crate::reflex::line();
@@ -10026,11 +10029,10 @@ impl Meter {
             );
             {
                 use crate::shadow::SMALL;
-                let taken: [f64; 2] = std::array::from_fn(|i| {
-                    SMALL[1 + i].swap(0, Ordering::Relaxed) as f64 / frames
-                });
+                let taken: [f64; 2] =
+                    std::array::from_fn(|i| SMALL[1 + i].swap(0, Ordering::Relaxed) as f64 / since);
                 let merge: [f64; 4] = std::array::from_fn(|i| {
-                    crate::shadow::MERGE_SETTLES[i].swap(0, Ordering::Relaxed) as f64 / frames
+                    crate::shadow::MERGE_SETTLES[i].swap(0, Ordering::Relaxed) as f64 / since
                 });
                 tracing::debug!(
                     "small title buffers' copies (under the least size of a copy in the card's memory) alive: {} in the \
@@ -10065,16 +10067,16 @@ impl Meter {
                     per_frame(6) / 1e3
                 );
             }
-            crate::made::log(frames);
-            crate::allocators::log(frames);
-            crate::rt::log_switches(frames);
+            crate::made::log(since);
+            crate::allocators::log(since);
+            crate::rt::log_switches(since);
             {
                 let why = [0, 1, 2, 3, 4].map(|i| {
-                    crate::draw::HEAP_PASS_WHY[i].swap(0, Ordering::Relaxed) as f64 / frames
+                    crate::draw::HEAP_PASS_WHY[i].swap(0, Ordering::Relaxed) as f64 / since
                 });
                 let freed = [0, 1].map(|i| {
                     crate::descriptor::host::FREED_SLOTS[i].swap(0, Ordering::Relaxed) as f64
-                        / frames
+                        / since
                 });
                 // The sweep is a diagnostics build's (`crate::draw`'s pass).
                 #[cfg(feature = "diagnostics")]
