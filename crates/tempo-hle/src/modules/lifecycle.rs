@@ -137,7 +137,7 @@ pub extern "system" fn CreateWindowExW(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
-    let (x, y, width, height) = fit(parent, x, y, width, height);
+    let (x, y, width, height) = fit(parent, (style, ex_style), x, y, width, height);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExW(
@@ -163,7 +163,7 @@ pub extern "system" fn CreateWindowExA(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
-    let (x, y, width, height) = fit(parent, x, y, width, height);
+    let (x, y, width, height) = fit(parent, (style, ex_style), x, y, width, height);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExA(
@@ -174,42 +174,65 @@ pub extern "system" fn CreateWindowExA(
     hwnd
 }
 
-/// A console title sizes its window to its render target (
-/// the title: 3840x2160 on a Series X), which can exceed the host's screen.
-/// A top-level window larger than the work area is shrunk to fit, keeping
-/// its proportions, and centred; what it shows is scaled to it (the swap
-/// chain stretches).
-fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
+/// Where a window the title makes goes, and its size with its frame.
+///
+/// A console title sizes its window to its render target (3840x2160 on a
+/// Series X), and its windows have no frame there: here the size is the
+/// client area's, or the picture would be drawn a title bar smaller, with
+/// black sides. A top-level window larger than the work area is shrunk to
+/// fit, its picture's proportions kept, and centred; what it shows is
+/// scaled to it (the swap chain stretches).
+fn fit(
+    parent: HWND,
+    (style, ex_style): (u32, u32),
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> (i32, i32, i32, i32) {
+    // (`CW_USEDEFAULT` is negative)
+    if !parent.is_null() || width <= 0 || height <= 0 {
+        return (x, y, width, height);
+    }
     let mut area = RECT::default();
     // SAFETY: `area` receives the primary monitor's work area.
     let known =
         unsafe { wm::SystemParametersInfoW(wm::SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0) };
-    let fitted = fit_into(&area, width, height);
-    if !parent.is_null() || known == 0 || fitted == (width, height) {
-        return (x, y, width, height);
+    let mut whole = RECT::default();
+    // SAFETY: `whole` holds an empty client area and receives the frame around it.
+    let framed = unsafe { wm::AdjustWindowRectEx(&mut whole, style, 0, ex_style) } != 0;
+    let frame = if framed {
+        (whole.right - whole.left, whole.bottom - whole.top)
+    } else {
+        (0, 0)
+    };
+    let work = (area.right - area.left, area.bottom - area.top);
+    let fitted = if known == 0 {
+        (width, height)
+    } else {
+        fit_into(work, frame, (width, height))
+    };
+    let (w, h) = (fitted.0 + frame.0, fitted.1 + frame.1);
+    if fitted == (width, height) {
+        return (x, y, w, h);
     }
     tracing::debug!(width, height, to = ?fitted, "title window: fitted to the screen");
-    let (w, h) = fitted;
-    let left = area.left + (area.right - area.left - w) / 2;
-    let top = area.top + (area.bottom - area.top - h) / 2;
+    let left = area.left + (work.0 - w) / 2;
+    let top = area.top + (work.1 - h) / 2;
     (left, top, w, h)
 }
 
-/// `width` x `height` scaled down to fit `area`, or unchanged if it fits
-/// (or is `CW_USEDEFAULT`).
-fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
-    let (aw, ah) = (area.right - area.left, area.bottom - area.top);
-    if width <= 0 || height <= 0 || aw <= 0 || ah <= 0 || (width <= aw && height <= ah) {
-        return (width, height);
+/// The size of a client area for a picture of `client` inside a work area of
+/// `work`, with a frame that adds `frame`: as it is where it fits, else scaled
+/// down.
+fn fit_into(work: (i32, i32), frame: (i32, i32), client: (i32, i32)) -> (i32, i32) {
+    let room = (work.0 - frame.0, work.1 - frame.1);
+    if room.0 <= 0 || room.1 <= 0 || (client.0 <= room.0 && client.1 <= room.1) {
+        return client;
     }
-    let scale = f64::min(
-        f64::from(aw) / f64::from(width),
-        f64::from(ah) / f64::from(height),
-    );
-    (
-        (f64::from(width) * scale) as i32,
-        (f64::from(height) * scale) as i32,
-    )
+    let (width, height) = (f64::from(client.0), f64::from(client.1));
+    let scale = f64::min(f64::from(room.0) / width, f64::from(room.1) / height);
+    ((width * scale) as i32, (height * scale) as i32)
 }
 
 /// Puts our procedure in front of the title's.
@@ -457,5 +480,19 @@ pub(crate) fn module() -> HleModule {
             hle_export!(CreateWindowExW),
             hle_export!(CreateWindowExA),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_into;
+
+    #[test]
+    fn a_window_keeps_the_shape_of_the_picture_it_was_asked_for() {
+        let (work, frame) = ((2560, 1440), (16, 39));
+        assert_eq!(fit_into(work, frame, (1920, 1080)), (1920, 1080));
+        assert_eq!(fit_into(work, frame, (3840, 2160)), (2490, 1401));
+        assert_eq!(fit_into(work, (0, 0), (3840, 2160)), (2560, 1440));
+        assert_eq!(fit_into(work, frame, (3440, 1440)), (2544, 1064));
     }
 }
