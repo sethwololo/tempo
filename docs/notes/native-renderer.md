@@ -216,6 +216,19 @@ fps on it from run to run, by whether a thread of Windows' own `System` process 
 its number is the weakest of the four. For five minutes each at 3840x2160 the balcony (69.0 fps) and the three
 streets (67.3, 53.7 and 58.1) ran without an error, the card's memory steady.
 
+The picture, 2026-12-26: sixteen views standing still (day, night, rain, glass, rooms, water, neon), the switch
+turned every second while each is shown, the median of each side's photos. In all of them the two sides differ
+by about as much as two halves of the same side do, and no side's pixels change more in time than the other's. The
+same drive photographed at the same fifteen instants is as sharp with it as without. Against 0.7.0, one run
+against another, the median difference of blocks of 8x8 pixels is 0 to 2 of 255 in fifteen views; what
+differs is traffic, people, leaves and clouds. In the sixteenth, a hall whose stage lights turn and change colour,
+it is 3 to 4, between runs with as many people in it: the title fills it or not from run to run.
+
+What holds it there is `TEMPO_NATIVE_CHECK=1`: the engine's function runs behind ours, and every word, record,
+root and bound view of the two is compared. It found what the photos had not shown, some 350 entries a
+frame at a pool: a buffer that one pipeline reads by its bytes and the next by its view was an empty view
+to the second. Since that is mended nothing differs in the sixteen views, at up to 280,000 words a frame.
+
 Tried and left out, 2026-12-26: the small lists that follow each other in one submission joined into one of the
 host's (some 107 a frame): no gain by pairs, +0.05 ms at 1920x1080 and -0.006 and +0.12 ms at 3840x2160.
 
