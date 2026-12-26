@@ -32,9 +32,66 @@ fn entry(line: &str) -> Option<(&str, &str)> {
 
 impl File {
     pub fn parse(text: &str) -> File {
-        File {
+        let mut file = File {
             lines: text.lines().map(str::to_owned).collect(),
+        };
+        file.carry_over_sharpening();
+        file
+    }
+
+    /// The two sharpeners of earlier files are one choice now. An upscaler's own
+    /// (`upscaler_sharpening`, 0 to 1: NVIDIA Image Scaling after DLSS, RCAS within FSR, nothing
+    /// after XeSS) becomes that sharpener at that strength; without one, the picture's
+    /// (`luma_sharpen`, by the mask's weight) becomes LumaSharpen at the nearest strength
+    /// (`tempo_gpu::sharpen`: a weight of 1.3 at full strength).
+    fn carry_over_sharpening(&mut self) {
+        let mut number = |key: &str| {
+            let was = self.take(key)?;
+            was.parse::<f64>()
+                .ok()
+                .filter(|v| *v > 0.0)
+                .map(|v| (was, v))
+        };
+        let (upscalers, pictures) = (number("upscaler_sharpening"), number("luma_sharpen"));
+        let value = |key: &str| Some(self.entries().filter(|e| e.key == key).last()?.value);
+        if value("sharpener").is_some() {
+            return;
         }
+        let own = match value("upscaler").map(str::to_ascii_lowercase).as_deref() {
+            Some("dlss" | "dlss-rr" | "1" | "3") => Some("nis"),
+            Some("fsr" | "2") => Some("rcas"),
+            _ => None,
+        };
+        let (sharpener, strength) = match (own, upscalers, pictures) {
+            (Some(own), Some((strength, _)), _) => (own, strength),
+            (_, _, Some((_, weight))) => {
+                let strength = (weight / 1.3 * 10.0).round().clamp(1.0, 10.0) / 10.0;
+                ("lumasharpen", strength.to_string())
+            }
+            _ => return,
+        };
+        self.set("sharpener", sharpener, Page::Display);
+        self.set("sharpness", &strength, Page::Display);
+    }
+
+    /// The last value of `key`, whose every line goes with the comment right above it.
+    fn take(&mut self, key: &str) -> Option<String> {
+        let mut last = None;
+        while let Some(i) = self
+            .lines
+            .iter()
+            .rposition(|l| entry(l).is_some_and(|(k, _)| k == key))
+        {
+            let value = entry(&self.lines[i]).map(|(_, v)| v.to_owned());
+            last = last.or(value);
+            let above = self.lines[..i]
+                .iter()
+                .rev()
+                .take_while(|l| l.trim().starts_with([';', '#']))
+                .count();
+            self.lines.drain(i - above..=i);
+        }
+        last
     }
 
     /// Lines that are not entries, comments, blank or a section header.
@@ -270,6 +327,50 @@ mod tests {
         for (key, was, now) in RENAMED {
             assert_eq!(picked(key, was), Some(*now), "{key} = {was}");
         }
+    }
+
+    #[test]
+    fn an_earlier_file_s_sharpening_goes_on_as_its_upscaler_s_sharpener() {
+        let read = |text: &str| {
+            let file = File::parse(text);
+            assert!(File::parse(&file.text()).text() == file.text(), "once");
+            let entries = file.entries().map(|e| format!("{}={}", e.key, e.value));
+            entries.collect::<Vec<_>>().join(" ")
+        };
+        let both = "upscaler_sharpening = 0.3\nluma_sharpen = 0.4\n";
+        assert_eq!(
+            read(&format!("[upscaling]\nupscaler = dlss\n{both}")),
+            "upscaler=dlss sharpener=nis sharpness=0.3"
+        );
+        assert_eq!(
+            read(&format!("upscaler = FSR\n{both}")),
+            "upscaler=FSR sharpener=rcas sharpness=0.3"
+        );
+        // It did nothing after XeSS, nor after the title's own: the picture's is left.
+        assert_eq!(
+            read(&format!("upscaler = xess\n{both}")),
+            "upscaler=xess sharpener=lumasharpen sharpness=0.3"
+        );
+        assert_eq!(
+            read("upscaler = dlss\nluma_sharpen = 1.0\nupscaler_sharpening = off\n"),
+            "upscaler=dlss sharpener=lumasharpen sharpness=0.8"
+        );
+        assert_eq!(
+            read("luma_sharpen = 0.65\n"),
+            "sharpener=lumasharpen sharpness=0.5"
+        );
+        assert_eq!(read("upscaler_sharpening = 0.3\nluma_sharpen = off\n"), "");
+        assert_eq!(
+            read("upscaler = dlss\nupscaler_sharpening = default\n"),
+            "upscaler=dlss"
+        );
+        // A choice of the new one's stands.
+        assert_eq!(
+            read(&format!("upscaler = dlss\nsharpener = cas\n{both}")),
+            "upscaler=dlss sharpener=cas"
+        );
+        let left = File::parse("; mine\n\n; what it does\n; Values: off\nluma_sharpen = off\n");
+        assert_eq!(left.text(), "; mine\n\n");
     }
 
     #[test]

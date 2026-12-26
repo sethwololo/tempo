@@ -60,7 +60,6 @@ Off unless their switch is set; most are also rows of the settings menu and the 
 | `TEMPO_FIRST_PERSON=1` | First-person view on foot and driving. **F7** toggles it in game (`TEMPO_FIRST_PERSON_KEY` names another key, `none` for none). |
 | `TEMPO_RESOLUTION=WxH` | Output size; a size wider than 16:9 (2560x1080, 3440x1440, 5120x1440 ...) runs natively ultrawide. `TEMPO_HUD_PLACEMENT=edges` moves the HUD to the screen's edges, `TEMPO_HUD_SCALE` sizes it. |
 | `TEMPO_HDR=1` | HDR10 output on an HDR display (Windows HDR on). |
-| `TEMPO_LUMASHARPEN=<0..3>` | Sharpening of the final picture. |
 | `TEMPO_VIBRANCE=<-1..1>` | Colour vibrance of the final picture. |
 | `TEMPO_UPSCALER=dlss` / `fsr` / `dlss-rr` | NVIDIA DLSS, AMD FSR or DLSS Ray Reconstruction (NVIDIA RTX) in place of the title's own upscaler. Also in the F10 menu. |
 | `TEMPO_FRAME_GENERATION=1` / `2` / `3` | Frame generation, 2x / 3x / 4x (needs an upscaler above). `TEMPO_FRAME_GENERATOR` picks what makes the frames: `dlss` (RTX 40 and 50), `fsr` (any card), `mvfg` (the layer's own from the title's motion vectors, any card) or `skodar` (DLSS frame generation shown and paced by NVIDIA Streamline's swap chain; RTX 40 and 50, Streamline's files in a `streamline` folder beside the program, not included; taken at the next start). Also in the F10 menu. |

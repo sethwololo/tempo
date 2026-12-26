@@ -1,5 +1,6 @@
-//! tempo's picture pass after the title's final composite: luma sharpening
-//! (`TEMPO_LUMASHARPEN`) and vibrance (`TEMPO_VIBRANCE`), both off by default.
+//! tempo's picture pass after the title's final composite: sharpening by the
+//! player's choice of filter (`crate::sharpen`) and vibrance
+//! (`TEMPO_VIBRANCE`), both off by default.
 //!
 //! # Where
 //!
@@ -18,7 +19,8 @@
 //!
 //! A pixel shader of ours over the whole target (one triangle): the target
 //! is copied into a texture of ours (made for its size and format, again
-//! when they change), which the shader reads, and the shader writes the
+//! when they change), sharpened first where NVIDIA Image Scaling is the filter
+//! (`crate::sharpen::scaling`), which the shader reads, and the shader writes the
 //! target through a render target view, so the target needs no unordered
 //! access. The target is bound, so in the render target layout: it is
 //! taken to the copy's layout and back around the copy; our texture rests
@@ -28,14 +30,11 @@
 //! and its targets, viewports and scissors are set again
 //! (`crate::draw::State::after_foreign`).
 //!
-//! The shader is ours, written from the published algorithms (no
-//! ReShade or SweetFX source):
-//! - Luma sharpening, an unsharp mask on luma (Rec. 709 weights): the
-//!   3 x 3 binomial blur (1 2 1 / 2 4 2 / 1 2 1, / 16) of the luma, the
-//!   pixel's luma less that, times the strength, clamped to +- the clamp,
-//!   added to each channel alike (so the hue stays). A flat picture is
-//!   unchanged; the clamp bounds the halo.
-//! - Vibrance, after it: each channel's distance from the luma scaled by
+//! In the shader:
+//! - AMD's CAS or RCAS, adapted from the FidelityFX SDK (its notice is in the
+//!   file); or LumaSharpen, ours, written from the published method (no ReShade
+//!   or SweetFX source).
+//! - Vibrance, after it, ours: each channel's distance from the luma scaled by
 //!   `1 + vibrance * balance * (1 - saturation)`, the saturation
 //!   `max - min` of the channels (clamped to [0, 1]). A grey pixel stays
 //!   grey; a dull colour moves more than a saturated one; with an even
@@ -51,13 +50,14 @@
 //! Under an HDR output (`crate::hdr`) the composite's target is a float
 //! one that holds nits, in the AP1 primaries of the title's tone-map table
 //! (`docs/notes/hdr.md`), which the title's blit then takes to PQ: there a
-//! sharpening clamp of a few hundredths and a saturation measured against
-//! 1 are next to nothing, and both rows did nothing. So on a float target
+//! saturation measured against 1 is next to nothing. So on a float target
 //! of an HDR output ([`white_of`]) each colour read is first coded as an
 //! SDR picture's is, relative to the paper white (`(c / white)^(1/2.2)`,
 //! above 1 where it is brighter), the maths runs on that with AP1's luma
-//! weights, and the result is taken back to nits: the rows then mean what
-//! they mean in SDR.
+//! weights, and the result is taken back to nits: vibrance then means what
+//! it means in SDR. AMD's filters want a picture from 0 to 1, and leave alone
+//! what is brighter: they are given it over the peak ([`crate::tonemap`]'s),
+//! coded alike.
 //!
 //! A failure (the compiler, the host's objects, a target the pass cannot
 //! read or draw) is said once and gives the pass up for the run: the
@@ -72,6 +72,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 
 use crate::barriers::{ACCESS_COPY_DEST, ACCESS_COPY_SOURCE, LAYOUT_COMMON, LAYOUT_RENDER_TARGET};
 use crate::host::HostList;
+use crate::sharpen::{InPass, Sharpener};
 
 /// The title's final composite pixel programs, by the hash the layer logs:
 /// `PS_Composite`, `DM`, `NMB`, `NMBDM`, `Noise`, `NoiseDM`, `NMBNoise`,
@@ -101,10 +102,6 @@ pub(crate) fn is_composite(stage: &str, hash: &str) -> bool {
 /// The switches, read once.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Settings {
-    /// `TEMPO_LUMASHARPEN`: 0 (off) to 3.
-    sharpen: f32,
-    /// `TEMPO_LUMASHARPEN_CLAMP`: the most the luma moves, above 0 to 1.
-    clamp: f32,
     /// `TEMPO_VIBRANCE`: -1 to 1, 0 off.
     vibrance: f32,
     /// `TEMPO_VIBRANCE_BALANCE=r,g,b`: vibrance's weight per channel, 0 to 4
@@ -113,18 +110,9 @@ struct Settings {
 }
 
 const DEFAULT: Settings = Settings {
-    sharpen: 0.0,
-    clamp: 0.035,
     vibrance: 0.0,
     balance: [1.0; 3],
 };
-
-impl Settings {
-    /// Whether the pass runs at all.
-    fn on(&self) -> bool {
-        self.sharpen > 0.0 || self.vibrance != 0.0
-    }
-}
 
 /// A number in `range` from `name`'s `text`: unset, `default`; not a
 /// number, `default` and said; outside the range, its nearest end and said.
@@ -171,9 +159,6 @@ fn parse(var: impl Fn(&str) -> Option<String>) -> Settings {
         }
     }
     Settings {
-        sharpen: get("TEMPO_LUMASHARPEN", 0.0..=3.0, DEFAULT.sharpen),
-        // (0 would sharpen nothing: the least taken is a thousandth)
-        clamp: get("TEMPO_LUMASHARPEN_CLAMP", 0.001..=1.0, DEFAULT.clamp),
         vibrance: get("TEMPO_VIBRANCE", -1.0..=1.0, DEFAULT.vibrance),
         balance,
     }
@@ -183,13 +168,11 @@ fn settings() -> &'static Settings {
     static SETTINGS: OnceLock<Settings> = OnceLock::new();
     SETTINGS.get_or_init(|| {
         let s = parse(|name| std::env::var(name).ok());
-        if s.on() {
+        if s.vibrance != 0.0 {
             tracing::info!(
-                luma_sharpen = s.sharpen,
-                clamp = s.clamp,
                 vibrance = s.vibrance,
                 balance = ?s.balance,
-                "picture pass after the title's composite: luma sharpening, then vibrance"
+                "picture pass after the title's composite: vibrance"
             );
         }
         s
@@ -198,29 +181,43 @@ fn settings() -> &'static Settings {
 
 /// Whether the pass is asked for (and not given up).
 pub(crate) fn on() -> bool {
-    settings().on() && GIVEN_UP.get().is_none()
+    GIVEN_UP.get().is_none() && (settings().vibrance != 0.0 || crate::sharpen::asked().is_some())
 }
 
 const SOURCE: &str = include_str!("hlsl/postfx.hlsl");
 
-/// The shader's constants: strength, clamp, vibrance, the paper white
-/// (`white`: 0 where the target holds no nits), balance, (pad), the last
-/// pixel.
-const CONSTANTS: u32 = 10;
+/// The shader's constants' 32-bit values.
+const CONSTANTS: u32 = 12;
 
-fn constants(s: &Settings, white: f32, width: u32, height: u32) -> [u32; CONSTANTS as usize] {
+/// The shader's constants: the filter and its weight, vibrance, the paper
+/// white (`white`: 0 where the target holds no nits), balance, the brightest
+/// the target holds as it is coded (`peak`'s nits), the last pixel, and what
+/// else the filter takes.
+fn constants(
+    sharpening: InPass,
+    s: &Settings,
+    [white, peak]: [f32; 2],
+    [width, height]: [u32; 2],
+) -> [u32; CONSTANTS as usize] {
     let f = f32::to_bits;
+    let top = if white > 0.0 {
+        (peak / white).max(1.0).powf(1.0 / 2.2)
+    } else {
+        1.0
+    };
     [
-        f(s.sharpen),
-        f(s.clamp),
+        sharpening.filter,
+        f(sharpening.weight),
         f(s.vibrance),
         f(white),
         f(s.balance[0]),
         f(s.balance[1]),
         f(s.balance[2]),
-        0,
+        f(top),
         width.saturating_sub(1),
         height.saturating_sub(1),
+        f(sharpening.detail),
+        f(sharpening.radius),
     ]
 }
 
@@ -240,7 +237,7 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 fn give_up(why: String) {
     if GIVEN_UP.set(why.clone()).is_ok() {
         tracing::warn!(
-            "picture pass after the composite (luma sharpening, vibrance) given up for the run: {why}"
+            "picture pass after the composite (sharpening, vibrance) given up for the run: {why}"
         );
     }
 }
@@ -296,14 +293,25 @@ impl Pass {
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
             },
         ];
+        // s0: the shader's `smooth`.
+        let sampler = D3D12_STATIC_SAMPLER_DESC {
+            Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+            AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            ComparisonFunc: D3D12_COMPARISON_FUNC_NEVER,
+            MaxLOD: f32::MAX,
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+            ..Default::default()
+        };
         let desc = D3D12_ROOT_SIGNATURE_DESC {
             NumParameters: params.len() as u32,
             pParameters: params.as_ptr(),
-            NumStaticSamplers: 0,
-            pStaticSamplers: std::ptr::null(),
+            NumStaticSamplers: 1,
+            pStaticSamplers: &sampler,
             Flags: D3D12_ROOT_SIGNATURE_FLAG_NONE,
         };
-        // SAFETY: the description points at the live parameters and range;
+        // SAFETY: the description points at the live parameters, range and sampler;
         // the blob's bytes are used before it is dropped; plain heap
         // creation and queries.
         unsafe {
@@ -438,12 +446,13 @@ impl Pass {
         };
         crate::hostmem::committed(crate::hostmem::Pool::Sharpen, &heap, &made);
         MADE.fetch_add(1, Relaxed);
-        let s = settings();
+        let sharpened = crate::sharpen::asked();
         tracing::info!(
             size = format_args!("{}x{}", desc.Width, desc.Height),
             format = desc.Format.0,
-            luma_sharpen = s.sharpen,
-            vibrance = s.vibrance,
+            sharpener = sharpened.map(|s| s.0.name()),
+            strength = sharpened.map(|s| s.1),
+            vibrance = settings().vibrance,
             "picture pass after the title's composite: a copy of its target made for its size and format"
         );
         *copy = Some(made.clone());
@@ -540,25 +549,18 @@ pub(crate) fn record(
     };
     let (width, height) = (desc.Width as u32, desc.Height);
     let white = white_of(format, crate::hdr::hdr_active(), crate::hdr::paper_white());
-    let constants = constants(settings(), white, width, height);
+    let sharpened = crate::sharpen::asked();
+    let filter = sharpened.map_or(InPass::default(), |(s, strength)| {
+        s.in_pass(strength, crate::sharpen::dial)
+    });
+    let peak = crate::tonemap::peak_nits();
+    let constants = constants(filter, settings(), [white, peak], [width, height]);
     let slot = pass.next.fetch_add(1, Relaxed) % VIEWS;
     let cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
         ptr: pass.cpu + (slot * pass.step) as usize,
     };
     let gpu = D3D12_GPU_DESCRIPTOR_HANDLE {
         ptr: pass.gpu + u64::from(slot * pass.step),
-    };
-    let read = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: format,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                ..Default::default()
-            },
-        },
     };
     let location = |texture: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
         // SAFETY: a borrowed pointer the location never releases.
@@ -573,30 +575,59 @@ pub(crate) fn record(
     let [copy_there, copy_back] =
         crate::barriers::around(&copy, FIRST, LAYOUT_COMMON, ACCESS_COPY_DEST);
     let rtv = host.rtv(0, Some(target), view.as_ref());
-    crate::cardzones::own(
-        list,
-        "layer: luma sharpening and vibrance after the composite",
-    );
+    crate::cardzones::own(list, "layer: sharpening and vibrance after the composite");
     #[cfg(feature = "diagnostics")]
     list.note_op(|| {
-        "luma sharpening, vibrance (ours): the composite's target copied, drawn back into it"
-            .to_owned()
+        "sharpening, vibrance (ours): the composite's target copied, drawn back into it".to_owned()
     });
     let l = &list.list;
-    // SAFETY: an open list; a slot of our heap; the target, live, and our
-    // texture, which the list keeps; our heap, root signature and pipeline,
-    // live as long as the process; constants of the root signature's count.
+    // SAFETY: an open list; the target, live, and our texture, which the
+    // list keeps.
     unsafe {
-        host.device
-            .CreateShaderResourceView(&copy, Some(&read), cpu);
-        crate::shows::wrote(
-            cpu,
-            Some(&copy),
-            "as the picture pass's view of its copy of the composite",
-        );
         crate::barriers::record_textures(l, &[target_there, copy_there]);
         l.CopyTextureRegion(&location(&copy), 0, 0, 0, &location(target), None);
         crate::barriers::record_textures(l, &[target_back, copy_back]);
+    }
+    list.keep(&copy);
+    let (picture, read_as) = match sharpened {
+        Some((Sharpener::Nis, strength)) => {
+            let size = [width, height];
+            crate::sharpen::scaling(
+                &host.device,
+                list,
+                &copy,
+                format,
+                size,
+                strength,
+                white > 0.0,
+            )
+        }
+        _ => None,
+    }
+    .unwrap_or((copy, format));
+    let read = D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: read_as,
+        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D12_TEX2D_SRV {
+                MostDetailedMip: 0,
+                MipLevels: 1,
+                ..Default::default()
+            },
+        },
+    };
+    // SAFETY: an open list; a slot of our heap; the target, live, and the
+    // picture, which the list keeps; our heap, root signature and pipeline,
+    // live as long as the process; constants of the root signature's count.
+    unsafe {
+        host.device
+            .CreateShaderResourceView(&picture, Some(&read), cpu);
+        crate::shows::wrote(
+            cpu,
+            Some(&picture),
+            "as the picture pass's view of the picture",
+        );
         l.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         l.SetGraphicsRootSignature(&pass.root);
         l.SetPipelineState(&pipeline);
@@ -622,7 +653,6 @@ pub(crate) fn record(
         );
         l.DrawInstanced(3, 1, 0, 0);
     }
-    list.keep(&copy);
     PASSES.fetch_add(1, Relaxed);
     true
 }
@@ -654,17 +684,6 @@ mod tests {
         c.iter().zip(LUMA).map(|(c, w)| c * w).sum()
     }
 
-    /// The shader's luma sharpening of the centre of a 3 x 3 neighbourhood
-    /// (rows top to bottom).
-    fn luma_sharpen(n: [[[f32; 3]; 3]; 3], strength: f32, clamp: f32) -> [f32; 3] {
-        let l = |y: usize, x: usize| luma(n[y][x]);
-        let corners = l(0, 0) + l(0, 2) + l(2, 0) + l(2, 2);
-        let edges = l(0, 1) + l(1, 0) + l(1, 2) + l(2, 1);
-        let blur = (corners + 2.0 * edges + 4.0 * l(1, 1)) / 16.0;
-        let sharp = ((l(1, 1) - blur) * strength).clamp(-clamp, clamp);
-        n[1][1].map(|c| (c + sharp).max(0.0))
-    }
-
     /// The shader's vibrance of one pixel.
     fn vibrance(c: [f32; 3], v: f32, balance: [f32; 3]) -> [f32; 3] {
         let l = luma(c);
@@ -688,51 +707,19 @@ mod tests {
     }
 
     #[test]
-    fn settings_default_off() {
-        let s = parse(env(&[]));
-        assert_eq!(s, DEFAULT);
-        assert!(!s.on());
-        assert!(!parse(env(&[("TEMPO_LUMASHARPEN", "0"), ("TEMPO_VIBRANCE", "0")])).on());
-    }
-
-    #[test]
-    fn settings_parse_and_clamp() {
+    fn vibrance_is_read_and_held_to_its_range() {
+        assert_eq!(parse(env(&[])), DEFAULT);
         let s = parse(env(&[
-            ("TEMPO_LUMASHARPEN", " 1.5 "),
-            ("TEMPO_LUMASHARPEN_CLAMP", "0.05"),
             ("TEMPO_VIBRANCE", "-0.25"),
             ("TEMPO_VIBRANCE_BALANCE", "1,0.5,2"),
         ]));
-        assert_eq!(
-            s,
-            Settings {
-                sharpen: 1.5,
-                clamp: 0.05,
-                vibrance: -0.25,
-                balance: [1.0, 0.5, 2.0]
-            }
-        );
-        assert!(s.on());
+        assert_eq!((s.vibrance, s.balance), (-0.25, [1.0, 0.5, 2.0]));
+        assert_eq!(parse(env(&[("TEMPO_VIBRANCE", "-3")])).vibrance, -1.0);
         let s = parse(env(&[
-            ("TEMPO_LUMASHARPEN", "9"),
-            ("TEMPO_VIBRANCE", "-3"),
-            ("TEMPO_LUMASHARPEN_CLAMP", "0"),
-        ]));
-        assert_eq!((s.sharpen, s.vibrance, s.clamp), (3.0, -1.0, 0.001));
-        let s = parse(env(&[
-            ("TEMPO_LUMASHARPEN", "lots"),
             ("TEMPO_VIBRANCE", "NaN"),
             ("TEMPO_VIBRANCE_BALANCE", "1,2"),
         ]));
         assert_eq!(s, DEFAULT);
-        assert!(
-            parse(env(&[("TEMPO_VIBRANCE", "0.3")])).on(),
-            "vibrance alone runs the pass"
-        );
-        assert!(
-            parse(env(&[("TEMPO_LUMASHARPEN", "0.6")])).on(),
-            "luma sharpening alone runs the pass"
-        );
     }
 
     #[test]
@@ -757,17 +744,26 @@ mod tests {
     #[test]
     fn constants_layout() {
         let s = Settings {
-            sharpen: 0.65,
-            clamp: 0.035,
             vibrance: 0.15,
             balance: [1.0, 2.0, 3.0],
         };
-        let c = constants(&s, 203.0, 2560, 1440);
+        let sharpening = InPass {
+            filter: 3,
+            weight: 0.65,
+            detail: 0.035,
+            radius: 2.0,
+        };
+        let c = constants(sharpening, &s, [203.0, 1000.0], [2560, 1440]);
         let f = f32::from_bits;
-        assert_eq!((f(c[0]), f(c[1]), f(c[2])), (0.65, 0.035, 0.15));
+        assert_eq!((c[0], f(c[1]), f(c[2])), (3, 0.65, 0.15));
         assert_eq!(f(c[3]), 203.0);
         assert_eq!((f(c[4]), f(c[5]), f(c[6])), (1.0, 2.0, 3.0));
+        assert!((f(c[7]).powf(2.2) * 203.0 - 1000.0).abs() < 0.1, "the peak");
         assert_eq!((c[8], c[9]), (2559, 1439));
+        assert_eq!((f(c[10]), f(c[11])), (0.035, 2.0));
+        // A coded picture ends at 1, whatever the display's peak.
+        let c = constants(InPass::default(), &s, [0.0, 1000.0], [2560, 1440]);
+        assert_eq!(f(c[7]), 1.0);
     }
 
     #[test]
@@ -777,31 +773,6 @@ mod tests {
         assert_eq!(white_of(DXGI_FORMAT_R11G11B10_FLOAT, false, 203.0), 0.0);
         assert_eq!(white_of(DXGI_FORMAT_R10G10B10A2_UNORM, true, 203.0), 0.0);
         assert_eq!(white_of(DXGI_FORMAT_R8G8B8A8_UNORM, false, 203.0), 0.0);
-    }
-
-    #[test]
-    fn luma_sharpen_flat_is_unchanged_and_clamped() {
-        let grey = [0.4, 0.5, 0.6];
-        assert!(
-            close(luma_sharpen([[grey; 3]; 3], 3.0, 0.035), grey),
-            "a flat picture is unchanged"
-        );
-        // A bright pixel on a dark field: the change is the clamp at most,
-        // and the same on each channel.
-        let mut dot = [[[0.1; 3]; 3]; 3];
-        dot[1][1] = [0.9, 0.8, 0.7];
-        let out = luma_sharpen(dot, 3.0, 0.035);
-        assert!(close(out, [0.935, 0.835, 0.735]), "{out:?}");
-        let weak = luma_sharpen(dot, 0.01, 0.035);
-        let unclamped =
-            (luma([0.9, 0.8, 0.7]) - (12.0 * 0.1 + 4.0 * luma([0.9, 0.8, 0.7])) / 16.0) * 0.01;
-        assert!(
-            unclamped < 0.035 && close(weak, [0.9 + unclamped, 0.8 + unclamped, 0.7 + unclamped])
-        );
-        // A dark pixel on a bright field goes down by the clamp.
-        let mut pit = [[[0.9; 3]; 3]; 3];
-        pit[1][1] = [0.2; 3];
-        assert!(close(luma_sharpen(pit, 3.0, 0.035), [0.165; 3]));
     }
 
     #[test]

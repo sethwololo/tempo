@@ -179,9 +179,9 @@ With the HDR output on, the target of the title's final composite (`PS_Composite
 variants) is `R11G11B10_FLOAT`, not the 8-bit target of SDR, and holds what the blit of the entry
 above reads: nits, in the primaries of the tone-map table. PQ is the blit's alone. A pass on the
 composite's target that takes its values for a coded picture (0 to 1) therefore does next to
-nothing in HDR: luma sharpening at 1.0 with its clamp of 0.035 and vibrance at 0.5 left the
-frame as it was, and do their work once each colour is coded against the paper white first
-(`(c / 203)^(1/2.2)`) and taken back after.
+nothing in HDR: the luma sharpening, at 1.0 with its clamp of 0.035, and
+vibrance at 0.5 left the frame as it was, and do their work once each colour is coded against the
+paper white first (`(c / 203)^(1/2.2)`) and taken back after.
 
 Same scene and settings as the entries above, luma sharpening 1.0 and vibrance 0.5: the mean
 absolute Laplacian of the frame's PQ luma, in 10-bit codes, and the median saturation of the
@@ -196,7 +196,12 @@ pixels above 1 nit.
 Source: observed — 2026-12-18, RTX 4090, 4K, DLSS at performance, the night street, display
 peak 1400 nits: the format of the composite's target as the layer's pass logs it (26), frames
 captured as 10-bit PQ and measured.
-Used by: `tempo_gpu::postfx` (`white_of`).
+
+The pass has several filters since, chosen by the player. LumaSharpen is given each colour coded as
+above. AMD's CAS and RCAS want a picture from 0 to 1 and leave alone what is brighter, so they are
+given each colour as it is coded over the peak's; NVIDIA Image Scaling has a mode of its own for a
+picture in nits, which takes 80 of them as 1.0.
+Used by: `tempo_gpu::postfx` (`white_of`, `constants`), `tempo_gpu::sharpen` (`config`).
 
 ## DLSS frame generation runs on the HDR10 swap chain as it does in SDR, through Streamline too
 

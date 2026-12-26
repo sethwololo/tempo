@@ -231,7 +231,7 @@ const PEAKS: [f32; 2] = [200.0, 10_000.0];
 
 /// The peak the bake aims at: the title's ([`ask_peak`]), else the display's
 /// ([`crate::hdr::display_info`]), else 1000 nits.
-fn peak_nits() -> f32 {
+pub(crate) fn peak_nits() -> f32 {
     match PEAK.load(Relaxed) {
         0 => crate::hdr::display_info().map_or(1000.0, |i| i[1]),
         bits => f32::from_bits(bits),

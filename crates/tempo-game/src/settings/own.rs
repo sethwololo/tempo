@@ -173,7 +173,8 @@ mod tests {
         let choice = |key: &str| setting(key).default_choice(Console::SeriesX);
         assert_eq!(choice("scaling_mode"), Some(2));
         assert_eq!(choice("gamma"), Some(15));
-        assert_eq!(choice("upscaler_sharpening"), Some(0));
+        assert_eq!(choice("sharpener"), Some(0));
+        assert_eq!(choice("sharpness"), Some(4));
         assert_eq!(choice("upscaler"), Some(0));
         assert_eq!(choice("exposure"), Some(6));
         assert_eq!(choice("mouse_sensitivity"), Some(4));

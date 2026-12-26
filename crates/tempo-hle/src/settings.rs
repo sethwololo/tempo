@@ -26,7 +26,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use tempo_game::hooks::SettingsManager;
 use tempo_game::settings::{
-    BLOCK_SIZE, Grade, Kind, Overlay, SETTINGS, Setting, Target, When, file, size, size_of,
+    BLOCK_SIZE, Grade, Kind, Overlay, SETTINGS, Setting, SharpenerDial, Target, When, file, size,
+    size_of,
 };
 
 pub use menu::{
@@ -301,7 +302,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             Some(Some(i)) => Some(s.choices[i].value),
             _ => None,
         },
-        // A strength from 0 to 1, or off.
+        // Steps of EV, or off.
         Target::Exposure => match text.trim() {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             t => t.parse::<f64>().ok().filter(|v| (-2.0..=2.0).contains(v)),
@@ -315,10 +316,6 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .iter()
             .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
             .map(|c| c.value),
-        Target::Sharpening => match text.trim() {
-            t if t.eq_ignore_ascii_case("off") => Some(0.0),
-            t => t.parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
-        },
         // A number of nits.
         Target::HdrPaperWhite => text
             .trim()
@@ -329,6 +326,9 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::Reflex
         | Target::RayReconstruction
         | Target::RrGlass
+        | Target::Sharpener
+        | Target::Sharpness
+        | Target::SharpenerDial(_)
         | Target::HdrTonemap
         | Target::HdrGrade(_)
         | Target::TriggerStrength
@@ -410,7 +410,20 @@ fn ours(def: &Setting, value: Option<f64>) {
             tempo_gpu::rrsignal::ask(tempo_gpu::rrsignal::RrSignal::Glass, value == Some(1.0))
         }
         Target::UpscalerScale => tempo_gpu::upscale::ask_scale(value.unwrap_or(0.5)),
-        Target::Sharpening => tempo_gpu::sharpen::ask(value.unwrap_or(0.0)),
+        Target::Sharpener => tempo_gpu::sharpen::ask(value.map(|v| v as u32)),
+        Target::Sharpness => tempo_gpu::sharpen::ask_strength(value),
+        Target::SharpenerDial(dial) => {
+            use tempo_gpu::sharpen::Dial;
+            let dial = match dial {
+                SharpenerDial::NisEdges => Dial::NisEdges,
+                SharpenerDial::NisLimit => Dial::NisLimit,
+                SharpenerDial::CasContrast => Dial::CasContrast,
+                SharpenerDial::RcasDenoise => Dial::RcasDenoise,
+                SharpenerDial::LumaSharpenRadius => Dial::LumaSharpenRadius,
+                SharpenerDial::LumaSharpenLimit => Dial::LumaSharpenLimit,
+            };
+            tempo_gpu::sharpen::ask_dial(dial, value.map(|v| v as f32));
+        }
         Target::Exposure => tempo_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
         Target::HdrPaperWhite => tempo_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
         Target::HdrTonemap => tempo_gpu::tonemap::ask_mode(value.map(|v| v as u32)),
@@ -468,7 +481,7 @@ fn ours_status(def: &Setting) -> String {
         Target::FrameGeneration => tempo_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => tempo_gpu::upscale::status(),
         Target::RayReconstruction => tempo_gpu::upscale::rr_status(),
-        Target::Sharpening => tempo_gpu::sharpen::status(),
+        Target::Sharpener => tempo_gpu::sharpen::status(),
         Target::HdrTonemap => tempo_gpu::tonemap::status(),
         Target::PeopleDensity | Target::TrafficDensity
             if crate::population::missing(def.target == Target::TrafficDensity) =>

@@ -288,7 +288,7 @@ mod tests {
             ..rtx()
         };
         let all = with(&[], &machine, None);
-        assert_eq!(all, [("hdr", "on"), ("upscaler", "dlss")]);
+        assert_eq!(all, [("upscaler", "dlss"), ("hdr", "on")]);
         assert_eq!(with(&all, &machine, None), []);
         // (another maker's upscaler chosen by the player is theirs to choose)
         let fsr = [("upscaler", "fsr"), ("hdr", "on")];

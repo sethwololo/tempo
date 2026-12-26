@@ -58,6 +58,18 @@ pub enum Grade {
     WhiteClip,
 }
 
+/// What one of the sharpeners lets one tune besides the strength ([`Target::SharpenerDial`];
+/// `tempo_gpu::sharpen`'s `Dial`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharpenerDial {
+    NisEdges,
+    NisLimit,
+    CasContrast,
+    RcasDenoise,
+    LumaSharpenRadius,
+    LumaSharpenLimit,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     /// A field of the title's settings block, at this offset.
@@ -81,9 +93,13 @@ pub enum Target {
     /// reflections in glass held back as the opaque ones' is
     /// (`tempo_gpu::rrsignal`): 0 off, 1 on.
     RrGlass,
-    /// The upscaled picture's sharpening (`tempo_gpu::sharpen`): 0 off
-    /// to 1.
-    Sharpening,
+    /// What sharpens the finished picture (`tempo_gpu::sharpen`): 0 nothing, 1 NVIDIA Image
+    /// Scaling, 2 AMD's CAS, 3 AMD's RCAS, 4 LumaSharpen.
+    Sharpener,
+    /// How much it sharpens: 0 to 1.
+    Sharpness,
+    /// A dial of one of them alone, each in its own range.
+    SharpenerDial(SharpenerDial),
     /// The pictures frame generation makes to each of the title's frames
     /// (`tempo_gpu::dlssfg`): 0 none, 1 to 3.
     FrameGeneration,
@@ -161,7 +177,13 @@ impl Target {
             Target::RayReconstruction => Some("off"),
             Target::RrGlass => Some("off"),
             Target::UpscalerScale => Some("performance"),
-            Target::Sharpening => Some("off"),
+            Target::Sharpener => Some("off"),
+            Target::Sharpness => Some("0.5"),
+            Target::SharpenerDial(SharpenerDial::NisEdges | SharpenerDial::NisLimit) => Some("1.0"),
+            Target::SharpenerDial(SharpenerDial::CasContrast) => Some("0.0"),
+            Target::SharpenerDial(SharpenerDial::RcasDenoise) => Some("on"),
+            Target::SharpenerDial(SharpenerDial::LumaSharpenRadius) => Some("1.0"),
+            Target::SharpenerDial(SharpenerDial::LumaSharpenLimit) => Some("0.035"),
             Target::Reflex => Some("on"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("auto"),
@@ -205,7 +227,9 @@ impl Target {
             | Target::Upscaler
             | Target::RayReconstruction
             | Target::RrGlass
-            | Target::Sharpening
+            | Target::Sharpener
+            | Target::Sharpness
+            | Target::SharpenerDial(_)
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -549,6 +573,25 @@ const fn grade(
     }
 }
 
+/// A dial of one of the sharpeners (`tempo_gpu::sharpen`), changed while the title runs.
+const fn sharpener(
+    key: &'static str,
+    label: &'static str,
+    about: &'static str,
+    dial: SharpenerDial,
+    choices: &'static [Choice],
+) -> Setting {
+    Setting {
+        key,
+        label,
+        about,
+        target: Target::SharpenerDial(dial),
+        choices,
+        when: When::Now,
+        env: None,
+    }
+}
+
 /// 0 to 100 in fives, for a field of the title's that is a percentage.
 const HUNDRED_BY_FIVE: &[Choice] = &[
     c("0", 0.0),
@@ -628,7 +671,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "upscaler",
         label: "Upscaler",
-        about: "Renders smaller and rebuilds the picture at the output's size. Any but the game's brings up quality, sharpness and frame generation; DLSS also its model and Ray Reconstruction. XeSS is installed on the System page. DLSS on an AMD or Intel card becomes FSR.",
+        about: "Renders smaller and rebuilds the picture at the output's size. Any but the game's brings up quality and frame generation; DLSS also its model and Ray Reconstruction. XeSS is installed on the System page. DLSS on an AMD or Intel card becomes FSR.",
         target: Target::Upscaler,
         choices: &[
             c("the game's", 0.0),
@@ -674,12 +717,26 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("TEMPO_UPSCALER_SCALE"),
     },
     Setting {
-        key: "upscaler_sharpening",
-        label: "Sharpness",
-        about: "Too much leaves halos around edges.",
-        target: Target::Sharpening,
+        key: "sharpener",
+        label: "Sharpener",
+        about: "Sharpens the finished picture, whichever upscaler made it. NIS is NVIDIA's; CAS and RCAS are AMD's, RCAS the one FSR uses; LumaSharpen touches the brightness alone. All run on any card.",
+        target: Target::Sharpener,
         choices: &[
             c("off", 0.0),
+            c("nis", 1.0),
+            c("cas", 2.0),
+            c("rcas", 3.0),
+            c("lumasharpen", 4.0),
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "sharpness",
+        label: "Sharpness",
+        about: "Too much leaves halos around edges.",
+        target: Target::Sharpness,
+        choices: &[
             c("0.1", 0.1),
             c("0.2", 0.2),
             c("0.3", 0.3),
@@ -692,8 +749,83 @@ pub const SETTINGS: &[Setting] = &[
             c("1", 1.0),
         ],
         when: When::Now,
-        env: Some("TEMPO_SHARPENING"),
+        env: None,
     },
+    // What each sharpener lets one tune besides, shown with it alone.
+    sharpener(
+        "nis_edges",
+        "Edge threshold",
+        "The contrast NIS takes for an edge. Lower sharpens finer detail, grain with it; higher only strong edges. 1.0 is NVIDIA's.",
+        SharpenerDial::NisEdges,
+        &[
+            c("0.25", 0.25),
+            c("0.5", 0.5),
+            c("0.75", 0.75),
+            c("1.0", 1.0),
+            c("1.5", 1.5),
+            c("2.0", 2.0),
+            c("3.0", 3.0),
+        ],
+    ),
+    sharpener(
+        "nis_limit",
+        "Halo limit",
+        "The most NIS changes a pixel. Lower keeps halos down. 1.0 is NVIDIA's.",
+        SharpenerDial::NisLimit,
+        &[
+            c("0.25", 0.25),
+            c("0.5", 0.5),
+            c("0.75", 0.75),
+            c("1.0", 1.0),
+            c("1.25", 1.25),
+            c("1.5", 1.5),
+            c("2.0", 2.0),
+        ],
+    ),
+    sharpener(
+        "cas_contrast",
+        "Contrast adaptation",
+        "How much CAS sharpens where the contrast is high already. 0.0 is AMD's gentlest.",
+        SharpenerDial::CasContrast,
+        ONE_BY_TENTHS,
+    ),
+    sharpener(
+        "rcas_denoise",
+        "Spare the grain",
+        "RCAS sharpens less where a pixel looks like noise, the game's film grain included.",
+        SharpenerDial::RcasDenoise,
+        &[c("off", 0.0), c("on", 1.0)],
+    ),
+    sharpener(
+        "lumasharpen_radius",
+        "Radius",
+        "How far around each pixel LumaSharpen looks, in pixels. Wider brings out broader shapes, and wider halos.",
+        SharpenerDial::LumaSharpenRadius,
+        &[
+            c("0.5", 0.5),
+            c("1.0", 1.0),
+            c("1.5", 1.5),
+            c("2.0", 2.0),
+            c("2.5", 2.5),
+            c("3.0", 3.0),
+        ],
+    ),
+    sharpener(
+        "lumasharpen_limit",
+        "Halo limit",
+        "The most LumaSharpen changes a pixel's brightness, out of 1. Lower keeps halos down.",
+        SharpenerDial::LumaSharpenLimit,
+        &[
+            c("0.01", 0.01),
+            c("0.02", 0.02),
+            c("0.035", 0.035),
+            c("0.05", 0.05),
+            c("0.07", 0.07),
+            c("0.1", 0.1),
+            c("0.2", 0.2),
+            c("1.0", 1.0),
+        ],
+    ),
     Setting {
         key: "exposure",
         label: "Exposure",
@@ -1297,21 +1429,6 @@ pub const SETTINGS: &[Setting] = &[
             v("4x", 4.0, "4"),
             v("8x", 8.0, "8"),
             v("16x", 16.0, "16"),
-        ],
-    ),
-    launch(
-        "luma_sharpen",
-        "Picture sharpness",
-        "Sharpens the brightness alone, with any upscaler or none.",
-        "TEMPO_LUMASHARPEN",
-        "off",
-        &[
-            v("off", 0.0, ""),
-            c("0.2", 0.2),
-            c("0.4", 0.4),
-            c("0.65", 0.65),
-            c("0.8", 0.8),
-            c("1.0", 1.0),
         ],
     ),
     launch(

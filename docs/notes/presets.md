@@ -26,7 +26,8 @@ lights the shadows are traced of, so the preset traces the sun's and the others'
 No source says it; these are choices of this project, taken where the console's own value is not
 known or there is no console:
 
-- PS5 Pro: global illumination at `high`, anisotropic filtering at 16x, the sharpening, and DLSS
-  Ray Reconstruction on a card that has it.
+- PS5 Pro: global illumination at `high`, anisotropic filtering at 16x, the sharpening (0.2 of the
+  upscaler's maker's own filter: NVIDIA Image Scaling after DLSS, RCAS after FSR, none after XeSS),
+  and DLSS Ray Reconstruction on a card that has it.
 - Performance and Beyond consoles, whole. Performance takes the Series S's own values for the
   lights' shadows, the trees, the fog and the hair (docs/notes/title-settings.md).

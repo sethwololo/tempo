@@ -279,6 +279,8 @@ fn changed(text: &str) -> Vec<(String, String)> {
     use tempo_game::settings::{Page, Setting, file, placed};
     /// Of the pages that are not about the picture or the world.
     const OTHERS: [&str; 5] = ["display_mode", "hdr", "console", "safe_mode", "shader_math"];
+    /// Of the display's page, the headings that are.
+    const DISPLAY: [&str; 4] = ["upscaler", "sharpening", "frame_generation", "input_delay"];
     let parsed = file::File::parse(text);
     let value = |s: &Setting| {
         let value = parsed.entries().filter(|e| e.key == s.key).last()?.value;
@@ -287,6 +289,7 @@ fn changed(text: &str) -> Vec<(String, String)> {
     placed()
         .iter()
         .filter(|p| match p.section.page {
+            Page::Display if DISPLAY.contains(&p.section.id) => true,
             Page::Display | Page::Controls | Page::Game | Page::Tempo => {
                 OTHERS.contains(&p.setting.key)
             }
@@ -763,7 +766,7 @@ mod tests {
     fn the_report_names_the_options_not_at_their_default() {
         let text = "[display]\nupscaler = dlss\ntaa = default\nframe_rate = 60\nno_such = 1\n\
                     hdr = on\nmouse_invert = on\n";
-        let named = [("hdr", "on"), ("upscaler", "dlss")];
+        let named = [("upscaler", "dlss"), ("hdr", "on")];
         assert_eq!(
             changed(text),
             named.map(|(k, v)| (k.to_owned(), v.to_owned()))

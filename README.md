@@ -96,8 +96,8 @@ The rest of this page is for those who want the details.
   computer lacks of what the layer needs, how the shaders stand, then Play. The presets are
   *Series S*, *Series X* (where tempo starts), *PS5 Pro*, *Performance* and *Beyond consoles*;
   taking one keeps your own choices under *Custom*, a press away.
-- **Settings**: ten pages by subject (display, upscaling, picture, textures, shadows, light and
-  reflections, world, controls, the game, tempo itself), with a search; each option says what it
+- **Settings**: nine pages by subject (display with the upscaler and the sharpener, picture,
+  textures, shadows, light and reflections, world, controls, the game, tempo itself), with a search; each option says what it
   does and its default, and can be reset, and one that only matters with another's choice shows
   under it once that is chosen. *For this PC* sets beside each choice what this computer asks for,
   and why; *Changed* lists every option away from its default.

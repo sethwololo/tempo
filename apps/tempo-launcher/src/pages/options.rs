@@ -655,7 +655,7 @@ mod tests {
 
     #[test]
     fn a_value_not_listed_is_changed_and_opens_nothing() {
-        let o = read("[upscaling]\nupscaler = sometimes\n[tempo]\nstream_budget = 7000\n");
+        let o = read("[display]\nupscaler = sometimes\n[tempo]\nstream_budget = 7000\n");
         let (upscaler, budget) = (option("upscaler"), option("stream_budget"));
         assert_eq!(o.current(upscaler), Err("sometimes".to_owned()));
         assert!(o.changed(upscaler) && o.changed(budget));
@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn the_player_s_own_choices_are_kept_as_written_and_brought_back() {
-        let mine = "[game]\nconsole = series s\n[upscaling]\nupscaler = sometimes\n\
+        let mine = "[game]\nconsole = series s\n[display]\nupscaler = sometimes\n\
                     [shadows]\nrt_local_shadows = high\n[picture]\nmotion_blur = off\n";
         let mut o = read(mine);
         assert_eq!(o.preset(), None);

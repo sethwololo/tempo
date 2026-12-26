@@ -429,8 +429,8 @@ impl upscale::Context for Context {
     /// `ffxDispatch` on an FSR context: the title's description recorded by the
     /// runtime into the title's host list where the dispatch stands, with the
     /// host list and host resources in place of the title's (each described as
-    /// the host texture is, the runtime's views being made of it), and the
-    /// layer's sharpening ([`crate::sharpen`]; the title asks none).
+    /// the host texture is, the runtime's views being made of it), and no
+    /// sharpening ([`crate::sharpen`] does it later; the title asks none).
     fn record(&self, list: &HostList, state: &mut State, frame: &Frame) -> Result<(), ()> {
         let _zone = tempo_tracy::zone!("upscaler: FSR dispatch");
         // SAFETY: the title's description of this type.
@@ -493,9 +493,7 @@ impl upscale::Context for Context {
                         None => ffx::Resource::NONE,
                     };
                 }
-                let sharpness = crate::sharpen::strength();
-                d.sharpen = u8::from(sharpness > 0.0);
-                d.sharpness = sharpness;
+                d.sharpen = 0;
                 if let Some(pre) = pre_exposure() {
                     d.pre_exposure = pre;
                 }

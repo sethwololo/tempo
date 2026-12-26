@@ -1,7 +1,7 @@
 //! Whole pictures to choose at once: those of the three consoles, and two for a PC's card.
 //!
 //! A preset is what makes the picture: the console the title runs as, the upscaler with what hangs
-//! on it, the textures, the shadows, the light and the world. What goes by taste or by the
+//! on it and the sharpener, the textures, the shadows, the light and the world. What goes by taste or by the
 //! computer it leaves as it is: the output, its rate and HDR, the colour, the blurs and the screen
 //! effects, frame generation, the input delay, the limits of memory, how many people and cars the
 //! city holds, and the controls.
@@ -123,7 +123,13 @@ impl Preset {
                     _ => BEYOND_CONSOLES,
                 });
                 if ours {
-                    sets.extend([("upscaler_mode", "quality"), ("upscaler_sharpening", "0.2")]);
+                    sets.push(("upscaler_mode", "quality"));
+                }
+                // (a light hand of each maker's own; XeSS's picture is left as it is)
+                match upscaler {
+                    "dlss" => sets.extend([("sharpener", "nis"), ("sharpness", "0.2")]),
+                    "fsr" => sets.extend([("sharpener", "rcas"), ("sharpness", "0.2")]),
+                    _ => {}
                 }
                 if upscaler == "dlss" {
                     sets.push(("ray_reconstruction", "on"));
@@ -186,12 +192,12 @@ pub fn governed() -> impl Iterator<Item = &'static Placed> {
     placed().iter().filter(|p| {
         let section = p.section.id;
         match p.section.page {
-            Page::Upscaling => section == "upscaler",
+            Page::Display => matches!(section, "upscaler" | "sharpening"),
             Page::Textures => section != "memory",
             Page::Shadows | Page::Light => true,
             Page::World => section != "city_life",
             Page::Game => section == "simulated_console",
-            Page::Display | Page::Picture | Page::Controls | Page::Tempo => false,
+            Page::Picture | Page::Controls | Page::Tempo => false,
         }
     })
 }

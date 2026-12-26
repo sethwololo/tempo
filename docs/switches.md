@@ -48,7 +48,6 @@ start.
 | `TEMPO_FRAME_RATE` | Frame-rate cap: 30, 40 or 60. Another number is written to the title as it is: 240 lifts the cap for a measurement ([notes/paired-measurement.md](notes/paired-measurement.md)); not tried for play. |
 | `TEMPO_UPSCALER` | `dlss`, `fsr`, or `off` (the title's own upscaler, its imports left unhooked). |
 | `TEMPO_UPSCALER_SCALE` | Render size while DLSS or FSR upscales, a part of each side of the output. |
-| `TEMPO_SHARPENING` | Sharpening of the upscaled picture, 0 to 1. |
 | `TEMPO_FRAME_GENERATION` | Pictures generated to each of the title's frames: 0 to 3. |
 | `TEMPO_FRAME_GENERATOR` | `dlss` (through Streamline) or `fsr`. |
 | `TEMPO_REFLEX` | NVIDIA Reflex: `off`, `on` or `boost`. |
@@ -106,7 +105,7 @@ start.
 | `TEMPO_RT_STRUCTURE_POSITIONS=0` | On NVIDIA's cards, keeps the pool's copy of each bottom level's positions for the programs that read a hit triangle. By default they read them from the ray-tracing structure itself (the driver's shader extension), where a check at start finds that it gives a known triangle: 145 MB less on the card at the balcony view, the same speed ([note](notes/host-structure-positions.md)). |
 | `TEMPO_MESH_EDGE_FLAGS=1` | A mesh primitive's corner index is read as 9 bits with an edge flag above, not as 10 bits. |
 | `TEMPO_SKIP_PIPELINES` | Pipelines with a shader of these hashes (16 hex digits, comma-separated) are not made; their draws are skipped. |
-| `TEMPO_DLSS_PRESET` | The DLSS preset: a letter or its number (default M, K for DLAA). The Upscaling page's "DLSS model" row sets it. |
+| `TEMPO_DLSS_PRESET` | The DLSS preset: a letter or its number (default M, K for DLAA). The Display page's "DLSS model" row sets it. |
 | `TEMPO_DLSS_JITTER=negate` | DLSS is given the title's jitter with its sign turned. |
 | `TEMPO_DLSS_REACTIVE_MASK=0` | DLSS is not given the title's reactive mask (the mask FSR is given: where the picture follows the current frame). |
 | `TEMPO_DSTORAGE_CACHE_GB` | The most decoded DirectStorage data kept across runs (default 256). |
@@ -354,7 +353,6 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_STREAMLINE_LOG=<dir>` | Streamline's log written to that folder. |
 | `TEMPO_MFG_UNLOCKER=1` | A frame generation unlocker loaded for RTX 20 and 30 cards (`mfg_unlocker`). |
 | `TEMPO_MVFG_OFF` | Rules of the motion vector fix left out for comparing, by name, comma-separated. |
-| `TEMPO_LUMASHARPEN_CLAMP` | The most luma sharpening moves the luma, above 0 to 1. |
 | `TEMPO_VIBRANCE_BALANCE=r,g,b` | Vibrance's weight per channel, 0 to 4 each. |
 | `TEMPO_STRETCH=1` | The picture stretched to a window of another shape, not letterboxed. |
 | `TEMPO_NVIDIA_SHADOW_REPLACE` | Which build of the NVIDIA shadow replacement: `o3`, `od`, or `off`. |

@@ -18,10 +18,9 @@ use super::{Console, SETTINGS, Setting};
 /// A page of the launcher's settings and of the menu, and a section of the settings file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
-    /// The window, the output and its rate, HDR.
+    /// What the screen shows and when: the window, the upscaler and the sharpener, the frames
+    /// and those generated, input delay, HDR.
     Display,
-    /// Render size, upscaling, frame generation, input delay.
-    Upscaling,
     /// The finished picture: its colour, its blurs and the screen effects.
     Picture,
     Textures,
@@ -39,9 +38,8 @@ pub enum Page {
 
 impl Page {
     /// Every page, in the order they are listed and the file's sections come.
-    pub const ALL: [Page; 10] = [
+    pub const ALL: [Page; 9] = [
         Page::Display,
-        Page::Upscaling,
         Page::Picture,
         Page::Textures,
         Page::Shadows,
@@ -56,7 +54,6 @@ impl Page {
     pub const fn name(self) -> &'static str {
         match self {
             Page::Display => "Display",
-            Page::Upscaling => "Upscaling",
             Page::Picture => "Picture",
             Page::Textures => "Textures",
             Page::Shadows => "Shadows",
@@ -72,7 +69,6 @@ impl Page {
     pub const fn section(self) -> &'static str {
         match self {
             Page::Display => "display",
-            Page::Upscaling => "upscaling",
             Page::Picture => "picture",
             Page::Textures => "textures",
             Page::Shadows => "shadows",
@@ -161,6 +157,14 @@ const THE_GAMES_UPSCALER: &[Need] = &[Need::Chosen("upscaler", &["the game's"])]
 const AN_UPSCALER: &[Need] = &[Need::Chosen("upscaler", &["dlss", "fsr", "xess"])];
 const DLSS: &[Need] = &[Need::Chosen("upscaler", &["dlss"])];
 const RAY_RECONSTRUCTION: &[Need] = &[Need::Chosen("ray_reconstruction", ON)];
+const A_SHARPENER: &[Need] = &[Need::Chosen(
+    "sharpener",
+    &["nis", "cas", "rcas", "lumasharpen"],
+)];
+const NIS: &[Need] = &[Need::Chosen("sharpener", &["nis"])];
+const CAS: &[Need] = &[Need::Chosen("sharpener", &["cas"])];
+const RCAS: &[Need] = &[Need::Chosen("sharpener", &["rcas"])];
+const LUMA_SHARPEN: &[Need] = &[Need::Chosen("sharpener", &["lumasharpen"])];
 const MOTION_BLUR: &[Need] = &[Need::Chosen("motion_blur", ON)];
 const OVERLAY: &[Need] = &[Need::Chosen(
     "perf_overlay",
@@ -183,9 +187,56 @@ pub const SECTIONS: &[Section] = &[
     ),
     section(
         Page::Display,
+        "upscaler",
+        "Upscaler",
+        &[
+            row("upscaler"),
+            row("scaling_mode").with(THE_GAMES_UPSCALER),
+            row("taa").with(THE_GAMES_UPSCALER),
+            row("upscaler_mode").with(AN_UPSCALER),
+            // (Ray Reconstruction has a model of its own in Super Resolution's place)
+            row("sr_model").with(&[Need::Chosen("ray_reconstruction", &["off"])]),
+            row("ray_reconstruction").with(DLSS),
+            row("rr_model").with(RAY_RECONSTRUCTION),
+            row("rr_glass").with(RAY_RECONSTRUCTION),
+        ],
+    ),
+    section(
+        Page::Display,
+        "sharpening",
+        "Sharpening",
+        &[
+            row("sharpener"),
+            row("sharpness").with(A_SHARPENER),
+            row("nis_edges").with(NIS),
+            row("nis_limit").with(NIS),
+            row("cas_contrast").with(CAS),
+            row("rcas_denoise").with(RCAS),
+            row("lumasharpen_radius").with(LUMA_SHARPEN),
+            row("lumasharpen_limit").with(LUMA_SHARPEN),
+        ],
+    ),
+    section(
+        Page::Display,
         "frames",
         "Frames",
         &[row("frame_rate"), row("vsync")],
+    ),
+    section(
+        Page::Display,
+        "frame_generation",
+        "Frame generation",
+        &[
+            row("frame_generation").with(AN_UPSCALER),
+            row("frame_generator").with(&[Need::Chosen("frame_generation", &["2x", "3x", "4x"])]),
+            more("fg_backend").with(&[Need::Chosen("frame_generator", &["auto", "dlss"])]),
+        ],
+    ),
+    section(
+        Page::Display,
+        "input_delay",
+        "Input delay",
+        &[row("reflex")],
     ),
     section(
         Page::Display,
@@ -210,48 +261,10 @@ pub const SECTIONS: &[Section] = &[
         ],
     ),
     section(
-        Page::Upscaling,
-        "upscaler",
-        "Upscaler",
-        &[
-            row("upscaler"),
-            row("scaling_mode").with(THE_GAMES_UPSCALER),
-            row("taa").with(THE_GAMES_UPSCALER),
-            row("upscaler_mode").with(AN_UPSCALER),
-            row("upscaler_sharpening").with(AN_UPSCALER),
-            // (Ray Reconstruction has a model of its own in Super Resolution's place)
-            row("sr_model").with(&[Need::Chosen("ray_reconstruction", &["off"])]),
-            row("ray_reconstruction").with(DLSS),
-            row("rr_model").with(RAY_RECONSTRUCTION),
-            row("rr_glass").with(RAY_RECONSTRUCTION),
-        ],
-    ),
-    section(
-        Page::Upscaling,
-        "frame_generation",
-        "Frame generation",
-        &[
-            row("frame_generation").with(AN_UPSCALER),
-            row("frame_generator").with(&[Need::Chosen("frame_generation", &["2x", "3x", "4x"])]),
-            more("fg_backend").with(&[Need::Chosen("frame_generator", &["auto", "dlss"])]),
-        ],
-    ),
-    section(
-        Page::Upscaling,
-        "input_delay",
-        "Input delay",
-        &[row("reflex")],
-    ),
-    section(
         Page::Picture,
         "colour",
         "Colour",
-        &[
-            row("exposure"),
-            row("gamma"),
-            row("vibrance"),
-            row("luma_sharpen"),
-        ],
+        &[row("exposure"), row("gamma"), row("vibrance")],
     ),
     section(
         Page::Picture,
@@ -682,40 +695,74 @@ mod tests {
         };
         let shown = |picks| {
             let chosen = with(picks);
-            keys(&now(&chosen).page(Page::Upscaling, false))
+            keys(&now(&chosen).page(Page::Display, false))
         };
+        const WINDOW: [&str; 3] = ["display_mode", "monitor", "resolution"];
+        let expect = |rest: &[&'static str]| [&WINDOW[..], rest].concat();
         assert_eq!(
             shown(&[]),
-            ["upscaler", "scaling_mode", "taa", "reflex"],
+            expect(&[
+                "upscaler",
+                "scaling_mode",
+                "taa",
+                "sharpener",
+                "frame_rate",
+                "vsync",
+                "reflex",
+                "hdr"
+            ]),
             "the game's own upscaler"
         );
         assert_eq!(
-            shown(&[("upscaler", "fsr")]),
-            [
+            shown(&[("upscaler", "fsr"), ("sharpener", "rcas")]),
+            expect(&[
                 "upscaler",
                 "upscaler_mode",
-                "upscaler_sharpening",
+                "sharpener",
+                "sharpness",
+                "rcas_denoise",
+                "frame_rate",
+                "vsync",
                 "frame_generation",
-                "reflex"
-            ]
+                "reflex",
+                "hdr"
+            ])
         );
+        // Each sharpener brings its own dials and no other's.
+        const DIALS: [(&[(&str, &str)], &[&str]); 3] = [
+            (&[("sharpener", "nis")], &["nis_edges", "nis_limit"]),
+            (&[("sharpener", "cas")], &["cas_contrast"]),
+            (
+                &[("sharpener", "lumasharpen")],
+                &["lumasharpen_radius", "lumasharpen_limit"],
+            ),
+        ];
+        for (chosen, dials) in DIALS {
+            let page = shown(chosen);
+            let at = page.iter().position(|k| *k == "sharpness").unwrap();
+            assert_eq!(&page[at + 1..][..dials.len()], dials);
+            assert_eq!(page[at + 1 + dials.len()], "frame_rate");
+        }
         assert_eq!(
             shown(&[
                 ("upscaler", "dlss"),
                 ("ray_reconstruction", "on"),
                 ("frame_generation", "2x")
             ]),
-            [
+            expect(&[
                 "upscaler",
                 "upscaler_mode",
-                "upscaler_sharpening",
                 "ray_reconstruction",
                 "rr_model",
                 "rr_glass",
+                "sharpener",
+                "frame_rate",
+                "vsync",
                 "frame_generation",
                 "frame_generator",
-                "reflex"
-            ]
+                "reflex",
+                "hdr"
+            ])
         );
         // Ray Reconstruction left on under another upscaler: its model goes with it.
         assert!(

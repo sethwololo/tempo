@@ -1150,7 +1150,6 @@ impl upscale::Context for Context {
         if succeeded(result) {
             EVALUATED.fetch_add(1, Relaxed);
             RECONSTRUCTED.fetch_add(u64::from(rr), Relaxed);
-            crate::sharpen::record(list, state, out.as_raw(), self.flags & FFX_HDR != 0);
             return Ok(());
         }
         if rr {

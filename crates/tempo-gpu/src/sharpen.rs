@@ -1,81 +1,220 @@
-//! Sharpening of the upscaled picture, one strength for whichever upscaler
-//! answers the title's (the layer's settings, [`ask`]): FSR sharpens with
-//! its own RCAS, given the strength in its dispatch (`crate::fsr`); DLSS
-//! has no sharpening of its own, so an NVIDIA Image Scaling pass of ours in
-//! its sharpen-only mode runs on DLSS's output, in the title's list where
-//! the dispatch stands. With the title's own upscaler nothing is sharpened.
+//! What sharpens the finished picture ([`Sharpener`]), how much, and each
+//! filter's own dials ([`Dial`]), by the layer's settings ([`ask`],
+//! [`ask_strength`], [`ask_dial`]), taken at the next frame.
 //!
-//! The title sharpens neither: its FidelityFX dispatch asks for none (the
-//! FSR object's sharpness, 0 from its constructor), and its own sharpening
-//! pass runs only below upscaler mode 2, so never with TAA2 (6) or
-//! FidelityFX (7). Off
-//! by default, as on the console.
+//! It is part of the picture pass behind the title's final composite
+//! (`crate::postfx`), whichever upscaler made the picture or none: the
+//! picture is tone mapped there, which every one of the filters asks for, and
+//! the interface is not in it yet. The title sharpens nothing itself: its
+//! FidelityFX dispatch asks for none (the FSR object's sharpness, 0 from its
+//! constructor), and its own sharpening pass runs only below upscaler mode 2,
+//! so never with TAA2 (6) or FidelityFX (7). Off by default, as on the
+//! console.
 //!
-//! # The pass ([`record`])
+//! CAS, RCAS and LumaSharpen read a few pixels around each and run in the
+//! picture pass's own pixel program ([`Sharpener::in_pass`]). NVIDIA Image Scaling keeps a
+//! block's luma in shared memory, so it is a compute pass ahead of that
+//! program ([`scaling`]).
+//!
+//! # NVIDIA Image Scaling
 //!
 //! NVIDIA's sources (Image Scaling SDK 1.0.3, MIT: `nis/LICENSE.txt`),
 //! unchanged, `NVSharpen` with the options NVIDIA's `NISOptimizer` gives
-//! sharpening alone on its own cards (DLSS runs on no other), compiled by
-//! the build (`crate::hlsl`; under `TEMPO_LAYER_FXC` by `D3DCompile`, cs_5_1: NIS's
+//! sharpening alone on its own cards, compiled by the build (`crate::hlsl`;
+//! under `TEMPO_LAYER_FXC` by `D3DCompile`, cs_5_1: NIS's
 //! HLSL 5 path takes both compilers it may be, Microsoft's and Wine's
-//! vkd3d-shader). NIS reads one texture and writes another; DLSS wrote the
-//! title's output, so the output's first subresource is copied into a
-//! texture of ours (made for its size and format, again when they change)
-//! and NIS writes from that back into the output. The output stands in the
-//! unordered access layout the title hands it in (`crate::dlss` `output`):
-//! it is taken to the copy's layout and back around the copy, and NIS
-//! writes it there. Our texture rests in the common layout, which holds
-//! the shader's read, and is taken to the copy's layout and back around
-//! the copy; those barriers order the copy after the previous pass's read
-//! and before this one's. Root
-//! signature, pipeline and the shader-visible heap of the two views are
-//! ours; the title's next draw or dispatch sets its own again
-//! (`crate::draw::State::after_foreign`, as after NGX).
+//! vkd3d-shader). It reads the picture pass's copy of the target and writes a
+//! texture of ours, which that pass draws back. Both rest in the common
+//! layout, which holds a shader's read; ours is taken to the unordered access
+//! layout and back around the dispatch.
 //!
-//! The mode follows the context's FFX_HDR. With it the upscaler's output
-//! is linear and scene-referred (the title's tone mapping comes after it):
-//! NIS's linear HDR mode, which sharpens the square root of the luminance
-//! and scales the colour by the change, never below 0, and with no clamp
-//! (its clamp, at 12.5, would cut the highlights the tone mapping has yet
-//! to compress). Without it the input is in [0, 1], as FSR takes it: the
-//! SDR mode, which adds the change to each channel, clamped to [0, 1].
-//! Not known: where the title's unexposed values lie against the scale
-//! NIS's linear mode is tuned for (1.0 is 80 nits, 12.5 is 1000); its edge
-//! threshold and its luminance ramp are absolute, its correction relative.
+//! In SDR the picture is coded, in [0, 1]: NIS's SDR mode, which adds the
+//! change to each channel, clamped to [0, 1]. Under an HDR output the target
+//! holds nits: NIS's linear HDR mode, which sharpens the square root of the
+//! luminance and scales the colour by the change, never below 0, with no
+//! clamp (its clamp, at 12.5, is 1000 nits). That mode takes 1.0 as 80 nits,
+//! and its thresholds lie on that scale, so they are given in ours
+//! ([`config`]).
 //!
-//! A failure (the compiler, the host's objects, a format the host cannot
-//! sample or store) is said once and gives the pass up for the run: the
-//! picture stays as DLSS made it.
+//! A failure (the compiler, the host's objects) is said once and gives NIS up
+//! for the run: the picture is not sharpened.
 
-use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::core::Interface;
 
-use crate::barriers::{
-    ACCESS_COPY_DEST, ACCESS_COPY_SOURCE, LAYOUT_COMMON, LAYOUT_UNORDERED_ACCESS,
-};
+use crate::barriers::{ACCESS_UNORDERED_ACCESS, LAYOUT_COMMON};
 use crate::host::HostList;
 
-/// The strength asked for, 0 (off) to 1, as an `f32`'s bits.
-static ASKED: AtomicU32 = AtomicU32::new(0);
-
-/// Asks for a strength, 0 (off) to 1; taken at the next dispatch.
-pub fn ask(strength: f64) {
-    let s = if strength.is_finite() {
-        strength.clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    };
-    ASKED.store(s.to_bits(), Relaxed);
+/// What sharpens the picture, by the settings' numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Sharpener {
+    /// NVIDIA Image Scaling's.
+    Nis = 1,
+    /// AMD FidelityFX Contrast Adaptive Sharpening.
+    Cas = 2,
+    /// AMD FidelityFX Robust Contrast Adaptive Sharpening, FSR's.
+    Rcas = 3,
+    /// An unsharp mask on the brightness alone, as the filter of that name known from ReShade;
+    /// written here from the method, with none of its source.
+    LumaSharpen = 4,
 }
 
-/// The strength asked for, 0 (off) to 1.
-pub fn strength() -> f32 {
-    f32::from_bits(ASKED.load(Relaxed))
+impl Sharpener {
+    const ALL: [Sharpener; 4] = [
+        Sharpener::Nis,
+        Sharpener::Cas,
+        Sharpener::Rcas,
+        Sharpener::LumaSharpen,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Sharpener::Nis => "NVIDIA Image Scaling",
+            Sharpener::Cas => "AMD CAS",
+            Sharpener::Rcas => "AMD RCAS",
+            Sharpener::LumaSharpen => "LumaSharpen",
+        }
+    }
+
+    /// What the picture pass's pixel program is told, for a strength of 0 to
+    /// 1 and the dials' values: which filter it runs (0 none), its weight,
+    /// and what else it takes.
+    ///
+    /// - CAS: AMD's weight (`ffxCasSetup`), an eighth to a fifth by the
+    ///   contrast dial, and how much of its result stands in for the pixel,
+    ///   the strength.
+    /// - RCAS: AMD's weight (`FsrRcasCon`), the strength 0 to 1 as 2 to 0
+    ///   stops, and how much of it noise takes away.
+    /// - LumaSharpen: the mask's weight, its usual 0.65 at half strength; the
+    ///   most it moves a pixel; and its radius.
+    pub(crate) fn in_pass(self, strength: f32, dial: impl Fn(Dial) -> f32) -> InPass {
+        let (filter, weight, detail, radius) = match self {
+            Sharpener::Nis => (0, 0.0, 0.0, 0.0),
+            Sharpener::Cas => {
+                let peak = 8.0 + (5.0 - 8.0) * dial(Dial::CasContrast);
+                (1, -1.0 / peak, strength, 0.0)
+            }
+            Sharpener::Rcas => {
+                let spared = 0.5 * dial(Dial::RcasDenoise);
+                (2, (2.0 * strength - 2.0).exp2(), spared, 0.0)
+            }
+            Sharpener::LumaSharpen => {
+                let (limit, radius) = (dial(Dial::LumaSharpenLimit), dial(Dial::LumaSharpenRadius));
+                (3, 1.3 * strength, limit, radius)
+            }
+        };
+        InPass {
+            filter,
+            weight,
+            detail,
+            radius,
+        }
+    }
+}
+
+/// What the picture pass's pixel program is told of its filter
+/// ([`Sharpener::in_pass`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct InPass {
+    pub filter: u32,
+    pub weight: f32,
+    pub detail: f32,
+    pub radius: f32,
+}
+
+/// What a filter lets one tune besides the strength.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dial {
+    /// NIS: the contrast it takes for an edge, against NVIDIA's own; what is under it is left as
+    /// it is.
+    NisEdges,
+    /// NIS: the most it moves a pixel, against NVIDIA's own.
+    NisLimit,
+    /// CAS: how much it sharpens where the contrast is high already: 0 to 1.
+    CasContrast,
+    /// RCAS: 1 to hold it back where a pixel looks like noise, 0 not to.
+    RcasDenoise,
+    /// LumaSharpen: how far around a pixel it looks, in pixels.
+    LumaSharpenRadius,
+    /// LumaSharpen: the most it moves the brightness, of 1.
+    LumaSharpenLimit,
+}
+
+impl Dial {
+    const COUNT: usize = 6;
+
+    /// Its value where the player has not chosen one, and the range a value is held to.
+    const fn range(self) -> (f32, [f32; 2]) {
+        match self {
+            Dial::NisEdges => (1.0, [0.25, 3.0]),
+            Dial::NisLimit => (1.0, [0.25, 2.0]),
+            Dial::CasContrast => (0.0, [0.0, 1.0]),
+            Dial::RcasDenoise => (1.0, [0.0, 1.0]),
+            Dial::LumaSharpenRadius => (1.0, [0.5, 3.0]),
+            Dial::LumaSharpenLimit => (0.035, [0.01, 1.0]),
+        }
+    }
+}
+
+/// The dials' values, as an `f32`'s bits, by their numbers; `u32::MAX` (no
+/// number) where none was chosen.
+static DIALS: [AtomicU32; Dial::COUNT] = [const { AtomicU32::new(u32::MAX) }; Dial::COUNT];
+
+/// Asks for a dial's value; `None` for its default.
+pub fn ask_dial(dial: Dial, value: Option<f32>) {
+    let (_, [least, most]) = dial.range();
+    let bits = value.map_or(u32::MAX, |v| v.clamp(least, most).to_bits());
+    DIALS[dial as usize].store(bits, Relaxed);
+}
+
+/// A dial's value now.
+pub(crate) fn dial(dial: Dial) -> f32 {
+    match DIALS[dial as usize].load(Relaxed) {
+        u32::MAX => dial.range().0,
+        bits => f32::from_bits(bits),
+    }
+}
+
+/// The sharpener asked for, by its number; 0 for none.
+static ASKED: AtomicU32 = AtomicU32::new(0);
+/// The strength asked for, 0 to 1, as an `f32`'s bits.
+static STRENGTH: AtomicU32 = AtomicU32::new(DEFAULT_STRENGTH.to_bits());
+const DEFAULT_STRENGTH: f32 = 0.5;
+
+/// Asks for the sharpener of a setting's number; `None`, or no sharpener's
+/// number, for none.
+pub fn ask(which: Option<u32>) {
+    ASKED.store(which.unwrap_or(0), Relaxed);
+}
+
+/// Asks for a strength, 0 to 1; `None` for [`DEFAULT_STRENGTH`].
+pub fn ask_strength(strength: Option<f64>) {
+    let strength = strength.map_or(DEFAULT_STRENGTH, |s| s.clamp(0.0, 1.0) as f32);
+    STRENGTH.store(strength.to_bits(), Relaxed);
+}
+
+fn picked() -> Option<Sharpener> {
+    let asked = ASKED.load(Relaxed);
+    Sharpener::ALL.into_iter().find(|s| *s as u32 == asked)
+}
+
+/// The sharpener asked for and its strength; none where it was given up.
+pub(crate) fn asked() -> Option<(Sharpener, f32)> {
+    let given_up = |s: &Sharpener| *s == Sharpener::Nis && GIVEN_UP.get().is_some();
+    let strength = f32::from_bits(STRENGTH.load(Relaxed));
+    picked().filter(|s| !given_up(s)).map(|s| (s, strength))
+}
+
+/// For the settings menu: a sharpener given up; empty with nothing to say.
+pub fn status() -> String {
+    match picked() {
+        Some(sharpener) if asked().is_none() => crate::upscale::not_available(sharpener.name()),
+        _ => String::new(),
+    }
 }
 
 const NIS_MAIN: &str = include_str!("nis/NIS_Main.hlsl");
@@ -86,29 +225,21 @@ const NIS_SCALER: &str = include_str!("nis/NIS_Scaler.h");
 const BLOCK: u32 = 32;
 const THREADS: u32 = 128;
 
-/// Views in our heap, used as a ring: a pass writes two (our texture's
-/// shader view, the output's unordered access view), which last until its
+/// Views in our heap, used as a ring: a pass writes two (the picture's
+/// shader view, our texture's unordered access view), which last until its
 /// list has run.
 const VIEWS: u32 = 64;
 
-/// The first subresource, as a barrier's range.
-const FIRST: [u32; 6] = [0; 6];
-
-/// Why the pass was given up for the run.
+/// Why NIS was given up for the run.
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
-/// The frame of the last DLSS evaluation ([`record`]; 0: none yet) and
-/// whether it was HDR.
-static LAST_DLSS: AtomicU64 = AtomicU64::new(0);
-static HDR: AtomicBool = AtomicBool::new(false);
-/// Passes recorded since the last report; copies of the output made since
-/// the start.
+/// Passes recorded since the last report; textures made since the start.
 static PASSES: AtomicU64 = AtomicU64::new(0);
 static MADE: AtomicU64 = AtomicU64::new(0);
 
 fn give_up(why: String) {
     if GIVEN_UP.set(why.clone()).is_ok() {
         tracing::warn!(
-            "sharpening: NVIDIA Image Scaling given up for the run; DLSS's picture is not sharpened: {why}"
+            "sharpening: NVIDIA Image Scaling given up for the run; the picture is not sharpened: {why}"
         );
     }
 }
@@ -143,9 +274,19 @@ struct Config {
 const CONSTANTS: u32 = (size_of::<Config>() / 4) as u32;
 const _: () = assert!(CONSTANTS == 28);
 
+/// The nits NIS's linear HDR mode takes as 1.0 (`NIS_Scaler.h`).
+const NITS_OF_ONE: f32 = 80.0;
+
 /// `NVSharpenUpdateConfig` (`NIS_Config.h`) for the whole of a `width` x
-/// `height` texture, sharpness `sharpness`, linear HDR (`hdr`) or SDR.
-fn config(sharpness: f32, width: u32, height: u32, hdr: bool) -> Config {
+/// `height` texture, sharpness `sharpness`, of nits (`nits`: the linear HDR
+/// mode) or a coded SDR picture; the least contrast of an edge and the most
+/// a pixel moves are NVIDIA's times `edges` and `limit` ([`Dial`]).
+fn config(
+    sharpness: f32,
+    [edges, limit]: [f32; 2],
+    [width, height]: [u32; 2],
+    nits: bool,
+) -> Config {
     let slider = sharpness.clamp(0.0, 1.0) - 0.5;
     // Different scales below and above the middle: 0 sharpens nothing, 1
     // not too much.
@@ -154,12 +295,12 @@ fn config(sharpness: f32, width: u32, height: u32, hdr: bool) -> Config {
     } else {
         (1.75, 1.0, 1.0)
     };
-    let (detect_thres, min_contrast, max_contrast, start_y, end_y) = if hdr {
+    let (detect_thres, min_contrast, max_contrast, start_y, end_y) = if nits {
         (32.0 / 1024.0, 1.5, 5.0, 0.3, 0.5)
     } else {
         (64.0 / 1024.0, 2.0, 10.0, 0.45, 0.9)
     };
-    let (strength_min, strength_max, limit_min, limit_max) = if hdr {
+    let (strength_min, strength_max, limit_min, limit_max) = if nits {
         (
             (0.4 + slider * min_scale * 1.1f32).max(0.0),
             2.2 + slider * max_scale * 1.8,
@@ -174,20 +315,23 @@ fn config(sharpness: f32, width: u32, height: u32, hdr: bool) -> Config {
             0.5 + slider * limit_scale * 0.6,
         )
     };
+    // The shader's luma is the square root of the picture's: so much larger in nits, and with it
+    // what the luma is held against.
+    let luma = if nits { NITS_OF_ONE.sqrt() } else { 1.0 };
     let norm = [1.0 / width as f32, 1.0 / height as f32];
     Config {
         detect_ratio: 2.0 * 1127.0 / 1024.0,
-        detect_thres,
+        detect_thres: detect_thres * edges * luma,
         min_contrast_ratio: min_contrast,
         ratio_norm: 1.0 / (max_contrast - min_contrast),
         contrast_boost: 1.0,
-        eps: 1.0 / 255.0,
-        sharp_start_y: start_y,
-        sharp_scale_y: 1.0 / (end_y - start_y),
+        eps: 1.0 / 255.0 * luma,
+        sharp_start_y: start_y * luma,
+        sharp_scale_y: 1.0 / ((end_y - start_y) * luma),
         sharp_strength_min: strength_min,
         sharp_strength_scale: strength_max - strength_min,
-        sharp_limit_min: limit_min,
-        sharp_limit_scale: limit_max - limit_min,
+        sharp_limit_min: limit_min * limit,
+        sharp_limit_scale: (limit_max - limit_min) * limit,
         scale: [1.0, 1.0],
         dst_norm: norm,
         src_norm: norm,
@@ -220,7 +364,7 @@ struct Pass {
     next: AtomicU32,
     root: ID3D12RootSignature,
     pipelines: [OnceLock<Option<ID3D12PipelineState>>; 2],
-    copy: Mutex<Option<ID3D12Resource>>,
+    sharpened: Mutex<Option<ID3D12Resource>>,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -315,7 +459,7 @@ impl Pass {
                 next: AtomicU32::new(0),
                 root,
                 pipelines: [OnceLock::new(), OnceLock::new()],
-                copy: Mutex::new(None),
+                sharpened: Mutex::new(None),
             })
         }
     }
@@ -353,42 +497,36 @@ impl Pass {
         }
     }
 
-    /// Our texture for an output of `desc`: the one there is if it has the
-    /// output's size and format, else a new one in the common layout.
-    fn copy(
+    /// Our texture for a picture of `width` x `height` in `format`: the one
+    /// there is if it is that, else a new one in the common layout.
+    fn sharpened(
         &self,
         device: &ID3D12Device,
-        desc: &D3D12_RESOURCE_DESC,
-        hdr: bool,
+        width: u32,
+        height: u32,
+        format: DXGI_FORMAT,
     ) -> Option<ID3D12Resource> {
-        let mut copy = self.copy.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(c) = copy.as_ref() {
+        let mut kept = self.sharpened.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = kept.as_ref() {
             // SAFETY: a live resource.
-            let d = unsafe { c.GetDesc() };
-            if (d.Width, d.Height, d.Format) == (desc.Width, desc.Height, desc.Format) {
-                return Some(c.clone());
+            let d = unsafe { t.GetDesc() };
+            if (d.Width, d.Height, d.Format) == (u64::from(width), height, format) {
+                return Some(t.clone());
             }
         }
-        if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
-            || desc.DepthOrArraySize != 1
-            || desc.SampleDesc.Count != 1
-        {
-            give_up(format!("the output is no plain 2D texture ({desc:?})"));
-            return None;
-        }
-        if !usable(device, desc.Format) {
-            give_up(format!(
-                "the output's format {} cannot be sampled and stored by shaders on this host",
-                desc.Format.0
-            ));
-            return None;
-        }
-        let made_desc = D3D12_RESOURCE_DESC {
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(width),
+            Height: height,
+            DepthOrArraySize: 1,
             MipLevels: 1,
-            Alignment: 0,
-            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
-            Flags: D3D12_RESOURCE_FLAG_NONE,
-            ..*desc
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
         };
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_DEFAULT,
@@ -401,7 +539,7 @@ impl Pass {
             device.par_made(2).CreateCommittedResource(
                 &heap,
                 D3D12_HEAP_FLAG_NONE,
-                &made_desc,
+                &desc,
                 D3D12_RESOURCE_STATE_COMMON,
                 None,
                 &mut made,
@@ -411,8 +549,8 @@ impl Pass {
             (Ok(()), Some(t)) => t,
             (result, _) => {
                 give_up(format!(
-                    "a copy of the output ({}x{}, format {}: {result:?})",
-                    desc.Width, desc.Height, desc.Format.0
+                    "its picture ({width}x{height}, format {}: {result:?})",
+                    format.0
                 ));
                 return None;
             }
@@ -420,21 +558,14 @@ impl Pass {
         crate::hostmem::committed(crate::hostmem::Pool::Sharpen, &heap, &made);
         crate::residency::set_resource(device, &made, crate::residency::Priority::Critical);
         MADE.fetch_add(1, Relaxed);
-        tracing::info!(
-            size = format_args!("{}x{}", desc.Width, desc.Height),
-            format = desc.Format.0,
-            mode = if hdr { "linear HDR" } else { "SDR" },
-            strength = strength(),
-            "sharpening: NVIDIA Image Scaling on DLSS's picture; a copy of the output made for its size and format"
-        );
-        *copy = Some(made.clone());
+        *kept = Some(made.clone());
         Some(made)
     }
 }
 
-/// Whether shaders on the host can sample `format` and store to it through
-/// a typed unordered access view.
-fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
+/// The format of the sharpened picture for one read as `format`: the same
+/// where a shader can store to it, else half floats.
+fn stored_as(device: &ID3D12Device, format: DXGI_FORMAT) -> DXGI_FORMAT {
     let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
         Format: format,
         ..Default::default()
@@ -447,56 +578,38 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
             size_of_val(&support) as u32,
         )
     };
-    asked.is_ok()
-        && support.Support1.0 & D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE.0 != 0
-        && support.Support1.0 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW.0 != 0
-        && support.Support2.0 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE.0 != 0
+    if asked.is_ok() && support.Support2.0 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE.0 != 0 {
+        format
+    } else {
+        DXGI_FORMAT_R16G16B16A16_FLOAT
+    }
 }
 
-/// A DLSS evaluation was recorded into `list` (`crate::dlss` `dispatch`),
-/// writing `output` (the host texture of the title's output) in linear HDR
-/// (`hdr`, the context's FFX_HDR) or not: where a strength is asked, the
-/// pass is recorded behind it (module comment), and the title's state is
-/// set again by its next draw or dispatch.
-pub(crate) fn record(
+/// `picture` sharpened by NVIDIA Image Scaling into a texture of ours, on
+/// `list`: a texture of `width` x `height` resting in the common layout, read
+/// as `format`, of nits or a coded SDR picture. The texture and the format it
+/// is read as; it rests in the common layout too. None where NIS is given up.
+pub(crate) fn scaling(
+    device: &ID3D12Device,
     list: &HostList,
-    state: &mut crate::draw::State,
-    output: *mut c_void,
-    hdr: bool,
-) {
-    LAST_DLSS.store(crate::frame::current().max(1), Relaxed);
-    HDR.store(hdr, Relaxed);
-    let strength = strength();
-    if strength <= 0.0 || GIVEN_UP.get().is_some() {
-        return;
-    }
-    // SAFETY: the host texture of the title's output, alive while the
-    // title's resource is, through this call.
-    let Some(output) = (unsafe { ID3D12Resource::from_raw_borrowed(&output) }) else {
-        return;
-    };
-    let Some(host) = crate::host::host() else {
-        return;
-    };
-    let Some(pass) = pass(&host.device) else {
-        return;
-    };
-    let Some(pipeline) = pass.pipeline(&host.device, hdr) else {
-        return;
-    };
-    // SAFETY: a live resource.
-    let desc = unsafe { output.GetDesc() };
-    let Some(copy) = pass.copy(&host.device, &desc, hdr) else {
-        return;
-    };
-    let (width, height) = (desc.Width as u32, desc.Height);
-    let constants = config(strength, width, height, hdr);
+    picture: &ID3D12Resource,
+    format: DXGI_FORMAT,
+    [width, height]: [u32; 2],
+    strength: f32,
+    nits: bool,
+) -> Option<(ID3D12Resource, DXGI_FORMAT)> {
+    let pass = pass(device)?;
+    let pipeline = pass.pipeline(device, nits)?;
+    let made_as = stored_as(device, format);
+    let sharpened = pass.sharpened(device, width, height, made_as)?;
+    let dials = [dial(Dial::NisEdges), dial(Dial::NisLimit)];
+    let constants = config(strength, dials, [width, height], nits);
     let slot = pass.next.fetch_add(1, Relaxed) % (VIEWS / 2) * 2;
     let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE {
         ptr: pass.cpu + ((slot + at) * pass.step) as usize,
     };
     let read = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: desc.Format,
+        Format: format,
         ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
         Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
         Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
@@ -507,59 +620,25 @@ pub(crate) fn record(
             },
         },
     };
-    let write = D3D12_UNORDERED_ACCESS_VIEW_DESC {
-        Format: desc.Format,
-        ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
-        Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_UAV {
-                MipSlice: 0,
-                PlaneSlice: 0,
-            },
-        },
-    };
-    let location = |texture: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
-        // SAFETY: a borrowed pointer the location never releases.
-        pResource: unsafe { std::mem::transmute_copy(texture) },
-        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-            SubresourceIndex: 0,
-        },
-    };
-    let [output_there, output_back] =
-        crate::barriers::around(output, FIRST, LAYOUT_UNORDERED_ACCESS, ACCESS_COPY_SOURCE);
-    let [copy_there, copy_back] =
-        crate::barriers::around(&copy, FIRST, LAYOUT_COMMON, ACCESS_COPY_DEST);
-    crate::cardzones::own(list, "layer: NIS sharpening of DLSS's picture");
+    let [there, back] =
+        crate::barriers::around(&sharpened, [0; 6], LAYOUT_COMMON, ACCESS_UNORDERED_ACCESS);
     #[cfg(feature = "diagnostics")]
-    list.note_op(|| {
-        "NIS sharpening (ours): DLSS's output copied, sharpened back into it".to_owned()
-    });
+    list.note_op(|| "NIS sharpening (ours) of the composite's copy".to_owned());
     let l = &list.list;
-    // SAFETY: an open list; slots of our heap; the output, live, and our
-    // texture, which the list keeps; our heap, root signature and pipeline,
-    // live as long as the process; constants of the root signature's count.
+    // SAFETY: an open list; slots of our heap; the picture, live through the
+    // list's run by its owner, and our texture, which the list keeps; our
+    // heap, root signature and pipeline, live as long as the process;
+    // constants of the root signature's count.
     unsafe {
-        host.device
-            .CreateShaderResourceView(&copy, Some(&read), cpu(0));
-        crate::shows::wrote(
-            cpu(0),
-            Some(&copy),
-            "as NIS's view of its copy of the upscaled picture",
-        );
-        host.device.CreateUnorderedAccessView(
-            output,
-            None::<&ID3D12Resource>,
-            Some(&write),
-            cpu(1),
-        );
+        device.CreateShaderResourceView(picture, Some(&read), cpu(0));
+        crate::shows::wrote(cpu(0), Some(picture), "as NIS's view of the picture");
+        device.CreateUnorderedAccessView(&sharpened, None::<&ID3D12Resource>, None, cpu(1));
         crate::shows::wrote(
             cpu(1),
-            Some(output),
-            "as NIS's view of the upscaled picture",
+            Some(&sharpened),
+            "as NIS's view of the sharpened picture",
         );
-        crate::barriers::record_textures(l, &[output_there, copy_there]);
-        l.CopyTextureRegion(&location(&copy), 0, 0, 0, &location(output), None);
-        crate::barriers::record_textures(l, &[output_back, copy_back]);
+        crate::barriers::record_textures(l, &[there]);
         l.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         l.SetComputeRootSignature(&pass.root);
         l.SetPipelineState(pipeline);
@@ -571,31 +650,24 @@ pub(crate) fn record(
             },
         );
         l.Dispatch(width.div_ceil(BLOCK), height.div_ceil(BLOCK), 1);
+        crate::barriers::record_textures(l, &[back]);
     }
-    list.keep(&copy);
-    state.after_foreign(list);
+    list.keep(&sharpened);
     PASSES.fetch_add(1, Relaxed);
+    Some((sharpened, made_as))
 }
 
-/// For the settings menu: a sharpener given up; empty with nothing to say.
-pub fn status() -> String {
-    if strength() > 0.0 && GIVEN_UP.get().is_some() {
-        crate::upscale::not_available("NVIDIA Image Scaling")
-    } else {
-        String::new()
-    }
-}
-
+/// The report's line (diagnostics builds), while something sharpens.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report(frames: f64) {
-    if LAST_DLSS.load(Relaxed) == 0 {
+    let Some(sharpener) = picked() else {
         return;
-    }
+    };
     tracing::debug!(
-        "  sharpening (NIS on DLSS's picture) per frame: {:.2} passes; strength {:.2}; since the start {} copies of the \
-         output made{}",
+        "  sharpening by {} at {:.2}: NIS {:.2} passes per frame, since the start {} textures made{}",
+        sharpener.name(),
+        f32::from_bits(STRENGTH.load(Relaxed)),
         PASSES.swap(0, Relaxed) as f64 / frames,
-        strength(),
         MADE.load(Relaxed),
         GIVEN_UP
             .get()
@@ -608,8 +680,59 @@ pub(crate) fn report(frames: f64) {
 use crate::parwaits::Made as _;
 
 #[cfg(test)]
-mod build_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn each_filter_takes_the_strength_and_its_own_dials() {
+        let told = |s: Sharpener, strength, dials: [f32; Dial::COUNT]| {
+            let told = s.in_pass(strength, |d| dials[d as usize]);
+            (told.filter, told.weight, told.detail, told.radius)
+        };
+        // edges, limit; contrast; denoise; radius, limit
+        let low = [1.0, 1.0, 0.0, 0.0, 1.0, 0.035];
+        let high = [1.0, 1.0, 1.0, 1.0, 2.0, 0.1];
+        // `ffxCasSetup`: from an eighth to a fifth; FSR's sharpness: 2 stops down to none.
+        assert_eq!(told(Sharpener::Cas, 0.2, low), (1, -1.0 / 8.0, 0.2, 0.0));
+        assert_eq!(told(Sharpener::Cas, 1.0, high), (1, -1.0 / 5.0, 1.0, 0.0));
+        assert_eq!(told(Sharpener::Rcas, 0.5, low), (2, 0.5, 0.0, 0.0));
+        assert_eq!(told(Sharpener::Rcas, 1.0, high), (2, 1.0, 0.5, 0.0));
+        assert_eq!(
+            told(Sharpener::LumaSharpen, 0.5, low),
+            (3, 0.65, 0.035, 1.0)
+        );
+        assert_eq!(told(Sharpener::LumaSharpen, 1.0, high), (3, 1.3, 0.1, 2.0));
+        assert_eq!(Sharpener::Nis.in_pass(1.0, dial), InPass::default());
+    }
+
+    #[test]
+    fn a_dial_is_its_default_until_asked_for_and_held_to_its_range() {
+        assert_eq!(dial(Dial::LumaSharpenLimit), 0.035);
+        ask_dial(Dial::LumaSharpenLimit, Some(7.0));
+        assert_eq!(dial(Dial::LumaSharpenLimit), 1.0);
+        ask_dial(Dial::LumaSharpenLimit, None);
+        assert_eq!(dial(Dial::LumaSharpenLimit), 0.035);
+    }
+
+    /// The luma NIS holds its thresholds against is the square root of the picture's: nits are
+    /// 80 times its own scale, so the same picture stands at the same place of both.
+    #[test]
+    fn nis_s_thresholds_follow_the_picture_s_scale() {
+        let c = config(0.5, [1.0; 2], [1920, 1080], true);
+        let own = |y: f32| y / NITS_OF_ONE.sqrt();
+        assert!((own(c.sharp_start_y) - 0.3).abs() < 1e-6);
+        assert!((own(c.sharp_start_y + 1.0 / c.sharp_scale_y) - 0.5).abs() < 1e-6);
+        assert!((own(c.detect_thres) - 32.0 / 1024.0).abs() < 1e-6);
+        let c = config(0.5, [1.0; 2], [1920, 1080], false);
+        assert_eq!((c.sharp_start_y, c.detect_thres), (0.45, 64.0 / 1024.0));
+        // The dials are parts of NVIDIA's own values.
+        let d = config(0.5, [2.0, 0.5], [1920, 1080], false);
+        assert_eq!(d.detect_thres, 2.0 * c.detect_thres);
+        assert_eq!(
+            (d.sharp_limit_min, d.sharp_limit_scale),
+            (0.5 * c.sharp_limit_min, 0.5 * c.sharp_limit_scale)
+        );
+    }
 
     /// The macros the build gives dxc are the options [`source`] writes ahead of the text
     /// for the older compiler.

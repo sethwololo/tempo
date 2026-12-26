@@ -177,25 +177,31 @@ fn samples_folder() -> PathBuf {
 }
 
 /// A few options away from their defaults.
-const CHANGED: &str = "[display]\nframe_rate = 60\n[upscaling]\nupscaler = dlss\n\
+const CHANGED: &str = "[display]\nframe_rate = 60\nupscaler = dlss\n\
     upscaler_mode = balanced\nray_reconstruction = on\n[picture]\nmotion_blur = off\n\
     [light]\nrt_reflection_rays = 1 in 4 pixels\n";
 
 #[test]
 fn a_press_on_a_control_is_written_to_the_settings_file() {
-    let mut w = Window::new("press", "[upscaling]\nupscaler = dlss\n");
+    let mut w = Window::new("press", "[shadows]\ndirectional_shadow_quality = high\n");
     w.app.page = Page::Settings;
     w.rest();
-    // The second page is Upscaling.
-    w.press(settings_page(1));
-    // Its first row's buttons end at the list's right; the last one is another upscaler.
-    let row = 58.0 + 20.0 + 22.0;
+    // The page whose first row is that one.
+    let shadows = tempo_game::settings::Page::Shadows;
+    let pages = tempo_game::settings::Page::ALL;
+    w.press(settings_page(
+        pages.iter().position(|&p| p == shadows).unwrap(),
+    ));
+    // Under the first heading; the row's buttons end at the list's right, the last one another
+    // choice.
+    let row = 58.0 + 46.0 + 22.0;
     w.press(pos2(1120.0 - 270.0 - 28.0 - 20.0, row));
     let file = tempo_game::settings::file::File::parse(&w.settings());
-    let chosen = file.entries().find(|e| e.key == "upscaler").unwrap().value;
+    let key = "directional_shadow_quality";
+    let chosen = file.entries().find(|e| e.key == key).unwrap().value;
     let last = tempo_game::settings::SETTINGS
         .iter()
-        .find(|s| s.key == "upscaler")
+        .find(|s| s.key == key)
         .and_then(|s| s.choices.last())
         .unwrap();
     assert_eq!(chosen, last.text);
@@ -543,6 +549,22 @@ fn launcher_benchmark_samples() {
         text::set(language);
     }
     benchmark_samples();
+}
+
+/// The Display page with each sharpener chosen, whose own dials show under it: `cargo test -p
+/// tempo-launcher sharpener_samples -- --ignored`.
+#[test]
+#[ignore = "writes pictures to look at"]
+fn sharpener_samples() {
+    for sharpener in ["nis", "cas", "rcas", "lumasharpen"] {
+        let name = format!("sharpener-{sharpener}");
+        let mut w = Window::new(&name, &format!("sharpener = {sharpener}\n"));
+        w.size = (1120, 1000);
+        w.app.page = Page::Settings;
+        w.rest();
+        w.press(settings_page(0));
+        w.picture(&name);
+    }
 }
 
 /// A folder is moved from its page, and the launcher goes on with it there: `cargo test -p

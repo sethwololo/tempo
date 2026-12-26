@@ -64,6 +64,8 @@ pub fn shown(text: &str) -> String {
         "dlaa" => "DLAA".to_owned(),
         "mvfg" => "MVFG".to_owned(),
         "xess" => "XeSS".to_owned(),
+        "nis" | "cas" | "rcas" => text.to_uppercase(),
+        "lumasharpen" => "LumaSharpen".to_owned(),
         "playstation" => "PlayStation".to_owned(),
         "streamline" => "Streamline".to_owned(),
         "series x" => "Series X".to_owned(),
@@ -207,7 +209,7 @@ mod tests {
         for key in [
             "exposure",
             "gamma",
-            "upscaler_sharpening",
+            "sharpness",
             "hud_scale",
             "mouse_sensitivity",
             "vibrance",

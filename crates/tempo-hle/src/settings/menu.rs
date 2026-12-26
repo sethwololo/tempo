@@ -1278,7 +1278,7 @@ mod tests {
     fn the_options_of_an_upscaler_come_with_it_and_the_cursor_stays_on_its_row() {
         let mut s = blank("upscaler");
         // (the pipeline's own state says whether a reset is there; the choice shows either way)
-        page(&mut s, Page::Upscaling);
+        page(&mut s, Page::Display);
         assert!(keys(&s).contains(&"scaling_mode"));
         assert!(!keys(&s).contains(&"upscaler_mode"));
         stand(&mut s, "upscaler");
@@ -1320,7 +1320,7 @@ mod tests {
         assert!(keys(&s).is_empty(), "nothing is known of the computer");
         s.menu.machine = fast();
         turn_to(&mut s, tab);
-        assert_eq!(keys(&s), ["frame_rate", "hdr", "upscaler", "all"]);
+        assert_eq!(keys(&s), ["upscaler", "frame_rate", "hdr", "all"]);
         stand(&mut s, "upscaler");
         // Left, and the keys that put options back, do nothing here.
         act_on(&mut s, LEFT);
@@ -1482,7 +1482,7 @@ mod tests {
             write(&mut s, format!("{tab:02}"), (1920, 1080));
         }
         // The README's, at twice the size it is shown at.
-        page(&mut s, Page::Upscaling);
+        page(&mut s, Page::Display);
         write(&mut s, "readme".to_owned(), (3200, 1800));
         turn_to(&mut s, TABS.iter().position(|&t| t == Tab::ThisPc).unwrap());
         s.menu.device = Device::Keys;
@@ -1496,7 +1496,7 @@ mod tests {
         s.menu.device = Device::Keys;
         stand(&mut s, "");
         write(&mut s, "more".to_owned(), (1920, 1080));
-        page(&mut s, Page::Upscaling);
+        page(&mut s, Page::Display);
         write(&mut s, "at-720".to_owned(), (1280, 720));
         write(&mut s, "at-1440".to_owned(), (2560, 1440));
     }
