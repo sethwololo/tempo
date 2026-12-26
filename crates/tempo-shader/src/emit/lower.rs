@@ -5964,9 +5964,26 @@ mod int_image_load_tests {
             super::TEST_USER_ZERO.set(None);
             lowered
         };
+        // What the reads load, by the dwords the program asks for but the zero: the row each
+        // lies in, and what it holds. The zero takes a dword of its own, so the ones the host
+        // computes after it (a promoted image's heap slot) may lie a row further than without.
+        let zero = RootType::Other(crate::emit::USER_ZERO);
+        let asked = |l: &super::Lowered| {
+            let mut asked: Vec<_> = l.user_data.iter().filter(|u| u.root != zero).collect();
+            asked.sort_unstable_by_key(|u| (u.slot, u.dword, format!("{:?}", u.root)));
+            let mut rows: Vec<_> = asked.iter().map(|u| i64::from(u.index / 4)).collect();
+            rows.sort_unstable();
+            let holds: Vec<_> = asked.iter().map(|u| (u.root, u.slot, u.dword)).collect();
+            (rows, holds)
+        };
+        let rows = |r: &[(i64, bool)]| {
+            let mut rows: Vec<_> = r.iter().map(|&(row, _)| row).collect();
+            rows.sort_unstable();
+            rows
+        };
         let (on, off) = (load(true), load(false));
+        let ((on_rows, on_holds), (off_rows, off_holds)) = (asked(&on), asked(&off));
         let (on, off) = (user_reads(&on), user_reads(&off));
-        let rows = |r: &[(i64, bool)]| r.iter().map(|&(row, _)| row).collect::<Vec<_>>();
         assert!(
             rows(&on)
                 .iter()
@@ -5976,7 +5993,16 @@ mod int_image_load_tests {
             "reads on more than one row: {on:?}"
         );
         assert!(on.iter().all(|&(_, adds)| adds), "{on:?}");
-        assert_eq!(rows(&on), rows(&off));
+        assert_eq!(
+            on_holds, off_holds,
+            "the same dwords, with the zero or without"
+        );
+        assert_eq!(rows(&on), on_rows, "each dword loaded once, at its own row");
+        assert_eq!(
+            rows(&off),
+            off_rows,
+            "each dword loaded once, at its own row"
+        );
         assert!(off.iter().all(|&(_, adds)| !adds), "{off:?}");
     }
 
