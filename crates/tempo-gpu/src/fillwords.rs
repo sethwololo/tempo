@@ -43,8 +43,14 @@ pub(crate) const TEXTURE: u32 = 1 << 28;
 /// With a staged slot: the layout names it among its unordered access views (else its shader
 /// resource views).
 pub(crate) const UAV: u32 = 1 << 27;
+/// With a staged slot, of [`told`]'s words alone: a graphics list that reads it has only to name it
+/// (`stage::Quick::plain`).
+pub(crate) const PLAIN: u32 = 1 << 26;
+/// The same, and it has to note the slot besides (`stage::Quick::noted`), or the buffer object
+/// (`stage::object`).
+pub(crate) const NOTED: u32 = 1 << 25;
 /// The slot's bits.
-pub(crate) const SLOT: u32 = UAV - 1;
+pub(crate) const SLOT: u32 = NOTED - 1;
 
 /// Whether `word` says to find the entry from its record.
 #[inline(always)]
@@ -163,6 +169,15 @@ pub(crate) fn fed() -> (u64, u64) {
 /// (`crate::descriptor::stage::Quick::carried`).
 #[inline(always)]
 pub(crate) fn word(record: crate::descriptor::Filled, fed: (u64, u64), class: u32) -> (u32, bool) {
+    let (word, any) = told(record, fed, class);
+    let told = if is_staged(word) { PLAIN | NOTED } else { 0 };
+    (word & !told, any)
+}
+
+/// As [`word`], with [`PLAIN`] or [`NOTED`] of a staged view that is: the caller sees to it that the view is told
+/// of the use (`stage::word_used`).
+#[inline(always)]
+pub(crate) fn told(record: crate::descriptor::Filled, fed: (u64, u64), class: u32) -> (u32, bool) {
     use crate::descriptor::Filled;
     let word = match record {
         Filled::Nothing => NULL,
@@ -181,7 +196,13 @@ pub(crate) fn word(record: crate::descriptor::Filled, fed: (u64, u64), class: u3
                 return (word, true);
             }
             return stage::quick(&r).map_or((ASK | class, true), |q| {
-                (staged(q.index, q.texture, class), !q.carried)
+                let word = staged(q.index, q.texture, class);
+                let mut told = if q.plain { PLAIN } else { 0 };
+                told |= if q.noted { NOTED } else { 0 };
+                if class != crate::tablefill::SRV || !is_staged(word) {
+                    told = 0;
+                }
+                (word | told, !q.carried)
             });
         }
     };

@@ -20,7 +20,8 @@ pub(crate) mod plan;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use crate::fillwords::{self, BYTES, NULL, NULL_CONSTANTS, PLACE, SLOT};
+use crate::descriptor::stage;
+use crate::fillwords::{self, BYTES, NOTED, NULL, NULL_CONSTANTS, PLACE, PLAIN, SLOT, TEXTURE};
 use crate::object::This;
 use crate::pipeline::host::HostPipeline;
 use crate::tablefill::{CBV, Layout, SRV, UAV};
@@ -101,10 +102,13 @@ const NAMES: [&str; WHYS] = [
     "any entry of a ready table",
 ];
 
-/// What was done, since the last report: draws' tables written down, tables found among them,
-/// entries, entries left to be found from their record; then the draws left to the engine's
-/// function by [`Why`].
+/// What was done, since the last report: draws' tables written down, tables found among them, bound
+/// views, and of those the ones left to be found from their record; then the draws left to the
+/// engine's function by [`Why`].
 static COUNTS: [AtomicU64; 4 + WHYS] = [const { AtomicU64::new(0) }; 4 + WHYS];
+/// Of the staged views the tables found name: the plain ones, those the recording thread notes, and
+/// the others, which it makes ready.
+static VIEWS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// Draws dropped by the recording thread: what was written down could not be used.
 pub(crate) static LOST: AtomicU64 = AtomicU64::new(0);
 /// Pipelines (with a set of layouts) by whether they have a [`plan`], since the start: with one,
@@ -376,8 +380,8 @@ pub(crate) struct Asked {
     pub(crate) record: [u64; 4],
 }
 
-/// A table's list, found: the words its programs read, the words of the staged views among them
-/// (`crate::fillwords`), what is asked.
+/// A table's list, found: the words its programs read, the words of the staged views among them that
+/// ask something of a list that reads them (`crate::fillwords`; not of the plain ones), what is asked.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Found {
     /// Its number among those of these notes; 0: there is none.
@@ -446,6 +450,9 @@ struct Now {
     /// The layer's tables are behind: some changed that the engine's function did not bind.
     behind: bool,
     last: u32,
+    /// The write locks opened on buffer objects when they were last asked for
+    /// (`crate::bufobj::opened`).
+    opened: u64,
 }
 
 #[derive(Default)]
@@ -456,6 +463,8 @@ struct Standing {
     /// were found, one a fetch.
     key: u64,
     raw: Vec<u32>,
+    /// Plain views among them are of buffer objects: found again once a lock opens on one.
+    objects: bool,
 }
 
 /// The tables written down in a list's notes.
@@ -555,27 +564,39 @@ fn find(
     null: u32,
     mut at: impl FnMut(&Fetch) -> u64,
 ) {
-    let fed = fillwords::fed();
+    let (fed, mark) = (fillwords::fed(), stage::mark());
     let Tables {
         words, asked, now, ..
     } = all;
     let Now { tables, last, .. } = now;
     let raw = &mut tables[i].raw;
     raw.clear();
+    let mut objects = false;
     let (first, asks) = (words.len(), asked.len());
     words.resize(first + fetches.len as usize, null);
     for f in &fetches.fetch {
         let record = at(f);
-        let word = if record == 0 {
+        let mut word = if record == 0 {
             NULL
         } else {
             let filled = crate::descriptor::shared_record(record);
-            fillwords::word(filled, fed, f.class.into()).0
+            fillwords::told(filled, fed, f.class.into()).0
         };
+        if fillwords::is_staged(word)
+            && word & (PLAIN | TEXTURE) == PLAIN
+            && let Some(open) = stage::object(word & SLOT)
+        {
+            objects = true;
+            // (The list notes the object: its bytes go up ahead of it.)
+            word ^= if open { PLAIN | NOTED } else { 0 };
+        }
         raw.push(word);
         let k = first + usize::from(f.entry);
         if fillwords::is_staged(word) {
             words[k] = word & SLOT;
+            if word & (PLAIN | NOTED) != 0 {
+                stage::word_used(word & SLOT, mark);
+            }
         } else if word & PLACE != 0 && !(f.slot_only && word & BYTES != 0) {
             words[k] = tempo_shader::emit::CONSTANTS_IN_HEAP | word & (BYTES - 1);
         } else if word != NULL {
@@ -588,9 +609,22 @@ fn find(
         }
     }
     let list = Span::since(first, words.len());
+    if crate::cardzones::times() {
+        let staged = raw.iter().filter(|&&w| fillwords::is_staged(w));
+        for word in staged {
+            let kind = match word {
+                w if w & PLAIN != 0 => 0,
+                w if w & NOTED != 0 => 1,
+                _ => 2,
+            };
+            VIEWS[kind].fetch_add(1, Relaxed);
+        }
+    }
     let reads = words.len();
-    words.extend(raw.iter().filter(|&&w| fillwords::is_staged(w)));
+    let staged = raw.iter().filter(|&&w| fillwords::is_staged(w));
+    words.extend(staged.filter(|&&w| w & PLAIN == 0));
     *last += 1;
+    tables[i].objects = objects;
     tables[i].found = Found {
         id: *last,
         param: fetches.param,
@@ -669,6 +703,12 @@ fn written(
     let mut found = 0;
     // (The layer's tables are not told of what changes here.)
     all.now.behind |= changed != 0;
+    // (Before any object's lock is looked at.)
+    let opened = crate::bufobj::opened();
+    if std::mem::replace(&mut all.now.opened, opened) != opened {
+        let of_objects = all.now.tables.iter_mut().filter(|t| t.objects);
+        of_objects.for_each(|t| t.key = 0);
+    }
     for (i, fetches) in recipe.tables.iter().enumerate() {
         let table = tables[i];
         let standing = &mut all.now.tables[i];
@@ -694,16 +734,18 @@ fn written(
     if !new {
         return Ok(());
     }
-    let first = all.promoted.len();
+    let (first, late) = (all.promoted.len(), all.late.len());
     for from in &recipe.promoted {
         let i = usize::from(from.table);
         let word = all.now.tables[i].raw[usize::from(from.fetch)];
+        let need = u64::from(from.place.reach.max(16)).next_multiple_of(256);
         let bound = if word == NULL_CONSTANTS {
             crate::shadow::zeros().map(|gpu| (gpu, 0))
         } else if word & PLACE != 0 {
-            let need = u64::from(from.place.reach.max(16)).next_multiple_of(256);
             let address = fillwords::address(word);
             crate::draw::promoted_at(copy, address, need, from.place.early)
+        } else if fillwords::is_staged(word) && word & TEXTURE == 0 && word & (PLAIN | NOTED) != 0 {
+            stage::bound(word & SLOT, need, from.place.early)
         } else {
             None
         };
@@ -722,6 +764,10 @@ fn written(
         });
     }
     let promoted = Span::since(first, all.promoted.len());
+    if crate::cardzones::times() {
+        COUNTS[2].fetch_add(recipe.promoted.len() as u64, Relaxed);
+        COUNTS[3].fetch_add((all.late.len() - late) as u64, Relaxed);
+    }
     let mut of = [Found::default(); TABLES];
     for (i, fetches) in recipe.tables.iter().enumerate() {
         if fetches.len != 0 {
@@ -770,6 +816,8 @@ pub(crate) fn report(frames: f64) {
     let v: [f64; 4 + WHYS] =
         std::array::from_fn(|i| COUNTS[i].swap(0, Relaxed) as f64 / frames.max(1.0));
     let lost = LOST.swap(0, Relaxed);
+    let [plain, noted, others] =
+        [0, 1, 2].map(|i| VIEWS[i].swap(0, Relaxed) as f64 / frames.max(1.0));
     if v.iter().all(|&n| n == 0.0) && lost == 0 {
         return;
     }
@@ -780,11 +828,14 @@ pub(crate) fn report(frames: f64) {
         .map(|(name, n)| format!("{name} {n:.1}"))
         .collect();
     tracing::info!(
-        "draws' tables found on the title's thread (TEMPO_NATIVE), per frame: {:.0} times, {:.0} tables; left to the \
+        "draws' tables found on the title's thread (TEMPO_NATIVE), per frame: {:.0} times, {:.0} tables, \
+         {plain:.0} views plain, {noted:.0} noted and {others:.0} neither, {:.0} bound views of which {:.0} found late; left to the \
          engine's function: {}; draws lost in all these frames: {lost}; pipelines with a plan {}, without: \
          program {}, argument {}, room {}",
         v[0],
         v[1],
+        v[2],
+        v[3],
         if left.is_empty() {
             "none".to_owned()
         } else {

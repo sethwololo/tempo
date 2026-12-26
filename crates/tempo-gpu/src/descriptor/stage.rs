@@ -125,7 +125,7 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{
-    AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::AcqRel, Ordering::Acquire,
+    AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering::AcqRel, Ordering::Acquire,
     Ordering::Relaxed,
 };
 use std::sync::atomic::{Ordering::Release, Ordering::SeqCst};
@@ -195,6 +195,12 @@ struct Heap {
     /// the slot): what a slot found by its record is taken by ([`taken_at`]). Null once the slot
     /// went back ([`Staged`]).
     kept: Box<[AtomicPtr<Kept>]>,
+    /// Of each staging slot whose view is [`PLAIN`], the frame of its last use by its word alone
+    /// ([`word_used`]), its low byte.
+    lately: Box<[AtomicU8]>,
+    /// Of each staging slot whose view is [`PLAIN`] and of a buffer, where its bytes lie on the card
+    /// ([`Bytes`]); 0: not told.
+    bytes: Box<[AtomicU64]>,
 }
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for Heap {}
@@ -234,6 +240,8 @@ pub(crate) fn use_region(
         kept: (0..slots)
             .map(|_| AtomicPtr::new(std::ptr::null_mut()))
             .collect(),
+        lately: (0..slots).map(|_| AtomicU8::new(0)).collect(),
+        bytes: (0..slots).map(|_| AtomicU64::new(0)).collect(),
     });
     if made.is_err() {
         tracing::warn!(
@@ -908,6 +916,9 @@ pub(crate) struct Kept {
     /// Kept by address, or taken by its slot alone ([`taken_at`]): the frame of its last use plus
     /// one.
     used: AtomicU64,
+    /// [`PLAIN`], or 0; [`NOTED`], or 0.
+    plain: u32,
+    noted: u32,
 }
 
 /// The kept views of table entries, by the entry's index, in pages made at
@@ -992,6 +1003,16 @@ static PLACED_TABLE: Table = Table([const { OnceLock::new() }; PAGES]);
 /// The flag of [`Entry::key`] in the generation's kind bits (0 for a
 /// table entry): the view is of a texture.
 const TEXTURE: u32 = 1 << 31;
+/// In an entry's key, beside [`TEXTURE`]: a graphics list that reads the view has nothing to do for
+/// it but name its slot. Of a texture ([`asks`]), of a buffer whose copy is the layer's own (an
+/// object that the title writes under a lock: while none is open, [`object`]), or of nothing. What
+/// such a view shows is held as long as a list that may name it is live (the module's notes, "The
+/// order of lists").
+const PLAIN: u32 = 1 << 30;
+/// In an entry's key, among the bits of its slot: as [`PLAIN`], but a graphics list that reads the
+/// view is to note its slot (`HostList::reads_slot`): it shows a texture the host writes, which the
+/// order between the host's queues asks for.
+const NOTED: u32 = 1 << 31;
 
 /// The table's entry `i`, its page made now if it is not yet; none past the
 /// table.
@@ -1006,7 +1027,7 @@ fn entry_made(i: u32) -> Option<&'static Entry> {
 
 /// Whether the entry key `key` answers for records of `generation`.
 fn answers(key: u64, generation: u32) -> bool {
-    key != 0 && (key >> 32) as u32 & !TEXTURE == generation
+    key != 0 && (key >> 32) as u32 & !(TEXTURE | PLAIN) == generation
 }
 
 /// The ranges of the kept views that have one, for [`changed`]: by the
@@ -1308,6 +1329,11 @@ pub(crate) struct Quick {
     /// The slot was carried in the record, of a view of per-frame memory: it is
     /// that view's for the lists live now, and for no later one.
     pub(crate) carried: bool,
+    /// A graphics list that reads the view has only to name its slot ([`PLAIN`]), and say so
+    /// ([`word_used`]).
+    pub(crate) plain: bool,
+    /// It has to note the slot besides ([`NOTED`]).
+    pub(crate) noted: bool,
 }
 
 /// The slot of the view record `r` names, if a kept view of the table
@@ -1322,9 +1348,11 @@ pub(crate) fn quick(r: &Record) -> Option<Quick> {
             let key = TABLE.key(r.i)?;
             let flags = (key >> 32) as u32;
             answers(key, r.generation).then_some(Quick {
-                index: key as u32,
+                index: key as u32 & !NOTED,
                 texture: flags & TEXTURE != 0,
                 carried: false,
+                plain: flags & PLAIN != 0,
+                noted: key as u32 & NOTED != 0,
             })
         }
         PLACED | MIP => {
@@ -1335,6 +1363,8 @@ pub(crate) fn quick(r: &Record) -> Option<Quick> {
                     index: c.index,
                     texture: false,
                     carried: true,
+                    plain: false,
+                    noted: false,
                 });
             }
             let Some((i, generation)) = carried_entry(r) else {
@@ -1343,14 +1373,18 @@ pub(crate) fn quick(r: &Record) -> Option<Quick> {
                     index: kept.staged.index,
                     texture: super::host::is_texture_view(&kept.view),
                     carried: false,
+                    plain: kept.plain != 0,
+                    noted: kept.noted != 0,
                 });
             };
             let key = PLACED_TABLE.key(i)?;
             let flags = (key >> 32) as u32;
             answers(key, generation).then_some(Quick {
-                index: key as u32,
+                index: key as u32 & !NOTED,
                 texture: flags & TEXTURE != 0,
                 carried: false,
+                plain: flags & PLAIN != 0,
+                noted: key as u32 & NOTED != 0,
             })
         }
         _ => None,
@@ -1714,7 +1748,7 @@ fn touch(used: &AtomicU64, now: u64) {
 /// [`PLACED_TABLE`], the record's words, whose view it must be).
 fn kept_answers(k: &Kept, key: u64, generation: u32, words: Option<u64>) -> bool {
     answers(key, generation)
-        && k.staged.index == key as u32
+        && k.staged.index == key as u32 & !NOTED
         && match words {
             Some(words) => k.key == words,
             None => (k.key >> 32) as u32 == generation,
@@ -1797,11 +1831,11 @@ fn take_kept(i: u32, generation: u32) -> Got {
         Ok(kept) => kept,
         Err(got) => return got,
     };
-    let mut flags = 0;
+    let mut flags = kept.plain;
     if super::host::is_texture_view(&kept.view) {
         flags |= TEXTURE;
     }
-    let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
+    let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index | kept.noted);
     let old = {
         let mut ranged = RANGED.lock_par(tempo_tracy::locks::STAGE_RANGED);
         let ranged = ranged.get_or_insert_with(Ranged::default);
@@ -1889,11 +1923,11 @@ fn take_entry(r: &Record, make: bool) -> Got {
         Ok(kept) => kept,
         Err(got) => return got,
     };
-    let mut flags = 0;
+    let mut flags = kept.plain;
     if super::host::is_texture_view(&kept.view) {
         flags |= TEXTURE;
     }
-    let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
+    let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index | kept.noted);
     let old = {
         let mut ranged = RANGED_ENTRIES.lock_par(tempo_tracy::locks::STAGE_RANGED);
         let ranged = ranged.get_or_insert_with(Ranged::default);
@@ -2055,6 +2089,139 @@ fn take_placed(i: u32, generation: u32, make: bool) -> Got {
     }
 }
 
+/// What a texture asks of a graphics list that reads it ([`asks`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    /// Nothing ([`PLAIN`]).
+    Nothing,
+    /// That its slot is noted ([`NOTED`]).
+    Note,
+    /// More: the bind's own look at it (`crate::draw`'s `readable`).
+    More,
+}
+
+/// What the texture that a view shows as `found` asks of a graphics list that reads it: more, if it
+/// is one of the layer's own, which the list moves (`HostList::own_use`), or shows another's texels.
+/// Of the others a list notes what it reads for the order between the host's queues alone
+/// (`crate::host`'s `Touch`): that is of those the host writes (a target, one with unordered access).
+/// Of the rest only a copy of the layer's could be told, which goes behind the other queue whole for
+/// what is not noted (`untold`). One with no host copy is of the title's events
+/// (`crate::texevents`): there is nothing to note.
+fn asks(found: &super::host::TextureUse) -> Asks {
+    const WRITTEN: u32 = 0x1 | 0x2 | 0x4;
+    let side = &found.side;
+    if side.cast || side.twin.is_some() || side.alias.is_some() {
+        return Asks::More;
+    }
+    match &side.copy {
+        None => Asks::Nothing,
+        Some(copy) if copy.rest().is_some() => Asks::More,
+        Some(copy) if copy.flags() & WRITTEN != 0 => Asks::Note,
+        Some(_) => Asks::Nothing,
+    }
+}
+
+/// The host copy of the texture that the view at staging slot `slot` ([`numbered`]) shows, by its
+/// pointer, for a list that noted it ([`NOTED`]) and is live.
+pub(crate) fn noted_texture(slot: u32) -> Option<usize> {
+    let kept = heap()?.kept.get(slot as usize)?.load(Acquire).cast_const();
+    let kept = (!kept.is_null()).then(|| live_ref(kept))?;
+    let copy = kept.texture.as_ref()?.side.copy.as_ref()?;
+    Some(Arc::as_ptr(copy) as usize)
+}
+
+/// Where a buffer view's bytes lie on the card: the address from its bit 4 on; whether they are of an
+/// object the title writes under a lock ([`Bytes::OBJECT`]); and the 256 bytes of room there are from
+/// the address in the copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Bytes(u64);
+
+/// The bits of [`Bytes`] below the address, and those of them that hold the room.
+const BELOW: u32 = 20;
+const ROOM: u64 = Bytes::OBJECT - 1;
+
+impl Bytes {
+    const OBJECT: u64 = 1 << (BELOW - 1);
+
+    fn at(copy: &crate::shadow::Shadow, address: u64) -> Option<Bytes> {
+        let gpu = copy.gpu(address);
+        // (A binding begins on the 256 bytes at or before them: they are to be the copy's.)
+        let before = copy.offset_in(address).is_some_and(|at| at >= gpu & 255);
+        let bytes = Bytes::of(gpu, copy.room(address)).filter(|_| before)?;
+        let object = if copy.uploaded() { Bytes::OBJECT } else { 0 };
+        Some(Bytes(bytes.0 | object))
+    }
+
+    fn of(gpu: u64, room: u64) -> Option<Bytes> {
+        (gpu.is_multiple_of(16) && gpu >> 48 == 0 && gpu != 0)
+            .then_some(Bytes(gpu << (BELOW - 4) | (room / 256).min(ROOM)))
+    }
+
+    /// Where a binding of `need` bytes, whole 256s, begins, and the rows of 16 bytes it begins early
+    /// by, which its shader adds if `early` (`crate::draw`'s `promoted_at`).
+    fn bound(self, need: u64, early: bool) -> Option<(u64, u8)> {
+        let gpu = self.0 >> BELOW << 4;
+        let before = if early { gpu & 255 } else { 0 };
+        let room = (self.0 & ROOM) * 256;
+        ((gpu - before).is_multiple_of(256) && room >= need)
+            .then_some((gpu - before, (before / 16) as u8))
+    }
+}
+
+/// Where a constant buffer of `need` bytes read through the buffer view at staged slot `index` is
+/// bound, as [`Bytes::bound`] has it, if the view is [`PLAIN`] and there is the room.
+pub(crate) fn bound(index: u32, need: u64, early: bool) -> Option<(u64, u8)> {
+    let bytes = heap()?.bytes.get(numbered(index)?)?.load(Relaxed);
+    Bytes(bytes).bound(need, early).filter(|_| bytes != 0)
+}
+
+/// Whether the plain buffer view at staged slot `index` is of an object that the title writes under a
+/// lock, and one is open now: the list that reads it is to note that
+/// (`crate::shadow::Shadow::owned_use`). Asked for a list that is live.
+pub(crate) fn object(index: u32) -> Option<bool> {
+    let (heap, slot) = (heap()?, numbered(index)?);
+    if heap.bytes.get(slot)?.load(Relaxed) & Bytes::OBJECT == 0 {
+        return None;
+    }
+    if !crate::bufobj::any_open() {
+        return Some(false);
+    }
+    Some(open_object(heap, slot).is_some())
+}
+
+/// The object that the plain buffer view at staging slot `slot` is of, if a write lock on it is open
+/// now.
+fn open_object(heap: &Heap, slot: usize) -> Option<&Arc<crate::bufobj::Object>> {
+    let kept = heap.kept.get(slot)?.load(Acquire).cast_const();
+    // (Null: the view ended, and no key has its slot.)
+    let kept = (!kept.is_null()).then(|| live_ref(kept))?;
+    kept.resolved.as_ref()?.0.object_open()
+}
+
+/// [`object`]'s of staging slot `slot`, for the list that notes it, which is live.
+pub(crate) fn noted_object<'a>(slot: u32) -> Option<&'a Arc<crate::bufobj::Object>> {
+    open_object(heap()?, slot as usize)
+}
+
+/// The view at staged slot `index`, plain or noted, is named by its word alone, in the frame
+/// `mark` stands for ([`mark`]): it is not let go as idle ([`used_by_slot`]).
+#[inline]
+pub(crate) fn word_used(index: u32, mark: u8) {
+    let at = || heap()?.lately.get(numbered(index)?);
+    // (A line of 64 slots many threads read: written once a frame.)
+    if let Some(at) = at()
+        && at.load(Relaxed) != mark
+    {
+        at.store(mark, Relaxed);
+    }
+}
+
+/// What [`word_used`] notes a use in this frame as.
+#[inline]
+pub(crate) fn mark() -> u8 {
+    now() as u8
+}
+
 /// Makes `view`'s host view in a staging slot, as a kept view of record
 /// words `key`; what the list's entry is instead if it cannot (by value,
 /// as every other entry is given).
@@ -2154,6 +2321,14 @@ fn make_kept(view: View, key: u64) -> Result<Arc<Kept>, Got> {
                 .as_ref()
                 .is_none_or(|c| Some(windows::core::Interface::as_raw(&c.texture)) == shows)
     });
+    let bytes = match &resolved {
+        Some((copy, at, _)) if copy.stands() => Bytes::at(copy, *at),
+        _ => None,
+    };
+    heap.bytes[slot as usize].store(bytes.map_or(0, |b| b.0), Relaxed);
+    let read = !matches!(&view, View::Unordered(..) | View::Placed(true, ..));
+    let asks = (texture.as_ref().filter(|_| read)).map_or(Asks::More, asks);
+    let plain = read && (null || bytes.is_some() || asks == Asks::Nothing);
     let staged = Staged {
         slot,
         index: heap.base + slot,
@@ -2171,6 +2346,8 @@ fn make_kept(view: View, key: u64) -> Result<Arc<Kept>, Got> {
         resolved,
         texture,
         used: AtomicU64::new(0),
+        plain: if plain { PLAIN } else { 0 },
+        noted: if asks == Asks::Note { NOTED } else { 0 },
     });
     heap.kept[slot as usize].store(Arc::as_ptr(&kept).cast_mut(), Release);
     Ok(kept)
@@ -2485,14 +2662,24 @@ fn range(view: &View) -> Option<(u64, u64)> {
     }
 }
 
+/// The last use of `kept` noted at the view ([`taken_at`]) or by its word alone ([`word_used`]).
+fn last_used(kept: &Kept, now: u64) -> u64 {
+    let by_word = heap().map_or(0, |h| {
+        // (One idle for 256 frames would seem used again: it is long gone.)
+        let age = (now as u8).wrapping_sub(h.lately[kept.staged.slot as usize].load(Relaxed));
+        now - u64::from(age).min(now)
+    });
+    kept.used.load(Relaxed).max(by_word)
+}
+
 /// Whether the view of `e`, whose own uses are old at `now`, was used by its slot alone since
-/// ([`taken_at`], which notes it at the view): noted at the entry then.
+/// ([`taken_at`], which notes it at the view, and [`word_used`]): noted at the entry then.
 fn used_by_slot(e: &Entry, now: u64) -> bool {
     // (Busy: a making of it now.)
     let Ok(held) = e.kept.try_lock() else {
         return true;
     };
-    let used = held.as_ref().map_or(0, |kept| kept.used.load(Relaxed));
+    let used = held.as_ref().map_or(0, |kept| last_used(kept, now));
     if used + IDLE_FRAMES < now {
         return false;
     }
@@ -2567,7 +2754,7 @@ pub(crate) fn sweep() {
         if let Some(shared) = shared.lock_par(tempo_tracy::locks::STAGE_SHARED).as_mut() {
             let idle: Vec<u64> = shared
                 .iter()
-                .filter(|(_, view)| view.used.load(Relaxed) + IDLE_FRAMES < now)
+                .filter(|(_, view)| last_used(view, now) + IDLE_FRAMES < now)
                 .map(|(key, _)| *key)
                 .collect();
             gone.extend(idle.iter().filter_map(|key| shared.remove(key)));
@@ -3055,5 +3242,36 @@ mod buffer_seq_tests {
         assert!(met_since(seq_after, (addr, addr + 1)));
         // The buffers' count never runs ahead of the shared one.
         assert!(buffer_seq() <= seq());
+    }
+
+    #[test]
+    fn a_plain_buffer_views_bytes_are_bound_where_they_lie() {
+        let at = Bytes::of(0x12_3456_7000, 0x1_2345).unwrap();
+        assert_eq!(at.bound(0x1_2300, false), Some((0x12_3456_7000, 0)));
+        assert_eq!(at.bound(0x1_2400, false), None, "past the room");
+        // One that lies past the 256 begins early, if its shader adds that.
+        let at = Bytes::of(0x12_3456_7030, 0x1000).unwrap();
+        assert_eq!(at.bound(256, true), Some((0x12_3456_7000, 3)));
+        assert_eq!(at.bound(256, false), None);
+        // (Neither the room nor the object's mark reaches into the address.)
+        let at = Bytes::of(0xFFFF_FFFF_FF00, 1 << 40).unwrap();
+        assert_eq!(at.0 & Bytes::OBJECT, 0);
+        for at in [at, Bytes(at.0 | Bytes::OBJECT)] {
+            assert_eq!(at.bound(1 << 16, true), Some((0xFFFF_FFFF_FF00, 0)));
+        }
+        assert_eq!(Bytes::of(0x12_3456_7008, 0x1000), None);
+        assert_eq!(Bytes::of(0, 0x1000), None);
+    }
+
+    #[test]
+    fn a_key_answers_for_its_generation_whatever_it_says_of_the_view() {
+        for flags in [0, TEXTURE, PLAIN, TEXTURE | PLAIN] {
+            for slot in [7, 7 | NOTED] {
+                let key = u64::from(9 | flags) << 32 | u64::from(slot);
+                assert!(answers(key, 9) && !answers(key, 8));
+                assert_eq!(key as u32 & !NOTED, 7);
+            }
+        }
+        assert!(!answers(0, 0));
     }
 }

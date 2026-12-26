@@ -2731,6 +2731,9 @@ pub(crate) struct HostList {
     /// texture the list names alive until it is reset, even if the title
     /// releases the resource first.
     named: Own<FastMap<usize, Named>>,
+    /// The staging slots of views whose textures its shaders read, noted by the slot alone
+    /// ([`HostList::reads_slot`]).
+    read_slots: Own<Vec<u32>>,
     /// The layouts the list's title barriers leave their textures in, in
     /// recorded order: host copy, subresource range, host layout. Applied
     /// to the textures when the list is submitted
@@ -4918,6 +4921,14 @@ impl Touch {
                         bracket: false,
                     })
                     .write |= n.write;
+            }
+            for &slot in list.read_slots.lock().iter() {
+                if let Some(key) = crate::descriptor::stage::noted_texture(slot) {
+                    t.textures.entry(key).or_insert(TexUse {
+                        write: false,
+                        bracket: false,
+                    });
+                }
             }
             {
                 let deferred = list.deferred();
@@ -7811,11 +7822,12 @@ impl Host {
             let list9 = list.cast::<ID3D12GraphicsCommandList9>().ok();
             // SAFETY: a host list is recorded by one thread, then read by the one that submits it, then emptied by
             // the one that lands it, each handed it by the one before under a lock (the title's list, the line).
-            let (deferred, scratch, named, entries, pipelines) = unsafe {
+            let (deferred, scratch, named, read_slots, entries, pipelines) = unsafe {
                 (
                     Own::new(Deferred::default()),
                     Own::new(Scratch::default()),
                     Own::new(FastMap::default()),
+                    Own::new(Vec::new()),
                     Own::new(Vec::new()),
                     Own::new(Vec::new()),
                 )
@@ -7828,6 +7840,7 @@ impl Host {
                 deferred,
                 scratch,
                 named,
+                read_slots,
                 entries,
                 away: Mutex::default(),
                 twins: Mutex::default(),
@@ -8252,6 +8265,7 @@ impl HostList {
         crate::query::reset(self);
         self.zones.reset();
         self.named.lock().clear();
+        self.read_slots.lock().clear();
         self.entries.lock().clear();
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();

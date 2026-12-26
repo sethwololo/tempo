@@ -6,6 +6,7 @@
 //! the same.
 
 use super::*;
+use crate::fillwords;
 use crate::native::plan::{DWORDS, Plan, Step};
 use crate::native::{self, Asked, Late, Span, TABLES, Tables};
 
@@ -405,6 +406,16 @@ impl State {
             let Some(n) = crate::descriptor::stage::numbered(index) else {
                 continue;
             };
+            if word & fillwords::NOTED != 0 {
+                if self.seen.noted.first(n) {
+                    if texture {
+                        list.reads_slot(n as u32);
+                    } else if let Some(object) = crate::descriptor::stage::noted_object(n as u32) {
+                        list.note_open_use(object);
+                    }
+                }
+                continue;
+            }
             if !self.seen.named.test(n) {
                 self.names_slot(index);
             }

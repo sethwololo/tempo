@@ -100,6 +100,14 @@ impl HostList {
         true
     }
 
+    /// A shader of the list reads the texture that the view at staging slot `slot` shows, which asks
+    /// no more than this of a graphics list (`crate::descriptor::stage`): noted for the order
+    /// between the host queues ([`Touch`]), once a slot, by the caller. The view stands while the
+    /// title's list is live, and it holds the texture.
+    pub(crate) fn reads_slot(&self, slot: u32) {
+        self.read_slots.lock().push(slot);
+    }
+
     /// How often a texture the list names went from another use to one
     /// that writes it (a target, unordered access, a copy or resolve
     /// destination, a clear): while it and [`HostList::id`] stand, what a

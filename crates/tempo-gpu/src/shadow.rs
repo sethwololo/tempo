@@ -1968,6 +1968,13 @@ impl Shadow {
         self.owned
     }
 
+    /// Whether a list that reads the copy has nothing to do but hold it, and note a lock that is
+    /// open on an object the title writes under one ([`Shadow::uploaded_open`]): the layer's own
+    /// buffer ([`Shadow::only_held`]), of nothing the title reads back.
+    pub(crate) fn stands(&self) -> bool {
+        self.only_held() && self.readback.is_none()
+    }
+
     /// An ask of `list` for `asked` bytes at `address` (by `ask`) of a copy
     /// whose card buffer is the layer's ([`Shadow::only_held`]): nothing to
     /// bring up to date; the copy, and with it its buffer, lives until the
@@ -2383,6 +2390,11 @@ impl Shadow {
     /// Whether it is, and a write lock on the object is open now.
     pub(crate) fn uploaded_open(&self) -> bool {
         self.uploaded.as_ref().is_some_and(|o| o.lock_open())
+    }
+
+    /// The object, if so.
+    pub(crate) fn object_open(&self) -> Option<&Arc<crate::bufobj::Object>> {
+        self.uploaded.as_ref().filter(|o| o.lock_open())
     }
 
     /// Diagnostics (the bind path's repeat check, `crate::draw`): the buffer

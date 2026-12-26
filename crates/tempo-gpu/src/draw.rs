@@ -1278,6 +1278,8 @@ struct Seen {
     owned_write: Bits,
     /// Buffer views of a buffer object's copy ready for a read.
     object_read: Bits,
+    /// Texture views whose slots the list noted (`HostList::reads_slot`).
+    noted: Bits,
     /// How often the buffer views' bits (`read`, `write`), the texture
     /// views' (`texture`) and the buffer objects' (`object_read`) were
     /// emptied, each with `named` too: while one stands, every bit of its
@@ -1330,6 +1332,7 @@ impl Seen {
         self.owned_read.clear();
         self.owned_write.clear();
         self.object_read.clear();
+        self.noted.clear();
         self.buffers_emptied += 1;
         self.textures_emptied += 1;
         self.objects_emptied += 1;
@@ -1489,6 +1492,15 @@ impl Bits {
             self.set.push(at as u32);
         }
         self.words[at] |= 1 << (n % 64);
+    }
+
+    /// Sets it: whether it was not set.
+    fn first(&mut self, n: usize) -> bool {
+        let first = !self.test(n);
+        if first {
+            self.set(n);
+        }
+        first
     }
 
     fn clear(&mut self) {
