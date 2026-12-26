@@ -2,7 +2,8 @@
 
 A second way to draw the title, beside the layer: the engine's own functions that write the
 console's commands are replaced by ours, which record host D3D12 at once. Its code is
-`crates/tempo-render`. Nothing of it runs in the game yet.
+`crates/tempo-render`. In the game, with `TEMPO_NATIVE=1`, the arguments of draws and dispatches are
+ours so far (below, "In the game, a function at a time"); the rest of a frame is the layer's.
 
 ## Decision
 
@@ -194,6 +195,29 @@ With the dispatches, the same night, on the same street at 16:00 for 66 seconds,
 every second (`TEMPO_AB=TEMPO_NATIVE:0.8:0.2`, 17 quartets, 9,680 draws and some 2,700 dispatches a frame): a
 frame takes 16.68 ms without and 0.82 ms less with it (0.75 to 0.91, less in all 17), and 11.0 ms less of
 193 ms of processor time.
+
+Against version 0.7.0, which has neither this nor what the layer itself gained on the way there (lists of
+tables by words, a plan for each pipeline, pieces of 512 draws, buffers and signatures lent), 1920x1080, 12
+logical processors, four runs of each in turn, 2026-12-26:
+
+| | 0.7.0 | With `TEMPO_NATIVE=1` | |
+|---|---|---|---|
+| A street in the rain | 59.95 fps | 63.98 fps | +6.7 % |
+| A street at night with a crowd | 46.6 fps | 50.5 fps | +8 % |
+| A drive | 49.3 fps | 52.75 fps | +7 % |
+| The balcony, six runs of each | 75.3 fps | 78.0 fps | +3.6 % |
+
+The draws a frame are the same within 4 % (on the streets 9,550 and 9,520, 8,730 and 8,940, 7,880 and 8,160),
+and the native runs have the more where they differ by over 1 %.
+
+On the streets the threads that record the host's lists take 37 % fewer cycles. The balcony is the
+view on which a renderer of this kind gave 8 %: ours is short of that there. One program alone gives 67 to 86
+fps on it from run to run, by whether a thread of Windows' own `System` process is busy beside the game, so
+its number is the weakest of the four. For five minutes each at 3840x2160 the balcony (69.0 fps) and the three
+streets (67.3, 53.7 and 58.1) ran without an error, the card's memory steady.
+
+Tried and left out, 2026-12-26: the small lists that follow each other in one submission joined into one of the
+host's (some 107 a frame): no gain by pairs, +0.05 ms at 1920x1080 and -0.006 and +0.12 ms at 3840x2160.
 
 ## What must hold
 
