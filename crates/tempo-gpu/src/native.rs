@@ -15,6 +15,7 @@
 //! more of its tables than that ([`Why`]) is left to the engine's own function. What the work then
 //! gives the host's list is worked out with it ([`plan`]).
 
+pub mod check;
 pub(crate) mod plan;
 
 use std::sync::OnceLock;
@@ -569,6 +570,7 @@ struct Now {
     /// The write locks opened on buffer objects when they were last asked for
     /// (`crate::bufobj::opened`).
     opened: u64,
+    checked: check::Last,
 }
 
 #[derive(Default)]
@@ -645,6 +647,12 @@ impl Tables {
         })
     }
 
+    /// The records of the bound views at `at`, where they are to be checked ([`check`]).
+    pub(crate) fn bound_records(&self, at: usize) -> impl Iterator<Item = &Late> {
+        let bound = self.all[at].promoted.of(&self.promoted).iter();
+        bound.filter_map(|b| self.late.get(b.late as usize))
+    }
+
     /// The tables of `old` at `at`, the last its notes set for draws and for dispatches, as the
     /// first of these, which go on from them; with the title's side as it stood.
     pub(crate) fn go_on(&mut self, old: &mut Tables, at: [Option<u32>; 2]) -> [Option<u32>; 2] {
@@ -678,9 +686,9 @@ impl Tables {
         }
         let first = self.promoted.len();
         for &(mut bound) in resolved.promoted.of(&old.promoted) {
-            if bound.gpu == 0 {
-                self.late.push(old.late[bound.late as usize]);
-                bound.late = self.late.len() as u32 - 1;
+            if bound.gpu == 0 || check::on() {
+                self.late.extend(old.late.get(bound.late as usize));
+                bound.late = (self.late.len() as u32).saturating_sub(1);
             }
             self.promoted.push(bound);
         }
@@ -943,6 +951,10 @@ unsafe fn written(
     // (Before any staged slot is looked at.)
     notes.live.get_mut().begin();
     let all = &mut notes.native;
+    let check = check::on();
+    if check {
+        all.now[c].checked = check::Last::of(notes.notes.len(), recipe);
+    }
     let mut new = all.now[c].recipe != recipe.id;
     let mut found = 0;
     // (The layer's tables are not told of what changes here.)
@@ -1001,7 +1013,7 @@ unsafe fn written(
             None
         };
         let (gpu, early) = bound.unwrap_or((0, 0));
-        if gpu == 0 {
+        if gpu == 0 || check {
             let f = &recipe.fetches(i)[usize::from(from.fetch)];
             // SAFETY: the caller's.
             let at = unsafe { address(work.context, &tables[i], f, &mut record) };

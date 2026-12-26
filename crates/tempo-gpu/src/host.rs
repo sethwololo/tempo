@@ -10139,6 +10139,7 @@ impl Meter {
                 let frames = crate::PAR_FRAMES.swap(0, Ordering::Relaxed) as f64;
                 crate::noteprobe::report(frames);
                 crate::defer::report(frames);
+                crate::native::check::report(frames);
                 crate::draw::hostcalls::report(frames);
                 mirror_ahead::report(frames);
                 crate::parwaits::report(frames);

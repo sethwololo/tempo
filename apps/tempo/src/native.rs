@@ -9,7 +9,7 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tempo_gpu::native::{self, Answer, Table, Work};
+use tempo_gpu::native::{self, Answer, Table, Work, check};
 use tempo_render::engine::bindings::{self, Bindings, Line, Shows};
 use tempo_render::engine::block::Block;
 use tempo_render::engine::calls::Engine;
@@ -62,16 +62,25 @@ extern "system" fn draw_arguments(context: usize, raised: u64) {
     let again = match ENGINE.get() {
         // SAFETY: the engine calls this with a context of its own, on the thread that records there.
         Some(engine) => match unsafe { of_draw(engine, Context::new(context), raised) } {
-            Answer::Done => return,
-            Answer::Engine { all } => all,
+            (Answer::Done, list) if check::on() => {
+                check::against(list, false, || engines_draw(context, raised, true));
+                return;
+            }
+            (Answer::Done, _) => return,
+            (Answer::Engine { all }, _) => all,
         },
         None => false,
     };
+    engines_draw(context, raised, again);
+}
+
+/// The engine's own function for a draw's arguments; `all`: it binds every table again.
+fn engines_draw(context: usize, raised: u64, all: bool) {
     let tables = (0..native::TABLES).fold(0, |all, i| all | bits::table(i));
     // SAFETY: the function as it was, with its own arguments.
     let original: extern "system" fn(usize, u64) =
         unsafe { std::mem::transmute(ORIGINALS[0].load(Ordering::Acquire)) };
-    original(context, raised | if again { tables } else { 0 });
+    original(context, raised | if all { tables } else { 0 });
 }
 
 /// In place of the engine's functions for a dispatch's arguments, `fn(context)`.
@@ -93,7 +102,7 @@ fn of_dispatch(context: usize, pipe: Pipe, original: &AtomicUsize) {
         return original(context);
     };
     // SAFETY: the engine calls this with a context of its own, on the thread that records there.
-    let (answer, context) = unsafe {
+    let (answer, bound, context) = unsafe {
         let context = Context::new(context);
         let work = Work {
             list: 0,
@@ -104,8 +113,17 @@ fn of_dispatch(context: usize, pipe: Pipe, original: &AtomicUsize) {
             context: context.address(),
             place,
         };
-        (tables(engine, context, pipe, work).0, context)
+        let (answer, bound) = tables(engine, context, pipe, work);
+        (answer, bound, context)
     };
+    if answer == Answer::Done
+        && check::on()
+        && let Some((list, _)) = bound
+    {
+        context.forget_tables(pipe);
+        check::against(list, true, || original(context.address()));
+        return context.forget_tables(pipe);
+    }
     match answer {
         Answer::Done => context.leave_tables(pipe),
         Answer::Engine { all: true } => context.forget_tables(pipe),
@@ -137,9 +155,11 @@ fn place(s: native::Shows, word: u32) -> native::Place {
     }
 }
 
+/// The draw's arguments, written down if they can be: with the list they are in.
+///
 /// # Safety
 /// As [`Context::new`]; `engine` is that of the context's image.
-unsafe fn of_draw(engine: &Engine, context: Context, raised: u64) -> Answer {
+unsafe fn of_draw(engine: &Engine, context: Context, raised: u64) -> (Answer, usize) {
     let work = Work {
         list: 0,
         pipeline: context.pipeline_set(),
@@ -154,7 +174,7 @@ unsafe fn of_draw(engine: &Engine, context: Context, raised: u64) -> Answer {
     // SAFETY: the caller's.
     let (answer, bound) = unsafe { tables(engine, context, Pipe::Draws, work) };
     let Some((list, bindings)) = bound.filter(|_| answer == Answer::Done) else {
-        return answer;
+        return (answer, 0);
     };
     // (In the engine's order: views that are read, those written, constants.)
     for (raised, written) in [
@@ -174,7 +194,7 @@ unsafe fn of_draw(engine: &Engine, context: Context, raised: u64) -> Answer {
         bindings.constants_into(values);
         native::constants(list, false, constants.first, values);
     }
-    answer
+    (answer, list)
 }
 
 /// The tables of the work that comes next in `context`, `work` but for its list, found and written

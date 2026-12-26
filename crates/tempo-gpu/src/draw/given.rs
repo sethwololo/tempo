@@ -388,7 +388,30 @@ impl State {
             };
             self.given[c].bound.push(at);
         }
+        if native::check::on() {
+            self.bound_checked(list, c);
+        }
         true
+    }
+
+    /// `TEMPO_NATIVE_CHECK=1`: each bound view against where the layer finds it from its record.
+    #[cold]
+    fn bound_checked(&mut self, list: &HostList, c: usize) {
+        let records = self.given[c].from().bound_records(self.given[c].at);
+        for (i, late) in records.enumerate() {
+            let Some(ours) = self.given[c].bound.get(i).copied() else {
+                return;
+            };
+            let layers = self
+                .bound_late(list, late)
+                .or_else(|| crate::shadow::zeros().map(|gpu| (gpu, 0)));
+            native::check::compared(native::check::What::Bound, layers == Some(ours), || {
+                format!(
+                    "bound view {i} is at {layers:x?} by the layer, {ours:x?} by ours; its record {:x?}",
+                    late.record
+                )
+            });
+        }
     }
 
     fn bound_late(&mut self, list: &HostList, late: &Late) -> Option<(u64, u8)> {
