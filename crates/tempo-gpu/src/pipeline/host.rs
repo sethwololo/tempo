@@ -421,6 +421,9 @@ pub(crate) struct Stage {
     pub(crate) root_srvs: Vec<(u8, u32)>,
     /// Root UAVs: one-view tables.
     pub(crate) root_uavs: Vec<(u8, u32)>,
+    /// Some of those are one-view tables of promoted images or texture UAVs
+    /// (`tempo_shader::emit::HostShader::promoted_images`).
+    pub(crate) view_tables: bool,
     /// The program walks structures by the sites table
     /// (`tempo_shader::emit::sites::listed`) and binds no host structure
     /// view: what `crate::rt::walks_bound` is told of at each bind.
@@ -1004,6 +1007,13 @@ impl HostPipeline {
             let t = &translated.host;
             let mut stage = Stage {
                 shader: shader.clone(),
+                view_tables: t
+                    .root_srvs
+                    .iter()
+                    .any(|&s| tempo_shader::emit::is_promoted_image(s))
+                    || t.root_uavs
+                        .iter()
+                        .any(|&s| tempo_shader::emit::is_promoted_uav(s)),
                 user_data: None,
                 root_cbvs: Vec::new(),
                 root_srvs: Vec::new(),

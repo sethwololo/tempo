@@ -14,7 +14,8 @@ use super::container::SigElement;
 use super::renderer;
 use super::shader::{
     PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, PROMOTED_IMAGE_BASE, PROMOTED_IMAGE_MOST,
-    PROMOTED_UAV_BASE, PROMOTED_UAV_MOST, Shader, USER_PROMOTED_SHIFTS, flags,
+    PROMOTED_IN_HEAP_UAV, PROMOTED_UAV_BASE, PROMOTED_UAV_MOST, Shader, USER_PROMOTED_SHIFTS,
+    USER_PROMOTED_SLOT, flags,
 };
 use crate::ShaderError;
 use crate::gfx10::{Dpp, Fields, NULL, Operand};
@@ -4555,10 +4556,16 @@ impl<'a> Lower<'a> {
             })
             .collect();
         // (those whose register the code reads, as above)
+        let in_heap = |register: u8, kind: u16| {
+            let register = u16::from(register) + kind;
+            self.s.promoted_in_heap.iter().any(|r| r.0 == register)
+        };
         let promoted_images = self
             .promoted_images
             .iter()
-            .filter(|&(_, register)| self.s.promoted_images.iter().any(|r| r.0 == *register))
+            .filter(|&(_, register)| {
+                self.s.promoted_images.iter().any(|r| r.0 == *register) || in_heap(*register, 0)
+            })
             .map(|(&(slot, entry), &register)| super::PromotedImage {
                 register,
                 slot,
@@ -4575,7 +4582,10 @@ impl<'a> Lower<'a> {
         let promoted_uavs = self
             .promoted_uavs
             .iter()
-            .filter(|&(_, (register, _))| self.s.promoted_uavs.iter().any(|r| r.0 == *register))
+            .filter(|&(_, (register, _))| {
+                self.s.promoted_uavs.iter().any(|r| r.0 == *register)
+                    || in_heap(*register, PROMOTED_IN_HEAP_UAV)
+            })
             .map(|(&(slot, entry), &(register, _))| super::PromotedImage {
                 register,
                 slot,

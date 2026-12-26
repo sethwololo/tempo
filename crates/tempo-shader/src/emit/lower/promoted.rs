@@ -35,6 +35,12 @@
 //! the heap slot the UAV's word names. Unlike vodka's, which copies the
 //! descriptors into a table of the stage's, the table points at the slot the
 //! list names: the same view, so nothing new about when it is written.
+//!
+//! With `TEMPO_PROMOTE_SLOTS=1` neither has a table: the heap slot is a dword
+//! of the stage's user data ([`USER_PROMOTED_SLOT`]), and the program takes the
+//! view from the heap by it. A root signature dword either way, but the host
+//! sends all of a stage's user data in one call and each table in one of its
+//! own.
 
 use super::*;
 
@@ -64,6 +70,15 @@ pub(super) fn promote_uavs() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     promote_cbvs()
         && *ON.get_or_init(|| std::env::var("TEMPO_PROMOTE_UAVS").map_or(true, |v| v.trim() != "0"))
+}
+
+/// Whether the heap slot of a promoted image or texture UAV is a dword of the
+/// stage's user data ([`USER_PROMOTED_SLOT`]) instead of a one-view table's
+/// place (`TEMPO_PROMOTE_SLOTS=1`; never in the renderer form).
+fn slots_as_words() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TEMPO_PROMOTE_SLOTS").is_ok_and(|v| v.trim() == "1"))
+        && !super::super::renderer::on()
 }
 
 /// Whether a use inside loops counts [`LOOP_BOOST`] times more for each loop
@@ -463,7 +478,13 @@ impl<'a> Lower<'a> {
     pub(super) fn promoted_uav(&mut self, src: &Source, props: (u32, u32)) -> Option<V> {
         let place = self.promotable_place(src)?;
         let &(register, planned) = self.promoted_uavs.get(&place)?;
-        (planned == props).then(|| self.s.promoted_uav_handle(register, props))
+        if planned != props {
+            return None;
+        }
+        if slots_as_words() {
+            return self.promoted_in_heap(u16::from(register) + PROMOTED_IN_HEAP_UAV, place, props);
+        }
+        Some(self.s.promoted_uav_handle(register, props))
     }
 
     /// The handle of a read of the table image `src` as a view of `props`
@@ -477,10 +498,31 @@ impl<'a> Lower<'a> {
         }
         let place = self.promotable_place(src)?;
         let &register = self.promoted_images.get(&place)?;
+        if slots_as_words() {
+            return self.promoted_in_heap(u16::from(register), place, props);
+        }
         if let Some(&(_, h, first)) = self.s.promoted_images.iter().find(|r| r.0 == register) {
             return (first == props).then_some(h);
         }
         Some(self.s.promoted_image_handle(register, props))
+    }
+
+    /// The handle of the promoted view at `place` as a view of `props`, taken
+    /// from the heap by the slot the host gives in the stage's user data
+    /// ([`USER_PROMOTED_SLOT`]); none where its first use took other
+    /// properties.
+    fn promoted_in_heap(
+        &mut self,
+        register: u16,
+        place: (u8, u32),
+        props: (u32, u32),
+    ) -> Option<V> {
+        let made = self.s.promoted_in_heap.iter().find(|r| r.0 == register);
+        if let Some(&(_, h, first)) = made {
+            return (first == props).then_some(h);
+        }
+        let index = self.host_word(RootType::Other(USER_PROMOTED_SLOT), place.0, place.1);
+        Some(self.s.slot_handle(register, index, props))
     }
 
     /// The rows of 16 bytes the host's binding of root CBV `register` begins

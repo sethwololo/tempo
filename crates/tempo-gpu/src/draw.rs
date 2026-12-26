@@ -4064,7 +4064,7 @@ impl State {
     ) -> u32 {
         use tempo_shader::emit::{
             PROMOTED_CBV_BASE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_PROMOTED_SHIFTS,
-            USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO,
+            USER_PROMOTED_SLOT, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO,
         };
         // The rows each root CBV of a view the stage reads through one of
         // its own begins early by, four bits a view (found before the user
@@ -4082,6 +4082,15 @@ impl State {
                         word
                     }
                 });
+        }
+        // The heap slot of a promoted image or texture UAV that has no table
+        // of its own, from the lists made before the user data.
+        if kind == USER_PROMOTED_SLOT {
+            return match self.heaps[0] {
+                0 => None,
+                h => crate::descriptor::heap(h as This).host(),
+            }
+            .map_or(0, |heap| self.listed_slot(compute, slot, dword, heap));
         }
         // Set between the parts of a large dispatch (`group_base`).
         if kind == USER_GROUP_BASE {
@@ -4791,7 +4800,8 @@ impl State {
             let mut uavs = std::mem::take(&mut self.scratch.uavs);
             images.clear();
             uavs.clear();
-            if !t.host.promoted_images.is_empty() || !t.host.promoted_uavs.is_empty() {
+            // (Where they have such tables: else the slots are user data, below.)
+            if stage.view_tables {
                 let Some(heap) = (match self.heaps[0] {
                     0 => None,
                     h => crate::descriptor::heap(h as This).host(),

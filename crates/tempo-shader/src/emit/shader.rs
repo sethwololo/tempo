@@ -103,6 +103,10 @@ pub const PROMOTED_CBV_MOST: u8 = 14;
 /// parameter of the title's.
 pub const PROMOTED_IMAGE_BASE: u8 = 128;
 
+/// What tells a UAV's register from an image's in
+/// [`Shader::promoted_in_heap`].
+pub const PROMOTED_IN_HEAP_UAV: u16 = 256;
+
 /// The most images a stage promotes ([`PROMOTED_IMAGE_BASE`]).
 pub const PROMOTED_IMAGE_MOST: u8 = 24;
 
@@ -249,6 +253,13 @@ pub const USER_ZERO: u32 = 0x10a;
 /// `b<PROMOTED_CBV_BASE + 8 * dword + k>` at bit 4k. A root CBV begins on 256
 /// bytes; the views the title makes begin on 16.
 pub const USER_PROMOTED_SHIFTS: u32 = 0x10b;
+/// `RootType::Other` code of a user-data dword the host computes: the view
+/// heap slot of a promoted image or texture UAV, the one the word of entry
+/// `dword` of the table of root parameter `slot` names in the stage's list
+/// (`TEMPO_PROMOTE_SLOTS`, `lower/promoted.rs`). The program takes the view
+/// from the heap by it, where it would else have a one-view table
+/// ([`PROMOTED_IMAGE_BASE`], [`PROMOTED_UAV_BASE`]).
+pub const USER_PROMOTED_SLOT: u32 = 0x10c;
 
 /// Whether a pixel program without effects is declared early depth and
 /// stencil though the console tests after it (`TEMPO_EARLY_DEPTH`, on but for
@@ -421,6 +432,10 @@ pub(crate) struct Shader {
     /// Promoted images ([`PROMOTED_IMAGE_BASE`]), by register, with their
     /// handles and the properties they are read with.
     pub promoted_images: Vec<(u8, V, (u32, u32))>,
+    /// Promoted images and texture UAVs whose heap slot is a user-data dword
+    /// ([`USER_PROMOTED_SLOT`]), likewise; the UAVs' registers have
+    /// [`PROMOTED_IN_HEAP_UAV`] added.
+    pub promoted_in_heap: Vec<(u16, V, (u32, u32))>,
     /// Promoted texture UAVs ([`PROMOTED_UAV_BASE`]), likewise.
     pub promoted_uavs: Vec<(u8, V, (u32, u32))>,
     pub flags: u64,
@@ -523,6 +538,7 @@ impl Shader {
             structure: None,
             promoted_images: Vec::new(),
             promoted_uavs: Vec::new(),
+            promoted_in_heap: Vec::new(),
             flags: 0,
             ordered_views: false,
             threads: None,
@@ -806,6 +822,27 @@ impl Shader {
         );
         let h = self.annotate(block, h, props.0, props.1);
         self.promoted_uavs.push((register, h, props));
+        h
+    }
+
+    /// The handle of the view at heap slot `index`, which the host gives and
+    /// which is in the heap: a view of the kind `props` names, made in the
+    /// entry block and kept for `register`
+    /// ([`Self::promoted_in_heap`]).
+    pub fn slot_handle(&mut self, register: u16, index: V, props: (u32, u32)) -> V {
+        self.flags |= flags::RESOURCE_HEAP;
+        let (s, n) = (self.m.bool(false), self.m.bool(false));
+        let block = self.entry;
+        let h = self.op(
+            block,
+            "createHandleFromHeap",
+            Attr::ReadNone,
+            self.t.handle,
+            218,
+            &[index, s, n],
+        );
+        let h = self.annotate(block, h, props.0, props.1);
+        self.promoted_in_heap.push((register, h, props));
         h
     }
 

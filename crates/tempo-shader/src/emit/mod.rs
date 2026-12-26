@@ -146,9 +146,9 @@ pub use shader::{
     PROMOTED_CBV_BASE, PROMOTED_CBV_MOST, PROMOTED_IMAGE_BASE, PROMOTED_IMAGE_MOST,
     PROMOTED_UAV_BASE, PROMOTED_UAV_MOST, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY,
     SLOT_SHIFTS, SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE,
-    USER_MEMORY_BASE, USER_PROMOTED_SHIFTS, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
-    USER_ZERO, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit,
-    set_view_title_limit, view_heap_limit, view_title_limit,
+    USER_MEMORY_BASE, USER_PROMOTED_SHIFTS, USER_PROMOTED_SLOT, USER_QUAD_MASK, USER_VIEW_ADDRESS,
+    USER_VIEW_BIAS, USER_ZERO, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot,
+    set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 
@@ -539,7 +539,9 @@ pub struct HostShader {
     /// The tables' images the program reads through one-view tables of their
     /// own ([`PROMOTED_IMAGE_BASE`] on, among [`Self::root_srvs`]): the host
     /// points each at the heap slot the word of its entry in the stage's list
-    /// names ([`SLOT_TABLES`]).
+    /// names ([`SLOT_TABLES`]). Where that slot is a user-data dword instead
+    /// ([`USER_PROMOTED_SLOT`]) there is no such table: it is not among
+    /// [`Self::root_srvs`].
     pub promoted_images: Vec<PromotedImage>,
     /// The tables' texture UAVs the program reads and writes through one-view
     /// tables of their own ([`PROMOTED_UAV_BASE`] on, among
