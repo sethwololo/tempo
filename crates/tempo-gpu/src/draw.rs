@@ -8,6 +8,7 @@
 //! stencil reference, topology, targets) is set on the host list as the
 //! title sets it.
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tempo_shader::{ResourceType, RootType, UsedResource};
@@ -592,14 +593,15 @@ struct Memo {
     frame: u64,
 }
 
-/// A host copy [`Memo::find`] answers with: the fed heap's, lent with no
-/// count taken (it lives for the run, `crate::heapfeed::copy_holding`), or
+/// A host copy [`Memo::find`] answers with: one that lives for the run (the
+/// fed heap's, `crate::heapfeed::copy_holding`, or a large buffer's of
+/// pieces, `crate::pieces::lent`), lent with no count taken, or
 /// one the answer holds. Most answers are the fed heap's, and a count taken
 /// and given back for each is one line of memory every translating thread
 /// writes (measured 2026-12-17 by samples of those threads in a scene of
 /// 12,700 draws: 1.5% of their time at the taking alone).
 enum Found {
-    Fed(&'static std::sync::Arc<crate::shadow::Shadow>),
+    Lent(&'static std::sync::Arc<crate::shadow::Shadow>),
     Held(std::sync::Arc<crate::shadow::Shadow>),
 }
 
@@ -608,7 +610,7 @@ impl std::ops::Deref for Found {
 
     fn deref(&self) -> &Self::Target {
         match self {
-            Found::Fed(copy) => copy,
+            Found::Lent(copy) => copy,
             Found::Held(copy) => copy,
         }
     }
@@ -650,7 +652,11 @@ impl Memo {
                     fresh.as_ref().map(|f| (f, address, len)),
                 );
             }
-            return Some(Found::Fed(fed));
+            return Some(Found::Lent(fed));
+        }
+        // An address in a large buffer of pieces: likewise.
+        if let Some(copy) = crate::pieces::lent(address, len) {
+            return Some(Found::Lent(copy));
         }
         // Before the find: a change it does not see moves the count after.
         let seq = crate::descriptor::stage::buffer_seq();
@@ -9804,13 +9810,17 @@ impl State {
             // `crate::indirect::guard`.)
             let guarded = parts.is_none() && crate::indirect::guarded();
             let unclamped = parts.is_none() && !guarded;
+            let owned = |(buffer, at)| (Cow::Owned(buffer), at);
             let bounded = if parts.is_some() {
-                crate::indirect::bound_split(list, (&args.buffer, offset))
+                crate::indirect::bound_split(list, (&args.buffer, offset)).map(owned)
             } else if guarded {
                 let count = counter.as_ref().map(|(s, at)| (&s.buffer, s.offset(*at)));
                 crate::indirect::bound(list, (&args.buffer, offset), count, (kind, stride, max))
+                    .map(owned)
             } else {
-                Some((args.buffer.clone(), offset))
+                // (Borrowed: a count taken on a buffer most executions read from is a line of
+                // memory every translating thread writes.)
+                Some((Cow::Borrowed(&args.buffer), offset))
             };
             let Some((bounded, at)) = bounded else {
                 why("not bounded (no clamp, or arguments not 4-byte aligned)");
@@ -9826,7 +9836,7 @@ impl State {
                     .stages
                     .first()
                     .and_then(|s| u32::from_str_radix(s.shader.hash.get(..8)?, 16).ok());
-                crate::indirect::record_check(list, (&bounded, at), tag.unwrap_or(u32::MAX))
+                crate::indirect::record_check(list, (&*bounded, at), tag.unwrap_or(u32::MAX))
             };
             #[cfg(not(feature = "diagnostics"))]
             let checked = false;
@@ -9875,7 +9885,7 @@ impl State {
                     Err("clamped into the scratch buffer in parts: not read".to_owned())
                 } else {
                     Ok((
-                        bounded.clone(),
+                        bounded.clone().into_owned(),
                         at,
                         format!("copy {} {}", args.id(), args.placement()),
                         len,
@@ -9909,15 +9919,15 @@ impl State {
                     );
                     let at = at + u64::from(part) * crate::indirect::PART_BYTES;
                     list.list
-                        .ExecuteIndirect(signature, 1, &bounded, at, None, 0);
+                        .ExecuteIndirect(*signature, 1, &*bounded, at, None, 0);
                 }
                 list.list.SetComputeRoot32BitConstant(*param, 0, *dword);
                 self.sent.forget(true, *param);
             } else {
                 list.list.ExecuteIndirect(
-                    &signature,
+                    signature,
                     max,
-                    &bounded,
+                    &*bounded,
                     at,
                     counter.as_ref().map(|(s, _)| &s.buffer),
                     counter.as_ref().map_or(0, |(s, at)| s.offset(*at)),
@@ -10096,8 +10106,8 @@ fn group_base(p: &crate::pipeline::host::HostPipeline) -> Option<(u32, u32)> {
 /// The host command signature for one argument of `kind` with records
 /// `stride` bytes apart (no root arguments, so no root signature), made
 /// once.
-fn host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
-    type Made = Vec<((u32, u32), ID3D12CommandSignature)>;
+fn host_signature(kind: u32, stride: u32) -> Option<&'static ID3D12CommandSignature> {
+    type Made = Vec<((u32, u32), &'static ID3D12CommandSignature)>;
     // Each thread keeps the ones it asked for: the lock is taken at a
     // thread's first ask of a kind only.
     thread_local! {
@@ -10106,23 +10116,23 @@ fn host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
     let mine = MINE.with_borrow(|m| {
         m.iter()
             .find(|(k, _)| *k == (kind, stride))
-            .map(|(_, s)| s.clone())
+            .map(|(_, s)| *s)
     });
     if mine.is_some() {
         return mine;
     }
     let signature = host_signature_made(kind, stride)?;
-    MINE.with_borrow_mut(|m| m.push(((kind, stride), signature.clone())));
+    MINE.with_borrow_mut(|m| m.push(((kind, stride), signature)));
     Some(signature)
 }
 
 /// [`host_signature`], from the signatures every thread shares.
-fn host_signature_made(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
-    static MADE: std::sync::Mutex<Vec<((u32, u32), ID3D12CommandSignature)>> =
+fn host_signature_made(kind: u32, stride: u32) -> Option<&'static ID3D12CommandSignature> {
+    static MADE: std::sync::Mutex<Vec<((u32, u32), &'static ID3D12CommandSignature)>> =
         std::sync::Mutex::new(Vec::new());
     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, s)) = made.iter().find(|(k, _)| *k == (kind, stride)) {
-        return Some(s.clone());
+        return Some(s);
     }
     let argument = D3D12_INDIRECT_ARGUMENT_DESC {
         Type: D3D12_INDIRECT_ARGUMENT_TYPE(kind as i32),
@@ -10146,10 +10156,12 @@ fn host_signature_made(kind: u32, stride: u32) -> Option<ID3D12CommandSignature>
         once!(error = %e, kind, stride, "host command signature: refused");
         return None;
     }
-    let signature = signature?;
+    // (One for each kind and stride the title has, for the run: a count taken at each execution
+    // is a line of memory every translating thread writes.)
+    let signature: &'static _ = Box::leak(Box::new(signature?));
     #[cfg(feature = "diagnostics")]
-    crate::passes::signature(&signature, kind);
-    made.push(((kind, stride), signature.clone()));
+    crate::passes::signature(signature, kind);
+    made.push(((kind, stride), signature));
     Some(signature)
 }
 

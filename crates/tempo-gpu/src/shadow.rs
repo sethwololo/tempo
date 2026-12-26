@@ -3888,6 +3888,8 @@ struct Kept {
 /// what outlives the ask or leaves the thread.
 #[allow(clippy::redundant_allocation)] // the Rc is the thread's own count, as above
 pub(crate) enum Found {
+    /// A copy that lives for the run (`crate::pieces::lent`): no count at all.
+    Lent(&'static Arc<Shadow>),
     Kept(std::rc::Rc<Arc<Shadow>>),
     Shared(Arc<Shadow>),
 }
@@ -3897,6 +3899,7 @@ impl std::ops::Deref for Found {
 
     fn deref(&self) -> &Arc<Shadow> {
         match self {
+            Found::Lent(copy) => copy,
             Found::Kept(copy) => copy,
             Found::Shared(copy) => copy,
         }
@@ -3907,6 +3910,7 @@ impl Found {
     /// The copy, counted on itself.
     pub(crate) fn shared(self) -> Arc<Shadow> {
         match self {
+            Found::Lent(copy) => Arc::clone(copy),
             Found::Kept(copy) => Arc::clone(&copy),
             Found::Shared(copy) => copy,
         }
@@ -4926,6 +4930,9 @@ pub(crate) fn found(address: u64, len: u64) -> Option<Found> {
     let end = address.checked_add(len.max(1))?;
     // A piece's address (`crate::pieces`): its buffer's host copy object.
     if crate::pieces::holds(address, len) {
+        if let Some(copy) = crate::pieces::lent(address, len) {
+            return Some(Found::Lent(copy));
+        }
         return crate::pieces::answer(address).map(Found::Shared);
     }
     // An address of the streaming allocator's arena reaching the card with

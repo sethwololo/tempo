@@ -112,7 +112,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 
@@ -153,6 +153,7 @@ pub fn open(base: usize, len: usize) {
     RANGE[0].store(base as u64, Relaxed);
     RANGE[1].store(slots * LARGE, Relaxed);
     *SHADOWS.write().unwrap_or_else(|e| e.into_inner()) = vec![None; slots as usize];
+    let _ = STAYING.set((0..slots).map(|_| OnceLock::new()).collect());
     tracing::debug!(
         base = format_args!("{base:#x}"),
         len = format_args!("{:#x}", slots * LARGE),
@@ -369,6 +370,12 @@ fn take_apart() -> bool {
 /// The host copy object of each slot (an own buffer's in each of its
 /// slots), read at every bind without the state's lock.
 static SHADOWS: RwLock<Vec<Option<Arc<Shadow>>>> = RwLock::new(Vec::new());
+
+/// The host copy object of each slot a large buffer has: such a buffer stays for the run, so its
+/// copy is lent ([`lent`]) with no lock and no count. Most of what a list's draws name is in these
+/// buffers, and a lock's count and the copy's own are lines of memory every translating thread
+/// writes.
+static STAYING: OnceLock<Box<[OnceLock<Arc<Shadow>>]>> = OnceLock::new();
 
 fn slot_of(address: u64) -> u32 {
     ((address - RANGE[0].load(Relaxed)) / LARGE) as u32
@@ -605,6 +612,9 @@ impl State {
                 if let Some(e) = shadows.get_mut(s as usize) {
                     *e = Some(shadow.clone());
                 }
+            }
+            if large && let Some(e) = STAYING.get().and_then(|s| s.get(slot as usize)) {
+                let _ = e.set(shadow.clone());
             }
             crate::descriptor::stage::changed(start, start + u64::from(slots) * LARGE);
         }
@@ -1303,6 +1313,16 @@ pub(crate) fn released(system: usize, len: usize) {
     drop(g);
     par_ended(P_RELEASE_NS, began);
     PAR[P_RELEASE_CALLS].fetch_add(1, Relaxed);
+}
+
+/// [`answer`] for an address in a large buffer, lent. None for any other, and in diagnostics
+/// builds, which count each answer.
+#[inline]
+pub(crate) fn lent(address: u64, len: u64) -> Option<&'static Arc<Shadow>> {
+    if cfg!(feature = "diagnostics") || !holds(address, len) {
+        return None;
+    }
+    STAYING.get()?.get(slot_of(address) as usize)?.get()
 }
 
 /// The host copy object of the buffer that holds `address`, a piece's
