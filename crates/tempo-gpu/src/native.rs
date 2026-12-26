@@ -702,6 +702,14 @@ fn record_at(at: u64) -> [u64; 4] {
 /// The most entries whose records are looked for at once.
 const AT_ONCE: usize = 32;
 
+/// Whether the `known` word of an entry (with the turn it was found in) does for `f` in this `turn`.
+/// (Another pipeline may have read a buffer's bytes by their place where this one takes the view's
+/// slot, which is found from the record.)
+#[inline(always)]
+fn stands(known: (u32, u32), turn: u32, f: &Fetch) -> bool {
+    known.0 == turn && !(f.slot_only && known.1 & (PLACE | BYTES) == PLACE | BYTES)
+}
+
 /// Finds the words of table `i` of draws (`c` 0) or dispatches, which is `table`: what `recipe` reads
 /// of it. The records are found by `context`, or by `record` where an object is not there yet.
 fn find(
@@ -744,7 +752,7 @@ fn find(
         // the processor fetches the objects side by side.
         let mut at = [0; AT_ONCE];
         for (to, f) in at.iter_mut().zip(some) {
-            if known[usize::from(f.entry)].0 == turn {
+            if stands(known[usize::from(f.entry)], turn, f) {
                 continue;
             }
             // SAFETY: the promises made to [`tables`].
@@ -1272,6 +1280,54 @@ mod tests {
         standing.turn = u32::MAX;
         standing.changed();
         assert!(standing.known.is_empty());
+    }
+
+    #[test]
+    fn a_buffer_read_by_its_bytes_and_then_by_its_view_is_found_from_its_record() {
+        #[repr(align(32))]
+        struct Records([[u64; 4]; 3]);
+        // A view of no slot yet, which the recording thread makes from this record.
+        let view = u64::from(u32::from_le_bytes(*b"vVIE")) | 7 << 32;
+        let records = Records([[0; 4], [0; 4], [view, 1, 2, 3]]);
+        let table = Table {
+            param: 3,
+            layout: 1,
+            ready: records.0.as_ptr() as u64,
+        };
+        let asked_by = |slot_only| {
+            let mut recipe = Recipe {
+                id: 1,
+                layouts: [0; TABLES],
+                params: [0; TABLES],
+                refused: None,
+                lines: 0,
+                count: 1,
+                plan: None,
+                apart: None,
+                tables: Default::default(),
+                entries: [Fetch::default(); ENTRIES],
+                promoted: [None; BOUND],
+            };
+            (recipe.tables[0].len, recipe.tables[0].count) = (3, 1);
+            recipe.entries[0] = Fetch {
+                entry: 2,
+                slot_only,
+                ..Fetch::default()
+            };
+            let mut all = Tables::default();
+            // The pipeline before took the entry's bytes by their place.
+            all.now[0].tables[0].known = vec![(0, 0), (0, 0), (1, PLACE | BYTES | 5)];
+            let no_line = &mut |_, _| unreachable!();
+            find(&mut all, (0, 0), &recipe, 0, &table, 0, no_line);
+            let asked: Vec<_> = all.asked.iter().map(|a| (a.entry, a.record)).collect();
+            (all.words[2], asked)
+        };
+        assert_eq!(
+            asked_by(false),
+            (tempo_shader::emit::CONSTANTS_IN_HEAP | 5, vec![]),
+            "the bytes still lie where they did"
+        );
+        assert_eq!(asked_by(true).1, [(2, records.0[2])]);
     }
 
     #[test]
