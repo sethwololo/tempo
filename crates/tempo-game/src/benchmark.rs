@@ -37,8 +37,10 @@ pub struct Benchmark {
     /// A pointer the title sets last of all when it sets the rings up, 0 until then.
     pub descriptors_ready: usize,
     /// `(owner: *mut u32)`: the script that would own what is made now, 0 for none. A camera is
-    /// made only where there is one.
+    /// made only where there is one, and goes when it ends.
     pub owner: usize,
+    /// `(camera) -> address`: the camera of that number, 0 once the title let it go.
+    pub camera: usize,
     /// The pointer to the object of the game's mode, and where in it the mode it is in and the
     /// one it was asked for are; both are one of `story` once the world is there.
     pub mode: usize,
@@ -157,6 +159,7 @@ const TABLES: &[Benchmark] = &[Benchmark {
     },
     descriptors_ready: 0x77A_E3A8,
     owner: 0x4F6_1E80,
+    camera: 0x585_5030,
     mode: 0xAAE_3B70,
     mode_now_at: 0x40,
     mode_asked_at: 0x48,

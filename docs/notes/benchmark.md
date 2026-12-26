@@ -50,12 +50,32 @@ Used by: `tempo::benchmark::script`
 ## A camera belongs to the script that was running when it was made, and goes with it
 
 Source: observed 2026-12-24. Made where the title names no owner (the function at `<exe>+0x4f61e80`
-writes 0), no camera comes back. In one run of several scenes the picture came from elsewhere at the
-second scene, though the camera was placed each frame; another run of the same scenes kept its
-camera throughout. So the benchmark compares where the picture was drawn from with where the camera
-was put, and makes the camera anew when they part.
+writes 0), no camera comes back; asked for so with one of ours already there, the title read through
+a null pointer (`<exe>+0xd3b915`, 2026-12-26). In one run of several scenes the picture came from
+elsewhere at the second scene, though the camera was placed each frame; another run of the same
+scenes kept its camera throughout.
 
-Used by: `tempo::benchmark::Director::begin_again`
+Observed 2026-12-26, with the owner's number, the scripts alive and the camera's own entry written
+down each frame. The owner's number is that of a script, given in the order they are started. Two
+kinds may own a camera when the world appears: script 2, which runs every frame, starts the others
+and was alive to the end of every run; and one it starts 0.1 to 0.5 s before (`2F44071A`), which ends
+in the frame the player's character reaches the place it is taken to, 0.3 to 3 s later. Another
+(`55231D1E`), started after a travel, ends with the next one. Whichever ran first after the world
+appeared got the camera. With the short one, the title let the camera go at the end of the travel
+(the look-up at `<exe>+0x5855030` gives 0 for its number from then on) and drew from the player's own
+camera, 1.89 to 2.77 m from where ours was put, the character having been taken there. The character
+showed too: a script's request to hide something is kept under that script's number (the function at
+`<exe>+0x11712a0`) and goes with it. That was the picture of 4 of 50 night runs of one still scene,
+measured as if nothing had happened: the check then allowed 5 m.
+
+So the camera is made for the oldest script seen in a second, the character is hidden in the same
+call, the scene begins again as soon as the title no longer has the camera, and the picture may come
+from no more than half a metre away, over what the camera goes in a quarter of a second. In a run of
+the eight scenes it stayed within that quarter of a second (at most 4.96 m behind at 37 m/s) and at
+0.000 m where the camera stands.
+
+Used by: `tempo::benchmark::Oldest`, `tempo::benchmark::Director::begin_again`,
+`tempo_game::benchmark::Benchmark::camera`
 
 ## A weather is asked for by the hash of its name, and what is read back is a forecast
 

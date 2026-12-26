@@ -73,8 +73,8 @@ impl Script {
         results
     }
 
-    /// Whether what a script makes now would have an owner: a camera needs one.
-    pub fn owned(&self) -> bool {
+    /// The script that would own what is made now, 0 for none: a camera needs one.
+    pub fn owner(&self) -> u32 {
         let mut owner = 0u32;
         // SAFETY: the title's own question ([`Script::new`]), which writes one number.
         unsafe {
@@ -82,7 +82,7 @@ impl Script {
                 std::mem::transmute(self.base + self.table.owner);
             owner_of(&mut owner);
         }
-        owner != 0
+        owner
     }
 
     /// The player's character, once the player plays in a world that shows.
@@ -148,6 +148,16 @@ impl Script {
             |c| c.turn_camera,
             &[&[camera], &vector([pitch, 0.0, heading]), &[ORDER, 0]],
         );
+    }
+
+    /// Whether the title still has `camera`: it goes with the script that owned it.
+    pub fn camera_exists(&self, camera: u64) -> bool {
+        // SAFETY: the title's own look-up ([`Script::new`]), which reads its table of cameras.
+        unsafe {
+            let camera_of: unsafe extern "C" fn(u32) -> usize =
+                std::mem::transmute(self.base + self.table.camera);
+            camera_of(camera as u32) != 0
+        }
     }
 
     pub fn camera_drawn_at(&self) -> [f32; 3] {

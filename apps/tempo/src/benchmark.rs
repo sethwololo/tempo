@@ -68,10 +68,17 @@ const LEAD: Duration = Duration::from_millis(700);
 const LEAVE: Duration = Duration::from_millis(500);
 /// How long a script that may own a camera is waited for.
 const OWNER: Duration = Duration::from_secs(20);
+/// The scripts that may own a camera are watched for so long before one is made: each runs every
+/// frame.
+const WATCH: Duration = Duration::from_secs(1);
+/// The picture is the camera's when drawn from this near where it was put, in metres. The
+/// player's own camera is some two metres from a character that stands there.
+const ASIDE: f32 = 0.5;
 /// How long the picture may come from elsewhere before the camera is taken for lost, and how
 /// many times a scene is begun again for it.
 const ASTRAY: Duration = Duration::from_secs(1);
 const AGAIN: u32 = 5;
+const ELSEWHERE: &str = "the picture is drawn from elsewhere";
 
 /// What a run is asked to measure.
 pub struct Asked {
@@ -334,7 +341,7 @@ fn tick() {
     };
     let Some(d) = director.as_mut() else { return };
     let now = Instant::now();
-    if matches!(d.stage, Stage::Camera { .. }) && d.script.owned() {
+    if matches!(d.stage, Stage::Camera { .. }) && d.script.owner() != 0 {
         return d.frame(now);
     }
     if FRAME.load(Ordering::Relaxed) == frame {
@@ -361,9 +368,10 @@ enum Stage {
         since: Instant,
         story: u32,
     },
-    /// The world is there: a camera is made as soon as a script may own one.
+    /// The world is there: a camera is made for a script that lasts to own.
     Camera {
         since: Instant,
+        oldest: Oldest,
     },
     /// The player's character is let go where it was, some frames before it is taken away.
     Leave {
@@ -396,6 +404,27 @@ enum Stage {
     Done,
 }
 
+/// The number of the script that was started first, of those seen that may own a camera, and when
+/// the first of them was seen. A camera goes with its owner: the scripts the title starts as its
+/// world appears and after a travel end with the next travel, and the one that starts them goes on
+/// (docs/notes/benchmark.md).
+#[derive(Clone, Copy, Default)]
+struct Oldest(Option<(u32, Instant)>);
+
+impl Oldest {
+    /// `owner`, 0 for none, is running at `now`: whether a camera is made for it to own.
+    fn owns(&mut self, owner: u32, now: Instant) -> bool {
+        if owner == 0 {
+            return false;
+        }
+        let (oldest, since) = self
+            .0
+            .map_or((owner, now), |(oldest, since)| (oldest.min(owner), since));
+        self.0 = Some((oldest, since));
+        owner == oldest && now - since > WATCH
+    }
+}
+
 struct Director {
     script: Script,
     /// The address of the title's pointer to its mode's object.
@@ -417,6 +446,12 @@ struct Director {
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt()
+}
+
+/// Whether a picture drawn from `drawn` is not that of the camera put at `put`, `gone_by` metres
+/// from the place before it.
+fn elsewhere(drawn: [f32; 3], put: [f32; 3], gone_by: f32) -> bool {
+    distance(drawn, put) > ASIDE + gone_by
 }
 
 impl Director {
@@ -464,21 +499,27 @@ impl Director {
     /// Since when the picture is not drawn from where the camera was last put, `gone_by` metres
     /// from the place before it, if it is not.
     fn astray(&self, since: Option<Instant>, gone_by: f32, now: Instant) -> Option<Instant> {
-        let away = distance(self.script.camera_drawn_at(), self.looks_from);
-        (away > THERE + gone_by).then(|| since.unwrap_or(now))
+        elsewhere(self.script.camera_drawn_at(), self.looks_from, gone_by)
+            .then(|| since.unwrap_or(now))
     }
 
     /// The scene from its beginning, with a camera made anew: the title lets a script's things
-    /// go with the script, and the one that owned the camera has ended.
-    fn begin_again(&mut self, now: Instant) {
+    /// go with the script, and the one that owned the camera has ended, or another's is drawn from.
+    fn begin_again(&mut self, now: Instant, why: &str) {
         self.again += 1;
         if self.again > AGAIN {
             return self.fail("the picture was not drawn from the benchmark's camera");
         }
-        tracing::info!("benchmark: scene {} has lost its camera", self.current + 1);
+        tracing::info!(
+            "benchmark: scene {} has lost its camera: {why}",
+            self.current + 1
+        );
         measure::leave();
         self.say(0);
-        self.stage = Stage::Camera { since: now };
+        self.stage = Stage::Camera {
+            since: now,
+            oldest: Oldest::default(),
+        };
     }
 
     fn fail(&mut self, why: &'static str) {
@@ -491,6 +532,13 @@ impl Director {
     /// The title's next frame.
     fn frame(&mut self, now: Instant) {
         let shaders = measure::waiting();
+        let made = !matches!(
+            self.stage,
+            Stage::Start { .. } | Stage::Camera { .. } | Stage::Done
+        );
+        if made && !self.script.camera_exists(self.camera) {
+            return self.begin_again(now, "the script that owned it has ended");
+        }
         let stage = std::mem::replace(&mut self.stage, Stage::Done);
         self.stage = match stage {
             Stage::Done => Stage::Done,
@@ -507,13 +555,16 @@ impl Director {
                 {
                     tracing::info!("benchmark: the world is there");
                     self.player = Some(player);
-                    Stage::Camera { since: now }
+                    Stage::Camera {
+                        since: now,
+                        oldest: Oldest::default(),
+                    }
                 } else {
                     Stage::Start { since, story }
                 }
             }
-            Stage::Camera { since } => {
-                if self.script.owned() {
+            Stage::Camera { since, mut oldest } => {
+                if oldest.owns(self.script.owner(), now) {
                     let Place {
                         position,
                         heading,
@@ -527,7 +578,7 @@ impl Director {
                 } else if now - since > OWNER {
                     return self.fail("no script could own a camera");
                 } else {
-                    Stage::Camera { since }
+                    Stage::Camera { since, oldest }
                 }
             }
             Stage::Leave { since } => {
@@ -589,7 +640,7 @@ impl Director {
                 let still = gone.as_secs_f32() > PREVIEW + 1.0;
                 let astray = still.then(|| self.astray(astray, 0.0, now)).flatten();
                 if astray.is_some_and(|t| now - t > ASTRAY) {
-                    return self.begin_again(now);
+                    return self.begin_again(now, ELSEWHERE);
                 }
                 let (seconds, settle) = {
                     let scene = &self.scenes[self.current];
@@ -684,7 +735,7 @@ impl Director {
                     let gone_by = distance(scene.at(gone - 0.25).position, scene.at(gone).position);
                     let astray = self.astray(astray, gone_by, now);
                     if astray.is_some_and(|t| now - t > ASTRAY) {
-                        return self.begin_again(now);
+                        return self.begin_again(now, ELSEWHERE);
                     }
                     self.look(gone);
                     Stage::Film { since, astray }
@@ -772,6 +823,32 @@ mod tests {
             named.map(|(k, v)| (k.to_owned(), v.to_owned()))
         );
         assert!(changed("").is_empty());
+    }
+
+    #[test]
+    fn a_picture_from_beside_the_camera_is_not_its_own() {
+        // Observed: the player's own camera, behind a character that stands where ours was put.
+        // It is 1.89 to 2.77 m away.
+        let (put, behind) = ([1938.0, 440.0, 6.8], [1938.0, 438.35, 7.72]);
+        assert!(!elsewhere(put, put, 0.0));
+        assert!(elsewhere(behind, put, 0.0));
+        // In a scene that goes slowly too: half a metre in a quarter of a second.
+        assert!(elsewhere(behind, put, 0.5));
+        // A picture some frames behind a camera at 37 m/s is its own.
+        assert!(!elsewhere([1938.0, 443.0, 6.8], put, 9.25));
+    }
+
+    #[test]
+    fn a_camera_is_made_for_the_script_that_was_started_first() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut oldest = Oldest::default();
+        // The one that ends with the travel runs first.
+        assert!(!oldest.owns(0x19, at(0)));
+        assert!(!oldest.owns(0x2, at(1)));
+        assert!(!oldest.owns(0, at(1010)));
+        assert!(!oldest.owns(0x19, at(1020)));
+        assert!(oldest.owns(0x2, at(1021)));
     }
 
     #[test]
