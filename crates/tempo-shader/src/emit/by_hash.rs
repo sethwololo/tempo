@@ -100,6 +100,10 @@ const GLASS_HITS: &[Code] = include!("by_hash/glass_hits.rs");
 /// `TEMPO_RT_REFLECTION_HISTORY=title`.
 const FEW_RAYS: &[Code] = include!("by_hash/few_rays.rs");
 
+/// The entries of [`CODE`]'s kind that start the march of the lamps' contact shadows two pixels
+/// off the surface; see the file. On unless `TEMPO_CONTACT_SHADOWS=title`.
+const CONTACT_SHADOWS: &[Code] = include!("by_hash/contact_shadows.rs");
+
 /// `TEMPO_RT_YOUNG_LIGHT=title`: without [`super::young_light`].
 fn title_young_light() -> bool {
     tempo_switch::word!("TEMPO_RT_YOUNG_LIGHT", ["title"]).is_some()
@@ -113,6 +117,10 @@ fn title_reflection_history() -> bool {
     tempo_switch::word!("TEMPO_RT_REFLECTION_HISTORY", ["title"]).is_some()
 }
 
+fn title_contact_shadows() -> bool {
+    tempo_switch::word!("TEMPO_CONTACT_SHADOWS", ["title"]).is_some()
+}
+
 fn long_cache_cells() -> bool {
     tempo_switch::word!("TEMPO_RT_CACHE_CELLS", ["long"]).is_some()
 }
@@ -123,9 +131,9 @@ fn no_lens_flare() -> bool {
 
 /// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`],
 /// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`], [`CORNER_HISTORY`], [`GLASS_HITS`],
-/// [`FEW_RAYS`] and [`super::young_light`]; in the translation of a Ray Reconstruction variant, [`rr_full_rate_count`]) for a program's GFX10
-/// code as stored, on this host, in the table's order: a program may have several, each a stretch
-/// of its own.
+/// [`FEW_RAYS`], [`CONTACT_SHADOWS`] and [`super::young_light`]; in the translation of a Ray
+/// Reconstruction variant, [`rr_full_rate_count`]) for a program's GFX10 code as stored, on this
+/// host, in the table's order: a program may have several, each a stretch of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
     let asked = super::postfx::asked();
@@ -138,6 +146,7 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (light_history() != Some("title"), CORNER_HISTORY),
         (super::hit_cells::asked(), GLASS_HITS),
         (!title_reflection_history(), FEW_RAYS),
+        (!title_contact_shadows(), CONTACT_SHADOWS),
         // (Ray Reconstruction takes the reflections as they come)
         (
             !title_young_light() && !RR_VARIANT.get(),
@@ -1460,6 +1469,37 @@ mod tests {
         let text: Vec<String> = insts.iter().map(|i| i.text(true)).collect();
         assert!(text[0].contains("v_fmac_f32 v34, v39, v36"), "{text:?}");
         assert!(text[1].contains("v_sqrt_f32 v17, v34"), "{text:?}");
+    }
+
+    /// The march of the lamps' contact shadows starts off the surface by the larger of the
+    /// title's distance and two pixels, in every program that has it, before the frame's draw.
+    #[test]
+    fn contact_shadows_start_two_pixels_off() {
+        assert_eq!(CONTACT_SHADOWS.len(), 3);
+        for e in CONTACT_SHADOWS {
+            // (more words than the stretch has: they run after the program's end)
+            assert_eq!((e.to - e.from, e.words.len()), (16, 12));
+            let words = e.words.iter().chain(&[0xBF81_0000]);
+            let code: Vec<u8> = words.flat_map(|w| w.to_le_bytes()).collect();
+            let insts = crate::gfx10::decode(&code).expect("whole instructions");
+            let text: Vec<String> = insts.iter().map(|i| i.text(true)).collect();
+            let wanted = [
+                "s_buffer_load_dword s20, s[16:19], 0x000004",
+                "s_buffer_load_dword s21, s[16:19], 0x000050",
+                "s_buffer_load_dword s16, s[16:19], 0x000104",
+                "s_waitcnt",
+                "v_mul_legacy_f32 v46, s20, v10",
+                "v_mul_legacy_f32 v46, s21, v46",
+                "v_mul_legacy_f32 v46, 4.0, v46",
+                "v_max_f32 v46, s16, v46",
+                "v_mul_legacy_f32 v46, v43, v46",
+                "s_endpgm",
+            ];
+            assert_eq!(text.len(), wanted.len(), "{text:?}");
+            for (got, want) in text.iter().zip(wanted) {
+                assert!(got.contains(want), "{got} is not {want}");
+            }
+        }
     }
 
     /// Each program of a denoiser Ray Reconstruction can take the place of names its signal,

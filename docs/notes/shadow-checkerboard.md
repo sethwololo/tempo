@@ -60,7 +60,9 @@ Source: measured — 2026-12-22, GeForce RTX 4090, 2560x1440, the runs rs146 and
 rs148 (the title's upscaler), rs150 (`rt_local_shadows=ultra`), rs151 (the mask's pipeline not
 made), the bed at (2390, 960)–(2560, 1040) and the wall at
 (2200, 560)–(2360, 640) of the first frames of the game's camera, eight-frame bursts.
-Used by: nothing yet.
+Used by: nothing yet. The mask's march for contact shadows was found on 2026-12-26 to start inside
+surfaces where a pixel is wide ([contact-shadow-start.md](contact-shadow-start.md)); whether this
+grain was the same has not been measured.
 
 ## Ray Reconstruction given the mask without its denoiser draws stripes: a moiré
 
