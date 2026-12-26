@@ -108,6 +108,9 @@ struct Tally {
     /// whose value they gave, and those made one cast or clamp for two
     /// (`emit::int_range_done`).
     int_range: [usize; 3],
+    /// Programs `TEMPO_F16_MATH` changed, and what it saw and did in all it looked at
+    /// (`emit::half_math_done`).
+    half_math: [usize; 6],
     past_budget: [usize; 4],
     most_dwords: [u32; 4],
     /// Per stage (vertex, pixel, compute, mesh): instructions after the
@@ -220,6 +223,9 @@ impl Tally {
         for k in 0..3 {
             self.smem_chunks[k] += other.smem_chunks[k];
             self.int_range[k] += other.int_range[k];
+        }
+        for (sum, n) in self.half_math.iter_mut().zip(other.half_math) {
+            *sum += n;
         }
         for k in 0..4 {
             self.promoted[k][0] += other.promoted[k][0];
@@ -498,6 +504,14 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
          operands make needless, {} casts or clamps made one of two",
         t.int_range[0], t.int_range[1], t.int_range[2]
     );
+    let [programs, floats, full, unbound, done, conversions] = t.half_math;
+    if floats > 0 {
+        println!(
+            "16-bit math  {programs} programs: of {floats} float operations {full} go into a place, a \
+             direction or a distance, {unbound} have no bound known, {done} are done in 16 bits at \
+             {conversions} conversions"
+        );
+    }
     println!(
         "code         instructions after the clean-up (raw buffer loads among them): {} ({}) vertex, {} ({}) \
          pixel, {} ({}) compute, {} ({}) mesh",
@@ -1095,6 +1109,11 @@ fn translate_built(
                     t.int_range[0] += 1;
                     t.int_range[1] += given as usize;
                     t.int_range[2] += simpler as usize;
+                }
+                let halved = emit::half_math_done();
+                t.half_math[0] += usize::from(halved[3] > 0);
+                for (sum, n) in t.half_math[1..].iter_mut().zip(halved) {
+                    *sum += n as usize;
                 }
                 // Kills whose killed lanes go on with their quad.
                 let [by_quad, on] = emit::live_quads_lowered();

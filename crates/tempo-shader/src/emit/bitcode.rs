@@ -18,6 +18,8 @@ pub(crate) struct Ty(u32);
 enum TypeDef {
     Void,
     Int(u32),
+    /// Made by `opt::half_math` alone.
+    Half,
     Float,
     Double,
     /// Pointee and address space.
@@ -97,6 +99,8 @@ pub(crate) enum Cast {
     FpToSi = 4,
     UiToFp = 5,
     SiToFp = 6,
+    FpTrunc = 7,
+    FpExt = 8,
     Bitcast = 11,
 }
 
@@ -977,6 +981,7 @@ impl Module {
         for t in &self.types {
             match t {
                 TypeDef::Void => w.record(2, &[]),
+                TypeDef::Half => w.record(10, &[]),
                 TypeDef::Float => w.record(3, &[]),
                 TypeDef::Double => w.record(4, &[]),
                 TypeDef::Int(b) => w.record(7, &[u64::from(*b)]),
@@ -1256,7 +1261,10 @@ impl Module {
                         if self.fast_fp
                             && !strict_fp[i as usize]
                             && !is_fneg
-                            && matches!(self.types[inst.ty.0 as usize], TypeDef::Float)
+                            && matches!(
+                                self.types[inst.ty.0 as usize],
+                                TypeDef::Float | TypeDef::Half
+                            )
                             && matches!(op, Bin::Add | Bin::Sub | Bin::Mul | Bin::SDiv)
                         {
                             w.record(2, &[rel(*a), rel(*b), *op as u64, 0x1f]);

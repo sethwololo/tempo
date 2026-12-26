@@ -941,6 +941,34 @@ pub fn int_range_done() -> [u32; 2] {
     shader::take_int_range()
 }
 
+/// `TEMPO_F16_MATH`: which programs do colour and light math in 16 bits
+/// ([`bitcode::opt::half_math`]): `1` those that trace rays, `all` every one; `bold` and
+/// `all-bold` as those, with the values no bound is known of as well. For a program, `rays` if it
+/// traces them: `None` it does none, else whether it is bold.
+fn half_math(rays: bool) -> Option<bool> {
+    static WHICH: std::sync::OnceLock<Option<(bool, bool)>> = std::sync::OnceLock::new();
+    let which = WHICH.get_or_init(|| {
+        let v = std::env::var("TEMPO_F16_MATH").ok()?;
+        match v.trim().to_ascii_lowercase().as_str() {
+            "1" | "on" => Some((false, false)),
+            "all" => Some((true, false)),
+            "bold" => Some((false, true)),
+            "all-bold" => Some((true, true)),
+            _ => None,
+        }
+    });
+    which.and_then(|(all, bold)| (all || rays).then_some(bold))
+}
+
+/// What `TEMPO_F16_MATH` did in the last program emitted on this thread
+/// ([`emit`]): the float operations of the kinds it takes, those of them that go into a place, a
+/// direction or a distance, those with no bound known, those done in 16 bits, and the conversions
+/// that costs.
+pub fn half_math_done() -> [u32; 5] {
+    let h = bitcode::opt::half_math::take_halved();
+    [h.floats, h.full, h.unbound, h.done, h.conversions]
+}
+
 /// The raw loads of 4 and of 2 dwords the last emission on this thread
 /// ([`emit`]) made for scalar buffer loads (`TEMPO_SMEM_CHUNKS`).
 pub fn smem_chunks_lowered() -> [u32; 2] {

@@ -200,6 +200,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_MAD64_CARRY_DWORDS`, `TEMPO_I64_COMPARE_DWORDS` | 64-bit carries and compares made dword by dword, which AMD's compiler gets right. Exact; `1` or `0` decides, else on for AMD cards only. |
 | `TEMPO_BVH_FENCES` | A device memory fence before each atomic of the console's ray-tracing structure builder. `1` or `0` decides, else on for AMD cards only. |
 | `TEMPO_JOIN_EDGES` | Empty blocks on the edges into a join left out of the emitted code. `1` or `0` decides, else on for AMD cards only. |
+| `TEMPO_F16_MATH=1\|all\|bold\|all-bold` | Colour and light math done in the host's 16-bit floats where the translator can show that the values fit and go into no place, direction or distance (`emit/bitcode/opt/half_math.rs`): `1` in the programs that trace rays, `all` in every one; `bold` and `all-bold` take values no bound is known of as well, which may give an infinity. An experiment: it loses 13 bits of each result it takes. |
 | `TEMPO_F16_NATIVE=1` | The console's 16-bit float results narrowed by a shorter sequence that gives the same bits as the emulation. |
 | `TEMPO_INTERP_HIGH_HALF` | 16-bit pixel interpolation into the half of the register its instruction names: `report` only counts the programs it would change, `1` translates so. |
 

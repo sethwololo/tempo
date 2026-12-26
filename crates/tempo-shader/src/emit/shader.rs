@@ -332,6 +332,8 @@ pub(crate) mod flags {
     pub const ROVS: u64 = 1 << 18;
     pub const RESOURCE_HEAP: u64 = 1 << 30;
     pub const SAMPLER_HEAP: u64 = 1 << 31;
+    /// 16-bit types, the host's own (`bitcode::opt::half_math`): present, and not a hint.
+    pub const HALVES: u64 = 1 << 5 | 1 << 23;
 }
 
 pub(crate) struct Types {
@@ -1155,6 +1157,12 @@ impl Shader {
             if gated {
                 self.m.guard_material_work();
             }
+            if let Some(bold) = super::half_math(self.flags & flags::RAYTRACING_TIER_1_1 != 0) {
+                self.m.halve(bold);
+                if self.m.has_halves() {
+                    self.flags |= flags::HALVES;
+                }
+            }
             let used = self.m.usage();
             for (flag, used) in [
                 (flags::WAVE_OPS, used.wave_ops),
@@ -1693,6 +1701,9 @@ impl Shader {
         }
         if self.flags & flags::RAYTRACING_TIER_1_1 != 0 {
             features |= 0x10_0000;
+        }
+        if self.flags & flags::HALVES != 0 {
+            features |= 0x4_0000;
         }
         let sfi0 = features.to_le_bytes();
         let isg1 = container::signature(&self.inputs, true);

@@ -172,6 +172,7 @@ mod floats;
 mod folds;
 mod guarded;
 mod guards;
+pub(crate) mod half_math;
 mod idioms;
 mod pressure;
 #[cfg(test)]
