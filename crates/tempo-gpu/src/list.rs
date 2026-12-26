@@ -444,7 +444,8 @@ pub(crate) fn replay(this: This, n: &crate::defer::Notes) {
                 s.set_table_noted(compute, slot, handle, noted);
                 s.set_given(compute, slot, crate::fillwords::given(&n.words, given));
             }),
-            N::Tables(at) => with_state(this, |_, s| s.set_tables(&n.native, at)),
+            // SAFETY: the notes stand while they run; ended below.
+            N::Tables(at) => with_state(this, |_, s| unsafe { s.set_tables(&n.native, at) }),
             N::Constants {
                 compute,
                 slot,
@@ -556,6 +557,9 @@ pub(crate) fn replay(this: This, n: &crate::defer::Notes) {
                 _ => defer_write(this, address, Written::SystemTimestamp, 8),
             },
         }
+    }
+    if n.native.any() {
+        with_state(this, |_, s| s.tables_end());
     }
 }
 
@@ -717,7 +721,8 @@ fn replay_lean(this: This, n: &crate::defer::Notes) {
                     s.set_given(compute, slot, crate::fillwords::given(&n.words, given));
                 })
             }
-            N::Tables(at) => ws!(|_, s| s.set_tables(&n.native, at)),
+            // SAFETY: the notes stand while they run; ended below.
+            N::Tables(at) => ws!(|_, s| unsafe { s.set_tables(&n.native, at) }),
             N::Constants {
                 compute,
                 slot,
@@ -837,6 +842,9 @@ fn replay_lean(this: This, n: &crate::defer::Notes) {
                 }
             }
         }
+    }
+    if n.native.any() {
+        ws!(|_, s| s.tables_end());
     }
 }
 

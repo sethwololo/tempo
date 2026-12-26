@@ -84,6 +84,9 @@ pub(crate) struct Ahead {
     next: usize,
     /// The title pipelines of the next sets, nearest first (0: none).
     sets: [usize; STEPS],
+    /// The draws' tables were found on the title's thread: a draw reads its pipeline's plan
+    /// (`crate::native::plan`), which is asked for with the tables, and little of the pipeline.
+    planned: bool,
 }
 
 impl Ahead {
@@ -92,6 +95,7 @@ impl Ahead {
         let mut ahead = Ahead {
             next: if on() { 0 } else { usize::MAX },
             sets: [0; STEPS],
+            planned: n.native.any(),
         };
         if ahead.next == 0 {
             // (The run's first sets take their steps with less room between them.)
@@ -120,7 +124,7 @@ impl Ahead {
         // (Nearest last: it reads what is there longest.)
         for (step, &p) in self.sets.iter().rev().enumerate() {
             if p != 0 {
-                crate::pipeline::ahead(p as This, step);
+                crate::pipeline::ahead(p as This, step, self.planned);
             }
         }
     }

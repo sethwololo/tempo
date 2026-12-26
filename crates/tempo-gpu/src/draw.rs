@@ -4583,38 +4583,16 @@ impl State {
         }
     }
 
-    pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) -> bool {
-        let _part = crate::tparts::part(crate::tparts::BIND);
-        let _side = crate::tparts::part(if compute {
-            crate::tparts::BIND_COMPUTE
-        } else {
-            crate::tparts::BIND_GRAPHICS
-        });
-        // bandaid (`TEMPO_PAR_PARTS`): binds with nothing a bind reads changed since the last at this bind point.
-        let _clean = crate::tparts::on().then(|| {
-            let c = usize::from(compute);
-            let key = (
-                list.id(),
-                p.pso.as_raw() as usize,
-                crate::descriptor::stage::moved(),
-                crate::frame::current(),
-                list.refresh_key().1 ^ list.texture_writes().rotate_left(32),
-            );
-            let clean = !self.bind_dirty[c] && self.bind_key[c] == key;
-            self.bind_dirty[c] = false;
-            self.bind_key[c] = key;
-            crate::tparts::count(if clean {
-                crate::tparts::BINDS_CLEAN
-            } else {
-                crate::tparts::BINDS_DIRTY
-            });
-            clean.then(|| crate::tparts::part(crate::tparts::BIND_CLEAN))
-        });
-        let _zone = tempo_tracy::zone_fine!("draw: bind (pipeline, roots, tables)");
-        let given = self.given.takes(p, compute);
-        if !given {
-            self.tables_ahead(p, compute);
-        }
+    /// What a draw or dispatch with `p` has the list on before its arguments: the heaps, the root
+    /// signature, the pipeline (`p`'s two objects, by their addresses) and its depth bias.
+    fn host_objects(
+        &mut self,
+        list: &HostList,
+        p: &HostPipeline,
+        compute: bool,
+        (pipeline, root): (usize, usize),
+        depth_bias: Option<[f32; 3]>,
+    ) {
         // The pass that gave a depth plane what shaders wrote to its twin
         // (`HostList::twin_out`) left the list with state of its own.
         if list.pass_state_left() {
@@ -4650,14 +4628,15 @@ impl State {
             self.host_heaps = self.heaps;
             self.host_roots = [0; 2];
         }
-        let root = p.root.as_raw() as usize;
         if self.host_roots[usize::from(compute)] != root {
-            // SAFETY: an open list and a live root signature.
+            let raw = root as *mut std::ffi::c_void;
+            // SAFETY: an open list and the pipeline's own root signature, which lives.
             unsafe {
+                let root = ID3D12RootSignature::from_raw_borrowed(&raw);
                 if compute {
-                    l.SetComputeRootSignature(&p.root);
+                    l.SetComputeRootSignature(root);
                 } else {
-                    l.SetGraphicsRootSignature(&p.root);
+                    l.SetGraphicsRootSignature(root);
                 }
             }
             self.host_roots[usize::from(compute)] = root;
@@ -4666,24 +4645,8 @@ impl State {
         }
         // By host object: a title pipeline released and another made at its
         // address is another host pipeline (the list keeps the old one).
-        let changed_pipeline = self.host_pipeline != p.pso.as_raw() as usize;
+        let changed_pipeline = self.host_pipeline != pipeline;
         if changed_pipeline {
-            let t0 = crate::tparts::now();
-            // SAFETY: an open list and a live pipeline. A pipeline's first
-            // bind is not run on two threads at once (`FirstBind`).
-            p.first_bind.run(p.pso.as_raw() as usize, || unsafe {
-                l.SetPipelineState(&p.pso)
-            });
-            if t0 != 0 {
-                crate::tparts::pso_set(
-                    list.id(),
-                    p.pso.as_raw() as usize,
-                    self.pipeline,
-                    crate::tparts::now() - t0,
-                );
-            }
-            hostcalls::add(hostcalls::PIPELINE_SETS, 1);
-            self.host_pipeline = p.pso.as_raw() as usize;
             // Once per host list and pipeline: the list's own sets do the
             // same with a lock, a string hash and two set inserts at every
             // change, thousands a frame (measured 2026-12-17 by samples of
@@ -4696,14 +4659,34 @@ impl State {
                     self.pipes_told.0 = id;
                     self.pipes_told.1.clear();
                 }
-                !self.pipes_told.1.insert(p.pso.as_raw() as usize)
+                !self.pipes_told.1.insert(pipeline)
             };
-            if !told {
+            let t0 = crate::tparts::now();
+            let raw = pipeline as *mut std::ffi::c_void;
+            // SAFETY: an open list and a live pipeline.
+            let set = || unsafe {
+                l.SetPipelineState(ID3D12PipelineState::from_raw_borrowed(&raw));
+            };
+            if told {
+                set();
+            } else {
+                // A pipeline's first bind is not run on two threads at once (`FirstBind`).
+                p.first_bind.run(pipeline, set);
                 list.used_pipeline(&p.name);
                 // The title may release the pipeline before it submits the list.
                 list.keep(&p.pso);
                 list.keep(&p.root);
             }
+            if t0 != 0 {
+                crate::tparts::pso_set(
+                    list.id(),
+                    pipeline,
+                    self.pipeline,
+                    crate::tparts::now() - t0,
+                );
+            }
+            hostcalls::add(hostcalls::PIPELINE_SETS, 1);
+            self.host_pipeline = pipeline;
         }
         // Dynamic depth bias: the title's pipelines that differ only in bias
         // share one host pipeline, and the list is given the bias. Setting a
@@ -4713,7 +4696,7 @@ impl State {
         // in bias. (From larp-frontier, `crates/larp-gpu/src/draw.rs`, its
         // 6cf3726; CNF's larp of 2026-12-07 gave it at a change of pipeline
         // only, and shadows on hair and fine detail were lost or misplaced.)
-        if let Some(bias) = p.depth_bias
+        if let Some(bias) = depth_bias
             && (changed_pipeline || self.host_depth_bias != Some(bias))
             && let Some(list9) = list.list9.as_ref()
         {
@@ -4721,15 +4704,62 @@ impl State {
             unsafe { list9.RSSetDepthBias(bias[0], bias[1], bias[2]) };
             self.host_depth_bias = Some(bias);
         }
+    }
+
+    pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) -> bool {
+        let _part = crate::tparts::part(crate::tparts::BIND);
+        let _side = crate::tparts::part(if compute {
+            crate::tparts::BIND_COMPUTE
+        } else {
+            crate::tparts::BIND_GRAPHICS
+        });
+        // bandaid (`TEMPO_PAR_PARTS`): binds with nothing a bind reads changed since the last at this bind point.
+        let _clean = crate::tparts::on().then(|| {
+            let c = usize::from(compute);
+            let key = (
+                list.id(),
+                p.pso.as_raw() as usize,
+                crate::descriptor::stage::moved(),
+                crate::frame::current(),
+                list.refresh_key().1 ^ list.texture_writes().rotate_left(32),
+            );
+            let clean = !self.bind_dirty[c] && self.bind_key[c] == key;
+            self.bind_dirty[c] = false;
+            self.bind_key[c] = key;
+            crate::tparts::count(if clean {
+                crate::tparts::BINDS_CLEAN
+            } else {
+                crate::tparts::BINDS_DIRTY
+            });
+            clean.then(|| crate::tparts::part(crate::tparts::BIND_CLEAN))
+        });
+        let _zone = tempo_tracy::zone_fine!("draw: bind (pipeline, roots, tables)");
+        let given = self.given.takes(p, compute);
+        if !given {
+            self.tables_ahead(p, compute);
+        }
+        if given && let Some(plan) = self.given.plan() {
+            self.host_objects(
+                list,
+                p,
+                compute,
+                (plan.pipeline, plan.root),
+                plan.depth_bias,
+            );
+            return self.bind_by(list, plan);
+        }
+        let objects = (p.pso.as_raw() as usize, p.root.as_raw() as usize);
+        self.host_objects(list, p, compute, objects, p.depth_bias);
         // The tables the title's thread found: every stage reads them through the one view.
         let mut given_made = std::mem::take(&mut self.scratch.given_made);
         given_made.clear();
         let mut given_view = None;
         if given && p.stages.iter().any(|s| s.plan.lists) {
-            given_view = self.given_lists(list, &mut given_made);
-            if given_view.is_none() {
+            let Some((_, view)) = self.given_lists(list) else {
                 return false;
-            }
+            };
+            given_view = Some(view);
+            self.given.made(&mut given_made);
         }
         self.scratch.given_made = given_made;
         for stage in &p.stages {
@@ -4823,7 +4853,7 @@ impl State {
             promoted.clear();
             for place in &t.host.promoted_cbvs {
                 let found = if given {
-                    self.promoted_next(list, place)
+                    self.promoted_next(list)
                 } else {
                     self.promoted(list, compute, place)
                 };
@@ -5017,19 +5047,7 @@ impl State {
                         crate::nullviews::root_made(stage.shader.stage, &stage.shader.hash);
                         continue;
                     }
-                    // A constant buffer view inside a block the list handed
-                    // out: the block's bytes (on 256 bytes of it only).
-                    let block = self
-                        .upload_view(list, address)
-                        .map(|(_, _, gpu, _)| gpu)
-                        .filter(|gpu| gpu % 256 == 0);
-                    let Some(gpu) =
-                        block.or_else(|| root_view(list, &mut self.memo, address, size))
-                    else {
-                        continue;
-                    };
-                    // SAFETY: an open list; the address is in live memory.
-                    unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
+                    self.root_cbv(list, address, size, param, compute);
                 }
             }
             for &(slot, param) in &stage.root_uavs {
@@ -5219,6 +5237,19 @@ impl State {
         // SAFETY: an open list; the slot is in the bound view heap.
         unsafe { self.sent.set(list, compute, param, Arg::Table, handle.ptr) };
         true
+    }
+
+    /// Binds a constant buffer view of the title's at `address`: of its bytes in a block the list
+    /// handed out (on 256 bytes of it only), or in the title buffer's host copy.
+    fn root_cbv(&mut self, list: &HostList, address: u64, size: u64, param: u32, compute: bool) {
+        let block = self
+            .upload_view(list, address)
+            .map(|(_, _, gpu, _)| gpu)
+            .filter(|gpu| gpu % 256 == 0);
+        if let Some(gpu) = block.or_else(|| root_view(list, &mut self.memo, address, size)) {
+            // SAFETY: an open list; the address is in live memory.
+            unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
+        }
     }
 
     /// The host address a root SRV at `address` is bound at

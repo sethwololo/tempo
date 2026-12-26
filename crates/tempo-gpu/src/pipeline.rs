@@ -715,8 +715,9 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
 }
 
 /// Step `step` of asking for what a bind of the title's pipeline `this` reads (`crate::ahead`):
-/// each reads what the one before asked for.
-pub(crate) fn ahead(this: This, step: usize) {
+/// each reads what the one before asked for. `planned`: a draw reads the lines of `HostPipeline`
+/// alone.
+pub(crate) fn ahead(this: This, step: usize, planned: bool) {
     use crate::ahead::ask;
     let p = std::ptr::from_ref(pipeline(this));
     match step {
@@ -729,7 +730,7 @@ pub(crate) fn ahead(this: This, step: usize) {
         }
         1 => make::ahead(&pipeline(this).host),
         2 => {
-            for &line in make::lines(&pipeline(this).host) {
+            for &line in make::lines(&pipeline(this).host, planned) {
                 ask(line);
             }
         }

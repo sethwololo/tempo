@@ -12,7 +12,10 @@
 //!
 //! What of a table a pipeline's programs read, and through which line of the engine's layout it
 //! comes, is worked out once a pipeline and set of layouts ([`Recipe`]). A pipeline that wants
-//! more of its tables than that ([`Why`]) is left to the engine's own function.
+//! more of its tables than that ([`Why`]) is left to the engine's own function. What the draw then
+//! gives the host's list is worked out with it ([`plan`]).
+
+pub(crate) mod plan;
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -104,6 +107,9 @@ const NAMES: [&str; WHYS] = [
 static COUNTS: [AtomicU64; 4 + WHYS] = [const { AtomicU64::new(0) }; 4 + WHYS];
 /// Draws dropped by the recording thread: what was written down could not be used.
 pub(crate) static LOST: AtomicU64 = AtomicU64::new(0);
+/// Pipelines (with a set of layouts) by whether they have a [`plan`], since the start: with one,
+/// then without by [`plan::Unplanned`].
+static PLANS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// Whether draws' tables are found here (`TEMPO_NATIVE=1`; read at each use, so that `TEMPO_AB`
 /// can alternate it).
@@ -158,6 +164,7 @@ pub(crate) struct Recipe {
     pub(crate) tables: [Fetches; TABLES],
     promoted: Vec<From>,
     refused: Option<Why>,
+    plan: Option<Box<plan::Plan>>,
 }
 
 /// The recipes of a host pipeline, one a set of layouts it was drawn with.
@@ -200,8 +207,15 @@ impl Recipe {
             tables: Default::default(),
             promoted: Vec::new(),
             refused: None,
+            plan: None,
         };
         recipe.refused = recipe.fill(p).err();
+        if recipe.refused.is_none() {
+            let planned = plan::Plan::new(p, &recipe);
+            let which = planned.as_ref().map_or_else(|&why| 1 + why as usize, |_| 0);
+            PLANS[which].fetch_add(1, Relaxed);
+            recipe.plan = planned.ok().map(Box::new);
+        }
         recipe
     }
 
@@ -375,12 +389,19 @@ pub(crate) struct Found {
 }
 
 /// Where a program's root constant buffer is bound: the card's address and the rows it begins
-/// early by; an address of 0: the recording thread finds it from the record.
+/// early by; an address of 0: the recording thread finds it ([`Late`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Promoted {
     pub(crate) gpu: u64,
     pub(crate) early: u8,
+    late: u32,
+}
+
+/// A bound view that the recording thread finds from its record.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Late {
     pub(crate) record: [u64; 4],
+    pub(crate) place: tempo_shader::emit::PromotedCbv,
 }
 
 /// A draw's tables, written down.
@@ -388,8 +409,31 @@ pub(crate) struct Promoted {
 pub(crate) struct Resolved {
     /// The host pipeline they are for, by its address: it stands while the notes hold the title's.
     pub(crate) host: usize,
+    /// Its plan, by its address (0: it has none), which stands as long; and the lines of it that a
+    /// draw reads.
+    plan: usize,
+    lines: u8,
     pub(crate) tables: [Found; TABLES],
     pub(crate) promoted: Span,
+}
+
+impl Resolved {
+    /// The plan of its pipeline.
+    ///
+    /// # Safety
+    /// The notes it was written down in are held: their pipelines stand.
+    pub(crate) unsafe fn plan<'a>(&self) -> Option<&'a plan::Plan> {
+        // SAFETY: the address of a plan of the pipeline's, which stands (the caller's).
+        unsafe { (self.plan as *const plan::Plan).as_ref() }
+    }
+
+    /// Asks the processor for its plan.
+    #[inline]
+    pub(crate) fn ask(&self) {
+        for line in 0..usize::from(self.lines) {
+            crate::ahead::ask(self.plan + 64 * line);
+        }
+    }
 }
 
 /// What a context's draws have now, on the title's side of the notes.
@@ -420,21 +464,37 @@ pub(crate) struct Tables {
     pub(crate) all: Vec<Resolved>,
     pub(crate) words: Vec<u32>,
     pub(crate) asked: Vec<Asked>,
-    pub(crate) promoted: Vec<Promoted>,
+    promoted: Vec<Promoted>,
+    late: Vec<Late>,
     now: Now,
 }
 
 impl Tables {
+    /// Some are written down.
+    pub(crate) fn any(&self) -> bool {
+        !self.all.is_empty()
+    }
+
     pub(crate) fn clear(&mut self) {
         self.all.clear();
         self.words.clear();
         self.asked.clear();
         self.promoted.clear();
+        self.late.clear();
         self.now.recipe = 0;
         self.now.behind = false;
         for t in &mut self.now.tables {
             (t.found, t.key) = (Found::default(), 0);
         }
+    }
+
+    /// The bound views of the draw whose tables are at `at`, in the order of its pipeline's.
+    pub(crate) fn bound(&self, at: usize) -> impl Iterator<Item = Result<(u64, u8), &Late>> {
+        let bound = self.all[at].promoted.of(&self.promoted).iter();
+        bound.map(|b| match b.gpu {
+            0 => Err(&self.late[b.late as usize]),
+            gpu => Ok((gpu, b.early)),
+        })
     }
 
     /// The tables of `old` at `at`, the last its notes set, as the first of these, which go on from
@@ -465,8 +525,13 @@ impl Tables {
                 (now.found, now.key) = (Found::default(), 0);
             }
         }
-        self.promoted
-            .extend_from_slice(resolved.promoted.of(&old.promoted));
+        for &(mut bound) in resolved.promoted.of(&old.promoted) {
+            if bound.gpu == 0 {
+                self.late.push(old.late[bound.late as usize]);
+                bound.late = self.late.len() as u32 - 1;
+            }
+            self.promoted.push(bound);
+        }
         resolved.promoted = Span::since(0, self.promoted.len());
         self.all.push(resolved);
         Some(0)
@@ -643,16 +708,18 @@ fn written(
             None
         };
         let (gpu, early) = bound.unwrap_or((0, 0));
-        let mut promoted = Promoted {
-            gpu,
-            early,
-            record: [0; 4],
-        };
         if gpu == 0 {
             let f = &recipe.tables[i].fetch[usize::from(from.fetch)];
-            promoted.record = record_at(at(&tables[i], f, &mut record));
+            all.late.push(Late {
+                record: record_at(at(&tables[i], f, &mut record)),
+                place: from.place,
+            });
         }
-        all.promoted.push(promoted);
+        all.promoted.push(Promoted {
+            gpu,
+            early,
+            late: all.late.len().saturating_sub(1) as u32,
+        });
     }
     let promoted = Span::since(first, all.promoted.len());
     let mut of = [Found::default(); TABLES];
@@ -661,8 +728,11 @@ fn written(
             of[i] = all.now.tables[i].found;
         }
     }
+    let plan = recipe.plan.as_deref();
     all.all.push(Resolved {
         host: std::ptr::from_ref(host) as usize,
+        plan: plan.map_or(0, |p| std::ptr::from_ref(p) as usize),
+        lines: plan.map_or(0, |p| p.lines() as u8),
         tables: of,
         promoted,
     });
@@ -711,7 +781,8 @@ pub(crate) fn report(frames: f64) {
         .collect();
     tracing::info!(
         "draws' tables found on the title's thread (TEMPO_NATIVE), per frame: {:.0} times, {:.0} tables; left to the \
-         engine's function: {}; draws lost in all these frames: {lost}",
+         engine's function: {}; draws lost in all these frames: {lost}; pipelines with a plan {}, without: \
+         program {}, argument {}, room {}",
         v[0],
         v[1],
         if left.is_empty() {
@@ -719,6 +790,10 @@ pub(crate) fn report(frames: f64) {
         } else {
             left.join(", ")
         },
+        PLANS[0].load(Relaxed),
+        PLANS[1].load(Relaxed),
+        PLANS[2].load(Relaxed),
+        PLANS[3].load(Relaxed),
     );
 }
 
@@ -761,11 +836,15 @@ mod tests {
         old.all = vec![
             Resolved {
                 host: 1,
+                plan: 0,
+                lines: 0,
                 tables: [none, none, first, none],
                 promoted: Span { at: 0, len: 1 },
             },
             Resolved {
                 host: 2,
+                plan: 0,
+                lines: 0,
                 tables,
                 promoted: Span { at: 1, len: 2 },
             },

@@ -430,9 +430,11 @@ pub(super) fn ahead(p: &Arc<Pending>) {
     }
 }
 
-/// The lines a bind of `p`'s host pipeline reads, if it is made (`crate::ahead`).
-pub(super) fn lines(p: &Arc<Pending>) -> &[usize] {
+/// The lines a bind of `p`'s host pipeline reads, if it is made (`crate::ahead`); those a draw of a
+/// `planned` one does.
+pub(super) fn lines(p: &Arc<Pending>, planned: bool) -> &[usize] {
     match p.made.get() {
+        Some(Some(made)) if planned && !made.compute => made.own_lines(),
         Some(Some(made)) => made.lines(),
         _ => &[],
     }

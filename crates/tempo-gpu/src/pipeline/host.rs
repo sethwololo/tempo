@@ -899,6 +899,13 @@ impl HostPipeline {
         })
     }
 
+    /// The lines of the pipeline itself and of its two host objects: the first of [`Self::lines`].
+    pub(crate) fn own_lines(&self) -> &[usize] {
+        let lines = self.lines();
+        let own = size_of::<HostPipeline>() / 64 + 1;
+        &lines[..lines.len().min(own + 2 * 2)]
+    }
+
     /// A host pipeline for vertex and pixel shaders with the graphics
     /// state `g`, or for one compute shader. With `quad`, the quad mask
     /// variant of the graphics one (`super::quad_pipeline`).
