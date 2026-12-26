@@ -127,6 +127,13 @@ impl Engine {
         place(table.wrapping_sub(delta), first)
     }
 
+    /// Where the first record of a table that is ready lies, by the address the engine would give
+    /// the card.
+    pub fn ready_records(&self, table: u64) -> u64 {
+        // SAFETY: a variable of the engine's, set before it records anything.
+        table.wrapping_sub(unsafe { read::<u64>(self.views_delta) })
+    }
+
     /// The record of lasting view `n`.
     pub fn record_of(&self, n: u32) -> u64 {
         // SAFETY: as above.

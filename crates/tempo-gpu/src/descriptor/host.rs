@@ -346,6 +346,15 @@ static FED_VIEW: FedView = FedView([const { std::sync::atomic::AtomicU64::new(0)
 #[repr(align(64))]
 struct FedView([std::sync::atomic::AtomicU64; 2]);
 
+/// The null slot of the view heap with the staged views ([`HostHeap::title_null`]), once it has its
+/// heap view; 0 before.
+static FED_NULL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn fed_null() -> Option<u32> {
+    let null = FED_NULL.load(std::sync::atomic::Ordering::Acquire);
+    (null != 0).then_some(null)
+}
+
 /// The title range the heap view shows, its start and its length; none is made yet: `None`.
 #[inline]
 pub(crate) fn fed_view() -> Option<(u64, u64)> {
@@ -1202,6 +1211,9 @@ impl HostHeap {
         range[1].store(from + len, Release);
         FED_VIEW.0[0].store(from, Release);
         FED_VIEW.0[1].store(from + len, Release);
+        if super::stage::region_in(&self.heap) {
+            FED_NULL.store(self.title_null(), Release);
+        }
         within(from, from + len)
     }
 

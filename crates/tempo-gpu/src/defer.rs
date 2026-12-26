@@ -75,6 +75,8 @@ pub(crate) enum Note {
         /// plus one; 0 none.
         given: u32,
     },
+    /// The next draws' tables, found already: their place in [`Notes::native`].
+    Tables(u32),
     Constants {
         compute: bool,
         slot: u32,
@@ -181,6 +183,8 @@ pub(crate) struct Notes {
     pub(crate) clears: Vec<Clear>,
     /// Pipelines held until the notes have run.
     pub(crate) pins: Vec<usize>,
+    /// Draws' tables found on the title's thread (`crate::native`).
+    pub(crate) native: crate::native::Tables,
     /// Draws written down since the list's reset or its last cut ([`cut`]).
     pub(crate) draws: u32,
     /// The persistent tables bound now (`crate::tablefill`): graphics or compute, root slot,
@@ -208,6 +212,7 @@ impl Notes {
         self.rects.clear();
         self.targets.clear();
         self.clears.clear();
+        self.native.clear();
         self.draws = 0;
         self.ran();
         self.bound.clear();
@@ -1225,6 +1230,8 @@ struct Set {
     depth_bounds: Option<(f32, f32)>,
     quad: Option<u64>,
     uploads: Vec<(u64, u64)>,
+    /// The draws' tables found already, if those are the last bound.
+    tables: Option<u32>,
 }
 
 /// A root argument as the title set it last.
@@ -1262,6 +1269,7 @@ impl Set {
                     set.pipeline = p;
                     set.quad = None;
                 }
+                Note::Tables(at) => set.tables = Some(at),
                 Note::Topology(t) => set.topology = Some(t),
                 Note::Viewports { at, count } => set.viewports = Some((at, count)),
                 Note::Scissors { at, count } => set.scissors = Some((at, count)),
@@ -1277,6 +1285,9 @@ impl Set {
                     noted,
                     given: _,
                 } => {
+                    if !compute {
+                        set.tables = None;
+                    }
                     if let Some(arg) = set.arg(compute, slot) {
                         let noted = match (noted, &*arg) {
                             (Some(layout), _) => Some(layout),
@@ -1355,7 +1366,7 @@ impl Set {
     }
 
     /// Writes the set down as the beginning of `new` (empty), from `old`'s vectors.
-    fn write(self, old: &Notes, new: &mut Notes) {
+    fn write(self, old: &mut Notes, new: &mut Notes) {
         let pipeline = new.pin(self.pipeline as crate::object::This);
         new.notes.push(Note::Reset(pipeline));
         for (at, size) in self.uploads {
@@ -1405,6 +1416,14 @@ impl Set {
                     }
                 }
             }
+        }
+        if self.tables.is_some() {
+            // (The slots their words name stand for the new notes too: the old ones' place in the
+            // order of lists is held until they have run.)
+            new.live.get_mut().begin();
+        }
+        if let Some(at) = new.native.go_on(&mut old.native, self.tables) {
+            new.notes.push(Note::Tables(at));
         }
         if let Some(v) = self.index {
             new.notes.push(Note::IndexBuffer(v));

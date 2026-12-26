@@ -71,6 +71,21 @@ const fn row(
     }
 }
 
+/// The function inside the engine's draws that binds a draw's arguments: its tables, constants and
+/// root views, by the bits raised for them. It takes the context and those bits. Every draw of
+/// [`FUNCTIONS`] goes through it.
+///
+/// Source: observed in the title's executable, 2026-12-25.
+pub const DRAW_ARGUMENTS: Function = row(
+    0x3_2130,
+    &[
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+    ],
+    Group::Draws,
+    Fate::Ours,
+    "a draw's arguments are bound",
+);
+
 /// Every one of them, by group.
 pub const FUNCTIONS: &[Function] = &[
     row(

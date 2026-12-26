@@ -3218,6 +3218,7 @@ dependencies = [
  "tempo-hle",
  "tempo-loader",
  "tempo-pe",
+ "tempo-render",
  "tempo-shader",
  "tempo-switch",
  "tempo-tracy",

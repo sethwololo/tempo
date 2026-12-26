@@ -155,6 +155,28 @@ two more it hooks the function where CoinTosser leads its call elsewhere (`0x267
 `0x35A_3B80`). So the hooks need one table a mode, and a hook of the layer's for its own drawing is
 not placed when the native renderer runs.
 
+## In the game, a function at a time
+
+The hooks go in one after another, and until the last is there a frame is made by both: ours write
+into the same notes of a list that the layer translates (`tempo_gpu::defer`), at the place where the
+engine's function would have recorded. So each function can be compared with the layer in the game, on
+the same frame if need be (`TEMPO_AB=TEMPO_NATIVE`), and what one of ours does not know yet goes to the
+engine's.
+
+| | Ours | What it saves |
+|---|---|---|
+| A draw's arguments (`0x3_2130`) | `apps/tempo/src/native.rs`, `tempo_gpu::native` | no table of views is written, read back and looked up: the words a pipeline's programs read are found from what the engine has bound |
+
+What the engine does there: a table is filled again when one of its bits is raised or a pipeline with
+another layout is set, 32 bytes an entry, whether the programs read the entry or not. All ten draws go
+through it. Source: observed, the title's code read, 2026-12-25.
+
+Measured 2026-12-25 on a street in the rain, 9,300 to 9,500 draws a frame, 1920x1080, 12 logical
+processors of a Ryzen 7 9800X3D with an RTX 4090, runs in turn: 64.5 and 65.1 fps with it, 62.8 and 62.5
+without; the threads that record the host's lists 184 and 185 million cycles a frame against 203 and 203.
+Of 9,500 draws some 200 are left to the engine's function: half by a quad mask, half recorded into lists
+whose calls are not written down.
+
 ## What must hold
 
 Eight rules. Each is an error CoinTosser's renderer had, or guards against

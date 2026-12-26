@@ -213,7 +213,7 @@ pub(crate) fn host_parts(this: This) -> Vec<usize> {
 /// written down (from its reset to its close, or to the first call that is
 /// not written down).
 #[inline]
-fn noting<'a>(this: This) -> Option<crate::own::BiasedGuard<'a, crate::defer::Notes>> {
+pub(crate) fn noting<'a>(this: This) -> Option<crate::own::BiasedGuard<'a, crate::defer::Notes>> {
     if this.is_null() {
         return None;
     }
@@ -444,6 +444,7 @@ pub(crate) fn replay(this: This, n: &crate::defer::Notes) {
                 s.set_table_noted(compute, slot, handle, noted);
                 s.set_given(compute, slot, crate::fillwords::given(&n.words, given));
             }),
+            N::Tables(at) => with_state(this, |_, s| s.set_tables(&n.native, at)),
             N::Constants {
                 compute,
                 slot,
@@ -716,6 +717,7 @@ fn replay_lean(this: This, n: &crate::defer::Notes) {
                     s.set_given(compute, slot, crate::fillwords::given(&n.words, given));
                 })
             }
+            N::Tables(at) => ws!(|_, s| s.set_tables(&n.native, at)),
             N::Constants {
                 compute,
                 slot,
@@ -3131,6 +3133,27 @@ extern "system" fn allocate_upload(this: This, size: u32, alignment: u32) -> *mu
 /// the pipeline; depth order and shading rate hints): any arguments,
 /// nothing returned.
 extern "system" fn ignored_state(_: This) {}
+
+/// `crate::native`'s: the title's root constants from the first on, and a root view, as the title's
+/// own calls set them.
+pub(crate) fn root_constants(this: This, compute: bool, slot: u32, values: &[u32]) {
+    let set = if compute {
+        state::compute_constants
+    } else {
+        state::graphics_constants
+    };
+    set(this, slot, values.len() as u32, values.as_ptr(), 0);
+}
+
+pub(crate) fn root_view(this: This, compute: bool, slot: u32, address: u64, written: bool) {
+    let set = match (compute, written) {
+        (false, false) => state::graphics_srv,
+        (false, true) => state::graphics_uav,
+        (true, false) => state::compute_srv,
+        (true, true) => state::compute_uav,
+    };
+    set(this, slot, address);
+}
 
 /// The title's draw state (decision 0007, step 3), kept for its draws or
 /// set on the host list at once. Without a host GPU these do nothing.

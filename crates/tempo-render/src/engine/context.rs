@@ -45,6 +45,7 @@ mod at {
     pub const DEPTH: usize = 0x1_2680;
     pub const TARGETS_COUNT: usize = 0x1_268C;
     pub const PIPELINE_WAIT: usize = 0x1_26E2;
+    pub const PIPELINE_SET: usize = 0x3_2148;
 }
 
 /// Bits a pass raises for what it changed.
@@ -338,6 +339,17 @@ impl Context {
     /// ([`Self::pipeline_key`]).
     pub fn pipeline_named(self) -> usize {
         self.get(at::PIPELINE)
+    }
+
+    /// The title's API object of the pipeline that was set last on the open list, by the engine's
+    /// own functions; 0 for none.
+    pub fn pipeline_set(self) -> usize {
+        self.get(at::PIPELINE_SET)
+    }
+
+    /// 16 bits of samples for each of four pixels, all ones where a draw leaves none out.
+    pub fn quad_mask(self) -> u64 {
+        self.get(at::QUAD_MASK)
     }
 
     /// Whether the engine waits for a pipeline that its own thread is still making.

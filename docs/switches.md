@@ -287,6 +287,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_SYNC=spin[:<us>]` | A title thread about to block on an event or semaphore the title signals spins first. |
 | `TEMPO_FILL_WORDS=0` | The words of a table's list are found by the translating thread from the table's records, not by the title's thread where it fills the table (`crates/tempo-gpu/src/fillwords.rs`). |
 | `TEMPO_FILL_WORDS_CHECK=1` | Each word given at a fill, and each a list is built from, is compared with the one the translating thread finds from the record; the counts are in the report of `TEMPO_CARD_TIMES`, the first differences in the log. |
+| `TEMPO_NATIVE=1` | The renderer's own functions stand in the engine's place, as far as there are any ([notes/native-renderer.md](notes/native-renderer.md)): so far a draw's tables of views are found where the engine would bind them, and never written (`apps/tempo/src/native.rs`, `crates/tempo-gpu/src/native.rs`). An experiment, for one build of the title; `TEMPO_AB` can alternate it. |
 | `TEMPO_WORD_LISTS=0` | A table's list is built from the table's records and the list before it, not from the words of its slots (`crates/tempo-gpu/src/draw/by_words.rs`). |
 | `TEMPO_PIPES_AHEAD=0` | A bind's pipeline data is not asked for ahead (`crates/tempo-gpu/src/ahead.rs`). |
 | `TEMPO_OCCLUSION=0` | On by default on a processor with AVX-512: the title's software occlusion runs in 512-bit vectors, with the same results (`apps/tempo/src/occlusion.rs`, `docs/notes/occlusion.md`). `0`: the title's own functions. |

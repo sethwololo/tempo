@@ -26,6 +26,7 @@ use crate::pipeline::host::HostPipeline;
 use crate::tablefill::Described;
 
 mod by_words;
+mod given;
 
 /// A root argument as the title set it.
 #[derive(Debug, Clone, Default)]
@@ -437,6 +438,8 @@ pub(crate) struct State {
     /// wrote into it. Boxed: a list is swapped out and back by its pointer
     /// ([`Self::lent`]) at every bind of a table, not moved whole.
     persistent: crate::host::FastMap<u32, Box<Built>>,
+    /// The tables of the draws as the title's thread found them ([`given`]).
+    given: given::Given,
     /// Recycled [`Built`] allocations for [`State::persistent`], capped so
     /// idle lists do not retain per-table scratch buffers indefinitely.
     /// Boxed, as the map holds them.
@@ -815,6 +818,8 @@ struct Scratch {
     images: Vec<(u8, u64)>,
     /// Likewise for its promoted texture UAVs.
     uavs: Vec<(u8, u64)>,
+    /// As `made`, of the tables the title's thread found ([`State::given_lists`]).
+    given_made: Vec<(u8, u32)>,
 }
 
 impl Scratch {
@@ -832,6 +837,7 @@ impl Scratch {
             promoted,
             images,
             uavs,
+            given_made,
         } = self;
         values.reuse();
         made.reuse();
@@ -844,6 +850,7 @@ impl Scratch {
         promoted.reuse();
         images.reuse();
         uavs.reuse();
+        given_made.reuse();
     }
 }
 
@@ -2170,7 +2177,7 @@ fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Optio
 /// (`tempo_shader::emit::USER_PROMOTED_SHIFTS`), where the shader adds them
 /// (`early`); else at them. None for bytes not on 16 (on 256 where the
 /// shader adds nothing), or without the room.
-fn promoted_at(
+pub(crate) fn promoted_at(
     shadow: &crate::shadow::Shadow,
     address: u64,
     need: u64,
@@ -3030,6 +3037,7 @@ impl State {
             root_uav_slots,
             table_slots,
             persistent,
+            given,
             built_pool,
             lent,
             singles,
@@ -3057,6 +3065,7 @@ impl State {
         }
         *hud_radar_group = 0;
         *given_live = 0;
+        given.clear();
         *pipeline = 0;
         *heaps = [0; 2];
         graphics.reuse();
@@ -3405,6 +3414,9 @@ impl State {
         noted: Option<u64>,
     ) {
         self.bind_dirty = [true; 2];
+        if !compute {
+            self.given.end();
+        }
         let slots = &mut self.table_slots[usize::from(compute)];
         let s = slot as usize;
         if slots.len() <= s {
@@ -4492,7 +4504,16 @@ impl State {
             once!("promoted view: its table is not set");
             return None;
         };
-        let handle = table.wrapping_add(u64::from(place.entry) * 32);
+        self.promoted_of(list, table.wrapping_add(u64::from(place.entry) * 32), place)
+    }
+
+    /// [`State::promoted`] by the view's record at `handle`.
+    fn promoted_of(
+        &mut self,
+        list: &HostList,
+        handle: u64,
+        place: &tempo_shader::emit::PromotedCbv,
+    ) -> Option<(u64, u8)> {
         match crate::descriptor::view(handle) {
             Some(View::Constant(address, size)) => {
                 if self.promoted_fills.0 != list.id() {
@@ -4590,7 +4611,10 @@ impl State {
             clean.then(|| crate::tparts::part(crate::tparts::BIND_CLEAN))
         });
         let _zone = tempo_tracy::zone_fine!("draw: bind (pipeline, roots, tables)");
-        self.tables_ahead(p, compute);
+        let given = self.given.takes(p, compute);
+        if !given {
+            self.tables_ahead(p, compute);
+        }
         // The pass that gave a depth plane what shaders wrote to its twin
         // (`HostList::twin_out`) left the list with state of its own.
         if list.pass_state_left() {
@@ -4697,6 +4721,17 @@ impl State {
             unsafe { list9.RSSetDepthBias(bias[0], bias[1], bias[2]) };
             self.host_depth_bias = Some(bias);
         }
+        // The tables the title's thread found: every stage reads them through the one view.
+        let mut given_made = std::mem::take(&mut self.scratch.given_made);
+        given_made.clear();
+        let mut given_view = None;
+        if given && p.stages.iter().any(|s| s.plan.lists) {
+            given_view = self.given_lists(list, &mut given_made);
+            if given_view.is_none() {
+                return false;
+            }
+        }
+        self.scratch.given_made = given_made;
         for stage in &p.stages {
             let t = stage.translated();
             let plan = &stage.plan;
@@ -4728,7 +4763,10 @@ impl State {
             // its view tables through lists (`t<SLOT_TABLES>`).
             let mut made = std::mem::take(&mut self.scratch.made);
             made.clear();
-            let list_view = if plan.lists {
+            let list_view = if given {
+                made.extend_from_slice(&self.scratch.given_made);
+                given_view.filter(|_| plan.lists)
+            } else if plan.lists {
                 match self.table_lists(list, t, plan, compute, &mut made) {
                     Some(view) => Some(view),
                     None => {
@@ -4784,9 +4822,13 @@ impl State {
             let mut promoted = std::mem::take(&mut self.scratch.promoted);
             promoted.clear();
             for place in &t.host.promoted_cbvs {
-                let Some((gpu, early)) = self
-                    .promoted(list, compute, place)
-                    .or_else(|| crate::shadow::zeros().map(|gpu| (gpu, 0)))
+                let found = if given {
+                    self.promoted_next(list, place)
+                } else {
+                    self.promoted(list, compute, place)
+                };
+                let Some((gpu, early)) =
+                    found.or_else(|| crate::shadow::zeros().map(|gpu| (gpu, 0)))
                 else {
                     return false;
                 };
@@ -8639,15 +8681,18 @@ impl State {
         heap: &crate::descriptor::host::HostHeap,
     ) -> u32 {
         let k = entry as usize;
-        let word = self
-            .scratch
-            .starts
-            .iter()
-            .find(|p| p.slot == slot && k < p.len)
-            .and_then(|p| match p.source {
-                Source::Table(at) => self.built_ref(compute, at).words.get(k).copied(),
-                Source::Own(start) => self.scratch.words.get(start + k).copied(),
-            });
+        let word = if self.given.on {
+            self.given.word(slot, k)
+        } else {
+            self.scratch
+                .starts
+                .iter()
+                .find(|p| p.slot == slot && k < p.len)
+                .and_then(|p| match p.source {
+                    Source::Table(at) => self.built_ref(compute, at).words.get(k).copied(),
+                    Source::Own(start) => self.scratch.words.get(start + k).copied(),
+                })
+        };
         word.filter(|&w| w < heap.slots())
             .unwrap_or_else(|| heap.title_null())
     }

@@ -47,7 +47,7 @@ impl Table<'_> {
 /// What a word shows, for [`Seen`]: its staged slot, the kind its entry is read as, whether it is
 /// a texture.
 #[inline(always)]
-fn shown(word: u32) -> (u32, ResourceType, bool) {
+pub(super) fn shown(word: u32) -> (u32, ResourceType, bool) {
     let kind = if word & fillwords::UAV != 0 {
         ResourceType::Uav
     } else {
@@ -261,7 +261,7 @@ impl State {
     /// Notes staged slot `index` as named by the state's lists: whether a view stands there. The
     /// view's use is noted at the list's first use of the slot (`stage::taken_at`).
     #[inline]
-    fn names_slot(&mut self, index: u32) -> bool {
+    pub(super) fn names_slot(&mut self, index: u32) -> bool {
         let Some(n) = crate::descriptor::stage::numbered(index) else {
             return false;
         };
@@ -308,14 +308,24 @@ impl State {
         Some(false)
     }
 
-    /// The memory of the view at staged slot `index`, number `n`, made readable for `kind`.
+    /// The memory of the view at staged slot `index`, number `n`, made readable for `kind`: whether
+    /// that stands for the draws after this one (a slot with no view has nothing to stand).
     #[inline(never)]
-    fn ready_by_slot(&mut self, list: &HostList, index: u32, n: usize, kind: ResourceType) {
-        if let Some(taken) = crate::descriptor::stage::taken_at(index)
-            && let Some(steady) = readable(list, kind, taken.view(), Some(&taken))
-        {
+    pub(super) fn ready_by_slot(
+        &mut self,
+        list: &HostList,
+        index: u32,
+        n: usize,
+        kind: ResourceType,
+    ) -> bool {
+        let Some(taken) = crate::descriptor::stage::taken_at(index) else {
+            return true;
+        };
+        let steady = readable(list, kind, taken.view(), Some(&taken));
+        if let Some(steady) = steady {
             self.seen.made_ready(list, n, steady);
         }
+        steady.is_some()
     }
 
     /// Finds the entry `built.asks[i]` from its record, with its memory made readable if `read`:

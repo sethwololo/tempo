@@ -10,7 +10,7 @@
 //! `recorder.rs`), for the build [`super::functions::BUILD`].
 
 use super::calls::Engine;
-use super::context::{Context, Pipe, read};
+use super::context::{Context, Pipe, bits, read};
 use crate::core::TitleAddress;
 
 /// Places in a context: what is bound to each slot, and how many bytes a slot has that nobody has
@@ -48,7 +48,8 @@ pub struct Line {
 }
 
 impl Line {
-    fn of(word: u32) -> Line {
+    /// The line a layout's word stands for.
+    pub fn of(word: u32) -> Line {
         Line {
             slot: (word & 0x7FF) as u16,
             entry: ((word >> 11 & 0x7FE0) / 32) as u16,
@@ -223,12 +224,47 @@ impl Bindings {
         self.context.get(self.pipe.values().ready + 8 * i)
     }
 
+    /// Whether `raised` says that table `i` shows something else than it did, for the engine's own
+    /// function that binds a draw's arguments; and that the root views read, those written, and the
+    /// constants do.
+    pub const fn table_raised(raised: u64, i: usize) -> bool {
+        raised & bits::table(i) != 0
+    }
+
+    pub const fn read_raised(raised: u64) -> bool {
+        raised & 1 << 0x24 != 0
+    }
+
+    pub const fn written_raised(raised: u64) -> bool {
+        raised & 1 << 0x25 != 0
+    }
+
+    pub const fn constants_raised(raised: u64) -> bool {
+        raised & 1 << 0x26 != 0
+    }
+
     /// Root constants from the first on: as many dwords as `to` has.
     pub fn constants_into(&self, to: &mut [u32]) {
         let place = self.pipe.values().constants;
         for (i, dword) in to.iter_mut().enumerate() {
             *dword = self.context.get(place + 4 * i);
         }
+    }
+
+    /// The root views of a run ([`Self::read`], [`Self::written`]): the root parameter and the
+    /// address of each, 0 for none.
+    pub fn root_views(&self, written: bool) -> impl Iterator<Item = (u8, u64)> {
+        let values = self.pipe.values();
+        let (run, place) = if written {
+            (self.written, values.written)
+        } else {
+            (self.read, values.read)
+        };
+        let context = self.context;
+        (0..run.count).map(move |i| {
+            let address = context.get(place + 8 * usize::from(i));
+            (run.first.wrapping_add(i), address)
+        })
     }
 
     /// The address a root view names, by the title's root parameter. `None`: the programs have no
@@ -351,6 +387,8 @@ mod tests {
         assert_eq!(constants, [1, 2, 3, 4]);
         let views = [8, 9, 10, 11].map(|p| bindings.root_view(p).map(|a| a.0));
         assert_eq!(views, [Some(0x1000), None, Some(0x2000), None]);
+        let runs = [false, true].map(|w| bindings.root_views(w).collect::<Vec<_>>());
+        assert_eq!(runs, [vec![(8, 0x1000), (9, 0)], vec![(10, 0x2000)]]);
         assert_eq!(Bindings::of(made.context(), Pipe::Async), None);
     }
 

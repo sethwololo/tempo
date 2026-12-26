@@ -802,6 +802,8 @@ pub(crate) struct HostPipeline {
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
     /// The cache lines a bind of it reads (`crate::ahead`).
     pub(crate) lines: crate::ahead::Lines,
+    /// What its programs read of the engine's tables (`crate::native`).
+    pub(crate) native: crate::native::Recipes,
 }
 
 /// How [`with_rect_fallback`] ended.
@@ -1237,6 +1239,7 @@ impl HostPipeline {
                 quad_stage: false,
                 card_name: std::sync::OnceLock::new(),
                 lines: Default::default(),
+                native: Default::default(),
             });
         }
         let Some(g) = g else {
@@ -1327,6 +1330,7 @@ impl HostPipeline {
                 quad_stage: quad_stage.is_some(),
                 card_name: std::sync::OnceLock::new(),
                 lines: Default::default(),
+                native: Default::default(),
             });
         }
 
@@ -1487,6 +1491,7 @@ impl HostPipeline {
             quad_stage: quad_stage.is_some(),
             card_name: std::sync::OnceLock::new(),
             lines: Default::default(),
+            native: Default::default(),
             state: state_text(g, depth_bounds),
         })
     }

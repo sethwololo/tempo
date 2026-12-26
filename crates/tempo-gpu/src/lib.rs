@@ -103,6 +103,7 @@ mod memory;
 pub mod memprobe;
 /// Streamed mip levels on the card, under handles (in the title's memory's place).
 pub mod mips;
+pub mod native;
 #[cfg(feature = "diagnostics")]
 mod nullviews;
 /// `TEMPO_CVV=1`: card memory the CPU maps through NVAPI where Windows offers no GPU upload heaps (larp-dilih 1.2.3, by feng).
