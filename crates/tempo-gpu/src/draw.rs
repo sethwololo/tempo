@@ -438,8 +438,8 @@ pub(crate) struct State {
     /// wrote into it. Boxed: a list is swapped out and back by its pointer
     /// ([`Self::lent`]) at every bind of a table, not moved whole.
     persistent: crate::host::FastMap<u32, Box<Built>>,
-    /// The tables of the draws as the title's thread found them ([`given`]).
-    given: given::Given,
+    /// The tables of the draws, and of the dispatches, as the title's thread found them ([`given`]).
+    given: [given::Given; 2],
     /// Recycled [`Built`] allocations for [`State::persistent`], capped so
     /// idle lists do not retain per-table scratch buffers indefinitely.
     /// Boxed, as the map holds them.
@@ -3077,7 +3077,7 @@ impl State {
         }
         *hud_radar_group = 0;
         *given_live = 0;
-        given.clear();
+        given.iter_mut().for_each(given::Given::clear);
         *pipeline = 0;
         *heaps = [0; 2];
         graphics.reuse();
@@ -3426,9 +3426,7 @@ impl State {
         noted: Option<u64>,
     ) {
         self.bind_dirty = [true; 2];
-        if !compute {
-            self.given.end();
-        }
+        self.given[usize::from(compute)].end();
         let slots = &mut self.table_slots[usize::from(compute)];
         let s = slot as usize;
         if slots.len() <= s {
@@ -4746,11 +4744,11 @@ impl State {
             clean.then(|| crate::tparts::part(crate::tparts::BIND_CLEAN))
         });
         let _zone = tempo_tracy::zone_fine!("draw: bind (pipeline, roots, tables)");
-        let given = self.given.takes(p, compute);
+        let given = self.given[usize::from(compute)].takes(p);
         if !given {
             self.tables_ahead(p, compute);
         }
-        if given && let Some(plan) = self.given.plan() {
+        if given && let Some(plan) = self.given[usize::from(compute)].plan() {
             self.host_objects(
                 list,
                 p,
@@ -4758,7 +4756,7 @@ impl State {
                 (plan.pipeline, plan.root),
                 plan.depth_bias,
             );
-            return self.bind_by(list, plan);
+            return self.bind_by(list, plan, compute);
         }
         let objects = (p.pso.as_raw() as usize, p.root.as_raw() as usize);
         self.host_objects(list, p, compute, objects, p.depth_bias);
@@ -4767,11 +4765,11 @@ impl State {
         given_made.clear();
         let mut given_view = None;
         if given && p.stages.iter().any(|s| s.plan.lists) {
-            let Some((_, view)) = self.given_lists(list) else {
+            let Some((_, view)) = self.given_lists(list, compute) else {
                 return false;
             };
             given_view = Some(view);
-            self.given.made(&mut given_made);
+            self.given[usize::from(compute)].made(&mut given_made);
         }
         self.scratch.given_made = given_made;
         for stage in &p.stages {
@@ -4865,7 +4863,7 @@ impl State {
             promoted.clear();
             for place in &t.host.promoted_cbvs {
                 let found = if given {
-                    self.promoted_next(list)
+                    self.promoted_next(list, compute)
                 } else {
                     self.promoted(list, compute, place)
                 };
@@ -8724,8 +8722,9 @@ impl State {
         heap: &crate::descriptor::host::HostHeap,
     ) -> u32 {
         let k = entry as usize;
-        let word = if self.given.on {
-            self.given.word(slot, k)
+        let given = &self.given[usize::from(compute)];
+        let word = if given.on {
+            given.word(slot, k)
         } else {
             self.scratch
                 .starts

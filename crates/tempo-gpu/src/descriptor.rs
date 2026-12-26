@@ -1473,10 +1473,18 @@ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) 
     let _writing = writing(handle);
     match carried {
         Some([a, b, c, d, e]) => {
-            // SAFETY: the handle is a view's descriptor slot, 32 bytes.
+            use core::arch::x86_64::{__m128i, _mm_storeu_si128};
+            let head = [VIEW_TAG, i, generation, a];
+            // SAFETY: the handle is a view's descriptor slot, 32 bytes. (The head is one store:
+            // [`head`] reads it by one load.)
             unsafe {
-                (handle as *mut [u32; 8]).write_unaligned([VIEW_TAG, i, generation, a, b, c, d, e])
-            };
+                let to = handle as *mut __m128i;
+                _mm_storeu_si128(
+                    to.add(1),
+                    std::mem::transmute::<[u32; 4], __m128i>([b, c, d, e]),
+                );
+                _mm_storeu_si128(to, std::mem::transmute::<[u32; 4], __m128i>(head));
+            }
         }
         // SAFETY: the handle is a descriptor slot, at least 16 bytes.
         None => unsafe { (handle as *mut [u32; 3]).write_unaligned([VIEW_TAG, i, generation]) },
@@ -1892,6 +1900,43 @@ pub(crate) fn filled_record(handle: u64) -> Filled {
 /// The record at `handle`, which another thread may write now ([`Stripe`]).
 pub(crate) fn shared_record(handle: u64) -> Filled {
     filled(Record::of(read_whole(handle, 32, || read_slot(handle))))
+}
+
+/// What the first 16 bytes of a record say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Head {
+    /// No view.
+    Nothing,
+    /// A constant buffer view: its address and size.
+    Constants(u64, u32),
+    /// The view of the table's entry, of this generation.
+    View(u32, u32),
+    /// The view is named by the bytes that follow, too ([`shared_record`]).
+    More,
+}
+
+/// The head of the record at `handle`, which another thread may write now: every write of a head is
+/// one store ([`write_words`]; the title's own copies are of 32 bytes), and this is one load, so no
+/// stripe is looked at. (An aligned access of 16 bytes is one access on every processor with AVX.)
+#[inline(always)]
+pub(crate) fn head(handle: u64) -> Head {
+    if !handle.is_multiple_of(16) {
+        return Head::More;
+    }
+    // SAFETY: a record of the title's or of ours, 32 bytes; aligned as was just seen.
+    let [tag, i, generation, _]: [u32; 4] =
+        unsafe { std::mem::transmute(core::arch::x86_64::_mm_load_si128(handle as *const _)) };
+    if tag != VIEW_TAG {
+        return Head::Nothing;
+    }
+    match generation >> KIND_SHIFT {
+        0 => Head::View(i, generation),
+        CONSTANT => match constant_of(i, generation) {
+            View::Constant(address, size) => Head::Constants(address, size),
+            _ => Head::Nothing,
+        },
+        _ => Head::More,
+    }
 }
 
 #[inline(always)]

@@ -181,13 +181,7 @@ pub(crate) fn told(record: crate::descriptor::Filled, fed: (u64, u64), class: u3
     use crate::descriptor::Filled;
     let word = match record {
         Filled::Nothing => NULL,
-        Filled::Constants(address, size) => {
-            if address == 0 || size == 0 {
-                NULL_CONSTANTS
-            } else {
-                place(fed, address, size).map_or(ASK | class, |units| PLACE | units)
-            }
-        }
+        Filled::Constants(address, size) => constants(fed, address, size, class),
         Filled::View(r) => {
             if let Some((address, len)) = stage::carried_bytes(&r) {
                 let word = place(fed, address, len)
@@ -195,18 +189,46 @@ pub(crate) fn told(record: crate::descriptor::Filled, fed: (u64, u64), class: u3
                     .map_or(ASK | class, |units| PLACE | BYTES | units);
                 return (word, true);
             }
-            return stage::quick(&r).map_or((ASK | class, true), |q| {
-                let word = staged(q.index, q.texture, class);
-                let mut told = if q.plain { PLAIN } else { 0 };
-                told |= if q.noted { NOTED } else { 0 };
-                if class != crate::tablefill::SRV || !is_staged(word) {
-                    told = 0;
-                }
-                (word | told, !q.carried)
-            });
+            return stage::quick(&r).map_or((ASK | class, true), |q| (kept(q, class), !q.carried));
         }
     };
     (word, true)
+}
+
+#[inline(always)]
+fn constants(fed: (u64, u64), address: u64, size: u32, class: u32) -> u32 {
+    if address == 0 || size == 0 {
+        NULL_CONSTANTS
+    } else {
+        place(fed, address, size).map_or(ASK | class, |units| PLACE | units)
+    }
+}
+
+/// [`told`]'s word of a view that has a staged slot.
+#[inline(always)]
+fn kept(q: stage::Quick, class: u32) -> u32 {
+    let word = staged(q.index, q.texture, class);
+    let mut told = if q.plain { PLAIN } else { 0 };
+    told |= if q.noted { NOTED } else { 0 };
+    if class != crate::tablefill::SRV || !is_staged(word) {
+        told = 0;
+    }
+    word | told
+}
+
+/// [`told`]'s word of the record at `handle`, which another thread may write now: by the record's
+/// first 16 bytes, one load, where those say all of it.
+#[inline(always)]
+pub(crate) fn shared(handle: u64, fed: (u64, u64), class: u32) -> u32 {
+    use crate::descriptor::{Head, head};
+    match head(handle) {
+        Head::Nothing => NULL,
+        Head::Constants(address, size) => constants(fed, address, size, class),
+        Head::View(i, generation) => {
+            stage::of_entry(i, generation).map_or(ASK | class, |q| kept(q, class))
+        }
+        Head::More => told(crate::descriptor::shared_record(handle), fed, class).0,
+    }
 }
 
 /// The title address the given word `word`, a [`PLACE`], names.

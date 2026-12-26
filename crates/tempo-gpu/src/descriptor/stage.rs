@@ -1344,17 +1344,7 @@ pub(crate) struct Quick {
 /// is live in the order of lists ([`Live`]).
 pub(crate) fn quick(r: &Record) -> Option<Quick> {
     match r.generation >> KIND_SHIFT {
-        0 => {
-            let key = TABLE.key(r.i)?;
-            let flags = (key >> 32) as u32;
-            answers(key, r.generation).then_some(Quick {
-                index: key as u32 & !NOTED,
-                texture: flags & TEXTURE != 0,
-                carried: false,
-                plain: flags & PLAIN != 0,
-                noted: key as u32 & NOTED != 0,
-            })
-        }
+        0 => of_entry(r.i, r.generation),
         PLACED | MIP => {
             if r.generation >> KIND_SHIFT == PLACED
                 && let Some(c) = carried(r)
@@ -1377,18 +1367,28 @@ pub(crate) fn quick(r: &Record) -> Option<Quick> {
                     noted: kept.noted != 0,
                 });
             };
-            let key = PLACED_TABLE.key(i)?;
-            let flags = (key >> 32) as u32;
-            answers(key, generation).then_some(Quick {
-                index: key as u32 & !NOTED,
-                texture: flags & TEXTURE != 0,
-                carried: false,
-                plain: flags & PLAIN != 0,
-                noted: key as u32 & NOTED != 0,
-            })
+            by_key(PLACED_TABLE.key(i)?, generation)
         }
         _ => None,
     }
+}
+
+/// [`quick`] of a record that names entry `i` of the table, of `generation`.
+#[inline(always)]
+pub(crate) fn of_entry(i: u32, generation: u32) -> Option<Quick> {
+    by_key(TABLE.key(i)?, generation)
+}
+
+#[inline(always)]
+fn by_key(key: u64, generation: u32) -> Option<Quick> {
+    let flags = (key >> 32) as u32;
+    answers(key, generation).then_some(Quick {
+        index: key as u32 & !NOTED,
+        texture: flags & TEXTURE != 0,
+        carried: false,
+        plain: flags & PLAIN != 0,
+        noted: key as u32 & NOTED != 0,
+    })
 }
 
 /// The view at staged slot `index`, which [`quick`] gave for a record while a list was live whose
@@ -2208,9 +2208,9 @@ pub(crate) fn noted_object<'a>(slot: u32) -> Option<&'a Arc<crate::bufobj::Objec
 #[inline]
 pub(crate) fn word_used(index: u32, mark: u8) {
     let at = || heap()?.lately.get(numbered(index)?);
-    // (A line of 64 slots many threads read: written once a frame.)
+    // (A line of 64 slots that many threads read: written once in two frames.)
     if let Some(at) = at()
-        && at.load(Relaxed) != mark
+        && mark.wrapping_sub(at.load(Relaxed)) >= 2
     {
         at.store(mark, Relaxed);
     }

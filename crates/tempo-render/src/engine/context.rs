@@ -46,6 +46,9 @@ mod at {
     pub const TARGETS_COUNT: usize = 0x1_268C;
     pub const PIPELINE_WAIT: usize = 0x1_26E2;
     pub const PIPELINE_SET: usize = 0x3_2148;
+    /// Where each table of a dispatch that was bound last lies, 0: it is to be made again; in a
+    /// graphics context, in a compute queue's.
+    pub const DISPATCH_TABLES: [usize; 2] = [0x4_79E0, 0x3_1D00];
 }
 
 /// Bits a pass raises for what it changed.
@@ -59,6 +62,9 @@ pub mod bits {
     pub const PIPELINE: u64 = 0x80FD_0000;
     /// Somebody wants to be called before the work.
     pub const CALL_BACK: u64 = 0x300_0000_0000;
+
+    /// The tables bound are to be bound again, as they are.
+    pub const TABLES_AGAIN: u64 = 0x2_0000;
 
     /// What table `i` shows is another.
     pub const fn table(i: usize) -> u64 {
@@ -234,6 +240,45 @@ impl Context {
             raise(SETS[1 - own], bits::OF_BOTH);
         }
         Raised { all, before }
+    }
+
+    /// The word of raised bits that the engine's own function for a dispatch's arguments goes by.
+    fn dispatch_bits(pipe: Pipe) -> usize {
+        match pipe {
+            Pipe::Async => at::RAISED,
+            _ => at::FOR_DISPATCHES,
+        }
+    }
+
+    /// The tables of `pipe`'s dispatches that show something else than when
+    /// [`Self::forget_tables`] was last called, a bit each: those raised, and those the engine's own
+    /// function has bound since.
+    pub fn dispatch_tables_changed(self, pipe: Pipe) -> u32 {
+        let raised: u64 = self.get(Self::dispatch_bits(pipe));
+        let bound: [u64; 4] = self.get(at::DISPATCH_TABLES[usize::from(pipe == Pipe::Async)]);
+        (0..4)
+            .filter(|&i| raised & bits::table(i) != 0 || bound[i] != 0)
+            .fold(0, |all, i| all | 1 << i)
+    }
+
+    /// The engine's own function for a dispatch's arguments leaves the tables alone when it is next
+    /// called: they are bound. [`Self::forget_tables`] is to follow it.
+    pub fn leave_tables(self, pipe: Pipe) {
+        let place = Self::dispatch_bits(pipe);
+        let tables = (0..4).fold(bits::TABLES_AGAIN, |all, i| all | bits::table(i));
+        self.put(place, self.get::<u64>(place) & !tables);
+        self.put(
+            at::DISPATCH_TABLES[usize::from(pipe == Pipe::Async)],
+            [1u64; 4],
+        );
+    }
+
+    /// The engine has no table for `pipe`'s dispatches: its own function makes those it needs.
+    pub fn forget_tables(self, pipe: Pipe) {
+        self.put(
+            at::DISPATCH_TABLES[usize::from(pipe == Pipe::Async)],
+            [0u64; 4],
+        );
     }
 
     /// Some passes put the last of their state in only when work comes: the engine calls them.
@@ -510,6 +555,28 @@ pub(super) mod tests {
         );
         assert_eq!(context.take_raised(Pipe::Async), Raised::default());
         assert_eq!(context.get::<u64>(at::FOR_DISPATCHES), 9);
+    }
+
+    #[test]
+    fn a_dispatchs_tables_are_found_again_when_raised_or_bound_by_the_engine() {
+        for (pipe, raised) in [
+            (Pipe::Dispatches, at::FOR_DISPATCHES),
+            (Pipe::Async, at::RAISED),
+        ] {
+            let others = 7u64 << 0x24;
+            let all = bits::table(1) | bits::TABLES_AGAIN | others;
+            let mut made = Made::new().with(raised, all);
+            let context = made.context();
+            assert_eq!(context.dispatch_tables_changed(pipe), 0b10);
+            context.leave_tables(pipe);
+            assert_eq!(context.get::<u64>(raised), others);
+            // (The engine's function runs here, and binds none.)
+            context.forget_tables(pipe);
+            assert_eq!(context.dispatch_tables_changed(pipe), 0);
+            let second = at::DISPATCH_TABLES[usize::from(pipe == Pipe::Async)] + 16;
+            context.put(second, 0x7000u64);
+            assert_eq!(context.dispatch_tables_changed(pipe), 0b100);
+        }
     }
 
     #[test]

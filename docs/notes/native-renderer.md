@@ -166,16 +166,34 @@ engine's.
 | | Ours | What it saves |
 |---|---|---|
 | A draw's arguments (`0x3_2130`) | `apps/tempo/src/native.rs`, `tempo_gpu::native` | no table of views is written, read back and looked up: the words a pipeline's programs read are found from what the engine has bound |
+| A dispatch's arguments, of a graphics context (`0x248_C2A0`) and of an asynchronous one (`0x248_C6B0`) | the same | the same |
 
 What the engine does there: a table is filled again when one of its bits is raised or a pipeline with
 another layout is set, 32 bytes an entry, whether the programs read the entry or not. All ten draws go
-through it. Source: observed, the title's code read, 2026-12-25.
+through it. A dispatch's works alike, with bits of its own: where one of them is raised, or the four
+addresses at `0x4_79E0` of the context (`0x3_1D00` of an asynchronous one) are not nought, the tables
+are bound again. Nothing else reads these addresses but the beginning of a list, which clears them; ours
+clears them too, so that the engine binds what a later dispatch of its own needs. Source: observed, the title's
+code read, 2026-12-25.
+
+What has to be remembered between two draws, and what may not be:
+
+- The record of a view the engine makes for one draw lies where the last one of its slot lay. So a word is
+  known by the entry of a table, for as long as the table shows the same, and never by the address of its
+  record.
+- A third of the tables of dispatches are read again because the pipeline changed and not the table:
+  only the entries that the last ones did not read are looked for.
 
 Measured 2026-12-25 on a street in the rain, 9,300 to 9,500 draws a frame, 1920x1080, 12 logical
 processors of a Ryzen 7 9800X3D with an RTX 4090, runs in turn: 64.5 and 65.1 fps with it, 62.8 and 62.5
 without; the threads that record the host's lists 184 and 185 million cycles a frame against 203 and 203.
 Of 9,500 draws some 200 are left to the engine's function: half by a quad mask, half recorded into lists
 whose calls are not written down.
+
+With the dispatches, the same night, on the same street at 16:00 for 66 seconds, the switch turned on and off
+every second (`TEMPO_AB=TEMPO_NATIVE:0.8:0.2`, 17 quartets, 9,680 draws and some 2,700 dispatches a frame): a
+frame takes 16.68 ms without and 0.82 ms less with it (0.75 to 0.91, less in all 17), and 11.0 ms less of
+193 ms of processor time.
 
 ## What must hold
 

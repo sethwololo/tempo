@@ -1,6 +1,6 @@
-//! A draw's tables as the title's thread found them (`crate::native`), put before the host: the
-//! words its programs read copied into the host list's scratch memory, the views they name made
-//! readable, and the few entries that were left to be found from their records.
+//! The tables of a draw or a dispatch as the title's thread found them (`crate::native`), put before
+//! the host: the words its programs read copied into the host list's scratch memory, the views they
+//! name made readable, and the few entries that were left to be found from their records.
 //!
 //! A bind takes them in place of [`State::table_lists`] and [`State::promoted`]; the rest of it is
 //! the same.
@@ -10,7 +10,7 @@ use crate::fillwords;
 use crate::native::plan::{DWORDS, Plan, Step};
 use crate::native::{self, Asked, Late, Span, TABLES, Tables};
 
-/// The tables written down last, and what the host list has of them.
+/// The tables written down last for draws, or for dispatches, and what the host list has of them.
 #[derive(Default)]
 pub(super) struct Given {
     /// The host pipeline they are for, by its address; 0: the title's own tables are bound.
@@ -20,7 +20,7 @@ pub(super) struct Given {
     from: usize,
     at: usize,
     lists: [List; TABLES],
-    /// The bound views of the draw that goes on: each one's card address and the rows it begins
+    /// The bound views of the work that goes on: each one's card address and the rows it begins
     /// early by.
     bound: Vec<(u64, u8)>,
     /// Of the bind that goes on: whether it takes its tables from here, and the next of the bound
@@ -82,8 +82,8 @@ impl Given {
 
     /// Whether a bind of `p`, which begins, takes its tables from those the title's thread found.
     #[inline]
-    pub(super) fn takes(&mut self, p: &HostPipeline, compute: bool) -> bool {
-        self.on = !compute && self.host == std::ptr::from_ref(p) as usize;
+    pub(super) fn takes(&mut self, p: &HostPipeline) -> bool {
+        self.on = self.host == std::ptr::from_ref(p) as usize;
         self.next = 0;
         self.on
     }
@@ -118,7 +118,7 @@ impl Given {
 }
 
 impl State {
-    /// The tables written down at `at` of `from` are the next draws'.
+    /// The tables written down at `at` of `from` are the next draws' or dispatches'.
     ///
     /// # Safety
     /// `from` stands, and is not written, until [`State::tables_end`].
@@ -132,7 +132,7 @@ impl State {
             coming.ask();
         }
         self.bind_dirty = [true; 2];
-        let given = &mut self.given;
+        let given = &mut self.given[usize::from(resolved.compute)];
         given.host = resolved.host;
         given.from = std::ptr::from_ref(from) as usize;
         given.at = at;
@@ -153,16 +153,17 @@ impl State {
         }
     }
 
-    /// The notes whose tables are the draws' have run.
+    /// The notes whose tables are the next work's have run.
     pub(crate) fn tables_end(&mut self) {
-        self.given.clear();
+        self.given.iter_mut().for_each(Given::clear);
     }
 
-    /// The lists of the draw's tables in `list`'s scratch memory, with all they name ready to be
-    /// read: the view heap, and the view of the chunk they lie in there. None: the draw is dropped.
+    /// The lists of the next work's tables in `list`'s scratch memory, with all they name ready to be
+    /// read: the view heap, and the view of the chunk they lie in there. None: the work is dropped.
     pub(super) fn given_lists<'h>(
         &mut self,
         list: &HostList,
+        compute: bool,
     ) -> Option<(
         &'h crate::descriptor::host::HostHeap,
         D3D12_GPU_DESCRIPTOR_HANDLE,
@@ -200,27 +201,30 @@ impl State {
             objects: self.seen.objects_emptied,
         };
         let on = (self.part, list.id());
+        let c = usize::from(compute);
         for i in 0..TABLES {
-            let l = &self.given.lists[i];
+            let l = &self.given[c].lists[i];
             if !l.used || (l.on == on && l.counts == now && !l.restless) {
                 continue;
             }
-            let mut l = std::mem::take(&mut self.given.lists[i]);
-            let ready = self.list_ready(list, (host, heap_key), &mut l, now, on);
-            self.given.lists[i] = l;
+            let from = self.given[c].from();
+            let mut l = std::mem::take(&mut self.given[c].lists[i]);
+            let ready = self.list_ready(list, from, (host, heap_key), &mut l, now, on);
+            self.given[c].lists[i] = l;
             ready?;
         }
-        let chunk = self.lists_placed(list, heap_key, host)?;
+        let chunk = self.lists_placed(list, c, heap_key, host)?;
         let view = *self.list_views.get(&(heap_key, chunk))?;
         Some((host, host.gpu_handle(view)))
     }
 
-    /// A draw with the pipeline of `plan`, whose tables are the last written down: all the host's
-    /// list needs of it but what its draw call reads. In place of the stages' loop of
-    /// [`State::bind`]. False: the draw is dropped.
-    pub(super) fn bind_by(&mut self, list: &HostList, plan: &Plan) -> bool {
+    /// Work with the pipeline of `plan`, whose tables are the last written down: all the host's list
+    /// needs of it but what the draw call itself reads. In place of the stages' loop of
+    /// [`State::bind`]. False: the work is dropped.
+    pub(super) fn bind_by(&mut self, list: &HostList, plan: &Plan, compute: bool) -> bool {
+        let c = usize::from(compute);
         let lists = if plan.lists {
-            let lists = self.given_lists(list);
+            let lists = self.given_lists(list, compute);
             if lists.is_none() {
                 return false;
             }
@@ -229,7 +233,7 @@ impl State {
             hold_fed(list);
             None
         };
-        if !self.views_bound(list) {
+        if !self.views_bound(list, c) {
             return false;
         }
         let entry = |given: &Given, table: u8, k: u16| {
@@ -248,7 +252,8 @@ impl State {
                     dword,
                     count,
                 } => {
-                    let Some(Root::Constants(c)) = self.graphics.get(usize::from(slot)) else {
+                    let Some(Root::Constants(c)) = self.roots_ref(compute).get(usize::from(slot))
+                    else {
                         continue;
                     };
                     let (to, dword) = (usize::from(to), usize::from(dword));
@@ -258,18 +263,22 @@ impl State {
                     }
                 }
                 Step::List { to, table } => {
-                    let at = self.given.lists[usize::from(table)].at;
+                    let at = self.given[c].lists[usize::from(table)].at;
                     values[usize::from(to)] = at.map_or(0, |at| (at.1 * 8) as u32);
                 }
                 Step::Early { to, at, shift } => {
-                    let early = self.given.bound.get(usize::from(at)).map_or(0, |b| b.1);
+                    let early = self.given[c].bound.get(usize::from(at)).map_or(0, |b| b.1);
                     values[usize::from(to)] |= u32::from(early) << shift;
                 }
                 Step::Past { to, slot } => {
-                    values[usize::from(to)] =
-                        view_bias(&self.graphics, &self.upload_blocks, slot, |a| {
-                            self.memo.find(a, 1, Asker::ViewBias)
-                        });
+                    let roots = if compute {
+                        &self.compute
+                    } else {
+                        &self.graphics
+                    };
+                    values[usize::from(to)] = view_bias(roots, &self.upload_blocks, slot, |a| {
+                        self.memo.find(a, 1, Asker::ViewBias)
+                    });
                 }
                 Step::Slot {
                     to,
@@ -277,12 +286,12 @@ impl State {
                     entry: k,
                 } => {
                     values[usize::from(to)] =
-                        entry(&self.given, table, k).map_or(0, |(_, index)| index);
+                        entry(&self.given[c], table, k).map_or(0, |(_, index)| index);
                 }
                 Step::Constants { param, count } => {
                     let values = &mut values[..usize::from(count)];
                     // SAFETY: an open list; the values cover the parameter.
-                    unsafe { self.sent.constants(list, false, param.into(), values) };
+                    unsafe { self.sent.constants(list, compute, param.into(), values) };
                     values.fill(0);
                 }
                 Step::Lists { param } => {
@@ -291,7 +300,7 @@ impl State {
                         // holds the chunk.
                         unsafe {
                             self.sent
-                                .set(list, false, param.into(), Arg::Table, view.ptr)
+                                .set(list, compute, param.into(), Arg::Table, view.ptr)
                         };
                     }
                 }
@@ -304,58 +313,59 @@ impl State {
                     };
                     if let Some(gpu) = by_slot {
                         // SAFETY: an open list, which holds the heap whose table this is.
-                        unsafe { self.sent.set(list, false, param.into(), Arg::Srv, gpu) };
+                        unsafe { self.sent.set(list, compute, param.into(), Arg::Srv, gpu) };
                     }
                 }
                 Step::Bound { param, at } => {
-                    let Some(&(gpu, _)) = self.given.bound.get(usize::from(at)) else {
+                    let Some(&(gpu, _)) = self.given[c].bound.get(usize::from(at)) else {
                         return false;
                     };
                     // SAFETY: an open list; the address is in a buffer the list holds, or in the
                     // buffer of zeros, which lives as long as the process.
-                    unsafe { self.sent.set(list, false, param.into(), Arg::Cbv, gpu) };
+                    unsafe { self.sent.set(list, compute, param.into(), Arg::Cbv, gpu) };
                 }
                 Step::View {
                     param,
                     table,
                     entry: k,
                 } => {
-                    let Some((host, index)) = entry(&self.given, table, k) else {
+                    let Some((host, index)) = entry(&self.given[c], table, k) else {
                         return false;
                     };
                     let view = host.gpu_handle(index).ptr;
                     // SAFETY: an open list; the slot is in the bound view heap.
-                    unsafe { self.sent.set(list, false, param.into(), Arg::Table, view) };
+                    unsafe { self.sent.set(list, compute, param.into(), Arg::Table, view) };
                 }
                 Step::Read { param, slot, early } => {
-                    let gpu = match self.graphics.get(usize::from(slot)) {
+                    let gpu = match self.roots_ref(compute).get(usize::from(slot)) {
                         Some(&Root::View(address, size)) => {
                             self.root_srv(list, address, size, early)
                         }
                         // (Left unset it is undefined: zeros.)
                         _ => None,
                     };
-                    if !root_srv_at(&mut self.sent, list, gpu, param.into(), false) {
+                    if !root_srv_at(&mut self.sent, list, gpu, param.into(), compute) {
                         return false;
                     }
                 }
                 Step::Uniform { param, slot } => {
-                    let Some(&Root::View(address, size)) = self.graphics.get(usize::from(slot))
+                    let Some(&Root::View(address, size)) =
+                        self.roots_ref(compute).get(usize::from(slot))
                     else {
                         continue;
                     };
-                    self.root_cbv(list, address, size, param.into(), false);
+                    self.root_cbv(list, address, size, param.into(), compute);
                 }
                 Step::Written {
                     param,
                     slot,
                     stores,
                 } => {
-                    let address = match self.graphics.get(usize::from(slot)) {
+                    let address = match self.roots_ref(compute).get(usize::from(slot)) {
                         Some(&Root::View(address, _)) => Some(address),
                         _ => None,
                     };
-                    if !self.root_uav(list, address, param.into(), false, stores) {
+                    if !self.root_uav(list, address, param.into(), compute, stores) {
                         return false;
                     }
                 }
@@ -364,11 +374,11 @@ impl State {
         true
     }
 
-    /// Where the pipeline's bound views lie for this draw, into [`Given::bound`]. False: the draw
-    /// is dropped.
-    fn views_bound(&mut self, list: &HostList) -> bool {
-        self.given.bound.clear();
-        for bound in self.given.from().bound(self.given.at) {
+    /// Where the pipeline's bound views lie for this work, into [`Given::bound`]. False: it is
+    /// dropped.
+    fn views_bound(&mut self, list: &HostList, c: usize) -> bool {
+        self.given[c].bound.clear();
+        for bound in self.given[c].from().bound(self.given[c].at) {
             let at = match bound {
                 Ok(at) => Some(at),
                 Err(late) => self.bound_late(list, late),
@@ -376,7 +386,7 @@ impl State {
             let Some(at) = at.or_else(|| crate::shadow::zeros().map(|gpu| (gpu, 0))) else {
                 return false;
             };
-            self.given.bound.push(at);
+            self.given[c].bound.push(at);
         }
         true
     }
@@ -385,10 +395,12 @@ impl State {
         self.promoted_of(list, late.record.as_ptr() as u64, &late.place)
     }
 
-    /// What `l` names made ready to be read in `list`, and the entries it was left with found.
+    /// What `l`, of the tables of `from`, names made ready to be read in `list`, and the entries it
+    /// was left with found.
     fn list_ready(
         &mut self,
         list: &HostList,
+        from: &Tables,
         (host, heap_key): (&crate::descriptor::host::HostHeap, usize),
         l: &mut List,
         now: Counts,
@@ -401,7 +413,7 @@ impl State {
             l.asked.iter_mut().for_each(|a| a.found = None);
         }
         l.restless = false;
-        for &word in l.reads.of(&self.given.from().words) {
+        for &word in l.reads.of(&from.words) {
             let (index, kind, texture) = by_words::shown(word);
             let Some(n) = crate::descriptor::stage::numbered(index) else {
                 continue;
@@ -471,26 +483,27 @@ impl State {
         Some(())
     }
 
-    /// The draw's lists put into one chunk of `list`'s scratch memory, where they are not there
+    /// The work's lists put into one chunk of `list`'s scratch memory, where they are not there
     /// already: the chunk.
     fn lists_placed(
         &mut self,
         list: &HostList,
+        c: usize,
         heap_key: usize,
         host: &crate::descriptor::host::HostHeap,
     ) -> Option<usize> {
         fn lies(l: &List) -> Option<usize> {
             l.at.map(|at| at.0)
         }
-        let from = self.given.from();
-        let mut used = self.given.lists.iter().filter(|l| l.used);
+        let from = self.given[c].from();
+        let mut used = self.given[c].lists.iter().filter(|l| l.used);
         let mut chunk = used.next().and_then(lies).filter(|_| {
-            let mut lists = self.given.lists.iter();
+            let mut lists = self.given[c].lists.iter();
             lists.all(|l| !l.used || l.at.is_some())
         });
         // (Those that lie nowhere yet; then, if that was in the list's next chunk, the others.)
         for _ in 0..3 {
-            let lists = &self.given.lists;
+            let lists = &self.given[c].lists;
             let which: [bool; TABLES] = std::array::from_fn(|i| {
                 lists[i].used
                     && match chunk {
@@ -511,7 +524,7 @@ impl State {
             }
             let mut at = 0;
             for i in of_them() {
-                let l = &mut self.given.lists[i];
+                let l = &mut self.given[c].lists[i];
                 let words = l.words(from);
                 // SAFETY: room for `all` words at `to`, of the list's scratch memory, which nothing
                 // else writes; `at` and this list's length are within it.
@@ -524,19 +537,16 @@ impl State {
             }
             chunk = Some(into);
         }
-        let mut used = self.given.lists.iter().filter(|l| l.used);
+        let mut used = self.given[c].lists.iter().filter(|l| l.used);
         chunk.filter(|_| used.all(|l| lies(l) == chunk))
     }
 
     /// Where the next constant buffer that a program reads through a root view of its own is bound
     /// ([`State::promoted`]).
-    pub(super) fn promoted_next(&mut self, list: &HostList) -> Option<(u64, u8)> {
-        let next = self
-            .given
-            .from()
-            .bound(self.given.at)
-            .nth(self.given.next)?;
-        self.given.next += 1;
+    pub(super) fn promoted_next(&mut self, list: &HostList, compute: bool) -> Option<(u64, u8)> {
+        let given = &mut self.given[usize::from(compute)];
+        let next = given.from().bound(given.at).nth(given.next)?;
+        given.next += 1;
         next.or_else(|late| self.bound_late(list, late).ok_or(()))
             .ok()
     }

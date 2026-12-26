@@ -62,6 +62,37 @@ impl Line {
     }
 }
 
+/// Where a context names what a line shows, in bytes from its beginning; [`Bindings::record`] by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The address of the object bound to the line's slot.
+    pub object: usize,
+    /// How many bytes wait there to be brought to the card (16 bits), if any ever do.
+    pub waits: Option<usize>,
+    /// In the object: the address of its view's record.
+    pub view: usize,
+}
+
+impl Place {
+    pub const fn of(shows: Shows, line: Line) -> Place {
+        let slot = line.slot as usize;
+        let (objects, waits, view) = match shows {
+            Shows::Read => (slots::READ, Some(slots::READ_WAITS + 2 * slot), VIEW),
+            Shows::Written => (slots::WRITTEN, None, VIEW),
+            Shows::Constants => (
+                slots::CONSTANTS,
+                Some(slots::CONSTANTS_WAIT + 2 * slot),
+                CONSTANT_VIEW,
+            ),
+        };
+        Place {
+            object: objects + 8 * slot,
+            waits,
+            view,
+        }
+    }
+}
+
 /// A table's layout, by its address. It lives as long as the programs it is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Layout(usize);
@@ -287,37 +318,31 @@ impl Bindings {
     /// # Safety
     /// `engine` is that of the context's image.
     pub unsafe fn record(&self, engine: &Engine, shows: Shows, line: Line) -> u64 {
-        let (objects, waits, view) = match shows {
-            Shows::Read => (slots::READ, Some(slots::READ_WAITS), VIEW),
-            Shows::Written => (slots::WRITTEN, None, VIEW),
-            Shows::Constants => (slots::CONSTANTS, Some(slots::CONSTANTS_WAIT), CONSTANT_VIEW),
-        };
-        let slot = usize::from(line.slot);
-        let place = objects + 8 * slot;
-        let mut object: usize = self.context.get(place);
-        if let Some(waits) = waits
-            && let bytes @ 1.. = self.context.get::<u16>(waits + 2 * slot)
+        let place = Place::of(shows, line);
+        let mut object: usize = self.context.get(place.object);
+        if let Some(waits) = place.waits
+            && let bytes @ 1.. = self.context.get::<u16>(waits)
         {
-            self.context.put(waits + 2 * slot, 0u16);
+            self.context.put(waits, 0u16);
             // SAFETY: the caller's: the engine's function for just this, as it calls it.
             object = unsafe {
                 engine.bring(
                     self.context,
                     self.pipe == Pipe::Async,
                     shows == Shows::Constants,
-                    slot,
+                    line.slot.into(),
                     object,
                     bytes.into(),
                 )
             };
-            self.context.put(place, object);
+            self.context.put(place.object, object);
         }
         if object == 0 {
             // SAFETY: the caller's.
             return unsafe { engine.empty_view(shows, line.empty) };
         }
         // SAFETY: an object the engine has bound to a slot of this kind.
-        unsafe { read(object + view) }
+        unsafe { read(object + place.view) }
     }
 }
 

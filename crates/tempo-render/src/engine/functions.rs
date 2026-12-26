@@ -86,6 +86,27 @@ pub const DRAW_ARGUMENTS: Function = row(
     "a draw's arguments are bound",
 );
 
+/// The same for dispatches: between draws, and in a compute queue's context. Each takes the context
+/// alone, and has the pipeline set and the barriers that wait issued too.
+///
+/// Source: as above.
+pub const DISPATCH_ARGUMENTS: [Function; 2] = [
+    row(
+        0x248_C2A0,
+        DRAW_ARGUMENTS.entry,
+        Group::Dispatches,
+        Fate::Ours,
+        "a dispatch's arguments are bound",
+    ),
+    row(
+        0x248_C6B0,
+        DRAW_ARGUMENTS.entry,
+        Group::Dispatches,
+        Fate::Ours,
+        "a compute queue's dispatch's arguments are bound",
+    ),
+];
+
 /// Every one of them, by group.
 pub const FUNCTIONS: &[Function] = &[
     row(

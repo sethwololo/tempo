@@ -75,7 +75,7 @@ pub(crate) enum Note {
         /// plus one; 0 none.
         given: u32,
     },
-    /// The next draws' tables, found already: their place in [`Notes::native`].
+    /// The next draws' or dispatches' tables, found already: their place in [`Notes::native`].
     Tables(u32),
     Constants {
         compute: bool,
@@ -183,7 +183,7 @@ pub(crate) struct Notes {
     pub(crate) clears: Vec<Clear>,
     /// Pipelines held until the notes have run.
     pub(crate) pins: Vec<usize>,
-    /// Draws' tables found on the title's thread (`crate::native`).
+    /// Tables found on the title's thread (`crate::native`).
     pub(crate) native: crate::native::Tables,
     /// Draws written down since the list's reset or its last cut ([`cut`]).
     pub(crate) draws: u32,
@@ -1230,8 +1230,8 @@ struct Set {
     depth_bounds: Option<(f32, f32)>,
     quad: Option<u64>,
     uploads: Vec<(u64, u64)>,
-    /// The draws' tables found already, if those are the last bound.
-    tables: Option<u32>,
+    /// The draws' and the dispatches' tables found already, if those are the last bound.
+    tables: [Option<u32>; 2],
 }
 
 /// A root argument as the title set it last.
@@ -1269,7 +1269,10 @@ impl Set {
                     set.pipeline = p;
                     set.quad = None;
                 }
-                Note::Tables(at) => set.tables = Some(at),
+                Note::Tables(at) => {
+                    let compute = old.native.all[at as usize].compute;
+                    set.tables[usize::from(compute)] = Some(at);
+                }
                 Note::Topology(t) => set.topology = Some(t),
                 Note::Viewports { at, count } => set.viewports = Some((at, count)),
                 Note::Scissors { at, count } => set.scissors = Some((at, count)),
@@ -1285,9 +1288,7 @@ impl Set {
                     noted,
                     given: _,
                 } => {
-                    if !compute {
-                        set.tables = None;
-                    }
+                    set.tables[usize::from(compute)] = None;
                     if let Some(arg) = set.arg(compute, slot) {
                         let noted = match (noted, &*arg) {
                             (Some(layout), _) => Some(layout),
@@ -1417,12 +1418,13 @@ impl Set {
                 }
             }
         }
-        if self.tables.is_some() {
+        if self.tables.iter().any(Option::is_some) {
             // (The slots their words name stand for the new notes too: the old ones' place in the
             // order of lists is held until they have run.)
             new.live.get_mut().begin();
         }
-        if let Some(at) = new.native.go_on(&mut old.native, self.tables) {
+        let on = new.native.go_on(&mut old.native, self.tables);
+        for at in on.into_iter().flatten() {
             new.notes.push(Note::Tables(at));
         }
         if let Some(v) = self.index {
