@@ -106,6 +106,9 @@ pub(crate) enum Handing {
     Read,
     /// A mesh program's outputs that its pixel program reads.
     For(Vec<Handed>),
+    /// These 16-bit values two to a component, in a mesh program and its pixel program
+    /// (`handed::in_pairs`).
+    Paired(Vec<Handed>),
 }
 
 impl Handing {
@@ -114,6 +117,7 @@ impl Handing {
             Handing::Declared => f(),
             Handing::Read => handed::only_what_is_read(f),
             Handing::For(read) => handed::for_reader(read.clone(), f),
+            Handing::Paired(values) => handed::in_pairs(values.clone(), f),
         }
     }
 
@@ -126,8 +130,11 @@ impl Handing {
             Handing::Read => {
                 hash.update(b"what it reads");
             }
-            Handing::For(read) => {
-                for value in read {
+            Handing::For(values) | Handing::Paired(values) => {
+                if matches!(self, Handing::Paired(_)) {
+                    hash.update(b"two to a component");
+                }
+                for value in values {
                     hash.update(&(value.name.len() as u64).to_le_bytes());
                     hash.update(value.name.as_bytes());
                     hash.update(&value.index.to_le_bytes());
@@ -658,6 +665,8 @@ mod tests {
             Handing::For(vec![value("a", 1)]),
             Handing::For(vec![value("a", 0), value("a", 1)]),
             Handing::For(vec![value("aa", 0)]),
+            Handing::Paired(vec![value("a", 0)]),
+            Handing::Paired(vec![value("a", 1)]),
         ];
         let keys: std::collections::HashSet<_> = handings.iter().map(|h| h.key([7; 32])).collect();
         assert_eq!(keys.len(), handings.len());

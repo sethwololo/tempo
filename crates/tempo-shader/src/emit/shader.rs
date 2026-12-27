@@ -1105,6 +1105,7 @@ impl Shader {
     pub fn finish(mut self) -> Vec<u8> {
         // (before anything below names an element by its place)
         super::handed::leave_out_unread(&mut self);
+        super::handed::close_pairs(&mut self);
         let ud_size = (self.user_data * 4).next_multiple_of(16);
         self.fix_user_data_size(ud_size);
         // The clean-up, before anything is declared about the code: a

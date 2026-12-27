@@ -1734,6 +1734,7 @@ fn emit_program(
             }
         }
     }
+    handed::declare_pairs(if pixel { &mut inputs } else { &mut outputs });
     // Per-primitive outputs are constant. The console never exports a
     // primitive id or cull flag a mesh shader writes (it culls with the
     // primitive export), so those rows are left out.

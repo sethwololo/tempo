@@ -61,6 +61,12 @@ of the title's, [notes/own-shaders.md](notes/own-shaders.md)), or the title's wi
 groups in one ([notes/thread-group-launch.md](notes/thread-group-launch.md)). The translation is as it
 was and runs until the other is made.
 
+A mesh program and its pixel program are translated again for one another where the usual pair is past
+D3D12's limit or costs the card more than it needs to (`tempo_gpu::pipeline::fitted`,
+`tempo_shader::emit::handed`): without what the pixel program does not read
+([notes/mesh-output-limit.md](notes/mesh-output-limit.md)), or with 16-bit values two to a component
+([notes/mesh-output-halves.md](notes/mesh-output-halves.md)).
+
 A frame is kept to look at again by PIX's capture library (`TEMPO_PIX`, `tempo-gpu/src/pix.rs`):
 the layer asks it for the frame after a present, and the file replays outside the game, event by
 event, to the same picture ([notes/frame-replay.md](notes/frame-replay.md)). It replays the host's
@@ -117,7 +123,9 @@ not in this repository. Their facts still hold; the decisions they cite were the
    listed it.
 5. **Queues.** One host queue per title queue, with mirrored fences.
 6. **Ray tracing.** The title's own builder and traversal run translated, the ray intersection
-   instruction emulated on the GPU's node format.
+   instruction emulated on the GPU's node format. (This tree does not: it makes the title's
+   structures as the host's, `tempo_gpu::rt`, and its programs trace them with the host's inline ray
+   queries, `tempo_shader::emit::sites`.)
 7. **Audio and video** are implemented as far as the title needs them; the network is always
    offline (principle 6).
 8. **Imports** resolve, in order, to the layer's table, a DLL the title ships, an API set the host

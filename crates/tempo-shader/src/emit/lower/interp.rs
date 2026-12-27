@@ -1,5 +1,6 @@
 //! Interpolation and vertex inputs.
 
+use super::super::handed;
 use super::*;
 
 impl<'a> Lower<'a> {
@@ -236,6 +237,26 @@ impl<'a> Lower<'a> {
         let (id, col) = self
             .find_input(row, ch)
             .ok_or("an input the signature lacks")?;
+        let paired = handed::is_paired(&self.s.inputs[id]);
+        // (a value handed on two to a component is weighed here, as the console does)
+        let eval = match eval {
+            Eval::Mode(mode) if paired && mode != 1 => {
+                let kind = barycentric_of(mode).ok_or("pull-model interpolation")?;
+                let mut ij = [None; 2];
+                for (index, w) in ij.iter_mut().enumerate() {
+                    let Val::I32(x) = self.barycentric(kind, index as u8) else {
+                        return Err("barycentrics for a value of 16 bits");
+                    };
+                    *w = Some(self.as_float(x));
+                }
+                Eval::Weights {
+                    p0: true,
+                    i: ij[0],
+                    j: ij[1],
+                }
+            }
+            eval => eval,
+        };
         let mode = match eval {
             Eval::Mode(mode) => mode,
             Eval::Weights { .. } => 1,
@@ -246,6 +267,13 @@ impl<'a> Lower<'a> {
         }
         e.interp = mode;
         let Eval::Weights { p0, i, j } = eval else {
+            if paired {
+                let Val::I32(both) = self.load_any_input(id, col / 2) else {
+                    return Err("an input");
+                };
+                let f = self.input_half(both, !col.is_multiple_of(2));
+                return Ok(self.as_int(f));
+            }
             return match self.load_any_input(id, col) {
                 Val::I32(x) => Ok(x),
                 _ => Err("an input"),
@@ -271,7 +299,9 @@ impl<'a> Lower<'a> {
     /// of a constant input element's channel, as a float.
     pub(super) fn vertex_input(&mut self, id: usize, col: u8, k: u8) -> V {
         let e = &mut self.s.inputs[id];
-        e.usage |= 1 << col;
+        let paired = handed::is_paired(e);
+        let component = if paired { col / 2 } else { col };
+        e.usage |= 1 << component;
         let int = e.comp != 9;
         let (ty, suffix) = if int {
             (self.s.t.i32, ".i32")
@@ -283,7 +313,7 @@ impl<'a> Lower<'a> {
         let args = [
             self.s.m.i32(id as u32),
             self.s.m.i32(0),
-            self.s.m.i8(col),
+            self.s.m.i8(component),
             self.s.m.i8(k),
         ];
         let v = self.s.op(
@@ -294,11 +324,26 @@ impl<'a> Lower<'a> {
             137,
             &args,
         );
-        if int {
+        if paired {
+            self.input_half(v, !col.is_multiple_of(2))
+        } else if int {
             self.s.m.cast(entry, Cast::Bitcast, v, self.s.t.f32)
         } else {
             v
         }
+    }
+
+    /// The low or the high 16-bit float of `both`, a dword an input holds, as a 32-bit one.
+    fn input_half(&mut self, both: V, high: bool) -> V {
+        let entry = self.s.entry;
+        let (k16, f32t) = (self.s.m.i32(16), self.s.t.f32);
+        let x = if high {
+            self.s.m.bin(entry, Bin::LShr, both, k16)
+        } else {
+            both
+        };
+        self.s
+            .op(entry, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x])
     }
 
     /// `x` (an f16 in the low bits) as the low half of VGPR `reg`: 16-bit

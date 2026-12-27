@@ -5058,6 +5058,20 @@ fn interp_mode(kind: Barycentric) -> Option<u8> {
     })
 }
 
+/// The barycentrics whose [`interp_mode`] is `mode`.
+fn barycentric_of(mode: u8) -> Option<Barycentric> {
+    [
+        Barycentric::PerspectiveCenter,
+        Barycentric::PerspectiveCentroid,
+        Barycentric::PerspectiveSample,
+        Barycentric::LinearCenter,
+        Barycentric::LinearCentroid,
+        Barycentric::LinearSample,
+    ]
+    .into_iter()
+    .find(|&kind| interp_mode(kind) == Some(mode))
+}
+
 fn operand_has_reg(op: Operand, r: Reg) -> bool {
     match (op, r) {
         (Operand::Vector { reg, dwords }, Reg::V(v)) => v >= reg && v < reg.saturating_add(dwords),

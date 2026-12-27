@@ -1,6 +1,11 @@
 //! Exports, and the program's exit.
 
+use super::super::handed;
 use super::*;
+
+/// An output element's component that holds two 16-bit values, and the exported dword and half
+/// (the high one) each comes from.
+type PairedStore = ((usize, u8), [Option<(Value, bool)>; 2]);
 
 impl<'a> Lower<'a> {
     pub(super) fn export(&mut self, b: usize, i: usize) -> Result<(), Why> {
@@ -47,6 +52,9 @@ impl<'a> Lower<'a> {
         // (output element, channel) per exported channel; per-primitive
         // outputs are elements of `prims`.
         let mut stores = Vec::new();
+        // 16-bit values handed on two to a component ([`handed::in_pairs`]): the output element,
+        // the component, and where its two halves come from.
+        let mut pairs: Vec<PairedStore> = Vec::new();
         let primitive = matches!(e.target, Target::PrimitiveParam { .. });
         let outputs = if primitive {
             &self.s.prims
@@ -87,7 +95,16 @@ impl<'a> Lower<'a> {
                     });
                     if let Some(id) = found {
                         let col = src.expect("found").1 - outputs[id].col;
-                        stores.push((id, col, value, Some(high)));
+                        if handed::is_paired(&outputs[id]) {
+                            let of = (id, col / 2);
+                            let k = pairs.iter().position(|p| p.0 == of).unwrap_or_else(|| {
+                                pairs.push((of, [None; 2]));
+                                pairs.len() - 1
+                            });
+                            pairs[k].1[usize::from(col % 2)] = Some((value, high));
+                        } else {
+                            stores.push((id, col, value, Some(high)));
+                        }
                     }
                 }
             }
@@ -198,6 +215,23 @@ impl<'a> Lower<'a> {
             (true, false) => ("storeVertexOutput", 171),
             (true, true) => ("storePrimitiveOutput", 172),
         };
+        for ((id, component), halves) in pairs {
+            let x = self.two_halves(halves)?;
+            let el = &mut self.s.outputs[id];
+            el.usage |= 1 << component;
+            let mut args = vec![
+                self.s.m.i32(id as u32),
+                self.s.m.i32(0),
+                self.s.m.i8(component),
+                x,
+            ];
+            if mesh {
+                args.push(self.mesh_thread());
+            }
+            let (void, name) = (self.s.t.void, format!("{name}.i32"));
+            self.s
+                .op(self.cur, &name, Attr::NoUnwind, void, opcode, &args);
+        }
         for (id, col, value, half) in stores {
             let mut x = self.i32_of(value)?;
             if let Some(high) = half {
@@ -251,6 +285,31 @@ impl<'a> Lower<'a> {
         }
         self.end_guarded(at, &[]);
         Ok(())
+    }
+
+    /// The dword of two 16-bit values, the low one first, each the low or the high half of a
+    /// dword the program exports; zero for one it does not.
+    fn two_halves(&mut self, halves: [Option<(Value, bool)>; 2]) -> Result<V, Why> {
+        if let [Some((a, false)), Some((b, true))] = halves
+            && a == b
+        {
+            return self.i32_of(a);
+        }
+        let mut both = self.s.m.i32(0);
+        for (k, half) in halves.into_iter().enumerate() {
+            let Some((value, high)) = half else { continue };
+            let mut x = self.i32_of(value)?;
+            let (c, k16, low) = (self.cur, self.s.m.i32(16), self.s.m.i32(0xFFFF));
+            if high {
+                x = self.s.m.bin(c, Bin::LShr, x, k16);
+            }
+            x = match k {
+                0 => self.s.m.bin(c, Bin::And, x, low),
+                _ => self.s.m.bin(c, Bin::Shl, x, k16),
+            };
+            both = self.s.m.bin(c, Bin::Or, both, x);
+        }
+        Ok(both)
     }
 
     /// Mesh: `exp prim` as the lane's primitive. Bit 31 culls it (all

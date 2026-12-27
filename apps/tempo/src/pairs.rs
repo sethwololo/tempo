@@ -75,6 +75,8 @@ fn containers(paths: Vec<PathBuf>, wanted: &HashSet<Name>) -> Result<HashMap<Nam
 struct Done {
     /// The first stage hands on only what the pixel program reads.
     cut: bool,
+    /// The two hand on 16-bit values two to a component.
+    paired: bool,
     mesh: bool,
 }
 
@@ -97,6 +99,15 @@ fn check(
 ) -> Result<Done, String> {
     let cut = handed::hands_on_too_much(first, None).map_err(|e| e.to_string())?;
     let whole = |container| translate(container, renderer);
+    // (as `crate::pipeline::fitted` has them, on a card that gains by it)
+    let halves = match pixel {
+        Some(p) if !cut && !renderer => {
+            handed::worth_pairing(first, p, &whole(p)?).map_err(|e| e.to_string())?
+        }
+        _ => Vec::new(),
+    };
+    let paired = !halves.is_empty();
+    let whole = |container| handed::in_pairs(halves.clone(), || whole(container));
     let mut pixel = match pixel {
         Some(pixel) if cut => Some(handed::only_what_is_read(|| whole(pixel))?),
         pixel => pixel.map(whole).transpose()?,
@@ -127,7 +138,7 @@ fn check(
         };
         made.map_err(|e| format!("pipeline: {e}"))?;
     }
-    Ok(Done { cut, mesh })
+    Ok(Done { cut, paired, mesh })
 }
 
 pub fn run(list: &Path, paths: Vec<PathBuf>, renderer: bool, pipelines: bool) -> Result<()> {
@@ -150,6 +161,7 @@ pub fn run(list: &Path, paths: Vec<PathBuf>, renderer: bool, pipelines: bool) ->
     struct Tally {
         done: [usize; 2],
         cut: usize,
+        paired: usize,
         failed: BTreeMap<String, (usize, String)>,
     }
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -180,6 +192,7 @@ pub fn run(list: &Path, paths: Vec<PathBuf>, renderer: bool, pipelines: bool) ->
                 Ok(done) => {
                     t.done[usize::from(done.mesh)] += 1;
                     t.cut += usize::from(done.cut);
+                    t.paired += usize::from(done.paired);
                 }
                 Err(why) => {
                     let example = || (0, format!("{first:016x} {pixel:016x?}"));
@@ -193,17 +206,20 @@ pub fn run(list: &Path, paths: Vec<PathBuf>, renderer: bool, pipelines: bool) ->
         total.done[0] += t.done[0];
         total.done[1] += t.done[1];
         total.cut += t.cut;
+        total.paired += t.paired;
         for (why, (n, example)) in t.failed {
             total.failed.entry(why).or_insert((0, example)).0 += n;
         }
     }
     println!(
-        "pairs        {} of {}: {} with a vertex program, {} with a mesh program, {} of these handing on only what is read",
+        "pairs        {} of {}: {} with a vertex program, {} with a mesh program, {} of these handing on only what is read \
+         and {} their 16-bit values two to a component",
         total.done[0] + total.done[1],
         pairs.len(),
         total.done[0],
         total.done[1],
         total.cut,
+        total.paired,
     );
     for (why, (n, example)) in &total.failed {
         println!("{n:9}  {why}  (e.g. {example})");
