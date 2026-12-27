@@ -132,6 +132,61 @@ two values stand); the neon signs, 2026-12-26, the same card and output, DLSS at
 title's upscaler at 2/3, screen effects off, one run each.
 Used by: the `rt_light_history` row.
 
+## The probes' places are drawn by chance, and that is most of the wave
+
+Each frame a probe stands on another pixel of its tile of 32x32 pixels. `CS_ScreenProbes_ActivateProbes`
+(`b538852f58c99307`) places the tile's first probe and `CS_ScreenProbes_ActivateRays`
+(`39f0e9aeb156a61c`) the up to three more a tile may have, both the same way: the tile's middle, plus
+half a tile times +0x60 of the probes' constants (1.0, written as a constant at `<exe>+0x356724E`)
+times a point of the R2 sequence, `fract(0.5 + n * (0.7549, 0.5698)) * 2 - 1`. Points of R2 with `n`
+in a row cover the tile evenly, but `n` is the low six bits of a hash of the tile, the probe's slot
+and the frame's number (0 to 31), so from frame to frame the places are plain chance. The history
+averages 16 of them, and how the light differs over a tile goes into the mean as noise.
+
+The rays are not what is missing. A probe traces 16 to 88 rays, 96 with the reflective caustics;
+the least is an i32 at `<exe>+0x6B4DCE4` (16), read every frame. At 96 the rays traced double and the
+probes' programs take 0.12 ms more of an RTX 4090 at a render of 2560x1440, and the wave does not move.
+
+So the layer leaves the frame out of the hash and adds it to what comes out, 0 to 15: each probe
+starts at a place of its own and takes 16 places of the sequence in order, over and over. The light's
+mean stays (blocks of 8 pixels differ from the title's by 1.3 %, the median one; two runs of the
+title's by 0.6 %), and so does the grain that stands still. `TEMPO_RT_LIGHT_HISTORY=title` puts the
+title's places back.
+
+How much blocks of 16 pixels vary in periods of 24 to 40 frames, in % of their light, the 90th in a
+hundred, over the street of neon signs at 22:00, DLSS at quality, 16 frames of history:
+
+| | A bare wall | A canopy over a door | A sign's panel lit by its own neon |
+|---|---|---|---|
+| High, the title's places | 0.62 | 0.89 | 3.66 |
+| High, 96 rays a probe at least | 0.59, 0.66 | 0.81, 0.96 | 3.69, 3.83 |
+| High, every probe in its tile's middle | 0.39, 0.41 | 0.35, 0.35 | 1.52, 1.52 |
+| High, in order, 32 places | 0.44 | 0.70 | 3.47 |
+| High, in order, 16 places | 0.30 | 0.43 | 1.49 |
+| High, in order, 8 places | 0.43 | 0.41 | 2.20 |
+| High, in order, 16 places, always four probes a tile | 0.27 | 0.43 | 1.27 |
+| High+, the title's places | 1.20 | 1.22 | 12.25 |
+| High+, in order, 16 places | 0.62 | 1.03 | 6.15 |
+| Ultra, the title's places | 1.12 | 1.12 | 21.27 |
+| Ultra, in order, 16 places | 1.06, 0.75 | 0.72, 0.68 | 6.22, 5.29 |
+
+With the title's own upscaler the same three go from 0.62, 0.60 and 2.97 to 0.13, 0.15 and 0.48.
+
+Tried and left out:
+
+- Every probe in its tile's middle. As steady, but the light is wrong where a tile's middle does not
+  stand for it: stains of 5 % (the median block) to 40 % on walls and signs, which would swim as the
+  camera moves.
+- 32 places, the frame's number as it comes. What is left repeats in 32 frames, the period the mean
+  lets through.
+- 96 rays a probe on top of the 16 places: no change at high+ nor at ultra.
+
+Source: observed — 2026-12-27, the two programs' listings (`tempo shader-info --disasm`), the function
+at `<exe>+0x3566BE0` that fills the constants disassembled, both values written in the running title;
+measured — the same day, GeForce RTX 4090, output 2560x1440, a scripted still camera, screen effects
+off, four bursts of 64 frames a run, one run each (two where two values stand).
+Used by: `tempo_shader::emit::by_hash` (`by_hash/probe_places.rs`).
+
 ## A pixel with no history has one probe's light, so it takes the mean of those around
 
 `34fb51b8a0312e82` gives a pixel with no history the frame's light as it is, which is one probe's, and

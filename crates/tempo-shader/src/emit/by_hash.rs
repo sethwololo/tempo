@@ -90,6 +90,10 @@ const LIGHT_HISTORY: &[Code] = include!("by_hash/light_history.rs");
 /// the file. On unless `TEMPO_RT_LIGHT_HISTORY=title` (the `rt_light_history` row).
 const CORNER_HISTORY: &[Code] = include!("by_hash/corner_history.rs");
 
+/// The entries of [`CODE`]'s kind that have the same probes walk their tile in the order of an even
+/// sequence, not by chance; see the file. On as [`CORNER_HISTORY`].
+const PROBE_PLACES: &[Code] = include!("by_hash/probe_places.rs");
+
 /// The entry of [`CODE`]'s kind that has what a glass's reflection rays hit shaded, not copied from
 /// the screen; see the file. On unless `TEMPO_RT_HIT_LIGHT=title` (the `rt_hit_light` row);
 /// `super::hit_cells` is the rest of what the switch does.
@@ -130,10 +134,11 @@ fn no_lens_flare() -> bool {
 }
 
 /// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`],
-/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`], [`CORNER_HISTORY`], [`GLASS_HITS`],
-/// [`FEW_RAYS`], [`CONTACT_SHADOWS`] and [`super::young_light`]; in the translation of a Ray
-/// Reconstruction variant, [`rr_full_rate_count`]) for a program's GFX10 code as stored, on this
-/// host, in the table's order: a program may have several, each a stretch of its own.
+/// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`], [`CORNER_HISTORY`],
+/// [`PROBE_PLACES`], [`GLASS_HITS`], [`FEW_RAYS`], [`CONTACT_SHADOWS`] and
+/// [`super::young_light`]; in the translation of a Ray Reconstruction variant,
+/// [`rr_full_rate_count`]) for a program's GFX10 code as stored, on this host, in the table's
+/// order: a program may have several, each a stretch of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
     let asked = super::postfx::asked();
@@ -144,6 +149,7 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (long_cache_cells(), LONG_CACHE_CELLS),
         (light_history() == Some("long"), LIGHT_HISTORY),
         (light_history() != Some("title"), CORNER_HISTORY),
+        (light_history() != Some("title"), PROBE_PLACES),
         (super::hit_cells::asked(), GLASS_HITS),
         (!title_reflection_history(), FEW_RAYS),
         (!title_contact_shadows(), CONTACT_SHADOWS),
@@ -1452,6 +1458,34 @@ mod tests {
         for n in 1..=16u32 {
             assert_eq!(n << (n >> 4), if n == 16 { 32 } else { n });
         }
+    }
+
+    /// The entries that order the probes' places fill what they replace, in order and apart, and
+    /// both programs end their hash with the frame added to it: the index into the sequence.
+    #[test]
+    fn the_probes_places_take_the_frame_as_an_index() {
+        let text = |e: &Code| -> Vec<String> {
+            assert_eq!(e.words.len() * 4, e.to - e.from, "{:#x}", e.from);
+            // (with an `s_endpgm` after it, which the decoder ends at)
+            let words = e.words.iter().chain(&[0xBF81_0000]);
+            let code: Vec<u8> = words.flat_map(|w| w.to_le_bytes()).collect();
+            let insts = crate::gfx10::decode(&code).expect("whole instructions");
+            insts.iter().map(|i| i.text(true)).collect()
+        };
+        for pair in PROBE_PLACES.windows(2) {
+            assert!(pair[0].fnv != pair[1].fnv || pair[0].to <= pair[1].from);
+        }
+        let at = |from: usize| text(PROBE_PLACES.iter().find(|e| e.from == from).unwrap());
+        for (from, last) in [
+            (0x00f0, "s_and_b32 s45, s2, 15"),
+            (0x024c, "v_add3_u32 v6, v6, v9, s45"),
+            (0x0750, "v_add3_u32 v16, v18, v16, s45"),
+            (0x10e8, "s_add_i32 s95, s95, s67"),
+        ] {
+            let lines = at(from);
+            assert!(lines[lines.len() - 2].contains(last), "{lines:?}");
+        }
+        assert!(at(0x0fd4)[0].contains("s_and_b32 s67, s7, 15"));
     }
 
     /// The entry of the reflections' resolve adds the mean's square over the rays' count to the

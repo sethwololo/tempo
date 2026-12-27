@@ -1400,7 +1400,7 @@ pub const SETTINGS: &[Setting] = &[
     launch(
         "rt_light_history",
         "Steady indirect light",
-        "Standard keeps the light of corners steady, as in balconies far away. Long also averages it over twice the frames: walls pulse less with DLSS and DLAA, but a light turned on or off takes longer to settle.",
+        "Standard keeps the light of walls and corners steady. Long also averages it over twice the frames: walls pulse even less, but a light turned on or off takes longer to settle.",
         "TEMPO_RT_LIGHT_HISTORY",
         "standard",
         &[
