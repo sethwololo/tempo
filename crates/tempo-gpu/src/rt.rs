@@ -850,9 +850,12 @@ const C_FAST_TRACE: usize = 53;
 /// Bottom levels the driver refused to build so that shaders read them
 /// ([`structures_read`]).
 const C_READ_REFUSED: usize = 54;
+/// Packed index buffers an update reads as its structure's full build had them decoded
+/// ([`Indices`]).
+const C_INDICES_KEPT: usize = 55;
 /// Refusals of a build by [`Refusal`], from here; then prebuilds answered 0, by [`Refusal`],
 /// from [`C_PREBUILD_ZERO`].
-const C_REFUSED: usize = 55;
+const C_REFUSED: usize = 56;
 /// Structure buffers made before streamed memory's range was reserved that meet it
 /// ([`window_opened`]; a total, not a count since the last report).
 static MET_AT_OPEN: AtomicU64 = AtomicU64::new(0);
@@ -1008,6 +1011,123 @@ struct Structure {
     compacted: Option<(Arc<PostBuild>, u32)>,
     /// An updated structure: where the card writes its newest update's compacted size.
     updated: Option<(Arc<PostBuild>, u32)>,
+    /// A bottom level that takes updates, of packed indices: these as decoded for its full
+    /// build, which its updates read again.
+    indices: Option<Arc<Indices>>,
+}
+
+/// The packed index buffers of a bottom level that takes updates, decoded ([`DECODE`]) into a
+/// buffer of their own for its full build. An update reads the same indices, so it needs no decode
+/// of its own: of a structure's triangles it may change the vertices and the transforms, "nothing
+/// else" (https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html, "Bottom-level acceleration
+/// structure updates").
+struct Indices {
+    resource: ID3D12Resource,
+    gpu: u64,
+    /// Each buffer: its geometry, triangles and corner swap, and where it begins in the buffer.
+    at: Vec<(usize, u32, bool, u64)>,
+}
+
+// SAFETY: D3D12 objects are free-threaded.
+unsafe impl Send for Indices {}
+// SAFETY: as above.
+unsafe impl Sync for Indices {}
+
+impl Indices {
+    /// Whether they are the decoded buffers `decodes` asks for ([`Job::decodes`]).
+    fn are_of(&self, decodes: &[(usize, (u64, u64), u32, bool)]) -> bool {
+        let asked = decodes
+            .iter()
+            .map(|&(g, _, triangles, swap)| (g, triangles, swap));
+        self.at
+            .iter()
+            .map(|&(g, t, swap, _)| (g, t, swap))
+            .eq(asked)
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn bytes(&self) -> u64 {
+        self.at.iter().map(|b| decoded_indices(b.1)).sum()
+    }
+
+    /// Has the geometries of `job` read them.
+    fn give(self: Arc<Self>, job: &mut Job) {
+        for &(g, _, _, at) in &self.at {
+            job.geometries[g].Anonymous.Triangles.IndexBuffer = self.gpu + at;
+        }
+        job.decodes.clear();
+        job.indices = Some(self);
+    }
+}
+
+/// The updates of `jobs` whose structure keeps its decoded indices ([`Indices`]) read those.
+fn give_kept_indices(l: &HostList, jobs: &mut [Job]) {
+    let updates = |j: &&mut Job| j.flags & 0x20 != 0 && !j.decodes.is_empty();
+    let m = map();
+    let Some(m) = m.as_ref() else { return };
+    for job in jobs.iter_mut().filter(updates) {
+        let Some(s) = m.get(&job.dest) else { continue };
+        let built = (s.top, s.updatable, s.build_flags, s.geom_sig);
+        let same = geom_signature(job.top, job.count, &job.geometries);
+        if let Some(kept) = &s.indices
+            && update_compatible(built, job.top, job.flags, same)
+            && kept.are_of(&job.decodes)
+        {
+            l.keep(&kept.resource);
+            C[C_INDICES_KEPT].fetch_add(job.decodes.len() as u64, Ordering::Relaxed);
+            kept.clone().give(job);
+        }
+    }
+}
+
+/// The full builds of `jobs` that take updates decode their packed indices into buffers of
+/// their own ([`Indices`]), which the builds then read; these buffers, in unordered access.
+fn decode_to_keep(ready: &Ready, l: &HostList, jobs: &mut [Job]) -> Vec<ID3D12Resource> {
+    let mut written = Vec::new();
+    for job in jobs {
+        if job.flags & 0x1 == 0 || job.decodes.is_empty() {
+            continue;
+        }
+        let bytes = job.decodes.iter().map(|d| decoded_indices(d.2)).sum();
+        // (without one they are decoded with the call's, and again at each update)
+        let Some(resource) = buffer(
+            bytes,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            "ray tracing indices of updated structures",
+        ) else {
+            continue;
+        };
+        if written.is_empty() {
+            ready.decode.bind(l);
+        }
+        // SAFETY: a live buffer.
+        let gpu = unsafe { resource.GetGPUVirtualAddress() };
+        let mut at = Vec::with_capacity(job.decodes.len());
+        let mut next = 0;
+        for &(g, source, triangles, swap) in &job.decodes {
+            decode(l, source, triangles, swap, gpu + next);
+            at.push((g, triangles, swap, next));
+            next += decoded_indices(triangles);
+        }
+        written.push(resource.clone());
+        Arc::new(Indices { resource, gpu, at }).give(job);
+    }
+    written
+}
+
+/// Decodes a packed index buffer of `triangles` triangles into `to`, with [`DECODE`] bound.
+fn decode(l: &HostList, (source, bias): (u64, u64), triangles: u32, swap: bool, to: u64) {
+    C[C_DECODED].fetch_add(1, Ordering::Relaxed);
+    let constants = [triangles, u32::from(swap), bias as u32, 0];
+    // SAFETY: an open list, live buffers (the copy is held by the list).
+    unsafe {
+        l.list
+            .SetComputeRoot32BitConstants(0, 4, constants.as_ptr().cast(), 0);
+        l.list.SetComputeRootShaderResourceView(1, source);
+        l.list.SetComputeRootUnorderedAccessView(2, to);
+        let groups = triangles.div_ceil(2).div_ceil(64).max(1);
+        l.list.Dispatch(groups, 1, 1);
+    }
 }
 
 impl Structure {
@@ -2404,6 +2524,8 @@ struct Job {
     geometries: Vec<D3D12_RAYTRACING_GEOMETRY_DESC>,
     /// Bottom level: packed index buffers to decode (geometry, source, triangles, corner swap).
     decodes: Vec<(usize, (u64, u64), u32, bool)>,
+    /// Bottom level: those its structure keeps decoded, which the geometries read ([`Indices`]).
+    indices: Option<Arc<Indices>>,
     /// Bottom level: quantised positions (vertex format 16) to decode (geometry, source of the
     /// header and vertices, vertices, stride).
     positions: Vec<(usize, (u64, u64), u32, u32)>,
@@ -2937,6 +3059,7 @@ fn reuse(dest: u64, hit: cache::Hit) {
             compactable,
             compacted,
             updated: None,
+            indices: None,
             // (never updated in place: `updatable` is false)
             build_flags: 0,
             geom_sig: 0,
@@ -3041,6 +3164,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         }
         let (from_resource, from_span) = (from.resource.clone(), from.span.clone());
         let (from_range, ranges) = (from.range.clone(), from.ranges.clone());
+        let indices = from.indices.clone();
         let Ok(l4) = l.list.cast::<ID3D12GraphicsCommandList4>() else {
             gone(m, dest);
             return;
@@ -3187,6 +3311,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
                 compactable,
                 compacted,
                 updated,
+                indices,
             },
         );
         C[C_COPIES].fetch_add(1, Ordering::Relaxed);
@@ -3242,6 +3367,7 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
         count,
         geometries: Vec::new(),
         decodes: Vec::new(),
+        indices: None,
         positions: Vec::new(),
         transforms: Vec::new(),
         instances: None,
@@ -3995,6 +4121,10 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     if jobs.is_empty() {
         return false;
     }
+    crate::cardzones::own(l, "layer: ray-tracing inputs decoded");
+    give_kept_indices(l, &mut jobs);
+    let mut written = decode_to_keep(ready, l, &mut jobs);
+    let mut passes = !written.is_empty();
     // Decoded indices ([`decoded_indices`]) and positions (12 bytes a vertex): one buffer for
     // the call.
     let decoded: u64 = jobs
@@ -4008,8 +4138,6 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             )
         })
         .sum();
-    let mut passes = false;
-    let mut written: Vec<ID3D12Resource> = Vec::new();
     if decoded > 0
         && let Some(out) = buffer(
             decoded,
@@ -4024,20 +4152,10 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             ready.decode.bind(l);
         }
         for job in &mut jobs {
-            for &(g, (source, bias), triangles, swap) in &job.decodes {
-                // SAFETY: an open list, live buffers (the copy is held by the list).
-                unsafe {
-                    let constants = [triangles, u32::from(swap), bias as u32, 0];
-                    l.list
-                        .SetComputeRoot32BitConstants(0, 4, constants.as_ptr().cast(), 0);
-                    l.list.SetComputeRootShaderResourceView(1, source);
-                    l.list.SetComputeRootUnorderedAccessView(2, base + at);
-                    l.list
-                        .Dispatch(triangles.div_ceil(2).div_ceil(64).max(1), 1, 1);
-                    job.geometries[g].Anonymous.Triangles.IndexBuffer = base + at;
-                }
+            for &(g, source, triangles, swap) in &job.decodes {
+                decode(l, source, triangles, swap, base + at);
+                job.geometries[g].Anonymous.Triangles.IndexBuffer = base + at;
                 at += decoded_indices(triangles);
-                C[C_DECODED].fetch_add(1, Ordering::Relaxed);
             }
         }
         if jobs.iter().any(|j| !j.positions.is_empty()) {
@@ -4410,6 +4528,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     compactable,
                     compacted,
                     updated,
+                    indices: job.indices.clone(),
                 },
             );
             descs.push((
@@ -6038,11 +6157,15 @@ pub(crate) fn report(frames: f64) {
         );
         return;
     };
-    let (alive, bytes, tops) = map().as_ref().map_or((0, 0, 0), |m| {
+    let (alive, bytes, tops, indices) = map().as_ref().map_or((0, 0, 0, 0), |m| {
         (
             m.len(),
             m.values().map(|s| s.size).sum::<u64>(),
             m.values().filter(|s| s.top).count(),
+            m.values()
+                .filter_map(|s| s.indices.as_ref())
+                .map(|i| i.bytes())
+                .sum::<u64>(),
         )
     });
     let refused: Vec<String> = Refusal::ALL
@@ -6096,10 +6219,10 @@ pub(crate) fn report(frames: f64) {
     }
     tracing::debug!(
         "  host ray tracing (tier {}.{}), per frame: made PREFER_FAST_TRACE by TEMPO_RT_FAST_TRACE {:.2}, builds {:.2}, updates {:.2}, top-level builds \
-         {:.2} (the table of the bottom levels made again {:.2} times), rehydrates {:.2}, copies {:.2}, rehydrates in the range of the structure they replace {:.2}, packed index buffers decoded {:.2}, quantised \
+         {:.2} (the table of the bottom levels made again {:.2} times), rehydrates {:.2}, copies {:.2}, rehydrates in the range of the structure they replace {:.2}, packed index buffers decoded {:.2} (kept decoded for an update {:.2}), quantised \
          (format 16) geometries decoded {:.2} with {:.0} vertices; updates without a structure (full builds) {:.2}, \
          copies without a source {:.2}; refused: {}; instances naming no host structure {:.1}; structures alive \
-         {alive} ({tops} top levels), {:.1} MB; the layer's scratch (rehydrates) at most {:.1} MB a call; frees {:.2} of a structure, {:.2} \
+         {alive} ({tops} top levels), {:.1} MB, and {:.1} MB of indices kept decoded; the layer's scratch (rehydrates) at most {:.1} MB a call; frees {:.2} of a structure, {:.2} \
          of other memory; no buffer {:.2}, not one of our lists {:.2}; rehydrated leaves' opaque bit against \
          their geometry's flag, per frame (since the start): structures read {}, leaves {}, opaque {}, differing \
          {} of which leaf opaque and geometry not {} and geometry opaque and leaf not {}, naming no geometry {}; \
@@ -6115,6 +6238,7 @@ pub(crate) fn report(frames: f64) {
         per(C_COPIES),
         per(C_IN_PLACE),
         per(C_DECODED),
+        per(C_INDICES_KEPT),
         per(C_POSITIONS),
         per(C_POSITION_VERTICES),
         per(C_UPDATE_WITHOUT),
@@ -6126,6 +6250,7 @@ pub(crate) fn report(frames: f64) {
         },
         f64::from(misses) / frames,
         bytes as f64 / (1 << 20) as f64,
+        indices as f64 / (1 << 20) as f64,
         SCRATCH_MOST.load(Ordering::Relaxed) as f64 / (1 << 20) as f64,
         per(C_FREED),
         per(C_FREED_OTHER),
