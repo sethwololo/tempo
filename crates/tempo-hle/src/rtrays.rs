@@ -13,6 +13,10 @@
 //! probes is forgotten at each reset, as larp-frontier's full-res Q3 does
 //! (`docs/notes/rt-quality-tiers.md`).
 //!
+//! `global_illumination_quality = high+`, this tree's own too, is the high tier with the screen
+//! probes 16 pixels apart, between the 32 of the title's high and the 8 of its ultra
+//! ([`ask_tier`]).
+//!
 //! What is this tree's own: a tier's row holds three fields that are 1 where the reflections
 //! are traced at half the render size each way and 0 in the ultra tier's row, and of those
 //! texels the title leaves out up to three of four, by a ceiling its data gives (0.2 for glass)
@@ -28,12 +32,16 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use tempo_game::hooks::RtTiers;
+use tempo_game::settings::HIGH_PLUS;
 
 /// A tier's row.
 const ROW: usize = 0x100;
 /// The tiers: low, medium, high, ultra.
 const TIERS: usize = 4;
+const HIGH: usize = 2;
 const ULTRA: usize = 3;
+/// In a row: an i32, how many pixels of the render size apart the screen probes are.
+const APART: usize = 0x00;
 /// In a row: three i32, 1 where the reflections are traced at half size, 0 at full.
 const HALF: [usize; 3] = [0x20, 0x24, 0x28];
 /// In a row: two ranges `[e0, e1, ..]` of roughness and three of a remap, from which the
@@ -43,6 +51,8 @@ const REMAP: [usize; 3] = [0x80, 0x90, 0xA0];
 /// The spacing of the screen probes in every row but the ultra tier's, and what the title starts
 /// [`RtTiers::least_spacing`] at.
 const SPACING: i32 = 32;
+/// Their spacing at `high+`.
+const CLOSER: i32 = 16;
 /// The high tier's ranges, finite in `1 / (e1 - e0)`, for the ultra tier's `[1, 1, 1, 1]`.
 const SAFE_ROUGH: [f32; 4] = [1.0, 2.0, 1.0, 1.0];
 const SAFE_REMAP: [f32; 4] = [0.0, 0.25, 0.0, 0.0];
@@ -56,6 +66,10 @@ static PLACES: std::sync::OnceLock<&'static RtTiers> = std::sync::OnceLock::new(
 static UPSCALE_OK: AtomicBool = AtomicBool::new(false);
 /// The least spacing of the probes held [`SPACING`] before the title ran: it may be put back.
 static SPACING_OK: AtomicBool = AtomicBool::new(false);
+/// The high tier's row held [`SPACING`] before the title ran: `high+` may change it.
+static HIGH_OK: AtomicBool = AtomicBool::new(false);
+/// `high+` is the choice ([`ask_tier`]).
+static HIGH_PLUS_ASKED: AtomicBool = AtomicBool::new(false);
 static MADE_FINITE: AtomicU32 = AtomicU32::new(0);
 static CLEARED: AtomicU32 = AtomicU32::new(0);
 static PUT_BACK: AtomicU32 = AtomicU32::new(0);
@@ -333,6 +347,50 @@ unsafe extern "C" fn tearing_down(_regs: *mut tempo_loader::callhook::Regs) {
     }
 }
 
+/// The tier the settings ask for, as `global_illumination_quality` has it: `None` for the title's
+/// own. `high+` is the high tier in the title's settings, which finds no change between the two:
+/// where that is all that changes, its frame reset is asked for here. From any thread; the row is
+/// changed at the reset ([`frame_resetting`]).
+pub fn ask_tier(value: Option<f64>) {
+    let plus = value == Some(HIGH_PLUS);
+    let was = HIGH_PLUS_ASKED.swap(plus, Relaxed);
+    let (base, Some(p)) = (BASE.load(Relaxed), PLACES.get()) else {
+        return;
+    };
+    // SAFETY: the build `install` checked; its live data.
+    let tier: i32 = unsafe { read(base + p.tier) };
+    if was != plus && value.map(|v| v as i32) == Some(tier) {
+        tempo_gpu::upscale::ask_reset();
+    }
+}
+
+/// The title's frame reset begins, before anything is made again of the tiers' rows: the high
+/// tier's probes at the spacing the settings ask for.
+pub fn frame_resetting() {
+    let (base, Some(p)) = (BASE.load(Relaxed), PLACES.get()) else {
+        return;
+    };
+    // SAFETY: the build `install` checked; the title's own thread at its frame reset, before what
+    // reads the row there.
+    unsafe { space_probes(base + p.rows) };
+}
+
+/// The high tier's row at `rows` with the probes as far apart as asked.
+///
+/// # Safety
+/// As [`set_rate`].
+unsafe fn space_probes(rows: usize) {
+    if HIGH_OK.load(Relaxed) {
+        let apart = if HIGH_PLUS_ASKED.load(Relaxed) {
+            CLOSER
+        } else {
+            SPACING
+        };
+        // SAFETY: the caller's.
+        unsafe { write(rows + HIGH * ROW + APART, apart) };
+    }
+}
+
 /// Before the title runs, in the image at `base` that `p` is of: the ultra tier's vectors made
 /// finite, the reset and the teardown hooked, and every row made to trace the reflections at the
 /// rate `rt_reflection_rays` asks for.
@@ -381,6 +439,12 @@ pub unsafe fn install(base: usize, p: &'static RtTiers) {
     // SAFETY: the caller's.
     let least: i32 = unsafe { read(base + p.least_spacing) };
     SPACING_OK.store(hooked && least == SPACING, Relaxed);
+    // SAFETY: the caller's: the rows checked above.
+    unsafe {
+        let high: i32 = read(rows + HIGH * ROW + APART);
+        HIGH_OK.store(hooked && least == SPACING && high == SPACING, Relaxed);
+        space_probes(rows);
+    }
     let mut rate = if hooked { asked() } else { Rate::Title };
     if rate != Rate::Title {
         for c in &p.ceilings {

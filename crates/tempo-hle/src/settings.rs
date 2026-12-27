@@ -394,6 +394,9 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::Field { .. } if def.key == "scaling_mode" => {
             tempo_gpu::upscale::ask_own_scale(value.and_then(|v| def.part(v)));
         }
+        Target::Field { .. } if def.key == "global_illumination_quality" => {
+            crate::rtrays::ask_tier(value);
+        }
         Target::Reflex => reflex::set(match value {
             Some(0.0) => Mode::Off,
             Some(2.0) => Mode::Boost,
@@ -892,6 +895,7 @@ static GIVEN_OUTPUT: Mutex<Option<(u32, u32)>> = Mutex::new(None);
 /// The title's frame reset is about to set its sizes: the picture is of the output size given
 /// to it, from here on.
 pub fn resetting() {
+    crate::rtrays::frame_resetting();
     let given = GIVEN_OUTPUT
         .lock()
         .unwrap_or_else(|e| e.into_inner())

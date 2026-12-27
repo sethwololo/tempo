@@ -438,6 +438,17 @@ const QUALITY: &[Choice] = &[
     c("high", 2.0),
     c("ultra", 3.0),
 ];
+/// The global illumination's, with one of the layer's between the title's High and its Ultra.
+const QUALITY_WITH_HIGH_PLUS: &[Choice] = &[
+    c("low", 0.0),
+    c("medium", 1.0),
+    c("high", 2.0),
+    c("high+", HIGH_PLUS),
+    c("ultra", 3.0),
+];
+/// `high+`: the title's field holds whole numbers, and High's 2 for this one; the layer brings the
+/// screen probes closer together at that tier (`tempo_hle::rtrays`).
+pub const HIGH_PLUS: f64 = 2.5;
 /// The same with the title's own Custom, for the two fields it leaves there: each part of the
 /// water or of the fog then goes by a field of its own.
 const QUALITY_OR_CUSTOM: &[Choice] = &[
@@ -1746,10 +1757,10 @@ pub const SETTINGS: &[Setting] = &[
     engine(
         "global_illumination_quality",
         "Global illumination",
-        "The light that bounces from one surface to another.",
+        "The light that bounces from one surface to another. High+ is tempo's own step between High and Ultra. Surfaces lit by neon flicker more at High+ and Ultra.",
         0x4a8,
         Kind::I32,
-        QUALITY,
+        QUALITY_WITH_HIGH_PLUS,
         When::Reset,
     ),
     engine(

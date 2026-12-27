@@ -102,8 +102,12 @@ pub fn shown(text: &str) -> String {
 
 /// The id, in the languages' files, of a choice's text as the controls show it ([`shown`]):
 /// `choices.` and the choice's text in the settings file, its letters and digits kept and
-/// what lies between them an underscore (`skip intros` is `choices.skip_intros`).
+/// what lies between them an underscore (`skip intros` is `choices.skip_intros`); a plus at its
+/// end is a word (`high+` is `choices.high_plus`).
 pub fn choice_id(text: &str) -> String {
+    if let Some(less) = text.strip_suffix('+') {
+        return choice_id(less) + "_plus";
+    }
     let mut id = String::from("choices.");
     for c in text.chars() {
         if c.is_ascii_alphanumeric() {
@@ -269,6 +273,7 @@ mod tests {
         assert_eq!(choice_id("skip intros"), "choices.skip_intros");
         assert_eq!(choice_id("the game's"), "choices.the_games");
         assert_eq!(choice_id("1/1"), "choices.1_1");
+        assert_eq!(choice_id("high+"), "choices.high_plus");
         // Two headings have ids of their own.
         for (i, a) in SECTIONS.iter().enumerate() {
             assert!(SECTIONS[i + 1..].iter().all(|b| a.id != b.id), "{}", a.id);

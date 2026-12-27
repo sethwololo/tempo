@@ -239,3 +239,42 @@ Reconstruction, a hotel's balcony by its glass door, a script's camera, `ultra` 
 F10 menu: the pictures before the change and after it, without and with the arrays emptied.
 Used by: `tempo_hle::rtrays` (`own_tiles`, `RtTiers::least_spacing`).
 
+
+## The high tier with its probes 16 pixels apart stands between it and ultra
+
+The high tier's row has the medium's three fields for the screen probes (32, 4, 2.0): what it adds is
+rays for the reflections. With its spacing alone made 16, four times the probes, the title runs whole
+and the frame costs a third of what ultra adds. The `high+` choice of `global_illumination_quality`
+does that. The title's field for the setting takes whole numbers, so `high+` gives it high's 2, and the
+title finds no change between the two: the layer asks for its frame reset itself, and writes the row
+as the reset begins. Going up and down through high, `high+`, ultra, `high+`, high and medium in one
+run, each took its own frame rate again and the picture was whole.
+
+| `global_illumination_quality` | The card's frame | Frames a second |
+|---|---|---|
+| medium, the title's own | 14.97 ms | 60.3 |
+| high | 15.37 ms | 57.2 |
+| `high+` | 16.74 ms | 51.3 |
+| ultra | 19.56 ms | 47.0 |
+
+What it costs besides is steadiness beside small bright sources. A sign's panel lit by its own neon
+tubes gets more of their light (its green 81 of 255 against 69 at high), but few rays hit tubes so thin,
+and the light comes in soft stains that move. How much a block of 4 pixels varies in 64 frames in a
+row, the 90th block in a hundred, in % of its light, at periods of 16 frames and less, and in the wave
+of 32 frames ([screen-probe-history.md](screen-probe-history.md)):
+
+| | Panel, fast | Panel, wave | Bare wall, wave |
+|---|---|---|---|
+| medium | 4.6 | 5.2 | 0.87 |
+| high | 4.0 | 4.6 | 0.80 |
+| high, 16 apart | 29.5 | 15.3 | 1.25 |
+| high, 16 apart, `rt_light_history = long` | 21.9 | 12.4 | 1.03 |
+
+Ultra flickers there too, by another measure (photographs of the window, the panel's 90th pixel in a
+hundred): 17.5 with the row's own fields and 16 apart, 15.5 with the medium's fields and 16 apart, 3.0
+at medium.
+
+Source: measured — 2026-12-27, GeForce RTX 4090, one run each. The costs: 3840x2160 with the title's
+own upscaler (2560x1440 render), a street in the rain, `TEMPO_CARD_TIMES=1`. The flicker: 2560x1440,
+DLSS Quality, a street of neon signs at 22:00 with the camera still.
+Used by: `tempo_hle::rtrays` (`ask_tier`, `frame_resetting`), `tempo_game::settings::HIGH_PLUS`.

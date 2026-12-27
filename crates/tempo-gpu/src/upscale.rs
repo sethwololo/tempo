@@ -245,6 +245,9 @@ static RESET_REQUEST: AtomicUsize = AtomicUsize::new(0);
 /// ([`render_frame_begins`]); without them the request is not raised.
 static RENDER_THREAD: AtomicBool = AtomicBool::new(false);
 
+/// A frame reset is asked for by something else than the upscaler ([`ask_reset`]).
+static RESET_ASKED: AtomicBool = AtomicBool::new(false);
+
 /// None of ours answers in this run.
 static NOT_USED: AtomicBool = AtomicBool::new(false);
 
@@ -384,6 +387,12 @@ pub fn render_thread_hooked() {
     RENDER_THREAD.store(true, Relaxed);
 }
 
+/// Asks for the title's frame reset, for a change the title itself takes for none; nothing where
+/// the reset or the render thread's frames are not hooked. From any thread.
+pub fn ask_reset() {
+    RESET_ASKED.store(true, Relaxed);
+}
+
 /// None of ours can answer in this run ([`status`] says so of one asked for).
 pub fn not_used() {
     NOT_USED.store(true, Relaxed);
@@ -425,14 +434,15 @@ fn taken() -> u64 {
 }
 
 /// The title's render thread begins a frame: while what is asked is not
-/// what the title was answered with, its request for the frame reset is
-/// raised, here and on this thread so that the frame's end finds it at its
+/// what the title was answered with, or a reset is asked for
+/// ([`ask_reset`]), its request for the frame reset is raised, here and on this thread so that the frame's end finds it at its
 /// first test (module comment), and at every frame until the reset has
 /// taken it.
 pub fn render_frame_begins() {
     let request = RESET_REQUEST.load(Relaxed);
     let taken = TAKEN.load(Relaxed);
-    if request != 0 && taken != NOT_TAKEN && taken != asked_for() {
+    let asked = taken != asked_for() || RESET_ASKED.load(Relaxed);
+    if request != 0 && taken != NOT_TAKEN && asked {
         // SAFETY: the title's global in its mapped image, a byte its own
         // code sets to 1 (`frame_reset_request`) and reads on its update
         // and render threads.
@@ -458,6 +468,7 @@ pub(crate) fn on() -> bool {
 /// first thing it makes again: what is asked is taken from here on.
 pub fn resetting() {
     crate::slotfree::frame_reset();
+    RESET_ASKED.store(false, Relaxed);
     let asked = asked_for();
     let was = TAKEN.swap(asked, Relaxed);
     if was != asked {
