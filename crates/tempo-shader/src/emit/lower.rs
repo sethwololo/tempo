@@ -3511,8 +3511,9 @@ impl<'a> Lower<'a> {
                     s.lds_dwords += 1;
                 }
             }
-            // (a joined group's console groups are each a host wave)
-            if console_lanes || one_wave && s.lds_dwords > 0 || joined {
+            // (a joined group's console groups of one wave are each a host wave)
+            let waves_apart = joined && super::joined::is_one_wave(x.native.wave64, group);
+            if console_lanes || one_wave && s.lds_dwords > 0 || waves_apart {
                 s.wave_size = Some(wave);
             }
             s.join_lds();

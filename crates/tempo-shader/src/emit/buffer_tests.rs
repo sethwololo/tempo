@@ -1690,7 +1690,12 @@ pub(super) mod gpu {
     }
 
     /// [`build_two_view_cs`] of the whole program `words`, with `rsrc2` besides its user SGPRs.
-    fn build_two_view_cs_of(mut words: Vec<u32>, rsrc2: u32) -> HostShader {
+    fn build_two_view_cs_of(words: Vec<u32>, rsrc2: u32) -> HostShader {
+        build_waves_cs(words, rsrc2, false)
+    }
+
+    /// [`build_two_view_cs_of`] a group of one console wave: of 32 threads, or `wave64`.
+    fn build_waves_cs(mut words: Vec<u32>, rsrc2: u32, wave64: bool) -> HostShader {
         words.push(S_ENDPGM);
         let used = |at: u32| UsedResource {
             kind: ResourceType::Uav,
@@ -1704,7 +1709,7 @@ pub(super) mod gpu {
         };
         let native = NativeProgram {
             stage: HwStage::Cs,
-            wave64: false,
+            wave64,
             vgprs: 8,
             layout: vec![
                 RootParam {
@@ -1727,7 +1732,7 @@ pub(super) mod gpu {
             used: vec![used(0), used(8)],
             io: StageIo::Cs(ComputeIo {
                 rsrc2: 5 << 1 | rsrc2,
-                threads: [32, 1, 1],
+                threads: [if wave64 { 64 } else { 32 }, 1, 1],
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
             postfx: Vec::new(),
@@ -2149,7 +2154,57 @@ pub(super) mod gpu {
         }
     }
 
-    /// A group that is not one wave of 32 has no joined form.
+    /// The numbers of the thread and of its group in the joined form of a program of 64 threads
+    /// that does nothing across lanes: each of the host's two groups stores 256 dwords, of four
+    /// console groups, whatever the host's waves are.
+    #[test]
+    fn joined_groups_of_64_threads_keep_their_numbers() {
+        const fn vop2(op: u32, dst: u32, src0: u32, v: u32) -> u32 {
+            op << 25 | dst << 17 | v << 9 | src0
+        }
+        const ADD: u32 = 0x25; // v_add_nc_u32
+        const SHL: u32 = 0x1A; // v_lshlrev_b32
+        let mut words = vec![
+            // s14 = the group's number (past the 5 user SGPRs), s15 = 256 times it, s17 = 64 times
+            s_mov_b32(14, 5),
+            s_mov_b32(5, 0x80),
+            0x8000_0000 | 0x1E << 23 | 15 << 16 | (128 + 8) << 8 | 14,
+            0x8000_0000 | 0x1E << 23 | 17 << 16 | (128 + 6) << 8 | 14,
+        ];
+        words.extend(s_load_dwordx4(8, 4));
+        words.extend([
+            // v1 = s15 + lane, to dword s17 + lane
+            vop2(ADD, 1, 15, 0),
+            vop2(ADD, 5, 17, 0),
+            vop2(SHL, 5, 128 + 2, 5),
+            0x38 << 26 | 0x1C << 18 | 1 << 12, // buffer_store_dword v1, v5, s[8:11], 0 offen
+            0x80 << 24 | (8 >> 2) << 16 | 1 << 8 | 5,
+        ]);
+        let build = |words| build_waves_cs(words, 1 << 7, true);
+        let plain = build(words.clone());
+        let joined = super::super::as_joined(|| build(words));
+        assert_ne!(plain.dxil, joined.dxil);
+        let model: Vec<u32> = (0..512)
+            .map(|k| ((k / 64) << 8) | (k % 64))
+            .chain(std::iter::repeat_n(0, 512))
+            .collect();
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        for warp in [false, true] {
+            let host = match checked_device(warp) {
+                Ok(host) => host,
+                Err(e) => {
+                    eprintln!("no device: {e}");
+                    continue;
+                }
+            };
+            for (what, shader, groups) in [("plain", &plain, 8), ("joined", &joined, 2)] {
+                let got = run_views(&host, shader, 512, groups).expect(what);
+                assert_eq!(got, model, "{what}, warp {warp}");
+            }
+        }
+    }
+
+    /// A group that is not one wave of 32 has no joined form, unless it has no shared memory.
     #[test]
     fn a_program_of_other_groups_is_not_joined() {
         let native = |threads, wave64| NativeProgram {
@@ -2158,9 +2213,17 @@ pub(super) mod gpu {
             vgprs: 8,
             layout: Vec::new(),
             used: Vec::new(),
-            io: StageIo::Cs(ComputeIo { rsrc2: 0, threads }),
+            // (512 bytes of shared memory, the least there is)
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 1 << 15,
+                threads,
+            }),
             code: Vec::new(),
             postfx: Vec::new(),
+        };
+        let without = |threads| NativeProgram {
+            io: StageIo::Cs(ComputeIo { rsrc2: 0, threads }),
+            ..native(threads, true)
         };
         let check = super::super::joined::check;
         super::super::as_joined(|| {
@@ -2169,6 +2232,9 @@ pub(super) mod gpu {
             assert!(check(&native([8, 8, 1], false)).is_err());
             assert!(check(&native([16, 1, 1], false)).is_err());
             assert!(check(&native([32, 1, 1], true)).is_err());
+            assert!(check(&without([8, 8, 1])).is_ok());
+            assert!(check(&without([5, 5, 1])).is_err());
+            assert!(check(&without([512, 1, 1])).is_err());
         });
         assert!(check(&native([8, 8, 1], false)).is_ok());
     }

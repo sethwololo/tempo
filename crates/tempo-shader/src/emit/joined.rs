@@ -7,11 +7,13 @@
 //! a quarter of the groups. `tempo-gpu` picks it for a dispatch whose groups in x are a multiple
 //! of [`GROUPS`].
 //!
-//! What makes it exact: the program's group is one console wave of 32 threads, and the host waves
-//! are of 32 (the form requires them), each the threads of one console group by the group's flat
-//! thread index. So what the program does across lanes stays inside its console group; each
+//! What makes it exact, for a program whose group is one console wave of 32 threads: the host
+//! waves are of 32 (the form requires them), each the threads of one console group by the group's
+//! flat thread index. So what the program does across lanes stays inside its console group; each
 //! console group has its own part of the host group's shared memory; and a group barrier waits for
-//! the other console groups too, which changes no result.
+//! the other console groups too, which changes no result. A program of larger groups is joined
+//! only where it does nothing across lanes and has no shared memory: no thread knows of another,
+//! whatever the host's waves are.
 
 use super::bitcode::{Attr, Bin, V};
 use super::shader::Shader;
@@ -22,15 +24,16 @@ use std::cell::Cell;
 /// The console's thread groups in one of the host's, in the joined form.
 pub const GROUPS: u32 = 4;
 
-/// The threads of a console group that can be joined: one console wave.
-const THREADS: u32 = 32;
+/// The threads of a console wave of 32.
+const WAVE: u32 = 32;
 
 /// The programs with a joined form: light ones that the title runs as many small groups, each
 /// measured faster joined (`docs/notes/thread-group-launch.md`, which also lists those that are
 /// not).
-const PROGRAMS: [u64; 4] = [
+const PROGRAMS: [u64; 5] = [
     0x34fb_51b8_a031_2e82,
     0x66d8_f8f6_a74f_eddb,
+    0x6802_9c67_dca0_1425,
     0xcb6a_dcc6_da26_13ff,
     0xffdb_4344_5541_c981,
 ];
@@ -65,17 +68,27 @@ pub(super) fn asked() -> bool {
 
 /// Refuses the joined form of a program whose groups cannot be joined.
 pub(super) fn check(native: &NativeProgram) -> Result<(), ShaderError> {
-    let one_wave = match native.io {
-        StageIo::Cs(cs) => !native.wave64 && cs.threads.iter().product::<u32>() == THREADS,
+    let joins = match native.io {
+        StageIo::Cs(cs) => {
+            let threads = cs.threads.iter().product::<u32>();
+            is_one_wave(native.wave64, threads)
+                || cs.lds_bytes() == 0 && threads.is_power_of_two() && threads * GROUPS <= 1024
+        }
         _ => false,
     };
-    if asked() && !one_wave {
+    if asked() && !joins {
         return Err(ShaderError::Unsupported {
             offset: 0,
-            what: "joining the thread groups of a program whose group is not one wave of 32",
+            what: "joining the thread groups of a program whose group is not one wave of 32 and has shared memory",
         });
     }
     Ok(())
+}
+
+/// Whether a console group of `threads` is one console wave of 32: joined, each is a host wave,
+/// which the form then requires to be of 32.
+pub(super) fn is_one_wave(wave64: bool, threads: u32) -> bool {
+    !wave64 && threads == WAVE
 }
 
 /// How the console's groups lie in a joined host group ([`Shader::join`]).
@@ -92,7 +105,7 @@ impl Shader {
     pub fn join(&mut self) {
         let entry = self.entry;
         let flat = self.flat_thread(entry);
-        let shift = self.m.i32(THREADS.trailing_zeros());
+        let shift = self.m.i32(self.console_threads().trailing_zeros());
         let part = self.m.bin(entry, Bin::LShr, flat, shift);
         self.join = Some(Join { part, lds: None });
     }
@@ -111,6 +124,11 @@ impl Shader {
         }
     }
 
+    /// The threads of a console group, a power of two ([`check`]).
+    fn console_threads(&self) -> u32 {
+        self.threads.map_or(WAVE, |t| t.iter().product())
+    }
+
     /// The host's thread index in its group.
     fn flat_thread(&mut self, block: usize) -> V {
         let ty = self.t.i32;
@@ -127,7 +145,7 @@ impl Shader {
     /// The thread's index in its console group.
     pub(super) fn joined_thread(&mut self, block: usize) -> V {
         let flat = self.flat_thread(block);
-        let last = self.m.i32(THREADS - 1);
+        let last = self.m.i32(self.console_threads() - 1);
         self.m.bin(block, Bin::And, flat, last)
     }
 

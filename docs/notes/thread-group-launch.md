@@ -44,14 +44,29 @@ the form required waves of 32). Programs of the same kind that do more work a th
 much group memory gained nothing (`17e736204a05a105`, `39f0e9aeb156a61c`, `5cf00dc39042edaf`,
 `d2f4f8e0e2610d8c`).
 
+Four programs of 64 threads that cover the screen, without group memory and with nothing across lanes, were
+tried the same way (a crowded avenue at night and driving, `high`, one run of each):
+
+| Program | As was | 4 in one |
+|---|---|---|
+| `68029c67dca01425` | 0.041 and 0.039 | 0.032 and 0.032 |
+| `04be1ad677ff1627` | 0.024 and 0.025 | 0.022 and 0.022 |
+| `11bbed94ee7a3243` | 0.076 and 0.076 | 0.079 and 0.069 |
+| `565cc0b38920b229` | 0.018 and 0.017 | 0.023 and 0.022 |
+
+Only the first is joined: the others gained nothing that a run shows. Those of 64 threads with group memory
+were not tried.
+
 ## The rule
 
-The four programs of the table have a joined form with `k` = 4 (`tempo_shader::emit::joined`), a host
-pipeline of its own beside the usual one, which is left as it was. It holds where:
+The four programs of the first table and `68029c67dca01425` have a joined form with `k` = 4
+(`tempo_shader::emit::joined`), a host pipeline of its own beside the usual one, which is left as it was. It
+holds where:
 
 - the program's group is one console wave of 32, and the host runs waves of 32, which the form requires:
   each host wave is then one console group, so nothing the program does across lanes reaches another, and
-  no barrier can hang on a neighbour;
+  no barrier can hang on a neighbour; or the group has no memory of its own and does nothing across lanes,
+  so that no thread knows of another, whatever the host's waves are;
 - the program is dispatched directly (an indirect count is the title's, and would need a division on the
   card);
 - x divides by `k`; else, and while the form is being made, the usual pipeline runs.
