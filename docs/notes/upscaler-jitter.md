@@ -90,3 +90,30 @@ of the ray-traced shadows and reflections on metal as it was, by eye, in the sam
 
 Source: observed — 2026-12-22, the user, in play, switching the row from the in-game menu.
 Used by: nothing; kept so that it is not tried again.
+
+## Thin bright things flicker at 1080p with the jitter's own period
+
+At night, at 1920x1080 output, what a player sees sparkle far away (letters of a sign, a lit
+railing, neon tubes, bulbs in trees) are still things a pixel or two wide and far brighter than
+what is behind them. With the camera still, their light varies with the periods of the jitter: 4,
+8 and 2 frames with the title's own upscaler, 32 and 16 with DLSS (its count of phases above). It
+is the temporal upscaler answering a sample that falls on the thing in one frame and beside it in
+the next, and it grows as the rendering resolution falls:
+
+| At 1920x1080 | A sign's letters: pixels that move by more than 8 of 255 a frame | A lit railing |
+|---|---|---|
+| The title's upscaler, rendering at 1280x720 (its own 2/3) | 5.2 % | 5.6 % |
+| The title's upscaler, rendering at 1920x1080 (`scaling_mode` 1/1) | 2.0 % | 4.7 % |
+| DLSS at quality | 1.3 % | 0.2 % |
+| DLSS at performance | 1.2 % | 0.0 % |
+
+It is not the lights' shadows (at their lowest, without rays), nor the textures' level bias (a
+level blurrier), which leave the whole view as it was: 0.34 % and 0.32 % of its pixels move so,
+0.36 % as the title runs. The global illumination at low makes it worse (2.22 %), by its own
+noise. The `taa` row at off changes nothing here: the title's upscaler jitters and joins frames
+all the same. Nothing of the layer's is wrong, so nothing changed: `scaling_mode` 1/1 is the row
+for a player at 1080p without DLSS.
+
+Source: measured, 2026-12-27, GeForce RTX 4090, one run each of four bursts of 64 frames in a row,
+the median burst of each pixel, a night view of a street with neon signs.
+Used by: nothing; kept so that it is not looked for again.

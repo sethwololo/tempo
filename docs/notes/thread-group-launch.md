@@ -1,0 +1,47 @@
+# What launching thread groups costs on the host
+
+Measured 2026-12-27 on an RTX 4090 (one card, one driver; nothing here is known of other cards), with
+programs dispatched alone, 36 timed dispatches of each.
+
+## The floor
+
+A dispatch of 57,600 groups takes about 29.6 µs even when its program does nothing: about 0.51 µs per
+thousand groups. The number of threads (16, 32, 48, 96 or 128 a group), the group's shape, group memory and
+whether the dispatch is in one or two dimensions change nothing.
+
+One shape is faster: a group of exactly 64 threads without group memory and with a simple body, 6 to 8 µs
+for the same 57,600 groups. Wave operations alone do not lose it. A program of 64 threads with atomics and
+several buffers did lose it (what exactly does it was not looked for).
+
+A light program of many small groups is therefore as slow as the launch of its groups, whatever its code.
+Three programs that do the same thing (the translation of `ffdb43445541c981`, which puts each ray of the
+global illumination in the list of its bin, and two written anew for it) took the same 30 to 31 µs.
+
+## Several console groups in one host group
+
+The remedy is fewer, larger groups. An experiment (not in the tree) made `k` console groups one host group
+for programs whose group is one console wave of 32: the group's number, the thread's place in it and the
+offset of its group memory are made from the flat thread index, and the dispatch is divided by `k` in x.
+`ffdb43445541c981` with `k` = 4, against a model of its output (equal in 7 cases):
+
+| Rows of rays in use | As now, µs | 4 groups in one, µs |
+|---|---|---|
+| none | 29.6 | 9.1 |
+| a quarter | 30.6 | 12.4 |
+| all | 31.0 | 23.8 |
+
+In the title (rain street, 3840x2160 with the title's upscaler, one run of each, the card's ms a frame):
+
+| Program | `high+` now | `high+`, 4 in one | `medium` now | `medium`, 4 in one |
+|---|---|---|---|---|
+| `cb6adcc6da2613ff` | 0.265 | 0.193 | 0.065 | 0.054 |
+| `ffdb43445541c981` | 0.112 | 0.048 | 0.032 | 0.015 |
+| `66d8f8f6a74feddb` | 0.109 | 0.044 | 0.028 | 0.012 |
+| `34fb51b8a0312e82` | 0.256 | 0.241 | 0.257 | 0.240 |
+
+About 0.2 ms at `high+` and 0.06 ms at `medium`. Programs of the same kind that do more work a thread or use
+much group memory gained nothing (`17e736204a05a105`, `39f0e9aeb156a61c`, `5cf00dc39042edaf`).
+
+What a rule in the translator would have to hold: the group is one console wave (no barrier can then hang
+on a neighbour), the program is dispatched directly (an indirect count is the title's, and would need a
+division on the card), and x divides by `k`.
