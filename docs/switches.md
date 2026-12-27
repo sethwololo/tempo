@@ -101,6 +101,7 @@ start.
 | `TEMPO_RT_WHOLE` | Ray-tracing buffers made whole, not reserved, for a frame capture to replay. |
 | `TEMPO_RT_OWN_COMPACTION=0` or `1` | The layer's compaction of prebuilt ray-tracing structures off, or on (on by default but on AMD's cards): 91 MB less on the card at the balcony view, the same speed ([note](notes/host-prebuilt-compaction.md)). |
 | `TEMPO_RT_STRUCTURE_POSITIONS=0` | On NVIDIA's cards, keeps the pool's copy of each bottom level's positions for the programs that read a hit triangle. By default they read them from the ray-tracing structure itself (the driver's shader extension), where a check at start finds that it gives a known triangle: 145 MB less on the card at the balcony view, the same speed ([note](notes/host-structure-positions.md)). |
+| `TEMPO_OWN_SHADERS=0` | The title's own programs run where the layer has one of ours that does the same faster (`crate::own_shaders`, on by default on every card; [note](notes/own-shaders.md)). For an A/B. |
 | `TEMPO_MESH_EDGE_FLAGS=1` | A mesh primitive's corner index is read as 9 bits with an edge flag above, not as 10 bits. |
 | `TEMPO_SKIP_PIPELINES` | Pipelines with a shader of these hashes (16 hex digits, comma-separated) are not made; their draws are skipped. |
 | `TEMPO_DLSS_PRESET` | The DLSS model, by its preset: a letter from `j` to `o` or its number (by default NVIDIA's choice for each mode). The Display page's "DLSS model" row sets it. |

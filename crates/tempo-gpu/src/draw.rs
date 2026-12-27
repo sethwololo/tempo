@@ -6145,13 +6145,14 @@ impl State {
         let Some(p) = self.rr_variant(p) else {
             return;
         };
+        let asked = [x, y, z];
+        let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
+        let p = crate::pipeline::lighter(self.pipeline as This).unwrap_or(p);
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
         self.rr_hit_distance(list, p);
-        let asked = [x, y, z];
-        let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
         #[cfg(feature = "diagnostics")]
         if threads {
             let all = |n: [u32; 3]| n.iter().map(|n| u64::from(*n)).product();
@@ -9789,7 +9790,7 @@ impl State {
             let Some(p) = self.rr_variant(p) else {
                 return true;
             };
-            p
+            crate::pipeline::lighter(self.pipeline as This).unwrap_or(p)
         } else {
             p
         };

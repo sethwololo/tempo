@@ -113,12 +113,12 @@ impl Pending {
         }
     }
 
-    /// What the Ray Reconstruction variant of `base`'s host compute pipeline
-    /// is made from (`super::rr_pipeline`): `program`, its program's variant,
-    /// and a key of its own.
-    pub(crate) fn rr_of(base: &Pending, program: Arc<Shader>) -> Pending {
+    /// What a variant of `base`'s host compute pipeline is made from
+    /// (`super::rr_pipeline`, `super::lighter`): `program`, its program's
+    /// variant, and a key of its own, by what the variant is.
+    pub(crate) fn variant_of(base: &Pending, program: Arc<Shader>, what: &str) -> Pending {
         Pending {
-            key: rr_key(&base.key),
+            key: variant_key(&base.key, what),
             ..Pending::new(vec![program], None)
         }
     }
@@ -505,6 +505,15 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
                 wait_lasting(p, frame);
             }
         }
+    }
+    p.made.get()?.as_ref()
+}
+
+/// The host pipeline of `p` if it is made, asked for if not, never waited for: for a variant,
+/// whose dispatch has the pipeline it is a variant of meanwhile.
+pub(crate) fn if_made(p: &Arc<Pending>) -> Option<&HostPipeline> {
+    if p.made.get().is_none() {
+        start(p, REQUESTED);
     }
     p.made.get()?.as_ref()
 }
@@ -1161,9 +1170,9 @@ fn quad_key(key: &str) -> String {
     blake3::hash(format!("{key} quad mask").as_bytes()).to_hex()[..32].to_owned()
 }
 
-/// The key of the Ray Reconstruction variant of the pipeline with `key`.
-fn rr_key(key: &str) -> String {
-    blake3::hash(format!("{key} ray reconstruction").as_bytes()).to_hex()[..32].to_owned()
+/// The key of the variant ([`Pending::variant_of`]) `what` of the pipeline with `key`.
+fn variant_key(key: &str, what: &str) -> String {
+    blake3::hash(format!("{key} {what}").as_bytes()).to_hex()[..32].to_owned()
 }
 
 /// Title pipelines by key: the title's creation of one the list named

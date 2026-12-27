@@ -10,7 +10,8 @@
 //! `TEMPO_LAYER_FXC`), `-O3`, validation on, which also writes the container's hash (native
 //! D3D12 refuses a container without one outside developer mode), `-Qstrip_reflect` and
 //! `-Qstrip_debug` (no runtime reads those parts). A program that does not compile fails the
-//! build with dxc's words.
+//! build with dxc's words. The texts in `src/hlsl/own/` (`src/own_shaders.rs`) are of a later
+//! language, `-HV 2021 -enable-16bit-types`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -49,6 +50,12 @@ const NIS_HDR: Macros = &[
 
 /// The argument clamp's part count, `indirect::SPLIT` (a test there holds the two together).
 const INDIRECT: Macros = &[("SPLIT", "4u")];
+
+/// Our own programs name two views of the host's by slot, which differ by the size of its view
+/// heap (`src/descriptor/host.rs`: 1,000,000 views where the driver takes no more, else 2^21; a
+/// test in `src/own_shaders.rs` holds these to it).
+const VIEWS_CAPPED: Macros = &[("NULL_SLOT", "999999u"), ("HEAP_VIEW", "606783u")];
+const VIEWS_UNCAPPED: Macros = &[("NULL_SLOT", "2097151u"), ("HEAP_VIEW", "1703935u")];
 
 /// The Ray Reconstruction decode's root signature, `rrdecode::ROOT` (a test there holds the two
 /// together).
@@ -206,6 +213,20 @@ const PROGRAMS: &[Program] = &[
     ("mvfg.4", "mvfg.hlsl", "main", "cs_6_0", &[("PASS", "4")]),
     ("mvfg.5", "mvfg.hlsl", "main", "cs_6_0", &[("PASS", "5")]),
     ("mvfg.6", "mvfg.hlsl", "main", "cs_6_0", &[("PASS", "6")]),
+    (
+        "own.ray_batches.capped",
+        "hlsl/own/ray_batches.hlsl",
+        "main",
+        "cs_6_6",
+        VIEWS_CAPPED,
+    ),
+    (
+        "own.ray_batches.uncapped",
+        "hlsl/own/ray_batches.hlsl",
+        "main",
+        "cs_6_6",
+        VIEWS_UNCAPPED,
+    ),
     ("nis.sdr", "nis/NIS_Main.hlsl", "main", "cs_6_0", NIS_SDR),
     ("nis.hdr", "nis/NIS_Main.hlsl", "main", "cs_6_0", NIS_HDR),
 ];
@@ -296,14 +317,17 @@ fn compile(
 ) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
     let mut run = Command::new(dxc);
-    run.args([
+    let language: &[&str] = if from.parent().is_some_and(|p| p.ends_with("own")) {
+        &["-HV", "2021", "-enable-16bit-types"]
+    } else {
+        &["-HV", "2018"]
+    };
+    run.args(language).args([
         "-nologo",
         "-T",
         profile,
         "-E",
         entry,
-        "-HV",
-        "2018",
         "-O3",
         "-Qstrip_reflect",
         "-Qstrip_debug",

@@ -642,7 +642,27 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
             "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.dxil (or .views, a declaration)".to_owned()
         );
     };
-    let mut bytes = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
+    let (bytes, digest_set, bindings) = checked(bytes, stage, kind)?;
+    let file = File {
+        path: path.to_owned(),
+        bytes,
+        digest_set,
+        bindings,
+        views: Vec::new(),
+        heap: false,
+        interface: None,
+    };
+    Ok(((hash, stage), file))
+}
+
+/// The container `bytes` of a program of `stage`, its digest set (and whether it was not already),
+/// and what it binds.
+fn checked(
+    mut bytes: Vec<u8>,
+    stage: &str,
+    kind: ShaderKind,
+) -> Result<(Vec<u8>, bool, Vec<Binding>), String> {
     let c = Container::parse(&bytes).map_err(|e| format!("its container does not parse ({e})"))?;
     if c.size != bytes.len() {
         return Err(format!("{} bytes, its container {}", bytes.len(), c.size));
@@ -667,16 +687,7 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
     if digest_set {
         bytes[4..20].copy_from_slice(&digest);
     }
-    let file = File {
-        path: path.to_owned(),
-        bytes,
-        digest_set,
-        bindings,
-        views: Vec::new(),
-        heap: false,
-        interface: None,
-    };
-    Ok(((hash, stage), file))
+    Ok((bytes, digest_set, bindings))
 }
 
 /// The resources a container binds by register (`PSV0`: the runtime
@@ -872,42 +883,24 @@ fn with_views(host: &HostShader, views: &[View]) -> Result<HostShader, String> {
     Ok(with)
 }
 
-/// Puts the replacement for program `hash` of `stage`, if the folder has a
-/// usable one, in place of `host`'s code, with the structure views it
-/// declares added to the interface. The file's path when it did.
-pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
-    let file = file(hash, stage)?;
-    let with = match with_views(host, &file.views) {
-        Ok(with) => with,
-        Err(why) => {
-            REFUSED.fetch_add(1, Relaxed);
-            tracing::warn!(
-                hash,
-                stage,
-                file = %file.path.display(),
-                "shader replacement refused: {why}; the translation is used"
-            );
-            return None;
-        }
-    };
-    let undeclared = file.bindings.iter().find(|&b| {
+/// `host`'s interface with the code `bytes`, which binds `bindings`, in place of its own; why not,
+/// if the host does not declare one of them.
+fn with_code(
+    mut host: HostShader,
+    bytes: Vec<u8>,
+    bindings: &[Binding],
+) -> Result<HostShader, String> {
+    let undeclared = bindings.iter().find(|&b| {
         let unbounded = b.upper < b.lower || b.upper - b.lower >= 256;
-        unbounded || (b.lower..=b.upper).any(|r| !declared(&with, b, r))
+        unbounded || (b.lower..=b.upper).any(|r| !declared(&host, b, r))
     });
     if let Some(b) = undeclared {
-        REFUSED.fetch_add(1, Relaxed);
-        tracing::warn!(
-            hash,
-            stage,
-            file = %file.path.display(),
-            "shader replacement refused: it binds {b}, which the host does not declare for this program (it \
-             declares: {}); the translation is used",
-            interface(&with)
-        );
-        return None;
+        return Err(format!(
+            "it binds {b}, which the host does not declare for this program (it declares: {})",
+            interface(&host)
+        ));
     }
-    *host = with;
-    host.dxil = file.bytes.clone();
+    host.dxil = bytes;
     // The replacement's own code says how it reads its views: no place is
     // shown an unsigned twin for it (`crate::halves`).
     host.half_views.clear();
@@ -925,6 +918,35 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
         .collect();
     // (nor are the translation's meetings its)
     host.lds_meetings = [0; 2];
+    Ok(host)
+}
+
+/// [`with_code`] of a compute program the build made (`crate::own_shaders`).
+pub(crate) fn with_compute(host: HostShader, code: &[u8]) -> Result<HostShader, String> {
+    let (bytes, _, bindings) = checked(code.to_vec(), "compute", ShaderKind::Compute)?;
+    with_code(host, bytes, &bindings)
+}
+
+/// Puts the replacement for program `hash` of `stage`, if the folder has a
+/// usable one, in place of `host`'s code, with the structure views it
+/// declares added to the interface. The file's path when it did.
+pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
+    let file = file(hash, stage)?;
+    let with = with_views(host, &file.views)
+        .and_then(|with| with_code(with, file.bytes.clone(), &file.bindings));
+    *host = match with {
+        Ok(with) => with,
+        Err(why) => {
+            REFUSED.fetch_add(1, Relaxed);
+            tracing::warn!(
+                hash,
+                stage,
+                file = %file.path.display(),
+                "shader replacement refused: {why}; the translation is used"
+            );
+            return None;
+        }
+    };
     REPLACED.fetch_add(1, Relaxed);
     if file.heap {
         let mut heap = HEAP.lock().unwrap_or_else(|e| e.into_inner());

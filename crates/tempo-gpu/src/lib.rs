@@ -114,6 +114,7 @@ pub mod object;
 mod output_mode;
 pub mod overlay;
 mod own;
+mod own_shaders;
 pub mod pager;
 pub mod paired;
 /// What ends the host's render passes, counted.

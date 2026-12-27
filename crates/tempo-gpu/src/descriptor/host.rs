@@ -329,6 +329,14 @@ pub(super) fn title_end(size: u32) -> u32 {
     size.saturating_sub(2 + SINGLES + STAGED)
 }
 
+/// The null slot and the slot of the view of the whole heap ([`tempo_shader::emit::heap_view_slot`])
+/// in a host view heap of each size there is: what our own programs are compiled with
+/// (`crate::own_shaders`).
+#[cfg(test)]
+pub(crate) fn null_and_heap_slots() -> [[u32; 2]; 2] {
+    [PORTABLE_VIEWS, UNCAPPED_VIEWS].map(|size| [size - 1, title_end(size) + 1])
+}
+
 /// Diagnostics: the highest title slot a device call wrote (plus one; 0:
 /// none), and the writes at or past the host's title slots.
 #[cfg(feature = "diagnostics")]

@@ -55,6 +55,11 @@ measured in a street scene), and they are the same instruction set as the transl
 `TEMPO_LAYER_FXC=1` compiles the same text in the game with the older compiler, as before; the
 driver cache's probe, whose text changes each start, always does.
 
+A dispatch of the title's may run a second host pipeline that costs the card less and gives the same
+(`tempo_gpu::pipeline::lighter`): a program of our own (`tempo-gpu/src/hlsl/own/`, written without sight
+of the title's, [notes/own-shaders.md](notes/own-shaders.md)). The translation is as it was and runs until
+the other is made.
+
 A frame is kept to look at again by PIX's capture library (`TEMPO_PIX`, `tempo-gpu/src/pix.rs`):
 the layer asks it for the frame after a present, and the file replays outside the game, event by
 event, to the same picture ([notes/frame-replay.md](notes/frame-replay.md)). It replays the host's

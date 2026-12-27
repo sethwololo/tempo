@@ -65,6 +65,9 @@ pub(crate) struct Shader {
     /// What its translations declare of what the program does: less than all of it in a
     /// pair that would hand on too much ([`fitted`]).
     handing: Handing,
+    /// The form [`Shader::translated`] gives it: the program's own translation
+    /// ([`Form::Plain`]), or what [`lighter`] runs in its place.
+    form: Form,
     /// Whether it hands on more than D3D12 lets a mesh program.
     too_much: OnceLock<bool>,
     translated: OnceLock<Option<Translated>>,
@@ -123,6 +126,7 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 hash: full.to_hex()[..16].to_owned(),
                 container: bytes.to_vec(),
                 handing: Handing::Declared,
+                form: Form::Plain,
                 too_much: OnceLock::new(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
@@ -160,12 +164,22 @@ impl Shader {
     /// the program's own hash: what is done by it holds for this one too.
     fn translated_as(&self, made: Translated, handing: Handing) -> Shader {
         Shader {
+            handing,
+            translated: OnceLock::from(Some(made)),
+            ..self.in_form(self.form)
+        }
+    }
+
+    /// The same program, under its own hash, to be translated in `form`.
+    fn in_form(&self, form: Form) -> Shader {
+        Shader {
             stage: self.stage,
             hash: self.hash.clone(),
             container: self.container.clone(),
-            handing,
+            handing: self.handing.clone(),
+            form,
             too_much: OnceLock::new(),
-            translated: OnceLock::from(Some(made)),
+            translated: OnceLock::new(),
             quad: OnceLock::new(),
             unpromoted: [const { OnceLock::new() }; 2],
             cull: self.cull,
@@ -184,7 +198,7 @@ impl Shader {
             let form = if crate::shader_replace::has(&self.hash, self.stage) {
                 Form::Unpromoted
             } else {
-                Form::Plain
+                self.form
             };
             let mut done = translate(&self.container, form, &self.handing);
             drop(zone);
@@ -205,7 +219,10 @@ impl Shader {
             }
             // `TEMPO_SHADER_SAVE=<dir>`: each shader as the title gave it (`.cdxil`) and as
             // translated (`.dxil`), by the hash crash reports name it with
-            if let Some(dir) = std::env::var_os("TEMPO_SHADER_SAVE") {
+            // (a lighter form has the program's hash, and is not its translation)
+            if let Some(dir) = std::env::var_os("TEMPO_SHADER_SAVE")
+                && self.form == Form::Plain
+            {
                 let dir = std::path::PathBuf::from(dir);
                 let _ = std::fs::create_dir_all(&dir);
                 let stem = format!("{}.{}", self.hash, self.stage);
@@ -260,6 +277,13 @@ impl Shader {
                     user_data = t.host.user_data.len(),
                     samplers = t.host.samplers.len(),
                     "shader: translated"
+                ),
+                Err(e) if self.form != Form::Plain => tracing::warn!(
+                    stage = self.stage,
+                    hash = %self.hash,
+                    form = ?self.form,
+                    error = %e,
+                    "shader: its lighter form cannot be made, the program runs as the title's"
                 ),
                 Err(e) => tracing::warn!(
                     stage = self.stage,
@@ -461,6 +485,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         hash: format!("{}-quad-mask", first.hash),
         container: Vec::new(),
         handing: Handing::Declared,
+        form: Form::Plain,
         too_much: OnceLock::new(),
         translated,
         quad: OnceLock::new(),
@@ -517,7 +542,7 @@ impl Runs {
 }
 
 /// Which translation of a container [`translate`] makes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Form {
     /// The program's translation.
     Plain,
@@ -533,6 +558,8 @@ enum Form {
     /// A program's Ray Reconstruction variant
     /// (`tempo_shader::emit::translate_rr_variant`).
     RayReconstruction,
+    /// A program of ours in the title's place (`crate::own_shaders`).
+    Own,
 }
 
 /// The translation of `container` in `form`, declaring what `handing` says.
@@ -553,8 +580,18 @@ fn translate(container: &[u8], form: Form, handing: &Handing) -> Result<Translat
             crate::shader_cache::host_shader_quad_masked_unpromoted(container, handing)?
         }
         Form::RayReconstruction => crate::shader_cache::host_shader_rr_variant(container)?,
+        Form::Own => crate::own_shaders::put(
+            hash_of(container),
+            crate::shader_cache::host_shader_unpromoted(container, handing)?,
+        )?,
     };
     Ok(native_half(host, programs))
+}
+
+/// The hash of a container the rules by program go by (`Shader::hash`, as a number).
+fn hash_of(container: &[u8]) -> u64 {
+    let hash = blake3::hash(container);
+    u64::from_be_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes"))
 }
 
 /// [`Translated`] of `host` and the console programs of its container.
@@ -701,6 +738,9 @@ struct Pipeline {
     rr: OnceLock<Option<Arc<make::Pending>>>,
     /// The ray-traced signal its program denoises ([`rr_signal`]), if one.
     rr_signal: OnceLock<Option<tempo_shader::emit::RrSignal>>,
+    /// Its lighter form's, for the programs that have one ([`lighter`]), queued when a dispatch
+    /// first asks for it.
+    lighter: Option<(Form, OnceLock<Arc<make::Pending>>)>,
     /// One of the ray-tracing structure builder's ([`of_builder`]): never made nor run.
     builder: bool,
 }
@@ -839,9 +879,45 @@ pub(crate) fn rr_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
         };
         tracing::debug!(hash = %program.hash, "Ray Reconstruction variant: translated");
         let shader = Arc::new(program.translated_as(made, Handing::Declared));
-        Some(make::shared(make::Pending::rr_of(&p.host, shader)))
+        Some(make::shared(make::Pending::variant_of(&p.host, shader, "ray reconstruction")))
     });
     make::ready(variant.as_ref()?)
+}
+
+/// The form of a title compute pipeline's program that costs the card less, if it has one
+/// ([`lighter`]).
+fn lighter_form(shaders: &[Arc<Shader>]) -> Option<Form> {
+    let [program] = shaders else { return None };
+    if program.stage != "compute" {
+        return None;
+    }
+    let hash = u64::from_str_radix(&program.hash, 16).ok()?;
+    crate::own_shaders::has(hash).then_some(Form::Own)
+}
+
+/// The host pipeline a dispatch runs with in place of the one of the title's program: that of a
+/// program of ours (`crate::own_shaders`). `None` for a pipeline that has none (all but a few),
+/// while it is being made, and where it cannot be made: the dispatch then runs the program as the
+/// title's.
+pub(crate) fn lighter<'a>(this: This) -> Option<&'a host::HostPipeline> {
+    if this.is_null() {
+        return None;
+    }
+    let p = pipeline(this);
+    let (form, made) = p.lighter.as_ref()?;
+    let program = &p.shaders[0];
+    if !crate::own_shaders::on() || crate::shader_replace::has(&program.hash, program.stage) {
+        return None;
+    }
+    let pending = made.get_or_init(|| {
+        let shader = Arc::new(program.in_form(*form));
+        make::shared(make::Pending::variant_of(
+            &p.host,
+            shader,
+            &format!("{form:?}"),
+        ))
+    });
+    make::if_made(pending)
 }
 
 /// Host pipelines queued and not made yet.
@@ -1042,6 +1118,7 @@ fn hand_out(
         quad,
         rr: OnceLock::new(),
         rr_signal: OnceLock::new(),
+        lighter: lighter_form(&shaders).map(|form| (form, OnceLock::new())),
         builder,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),

@@ -244,7 +244,7 @@ fn has(bits: &[u64], k: u32) -> bool {
 /// Whether the layer looks into what the program `hash` is given: draws', by their constants
 /// (`crate::draw`'s `hud_viewport`, `native_frontend_viewport`, `tonemap_gain`); dispatches', by
 /// their tables (`rr_hit_distance`, `rr_outliers`, `written_3d`), or has a variant of it run
-/// (`rr_variant`).
+/// (`rr_variant`, `crate::pipeline::lighter`).
 fn watched(hash: &str) -> bool {
     const HASHES: [&str; 6] = [
         "2372f66e8b65736f",
@@ -257,8 +257,9 @@ fn watched(hash: &str) -> bool {
     HASHES.contains(&hash)
         || crate::rrglass::RESOLVES.contains(&hash)
         || crate::rroutliers::RESOLVES.iter().any(|r| r.0 == hash)
-        || u64::from_str_radix(hash, 16)
-            .is_ok_and(|hash| tempo_shader::emit::rr_signal_of(hash).is_some())
+        || u64::from_str_radix(hash, 16).is_ok_and(|hash| {
+            tempo_shader::emit::rr_signal_of(hash).is_some() || crate::own_shaders::has(hash)
+        })
 }
 
 impl Recipe {
