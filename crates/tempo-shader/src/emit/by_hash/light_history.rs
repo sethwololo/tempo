@@ -1,6 +1,6 @@
-// The entries of `by_hash::LIGHT_HISTORY` (off with `TEMPO_RT_LIGHT_HISTORY=standard` or `title`):
-// data only, read by the code there; not part of the translator's identity (`crate::sources`): each
-// program's cache key takes what applies to it (`crate::emit::rules_for`), and only while it is on.
+// The entries of `by_hash::LIGHT_HISTORY` (`TEMPO_RT_LIGHT_HISTORY=long`): data only, read by
+// the code there; not part of the translator's identity (`crate::sources`): each program's cache
+// key takes what applies to it (`crate::emit::rules_for`), and only with the switch on.
 //
 // The temporal resolve of the global illumination's screen probes
 // (`CS_ScreenProbes_TemporalResolve_ReflectiveCaustics`, 34fb51b8a0312e82) weighs a frame's light

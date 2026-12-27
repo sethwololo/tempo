@@ -81,9 +81,9 @@ const NO_LENS_FLARE: &[Code] = include!("by_hash/no_lens_flare.rs");
 /// [`NO_VIGNETTE`].
 const LONG_CACHE_CELLS: &[Code] = include!("by_hash/long_cache_cells.rs");
 
-/// The entry of [`CODE`]'s kind that makes the global illumination's screen probes hold 32 frames
-/// of history, not 16; see the file. On unless `TEMPO_RT_LIGHT_HISTORY` is `standard` or `title`
-/// (the `rt_light_history` row).
+/// `TEMPO_RT_LIGHT_HISTORY=long` (the `rt_light_history` row): the entry of [`CODE`]'s kind that
+/// makes the global illumination's screen probes hold 32 frames of history, not 16; see the file.
+/// Off, as [`NO_VIGNETTE`].
 const LIGHT_HISTORY: &[Code] = include!("by_hash/light_history.rs");
 
 /// The entry of [`CODE`]'s kind that has the same probes hold their history in corners too; see
@@ -110,7 +110,7 @@ fn title_young_light() -> bool {
 }
 
 fn light_history() -> Option<&'static str> {
-    tempo_switch::word!("TEMPO_RT_LIGHT_HISTORY", ["standard", "title"])
+    tempo_switch::word!("TEMPO_RT_LIGHT_HISTORY", ["long", "title"])
 }
 
 fn title_reflection_history() -> bool {
@@ -142,7 +142,7 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (asked.gradient, NO_SCREEN_GRADIENT_DM),
         (no_lens_flare(), NO_LENS_FLARE),
         (long_cache_cells(), LONG_CACHE_CELLS),
-        (light_history().is_none(), LIGHT_HISTORY),
+        (light_history() == Some("long"), LIGHT_HISTORY),
         (light_history() != Some("title"), CORNER_HISTORY),
         (super::hit_cells::asked(), GLASS_HITS),
         (!title_reflection_history(), FEW_RAYS),
