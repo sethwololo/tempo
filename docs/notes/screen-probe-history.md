@@ -69,8 +69,8 @@ pixels a frame that jump by a fifth of their light.
 | 32 frames, no trust at all | 1.20, 2.64, 4.78 | 12 |
 | the title's upscaler at 1/1, ultra global illumination | 0.89, 1.78, 3.10 | 10 |
 
-So the layer leaves out the change of openness by default, with the title's 16 frames, and with 32
-where `rt_light_history` is `long` (`TEMPO_RT_LIGHT_HISTORY=title` puts it back). With DLAA the same
+So the layer leaves out the change of openness, with 32 frames by default and with the title's 16
+where `rt_light_history` is `standard` (`TEMPO_RT_LIGHT_HISTORY=title` puts it back). With DLAA the same
 facade goes from 3.42, 7.91, 19.41 (796) to 2.62, 5.84, 10.66 (284), and to 1.73, 3.81, 6.61 (263)
 with 32 frames.
 
@@ -87,7 +87,7 @@ Used by: `tempo_shader::emit::by_hash` (`by_hash/corner_history.rs`).
 
 ## With 32 frames of history the wave halves, and the picture keeps its grain
 
-The `rt_light_history` row (`TEMPO_RT_LIGHT_HISTORY=long`) makes a full history 32 frames. In the
+The `rt_light_history` row at `long`, its default, makes a full history 32 frames. In the
 table, how much a flat 16-pixel block varies in periods of 24 to 40 frames, in % of its light, the
 median block and the 90th in a hundred; and the grain that stays in the mean of 64 frames, the 90th
 in a hundred.
@@ -102,7 +102,18 @@ in a hundred.
 What it costs is time: with the clock jumping between 18:00 and 22:00 every 90 frames or so, the
 shaded walls had settled some 40 frames after a jump with the title's history and were still moving
 at the next jump with 32. At 60 frames a second 32 frames last what 16 do at the console's 30. The
-default stays 16.
+default was 16 until 2026-12-26.
+
+With 32 frames DLSS is as steady as the title's own upscaler. Over a street at 22:00 lit by neon
+signs, seen from above, the same measure for blocks of 4 pixels, the 90th in a hundred, each block's
+median over the four bursts (so what passes by in one of them does not count), and beside it what
+the periods next to the wave have (64 and 21 frames), which is not the probes':
+
+| | DLSS, 16 | DLSS, 32 | The title's upscaler, 16 |
+|---|---|---|---|
+| A bare wall | 0.87 (0.28) | 0.43 (0.17) | 0.62 (0.27) |
+| A canopy over a door | 1.18 (0.28) | 0.55 (0.17) | 0.60 (0.16) |
+| A sign's panel lit by its own neon | 5.19 (1.37) | 3.66 (0.97) | 2.97 (0.95) |
 
 Tried and left out:
 
@@ -117,7 +128,8 @@ matter, not looked into.
 
 Source: measured — 2026-12-22, GeForce RTX 4090, 2560x1440, a scripted still camera on a hotel's
 facade at 18:00 and at 22:00, four bursts of 64 frames in a row a run, one run each (two where
-two values stand).
+two values stand); the neon signs, 2026-12-26, the same card and output, DLSS at quality and the
+title's upscaler at 2/3, screen effects off, one run each.
 Used by: the `rt_light_history` row.
 
 ## A pixel with no history has one probe's light, so it takes the mean of those around

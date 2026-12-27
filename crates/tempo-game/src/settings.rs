@@ -1387,11 +1387,11 @@ pub const SETTINGS: &[Setting] = &[
         "Steady indirect light",
         "Standard keeps the light of corners steady, as in balconies far away. Long also averages it over twice the frames: walls pulse less with DLSS and DLAA, but a light turned on or off takes longer to settle.",
         "TEMPO_RT_LIGHT_HISTORY",
-        "standard",
+        "long",
         &[
             v("the game's", 0.0, "title"),
-            v("standard", 1.0, ""),
-            c("long", 2.0),
+            c("standard", 1.0),
+            v("long", 2.0, ""),
         ],
     ),
     launch(
