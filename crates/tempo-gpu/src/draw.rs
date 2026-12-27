@@ -6147,7 +6147,8 @@ impl State {
         };
         let asked = [x, y, z];
         let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
-        let p = crate::pipeline::lighter(self.pipeline as This).unwrap_or(p);
+        // (`joined`: the console's groups in one of the host's)
+        let (p, joined) = crate::pipeline::lighter(self.pipeline as This, x).unwrap_or((p, 1));
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
@@ -6166,6 +6167,7 @@ impl State {
         list.note_program(|| self.program_text("dispatch"));
         #[cfg(feature = "diagnostics")]
         let recorded = self.record_before(list, true, || format!("dispatch {x}x{y}x{z}"));
+        let x = x / joined;
         match group_base(p) {
             Some((param, dword)) if x > crate::indirect::PART => {
                 // More than the host runs in one dimension: in parts.
@@ -6174,7 +6176,8 @@ impl State {
                 unsafe {
                     let mut base = 0;
                     while base < x {
-                        list.list.SetComputeRoot32BitConstant(param, base, dword);
+                        list.list
+                            .SetComputeRoot32BitConstant(param, base * joined, dword);
                         list.list
                             .Dispatch((x - base).min(crate::indirect::PART), y, z);
                         base += crate::indirect::PART;
@@ -9790,7 +9793,9 @@ impl State {
             let Some(p) = self.rr_variant(p) else {
                 return true;
             };
-            crate::pipeline::lighter(self.pipeline as This).unwrap_or(p)
+            // (one group: a form of joined groups, which takes a multiple, is not for counts
+            // only the card knows)
+            crate::pipeline::lighter(self.pipeline as This, 1).map_or(p, |(p, _)| p)
         } else {
             p
         };

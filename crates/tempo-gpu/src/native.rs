@@ -258,7 +258,9 @@ fn watched(hash: &str) -> bool {
         || crate::rrglass::RESOLVES.contains(&hash)
         || crate::rroutliers::RESOLVES.iter().any(|r| r.0 == hash)
         || u64::from_str_radix(hash, 16).is_ok_and(|hash| {
-            tempo_shader::emit::rr_signal_of(hash).is_some() || crate::own_shaders::has(hash)
+            tempo_shader::emit::rr_signal_of(hash).is_some()
+                || tempo_shader::emit::has_joined(hash)
+                || crate::own_shaders::has(hash)
         })
 }
 

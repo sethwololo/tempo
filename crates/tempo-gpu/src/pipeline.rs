@@ -560,6 +560,9 @@ enum Form {
     RayReconstruction,
     /// A program of ours in the title's place (`crate::own_shaders`).
     Own,
+    /// A program with several of the console's thread groups in one of the host's
+    /// (`tempo_shader::emit::as_joined`).
+    Joined,
 }
 
 /// The translation of `container` in `form`, declaring what `handing` says.
@@ -584,6 +587,7 @@ fn translate(container: &[u8], form: Form, handing: &Handing) -> Result<Translat
             hash_of(container),
             crate::shader_cache::host_shader_unpromoted(container, handing)?,
         )?,
+        Form::Joined => crate::shader_cache::host_shader_joined(container)?,
     };
     Ok(native_half(host, programs))
 }
@@ -892,21 +896,47 @@ fn lighter_form(shaders: &[Arc<Shader>]) -> Option<Form> {
         return None;
     }
     let hash = u64::from_str_radix(&program.hash, 16).ok()?;
-    crate::own_shaders::has(hash).then_some(Form::Own)
+    if crate::own_shaders::has(hash) {
+        Some(Form::Own)
+    } else if tempo_shader::emit::has_joined(hash) {
+        Some(Form::Joined)
+    } else {
+        None
+    }
 }
 
-/// The host pipeline a dispatch runs with in place of the one of the title's program: that of a
-/// program of ours (`crate::own_shaders`). `None` for a pipeline that has none (all but a few),
-/// while it is being made, and where it cannot be made: the dispatch then runs the program as the
-/// title's.
-pub(crate) fn lighter<'a>(this: This) -> Option<&'a host::HostPipeline> {
+/// `TEMPO_JOIN_GROUPS`: whether the light programs of many small thread groups run with several
+/// of the console's groups in one of the host's (`tempo_shader::emit::as_joined`), on a host with
+/// waves of 32. On by default on NVIDIA, where it was measured
+/// (`docs/notes/thread-group-launch.md`), and for the other vendors only when asked. Read at each
+/// dispatch, so that `TEMPO_AB` can alternate it.
+fn joins_groups() -> bool {
+    let asked = if tempo_shader::emit::host_nvidia() {
+        tempo_switch::flag!("TEMPO_JOIN_GROUPS", on)
+    } else {
+        tempo_switch::flag!("TEMPO_JOIN_GROUPS")
+    };
+    asked && crate::host::waves_of_32()
+}
+
+/// The host pipeline a dispatch of `x` thread groups in x runs with in place of the one of the
+/// title's program, and how many of the console's groups each of its own holds: a program of ours
+/// (`crate::own_shaders`), or the title's with its groups joined ([`joins_groups`]), which takes
+/// only an `x` that divides. `None` for a pipeline that has neither (all but a few), while it is
+/// being made, and where it cannot be made: the dispatch then runs the program as the title's.
+pub(crate) fn lighter<'a>(this: This, x: u32) -> Option<(&'a host::HostPipeline, u32)> {
     if this.is_null() {
         return None;
     }
     let p = pipeline(this);
     let (form, made) = p.lighter.as_ref()?;
+    let groups = match form {
+        Form::Own if crate::own_shaders::on() => 1,
+        Form::Joined if joins_groups() => tempo_shader::emit::JOINED_GROUPS,
+        _ => return None,
+    };
     let program = &p.shaders[0];
-    if !crate::own_shaders::on() || crate::shader_replace::has(&program.hash, program.stage) {
+    if !x.is_multiple_of(groups) || crate::shader_replace::has(&program.hash, program.stage) {
         return None;
     }
     let pending = made.get_or_init(|| {
@@ -917,7 +947,7 @@ pub(crate) fn lighter<'a>(this: This) -> Option<&'a host::HostPipeline> {
             &format!("{form:?}"),
         ))
     });
-    make::if_made(pending)
+    Some((make::if_made(pending)?, groups))
 }
 
 /// Host pipelines queued and not made yet.

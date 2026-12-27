@@ -102,6 +102,7 @@ start.
 | `TEMPO_RT_OWN_COMPACTION=0` or `1` | The layer's compaction of prebuilt ray-tracing structures off, or on (on by default but on AMD's cards): 91 MB less on the card at the balcony view, the same speed ([note](notes/host-prebuilt-compaction.md)). |
 | `TEMPO_RT_STRUCTURE_POSITIONS=0` | On NVIDIA's cards, keeps the pool's copy of each bottom level's positions for the programs that read a hit triangle. By default they read them from the ray-tracing structure itself (the driver's shader extension), where a check at start finds that it gives a known triangle: 145 MB less on the card at the balcony view, the same speed ([note](notes/host-structure-positions.md)). |
 | `TEMPO_OWN_SHADERS=0` | The title's own programs run where the layer has one of ours that does the same faster (`crate::own_shaders`, on by default on every card; [note](notes/own-shaders.md)). For an A/B. |
+| `TEMPO_JOIN_GROUPS=0` or `1` | Four light programs that the title runs as many small thread groups run with four of the groups in one, or not. By default they do on NVIDIA's cards, where the launch of the groups was measured to be most of their cost, and do not on the others', where it was not: `1` asks for it there, on a card with waves of 32 ([note](notes/thread-group-launch.md)). For an A/B. |
 | `TEMPO_MESH_EDGE_FLAGS=1` | A mesh primitive's corner index is read as 9 bits with an edge flag above, not as 10 bits. |
 | `TEMPO_SKIP_PIPELINES` | Pipelines with a shader of these hashes (16 hex digits, comma-separated) are not made; their draws are skipped. |
 | `TEMPO_DLSS_PRESET` | The DLSS model, by its preset: a letter from `j` to `o` or its number (by default NVIDIA's choice for each mode). The Display page's "DLSS model" row sets it. |
@@ -384,7 +385,8 @@ Its flags `--record <file>` and `--against <file>` write each program's outcome 
 DXIL, or why it was not emitted) and compare a run with an earlier record: a change that should
 not change the translation, run over a census, lists no program. `--rr-variant` translates the
 programs that have a Ray Reconstruction variant (the temporal resolve of the title's ray-traced
-reflections) as that variant. `--renderer` translates the form the native renderer binds
+reflections) as that variant, and `--joined` those that have a form of joined thread groups
+([notes/thread-group-launch.md](notes/thread-group-launch.md)) as that form. `--renderer` translates the form the native renderer binds
 ([notes/native-renderer.md](notes/native-renderer.md)), and `tempo pairs <list> <folder>` the stages
 of whole pipelines in that form, to check that they fit each other.
 

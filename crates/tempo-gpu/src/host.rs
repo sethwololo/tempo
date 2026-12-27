@@ -2365,6 +2365,8 @@ fn create() -> windows::core::Result<Host> {
                 "host device: wave lanes"
             );
             tempo_shader::emit::set_host_max_wave(o1.WaveLaneCountMax);
+            let sizes = o1.WaveLaneCountMin..=o1.WaveLaneCountMax;
+            WAVES_OF_32.store(sizes.contains(&32), Ordering::Relaxed);
         }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
@@ -9223,6 +9225,14 @@ unsafe extern "system" {
         size: usize,
         written: *mut usize,
     ) -> i32;
+}
+
+/// Whether the card runs waves of 32 lanes ([`waves_of_32`]).
+static WAVES_OF_32: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the host GPU can be asked for waves of 32 lanes (`WaveSize`).
+pub(crate) fn waves_of_32() -> bool {
+    WAVES_OF_32.load(Ordering::Relaxed)
 }
 
 /// Whether we run under Wine (ntdll exports `wine_get_version`).

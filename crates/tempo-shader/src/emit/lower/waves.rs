@@ -16,7 +16,7 @@ impl<'a> Lower<'a> {
         let (e, i32t) = (self.s.entry, self.s.t.i32);
         let lds = self.s.lds();
         let k = self.s.m.i32(slot);
-        let ptr = self.s.m.element(e, lds, k);
+        let ptr = self.s.lds_element(e, lds, k);
         let zero = self.s.m.i32(0);
         self.s.m.store(e, ptr, zero);
         self.group_sync(e);
@@ -26,7 +26,7 @@ impl<'a> Lower<'a> {
         let first = self.s.m.cmp(e, pred::EQ, lane, zero);
         let k32 = self.s.m.i32(32);
         let add = self.s.m.select(e, first, k32, zero);
-        let ptr = self.s.m.element(e, lds, k);
+        let ptr = self.s.lds_element(e, lds, k);
         let old = self.s.m.atomic(e, Rmw::Add, ptr, add);
         let base = self.s.op(
             e,
@@ -139,13 +139,13 @@ impl<'a> Lower<'a> {
         let half = self.s.m.bin(at, Bin::LShr, cl, five);
         let index = self.s.m.bin(at, Bin::Add, pair, half);
         let lds = self.s.lds();
-        let ptr = self.s.m.element(at, lds, index);
+        let ptr = self.s.lds_element(at, lds, index);
         self.s.m.store(at, ptr, mine);
         self.group_sync(at);
         let one = self.s.m.i32(1);
         let k1 = self.s.m.bin(at, Bin::Add, pair, one);
-        let p0 = self.s.m.element(at, lds, pair);
-        let p1 = self.s.m.element(at, lds, k1);
+        let p0 = self.s.lds_element(at, lds, pair);
+        let p1 = self.s.lds_element(at, lds, k1);
         let lo = self.s.m.load(at, p0);
         let hi = self.s.m.load(at, p1);
         // the slots are written again only after every thread read them
@@ -500,7 +500,7 @@ impl<'a> Lower<'a> {
             let i32t = self.s.t.i32;
             let lds = self.s.lds();
             let mine = self.s.m.cast(at, Cast::ZExt, some, i32t);
-            let ptr = self.s.m.element(at, lds, own);
+            let ptr = self.s.lds_element(at, lds, own);
             self.s.m.store(at, ptr, mine);
             self.group_sync(at);
             let mut all = self.s.m.i32(0);
@@ -512,14 +512,14 @@ impl<'a> Lower<'a> {
                 let other = self.s.m.bin(at, Bin::Xor, wave, one);
                 let other = self.s.m.bin(at, Bin::Add, base, other);
                 for k in [own, other] {
-                    let ptr = self.s.m.element(at, lds, k);
+                    let ptr = self.s.lds_element(at, lds, k);
                     let x = self.s.m.load(at, ptr);
                     all = self.s.m.bin(at, Bin::Or, all, x);
                 }
             } else {
                 for w in 0..group.div_ceil(32) {
                     let k = self.s.m.i32(slot + w);
-                    let ptr = self.s.m.element(at, lds, k);
+                    let ptr = self.s.lds_element(at, lds, k);
                     let x = self.s.m.load(at, ptr);
                     all = self.s.m.bin(at, Bin::Or, all, x);
                 }
@@ -1596,7 +1596,7 @@ impl<'a> Lower<'a> {
         for (k, &(_, v)) in batch.iter().enumerate() {
             let kk = self.s.m.i32(k as u32);
             let index = self.s.m.bin(self.cur, Bin::Add, base, kk);
-            let ptr = self.s.m.element(self.cur, lds, index);
+            let ptr = self.s.lds_element(self.cur, lds, index);
             self.s.m.store(self.cur, ptr, v);
         }
         self.end_guarded(guarded, &[]);
@@ -1606,7 +1606,7 @@ impl<'a> Lower<'a> {
         for (k, &(offset, _)) in batch.iter().enumerate() {
             let kk = self.s.m.i32(k as u32);
             let index = self.s.m.bin(c, Bin::Add, base, kk);
-            let ptr = self.s.m.element(c, lds, index);
+            let ptr = self.s.lds_element(c, lds, index);
             let r = self.s.m.load(c, ptr);
             self.lane_batch.insert((b, offset), r);
             if k == 0 {

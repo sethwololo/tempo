@@ -50,4 +50,5 @@ At `medium` the title's takes 0.036 ms, so there is little to win. Equal to the 
 ## One that gave nothing
 
 A program written the same way for `ffdb43445541c981` (each ray put in the list of its bin) was right and
-no faster: what it costs is the launch of its groups ([thread-group-launch.md](thread-group-launch.md)).
+no faster: what it costs is the launch of its groups ([thread-group-launch.md](thread-group-launch.md)),
+which joining them cured without a program of ours.

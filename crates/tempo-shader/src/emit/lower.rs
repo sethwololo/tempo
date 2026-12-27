@@ -205,6 +205,7 @@ fn color_outputs(
 
 pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
     let _zone = tempo_tracy::zone!("shader: lower");
+    super::joined::check(parts.native)?;
     let mut bad = HashMap::new();
     let (mut ask, mut together, mut wavewise) = (HashSet::new(), HashSet::new(), HashSet::new());
     // The root signature dwords the stage may spend on the tables' views it
@@ -3315,6 +3316,10 @@ impl<'a> Lower<'a> {
         let mut first_thread = (Vec::new(), Vec::new());
         if let StageIo::Cs(cs) = x.native.io {
             s.threads = Some(cs.threads);
+            let joined = super::joined::asked();
+            if joined {
+                s.join();
+            }
             s.lds_dwords = cs.lds_bytes() / 4;
             // by hash: the LDS the program's own arrays take, short of what the console allocates
             let own_barriers = super::by_hash::current_lowering().own_barriers;
@@ -3506,9 +3511,11 @@ impl<'a> Lower<'a> {
                     s.lds_dwords += 1;
                 }
             }
-            if console_lanes || one_wave && s.lds_dwords > 0 {
+            // (a joined group's console groups are each a host wave)
+            if console_lanes || one_wave && s.lds_dwords > 0 || joined {
                 s.wave_size = Some(wave);
             }
+            s.join_lds();
         }
         let mut no_barrier = HashSet::new();
         if let StageIo::Ms(ms) = &x.native.io {

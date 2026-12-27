@@ -273,6 +273,8 @@ pub struct Asked {
     /// Programs that have a Ray Reconstruction variant are translated as it
     /// (`emit::translate_rr_variant`).
     pub rr_variant: bool,
+    /// Programs with a form of joined thread groups are translated as it (`emit::as_joined`).
+    pub joined: bool,
     /// Every program is translated as the renderer form
     /// (`emit::as_renderer_form`).
     pub renderer: bool,
@@ -282,6 +284,8 @@ pub struct Asked {
 
 /// [`Asked::rr_variant`], for every worker.
 static RR_VARIANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// [`Asked::joined`], for every worker.
+static JOINED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// [`Asked::renderer`], for every worker.
 static RENDERER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// [`Asked::mnemonics`], for every worker.
@@ -296,10 +300,12 @@ pub fn run(paths: Vec<PathBuf>, asked: Asked) -> Result<()> {
         record,
         against,
         rr_variant,
+        joined,
         renderer,
         mnemonics,
     } = asked;
     RR_VARIANT.store(rr_variant, std::sync::atomic::Ordering::Relaxed);
+    JOINED.store(joined, std::sync::atomic::Ordering::Relaxed);
     RENDERER.store(renderer, std::sync::atomic::Ordering::Relaxed);
     MNEMONICS.store(mnemonics, std::sync::atomic::Ordering::Relaxed);
     let recording = record.is_some() || against.is_some();
@@ -874,7 +880,17 @@ fn translate_programs(
         }
         let key = format!("{hash} {i} {:?}", p.stage);
         let mut one = t.fresh();
-        let mut translate = || translate_program(container, hash, &p, example, &mut one, checks);
+        let joined = JOINED.load(std::sync::atomic::Ordering::Relaxed)
+            && u64::from_str_radix(hash, 16).is_ok_and(emit::has_joined);
+        let mut translate = || {
+            let mut translate =
+                || translate_program(container, hash, &p, example, &mut one, checks);
+            if joined {
+                emit::as_joined(translate)
+            } else {
+                translate()
+            }
+        };
         let rr = RR_VARIANT.load(std::sync::atomic::Ordering::Relaxed);
         match (rr, RENDERER.load(std::sync::atomic::Ordering::Relaxed)) {
             (false, false) => translate(),

@@ -1686,6 +1686,11 @@ pub(super) mod gpu {
         let mut words = vec![s_mov_b32(5, 0x80)];
         words.extend_from_slice(&s_load_dwordx4(8, 4));
         words.extend_from_slice(body);
+        build_two_view_cs_of(words, 0)
+    }
+
+    /// [`build_two_view_cs`] of the whole program `words`, with `rsrc2` besides its user SGPRs.
+    fn build_two_view_cs_of(mut words: Vec<u32>, rsrc2: u32) -> HostShader {
         words.push(S_ENDPGM);
         let used = |at: u32| UsedResource {
             kind: ResourceType::Uav,
@@ -1721,7 +1726,7 @@ pub(super) mod gpu {
             ],
             used: vec![used(0), used(8)],
             io: StageIo::Cs(ComputeIo {
-                rsrc2: 5 << 1,
+                rsrc2: 5 << 1 | rsrc2,
                 threads: [32, 1, 1],
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
@@ -1800,6 +1805,17 @@ pub(super) mod gpu {
     /// second that of bytes 256..512 (slot 1); the table's list (t252) names them. The buffer's
     /// 128 dwords after the run.
     fn run_two_views(host: &Host, shader: &HostShader) -> Result<Vec<u32>, String> {
+        run_views(host, shader, 64, 1)
+    }
+
+    /// [`run_two_views`] with `groups` groups in x and `dwords` dwords in each view.
+    fn run_views(
+        host: &Host,
+        shader: &HostShader,
+        dwords: u32,
+        groups: u32,
+    ) -> Result<Vec<u32>, String> {
+        let bytes = 8 * u64::from(dwords);
         let (root, pso) = host.compute_pipeline(shader)?;
         let device = &host.device;
         // SAFETY: D3D12 calls on live objects with valid descriptions; the list's resources
@@ -1819,7 +1835,7 @@ pub(super) mod gpu {
                 .map_err(|e| e.to_string())?;
             let target = buffer(
                 device,
-                512,
+                bytes,
                 D3D12_HEAP_TYPE_DEFAULT,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             );
@@ -1831,7 +1847,7 @@ pub(super) mod gpu {
             );
             let back = buffer(
                 device,
-                512,
+                bytes,
                 D3D12_HEAP_TYPE_READBACK,
                 D3D12_RESOURCE_STATE_COPY_DEST,
             );
@@ -1853,8 +1869,8 @@ pub(super) mod gpu {
                     ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
                     Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
                         Buffer: D3D12_BUFFER_UAV {
-                            FirstElement: 64 * k,
-                            NumElements: 64,
+                            FirstElement: u64::from(dwords) * k,
+                            NumElements: dwords,
                             Flags: D3D12_BUFFER_UAV_FLAG_RAW,
                             ..Default::default()
                         },
@@ -1929,23 +1945,23 @@ pub(super) mod gpu {
                     }
                 }
             }
-            let dwords = shader.user_data_dwords().max(1) as usize;
-            let mut ud = vec![0u32; dwords];
+            let mut ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
             for u in &shader.user_data {
                 ud[u.index as usize] = match (u.root, u.slot) {
                     (RootType::Constants, 0) | (RootType::Table, 1) => 0,
-                    (RootType::Other(crate::emit::USER_ZERO), 0) => 0,
+                    (RootType::Other(crate::emit::USER_ZERO), 0)
+                    | (RootType::Other(crate::emit::USER_GROUP_BASE), 0) => 0,
                     other => return Err(format!("unexpected user data {other:?}")),
                 };
             }
             list.SetComputeRoot32BitConstants(0, ud.len() as u32, ud.as_ptr().cast(), 0);
-            list.Dispatch(1, 1, 1);
+            list.Dispatch(groups, 1, 1);
             list.ResourceBarrier(&[transition(
                 &target,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
             )]);
-            list.CopyBufferRegion(&back, 0, &target, 0, 512);
+            list.CopyBufferRegion(&back, 0, &target, 0, bytes);
             list.Close().map_err(|e| e.to_string())?;
             queue.ExecuteCommandLists(&[Some(list.cast().map_err(|e| e.to_string())?)]);
             let fence: ID3D12Fence = device
@@ -1964,7 +1980,7 @@ pub(super) mod gpu {
             }
             let mut p = std::ptr::null_mut();
             back.Map(0, None, Some(&mut p)).map_err(|e| e.to_string())?;
-            let out = std::slice::from_raw_parts(p.cast::<u32>(), 128).to_vec();
+            let out = std::slice::from_raw_parts(p.cast::<u32>(), 2 * dwords as usize).to_vec();
             back.Unmap(0, None);
             Ok(out)
         }
@@ -2060,5 +2076,100 @@ pub(super) mod gpu {
             );
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A program whose threads each put `group * 256 + lane` in group memory and store, at dword
+    /// `group * 32 + lane`, what the next lane put there plus what the wave's first lane has: run
+    /// as the console has it, eight groups, and in its joined form, two host groups of four
+    /// ([`super::super::as_joined`]). The same words both ways, the model's, on the host's GPU
+    /// (WARP's waves are not of 32 lanes, and it refuses the form).
+    #[test]
+    fn joined_groups_keep_their_memory_their_lanes_and_their_numbers() {
+        // vop2: `op` of `src0` and VGPR `v` into `dst`
+        const fn vop2(op: u32, dst: u32, src0: u32, v: u32) -> u32 {
+            op << 25 | dst << 17 | v << 9 | src0
+        }
+        const ADD: u32 = 0x25; // v_add_nc_u32
+        const SHL: u32 = 0x1A; // v_lshlrev_b32
+        const V: u32 = 256;
+        let mut words = vec![
+            // s14 = the group's number (past the 5 user SGPRs), s15 = 256 times it, s17 = 32 times
+            s_mov_b32(14, 5),
+            s_mov_b32(5, 0x80),
+            0x8000_0000 | 0x1E << 23 | 15 << 16 | (128 + 8) << 8 | 14,
+            0x8000_0000 | 0x1E << 23 | 17 << 16 | (128 + 5) << 8 | 14,
+        ];
+        words.extend(s_load_dwordx4(8, 4));
+        words.extend([
+            // v1 = s15 + lane, put in group memory at the lane
+            vop2(ADD, 1, 15, 0),
+            vop2(SHL, 2, 128 + 2, 0),
+            0x36 << 26 | 0x0D << 18, // ds_write_b32 v2, v1
+            1 << 8 | 2,
+            0xBF8A_0000, // s_barrier
+            // v4 = what the next lane put there
+            vop2(ADD, 3, 128 + 1, 0),
+            vop2(0x1B, 3, 128 + 31, 3), // v_and_b32
+            vop2(SHL, 3, 128 + 2, 3),
+            0x36 << 26 | 0x36 << 18, // ds_read_b32 v4, v3
+            4 << 24 | 3,
+            // plus the first lane's v1
+            0x3F << 25 | 16 << 17 | 0x02 << 9 | (V + 1), // v_readfirstlane_b32 s16, v1
+            vop2(ADD, 4, 16, 4),
+            // to dword s17 + lane
+            vop2(ADD, 5, 17, 0),
+            vop2(SHL, 5, 128 + 2, 5),
+            0x38 << 26 | 0x1C << 18 | 1 << 12, // buffer_store_dword v4, v5, s[8:11], 0 offen
+            0x80 << 24 | (8 >> 2) << 16 | 4 << 8 | 5,
+        ]);
+        // the group's number in x, and 512 bytes of group memory
+        let rsrc2 = 1 << 7 | 1 << 15;
+        let plain = build_two_view_cs_of(words.clone(), rsrc2);
+        let joined = super::super::as_joined(|| build_two_view_cs_of(words, rsrc2));
+        assert_ne!(plain.dxil, joined.dxil);
+
+        let model: Vec<u32> = (0..256)
+            .map(|k| (k / 32, k % 32))
+            .map(|(group, lane)| 2 * (group << 8) + (lane + 1) % 32)
+            .chain(std::iter::repeat_n(0, 256))
+            .collect();
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let host = match checked_device(false) {
+            Ok(host) => host,
+            Err(e) => return eprintln!("no device: {e}"),
+        };
+        for (what, shader, groups) in [("plain", &plain, 8), ("joined", &joined, 2)] {
+            if let Err(e) = host.compute_pipeline(shader) {
+                eprintln!("{what}: no pipeline: {e}");
+                continue;
+            }
+            let got = run_views(&host, shader, 256, groups).expect(what);
+            assert_eq!(got, model, "{what}");
+            eprintln!("{what}: as the model");
+        }
+    }
+
+    /// A group that is not one wave of 32 has no joined form.
+    #[test]
+    fn a_program_of_other_groups_is_not_joined() {
+        let native = |threads, wave64| NativeProgram {
+            stage: HwStage::Cs,
+            wave64,
+            vgprs: 8,
+            layout: Vec::new(),
+            used: Vec::new(),
+            io: StageIo::Cs(ComputeIo { rsrc2: 0, threads }),
+            code: Vec::new(),
+            postfx: Vec::new(),
+        };
+        let check = super::super::joined::check;
+        super::super::as_joined(|| {
+            assert!(check(&native([32, 1, 1], false)).is_ok());
+            assert!(check(&native([8, 4, 1], false)).is_ok());
+            assert!(check(&native([8, 8, 1], false)).is_err());
+            assert!(check(&native([16, 1, 1], false)).is_err());
+            assert!(check(&native([32, 1, 1], true)).is_err());
+        });
+        assert!(check(&native([8, 8, 1], false)).is_ok());
     }
 }

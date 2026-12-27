@@ -166,6 +166,22 @@ pub(crate) fn host_shader_rr_variant(container: &[u8]) -> Result<HostShader, Str
     translation(container, "shader-rr.dxil", &Handing::Declared, translate)
 }
 
+/// The translation of a compute program with several of the console's thread groups in one of
+/// the host's (`tempo_shader::emit::as_joined`), from the cache when there is one: an entry of
+/// its own, beside the program's translation.
+pub(crate) fn host_shader_joined(container: &[u8]) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| {
+        tempo_shader::emit::as_joined(|| tempo_shader::emit::translate(c))
+            .map_err(|e| e.to_string())
+    };
+    translation(
+        container,
+        "shader-joined.dxil",
+        &Handing::Declared,
+        translate,
+    )
+}
+
 /// The translation of a container with no table view or image read through
 /// a binding of its own (`tempo_shader::emit::without_promotion`), for a
 /// program whose code is a replacement made against that interface

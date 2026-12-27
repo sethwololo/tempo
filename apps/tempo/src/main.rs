@@ -164,6 +164,10 @@ enum Command {
         /// of the title's ray-traced reflections) as that variant.
         #[arg(long)]
         rr_variant: bool,
+        /// Translate the programs that have a form of joined thread groups
+        /// (docs/notes/thread-group-launch.md) as that form.
+        #[arg(long)]
+        joined: bool,
         /// Translate the form our own renderer binds (docs/notes/native-renderer.md), not
         /// the layer's.
         #[arg(long)]
@@ -508,6 +512,7 @@ fn main() -> Result<()> {
             record,
             against,
             rr_variant,
+            joined,
             renderer,
             mnemonics,
         } => {
@@ -527,6 +532,7 @@ fn main() -> Result<()> {
                 record,
                 against,
                 rr_variant,
+                joined,
                 renderer,
                 mnemonics,
             };

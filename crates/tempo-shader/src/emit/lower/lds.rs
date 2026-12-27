@@ -179,7 +179,7 @@ impl<'a> Lower<'a> {
                 inside
             });
             let lds = l.s.lds();
-            (l.s.m.element(c, lds, index), inside)
+            (l.s.lds_element(c, lds, index), inside)
         };
         let width = |n: &str| match n.rsplit('_').next() {
             Some("b64") => 2,
@@ -309,7 +309,7 @@ impl<'a> Lower<'a> {
                 for (bytes, x) in constants {
                     let (index, x) = (self.s.m.i32(bytes / 4), self.s.m.i32(x));
                     let lds = self.s.lds();
-                    let ptr = self.s.m.element(self.cur, lds, index);
+                    let ptr = self.s.lds_element(self.cur, lds, index);
                     self.s.m.store(self.cur, ptr, x);
                 }
                 self.end_guarded(at, &[]);

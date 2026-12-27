@@ -1223,12 +1223,12 @@ impl<'a> Lower<'a> {
                     let k = self.exchange_pair(slot);
                     let at = self.begin_guarded(Some(is));
                     let lds = self.s.lds();
-                    let ptr = self.s.m.element(self.cur, lds, k);
+                    let ptr = self.s.lds_element(self.cur, lds, k);
                     self.s.m.store(self.cur, ptr, a);
                     self.end_guarded(at, &[]);
                     let c2 = self.cur;
                     self.group_sync(c2);
-                    let ptr = self.s.m.element(c2, lds, k);
+                    let ptr = self.s.lds_element(c2, lds, k);
                     let r = self.s.m.load(c2, ptr);
                     self.group_sync(c2);
                     return int(self, r);

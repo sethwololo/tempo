@@ -19,9 +19,9 @@ global illumination in the list of its bin, and two written anew for it) took th
 
 ## Several console groups in one host group
 
-The remedy is fewer, larger groups. An experiment (not in the tree) made `k` console groups one host group
-for programs whose group is one console wave of 32: the group's number, the thread's place in it and the
-offset of its group memory are made from the flat thread index, and the dispatch is divided by `k` in x.
+The remedy is fewer, larger groups. In the joined form of a program (`tempo_shader::emit::as_joined`) `k`
+console groups are one host group: the group's number, the thread's place in it and the offset of its
+group memory are made from the flat thread index, and the dispatch is divided by `k` in x.
 `ffdb43445541c981` with `k` = 4, against a model of its output (equal in 7 cases):
 
 | Rows of rays in use | As now, µs | 4 groups in one, µs |
@@ -32,16 +32,30 @@ offset of its group memory are made from the flat thread index, and the dispatch
 
 In the title (rain street, 3840x2160 with the title's upscaler, one run of each, the card's ms a frame):
 
-| Program | `high+` now | `high+`, 4 in one | `medium` now | `medium`, 4 in one |
-|---|---|---|---|---|
-| `cb6adcc6da2613ff` | 0.265 | 0.193 | 0.065 | 0.054 |
-| `ffdb43445541c981` | 0.112 | 0.048 | 0.032 | 0.015 |
-| `66d8f8f6a74feddb` | 0.109 | 0.044 | 0.028 | 0.012 |
-| `34fb51b8a0312e82` | 0.256 | 0.241 | 0.257 | 0.240 |
+| Program | `ultra` as was | 4 in one | `high+` as was | 4 in one | `medium` as was | 4 in one |
+|---|---|---|---|---|---|---|
+| `cb6adcc6da2613ff` | 0.632 | 0.625 | 0.260 | 0.225 | 0.065 | 0.054 |
+| `ffdb43445541c981` | 0.115 | 0.069 | 0.114 | 0.051 | 0.032 | 0.015 |
+| `66d8f8f6a74feddb` | 0.113 | 0.079 | 0.111 | 0.049 | 0.028 | 0.012 |
+| `34fb51b8a0312e82` | 0.266 | 0.249 | 0.262 | 0.252 | 0.257 | 0.240 |
 
-About 0.2 ms at `high+` and 0.06 ms at `medium`. Programs of the same kind that do more work a thread or use
-much group memory gained nothing (`17e736204a05a105`, `39f0e9aeb156a61c`, `5cf00dc39042edaf`).
+About 0.10 ms at `ultra`, 0.17 ms at `high+` and 0.06 ms at `medium` (the last from an experiment before
+the form required waves of 32). Programs of the same kind that do more work a thread or use
+much group memory gained nothing (`17e736204a05a105`, `39f0e9aeb156a61c`, `5cf00dc39042edaf`,
+`d2f4f8e0e2610d8c`).
 
-What a rule in the translator would have to hold: the group is one console wave (no barrier can then hang
-on a neighbour), the program is dispatched directly (an indirect count is the title's, and would need a
-division on the card), and x divides by `k`.
+## The rule
+
+The four programs of the table have a joined form with `k` = 4 (`tempo_shader::emit::joined`), a host
+pipeline of its own beside the usual one, which is left as it was. It holds where:
+
+- the program's group is one console wave of 32, and the host runs waves of 32, which the form requires:
+  each host wave is then one console group, so nothing the program does across lanes reaches another, and
+  no barrier can hang on a neighbour;
+- the program is dispatched directly (an indirect count is the title's, and would need a division on the
+  card);
+- x divides by `k`; else, and while the form is being made, the usual pipeline runs.
+
+It is on by default on NVIDIA's cards, where it was measured. On the others it is off until
+`TEMPO_JOIN_GROUPS=1` asks for it: whether a launch costs them the same is not known, and AMD's cards, which
+also run waves of 64, are then held to 32 for these programs. The benchmark with and without it tells.

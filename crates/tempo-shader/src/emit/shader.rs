@@ -447,8 +447,10 @@ pub(crate) struct Shader {
     pub threads: Option<[u32; 3]>,
     /// The wave size a compute shader requires (`WaveSize`).
     pub wave_size: Option<u32>,
-    /// Thread-group shared memory, in dwords.
+    /// Thread-group shared memory, in dwords (of one console group: [`Self::join`]).
     pub lds_dwords: u32,
+    /// Several of the console's thread groups in one of the host's.
+    pub(super) join: Option<super::joined::Join>,
     lds: Option<V>,
     main: V,
     pub entry: usize,
@@ -458,6 +460,9 @@ impl Shader {
     /// Whether a compute shader's thread group is declared as one row (see
     /// [`Shader::host_threads`]).
     pub fn flat_group(&self) -> bool {
+        if self.join.is_some() {
+            return true;
+        }
         match (self.threads, self.wave_size, self.mesh) {
             (Some(t), Some(wave), None) => {
                 wave != 0 && t[0] % wave != 0 && t.iter().product::<u32>() % wave == 0
@@ -486,10 +491,19 @@ impl Shader {
     pub fn host_threads(&self) -> Option<[u32; 3]> {
         let t = self.threads?;
         Some(if self.flat_group() {
-            [t.iter().product(), 1, 1]
+            [t.iter().product::<u32>() * self.joined_groups(), 1, 1]
         } else {
             t
         })
+    }
+
+    /// The console's thread groups in one of the host's.
+    fn joined_groups(&self) -> u32 {
+        if self.join.is_some() {
+            super::joined::GROUPS
+        } else {
+            1
+        }
     }
 
     pub fn new(pixel: bool) -> Self {
@@ -546,6 +560,7 @@ impl Shader {
             threads: None,
             wave_size: None,
             lds_dwords: 0,
+            join: None,
             lds: None,
             main,
             entry,
@@ -587,13 +602,15 @@ impl Shader {
         Ok(())
     }
 
-    /// The thread-group shared memory: `[lds_dwords x i32]` in address
-    /// space 3.
+    /// The thread-group shared memory: `[lds_dwords x i32]` (for each console group in the
+    /// host's) in address space 3.
     pub fn lds(&mut self) -> V {
         if let Some(g) = self.lds {
             return g;
         }
-        let arr = self.m.array(self.lds_dwords, self.t.i32);
+        let arr = self
+            .m
+            .array(self.lds_dwords * self.joined_groups(), self.t.i32);
         let g = self.m.global("lds", arr, 3);
         self.lds = Some(g);
         g
@@ -609,6 +626,10 @@ impl Shader {
         opcode: u32,
         args: &[V],
     ) -> V {
+        // flattenedThreadIdInGroup
+        if opcode == 96 && self.join.is_some() {
+            return self.joined_thread(block);
+        }
         // A buffer offset or element index stays below 2 GiB of bytes.
         // Offsets the title computes from data wrap to near 2^32 (a record
         // before the first, `(x - 1) * stride`); the console reads zeros

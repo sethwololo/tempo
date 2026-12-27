@@ -168,9 +168,10 @@ mod tests {
     }
 
     #[test]
-    fn a_program_of_ours_stands_for_no_denoiser() {
+    fn a_program_has_one_lighter_form() {
         for own in &PROGRAMS {
             assert!(has(own.hash));
+            assert!(!tempo_shader::emit::has_joined(own.hash));
             assert!(!tempo_shader::emit::has_rr_variant(own.hash));
         }
     }

@@ -114,6 +114,7 @@ mod held;
 #[cfg(any(feature = "host", all(test, windows)))]
 pub mod host;
 mod interphigh;
+mod joined;
 mod lower;
 mod made;
 mod own_bits;
@@ -743,6 +744,7 @@ pub fn has_rr_variant(hash: u64) -> bool {
 }
 
 pub use by_hash::RrSignal;
+pub use joined::{GROUPS as JOINED_GROUPS, as_joined, has_joined};
 
 /// The ray-traced signal the program whose hash is `hash` denoises, if it is
 /// one whose denoiser can be held back while DLSS Ray Reconstruction denoises:

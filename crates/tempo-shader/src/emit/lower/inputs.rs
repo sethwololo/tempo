@@ -70,11 +70,13 @@ impl<'a> Lower<'a> {
             Input::FrontFace => (13, 0),
             Input::ThreadIdInGroup(c) => return self.thread_id(c),
             Input::GroupId(c) => {
-                let id = self.compute_id("groupId.i32", 94, c);
+                let Val::I32(id) = self.compute_id("groupId.i32", 94, c) else {
+                    unreachable!()
+                };
+                let id = if c == 0 { self.s.console_group(id) } else { id };
                 if !self.one_dimensional() {
-                    return id;
+                    return Val::I32(id);
                 }
-                let Val::I32(id) = id else { unreachable!() };
                 let base =
                     self.host_word(RootType::Other(super::super::shader::USER_GROUP_BASE), 0, 0);
                 return Val::I32(self.s.m.bin(self.s.entry, Bin::Add, id, base));
