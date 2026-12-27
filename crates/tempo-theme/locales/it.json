@@ -706,6 +706,8 @@
   "settings.mouse_sensitivity.label": "Sensibilità",
   "settings.movies.about": "Salta tutti toglie anche quelli dentro il gioco.",
   "settings.movies.label": "Video iniziali",
+  "settings.native_renderer.about": "Sperimentale. La stessa immagine con meno lavoro per il processore: circa il 5% di fotogrammi in più dove è lui il limite, nessuno dove lo è la scheda grafica. Per la versione 1.0.2.1 del gioco.",
+  "settings.native_renderer.label": "Renderer nativo",
   "settings.nis_edges.about": "Il contrasto che NIS prende per un bordo. Più basso accentua dettagli più fini, e la grana con loro; più alto, solo i bordi forti. 1.0 è quella di NVIDIA.",
   "settings.nis_edges.label": "Soglia dei bordi",
   "settings.nis_limit.about": "Il massimo che NIS cambia un pixel. Più basso contiene gli aloni. 1.0 è quello di NVIDIA.",

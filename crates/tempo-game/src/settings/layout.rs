@@ -220,7 +220,7 @@ pub const SECTIONS: &[Section] = &[
         Page::Display,
         "frames",
         "Frames",
-        &[row("frame_rate"), row("vsync")],
+        &[row("frame_rate"), row("vsync"), row("native_renderer")],
     ),
     section(
         Page::Display,
@@ -707,6 +707,7 @@ mod tests {
                 "sharpener",
                 "frame_rate",
                 "vsync",
+                "native_renderer",
                 "reflex",
                 "hdr"
             ]),
@@ -722,6 +723,7 @@ mod tests {
                 "rcas_denoise",
                 "frame_rate",
                 "vsync",
+                "native_renderer",
                 "frame_generation",
                 "reflex",
                 "hdr"
@@ -757,6 +759,7 @@ mod tests {
                 "sharpener",
                 "frame_rate",
                 "vsync",
+                "native_renderer",
                 "frame_generation",
                 "frame_generator",
                 "reflex",

@@ -420,8 +420,12 @@ pub const SAFE_MODE: &[(&str, &str)] = &[
     ("TEMPO_UPSCALER", "off"),
     ("TEMPO_FRAME_GENERATION", "0"),
     ("TEMPO_REFLEX", "off"),
+    (NATIVE_VAR, "0"),
     (MODS_VAR, "0"),
 ];
+
+/// The variable of the `native_renderer` option.
+pub const NATIVE_VAR: &str = "TEMPO_NATIVE";
 
 /// The variable of the `mods` option: without it no mod is loaded.
 pub const MODS_VAR: &str = "TEMPO_MODS";
@@ -1555,6 +1559,14 @@ pub const SETTINGS: &[Setting] = &[
         "TEMPO_CONSOLE",
         "Series X",
         &[v("series x", 0.0, ""), v("series s", 1.0, "series-s")],
+    ),
+    launch(
+        "native_renderer",
+        "Native renderer",
+        "Experimental. The same picture with less work for the processor: about 5% more frames where it is what limits them, none where the graphics card is. For game version 1.0.2.1.",
+        NATIVE_VAR,
+        "off",
+        &[v("off", 0.0, ""), v("on", 1.0, "1")],
     ),
     launch(
         "safe_mode",

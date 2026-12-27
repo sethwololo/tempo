@@ -706,6 +706,8 @@
   "settings.mouse_sensitivity.label": "Empfindlichkeit",
   "settings.movies.about": "Alle überspringen nimmt auch die im Spiel heraus.",
   "settings.movies.label": "Startvideos",
+  "settings.native_renderer.about": "Experimentell. Dasselbe Bild mit weniger Arbeit für den Prozessor: etwa 5 % mehr Bilder, wo er die Grenze ist, keine, wo es die Grafikkarte ist. Für die Spielversion 1.0.2.1.",
+  "settings.native_renderer.label": "Nativer Renderer",
   "settings.nis_edges.about": "Welchen Kontrast NIS als Kante nimmt. Niedriger schärft feinere Details samt Korn, höher nur starke Kanten. 1.0 ist der von NVIDIA.",
   "settings.nis_edges.label": "Kantenschwelle",
   "settings.nis_limit.about": "Wie weit NIS ein Pixel höchstens ändert. Kleiner hält Säume klein. 1.0 ist die von NVIDIA.",

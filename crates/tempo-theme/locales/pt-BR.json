@@ -706,6 +706,8 @@
   "settings.mouse_sensitivity.label": "Sensibilidade",
   "settings.movies.about": "Pular todos tira também os de dentro do jogo.",
   "settings.movies.label": "Vídeos de abertura",
+  "settings.native_renderer.about": "Experimental. A mesma imagem com menos trabalho para o processador: cerca de 5% mais quadros onde é ele que limita, nenhum onde é a placa de vídeo. Para a versão 1.0.2.1 do jogo.",
+  "settings.native_renderer.label": "Renderizador nativo",
   "settings.nis_edges.about": "O contraste que o NIS toma por borda. Menor realça detalhes mais finos, e o grão junto; maior, só bordas fortes. 1.0 é o da NVIDIA.",
   "settings.nis_edges.label": "Limiar de borda",
   "settings.nis_limit.about": "O máximo que o NIS muda um pixel. Menor segura os halos. 1.0 é o da NVIDIA.",

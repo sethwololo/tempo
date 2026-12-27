@@ -706,6 +706,8 @@
   "settings.mouse_sensitivity.label": "感度",
   "settings.movies.about": "「すべて省く」はゲーム内の映像も省きます。",
   "settings.movies.label": "オープニング映像",
+  "settings.native_renderer.about": "実験的。画は同じまま、プロセッサの負担を減らします。プロセッサが限界の場面でフレームが約 5% 増え、グラフィックスカードが限界の場面では変わりません。ゲームバージョン 1.0.2.1 用。",
+  "settings.native_renderer.label": "ネイティブレンダラー",
   "settings.nis_edges.about": "NIS が輪郭とみなすコントラスト。低いほど細かい部分まで（粒子も）強め、高いほど強い輪郭だけになります。1.0 は NVIDIA の値です。",
   "settings.nis_edges.label": "輪郭のしきい値",
   "settings.nis_limit.about": "NIS がピクセルを変える最大量。小さいほどにじみを抑えます。1.0 は NVIDIA の値です。",

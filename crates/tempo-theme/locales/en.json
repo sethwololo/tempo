@@ -706,6 +706,8 @@
   "settings.mouse_sensitivity.label": "Sensitivity",
   "settings.movies.about": "Skip all takes out those inside the game too.",
   "settings.movies.label": "Intro videos",
+  "settings.native_renderer.about": "Experimental. The same picture with less work for the processor: about 5% more frames where it is what limits them, none where the graphics card is. For game version 1.0.2.1.",
+  "settings.native_renderer.label": "Native renderer",
   "settings.nis_edges.about": "The contrast NIS takes for an edge. Lower sharpens finer detail, grain with it; higher only strong edges. 1.0 is NVIDIA's.",
   "settings.nis_edges.label": "Edge threshold",
   "settings.nis_limit.about": "The most NIS changes a pixel. Lower keeps halos down. 1.0 is NVIDIA's.",

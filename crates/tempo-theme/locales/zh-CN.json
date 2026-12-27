@@ -706,6 +706,8 @@
   "settings.mouse_sensitivity.label": "灵敏度",
   "settings.movies.about": "“全部跳过”也会去掉游戏内的视频。",
   "settings.movies.label": "开场视频",
+  "settings.native_renderer.about": "实验性。画面不变，处理器负担更小：受处理器限制时帧数约多 5%，受显卡限制时没有提升。适用于游戏版本 1.0.2.1。",
+  "settings.native_renderer.label": "原生渲染器",
   "settings.nis_edges.about": "NIS 视为边缘的对比度。越低，越细的细节（连同颗粒）会被锐化；越高，只锐化明显的边缘。1.0 是 NVIDIA 的值。",
   "settings.nis_edges.label": "边缘阈值",
   "settings.nis_limit.about": "NIS 最多改变一个像素多少。越低，光晕越少。1.0 是 NVIDIA 的值。",
