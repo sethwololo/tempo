@@ -2,31 +2,33 @@
   <img src="docs/banner.webp" alt="tempo" width="720">
 </p>
 
-**tempo lets you play your own copy of a console game on a Windows PC**, at PC frame rates and
-with PC features (DLSS, frame generation, HDR), from one launcher where every option is a click
-away.
+**tempo lets you play your own copy of a console game on a Windows PC.** Choose the game, click
+Play, and it runs with the picture it has on the console, or a better one: DLSS, more frames, HDR
+and steadier light, each a click away.
+
+<p align="center">
+  <img src="docs/screenshots/launcher-play.webp" alt="The launcher's Play page: a large Play button beside the presets and the settings changed most often" width="49%">
+  <img src="docs/screenshots/launcher-settings.webp" alt="The launcher's Settings page, with what the option under the pointer does" width="49%">
+</p>
 
 **You need your own copy of the game.** Nothing from any game is in this repository or in its
 releases, and nothing reaches a network server on the game's behalf. This project is not
 affiliated with or endorsed by the game's developer or publisher, or by the console's maker.
 
-<p align="center">
-  <img src="docs/screenshots/launcher-play.webp" alt="The launcher's Play page: the player, a large Play button and the settings changed most often" width="49%">
-  <img src="docs/screenshots/launcher-settings.webp" alt="The launcher's Settings page, open at the upscaler" width="49%">
-</p>
-
 ## What you get
 
-- **One launcher**: choose the game, the player and the settings, and click Play. The same settings
-  open over the game with F10.
-- **DLSS, FSR and XeSS**, frame generation, NVIDIA Reflex and Ray Reconstruction.
-- **HDR** made by the game itself, with no add-on.
-- **Steadier ray-traced light and reflections** than the game's own, by default
-  ([Light and reflections](#light-and-reflections)).
-- **Advice for your PC**: *For this PC* lists the settings your card, processor and monitor ask
-  for, with the reason for each.
-- **Profiles**, each with its own saves, and **mods**, each with a switch.
-- In nine languages.
+- **One launcher.** The game, the player and every setting in one window. The same settings open
+  over the game with F10, so there is no file to edit.
+- **Pictures to choose from.** The console's own, a steadier one, or more than any console has, each
+  in one click ([Choosing a picture](#choosing-a-picture)).
+- **What a PC adds.** DLSS, FSR and XeSS, frame generation, Ray Reconstruction, NVIDIA Reflex, and
+  HDR made by the game itself.
+- **Advice for your PC.** *For this PC* says which settings suit your card, processor and monitor,
+  and why.
+- **A benchmark.** Five minutes, no key to press, and you know how the game runs on your PC.
+- **Profiles and mods.** Each player has their own saves, and each mod its own switch.
+- **Your language.** English, Portuguese, Spanish, French, German, Italian, Russian, Chinese and
+  Japanese.
 
 ## What you need
 
@@ -36,72 +38,90 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
 
 ## Getting started
 
-1. **Download** the latest release: open [the latest release](../../releases/latest) and, under
-   *Assets*, download `tempo-<version>.zip`.
-2. **Extract** the zip into a folder you can write to, for example `C:\Games\tempo`. Avoid
+1. **Download** `tempo-<version>.zip` from [the latest release](../../releases/latest), under
+   *Assets*.
+2. **Extract** it into a folder you can write to, for example `C:\Games\tempo`. Avoid
    `Program Files`: the launcher saves its optional downloads next to itself.
 3. **Open `tempo-launcher.exe`.** If Windows says *"Windows protected your PC"*, click *More info*,
    then *Run anyway* (the program is not signed).
-4. **Get the components** (recommended): under *System > Components*, install the DirectX 12 Agility
-   SDK, and the upscaler of your card: NVIDIA Streamline (DLSS, frame generation and Reflex),
-   AMD FidelityFX, or Intel XeSS (which works on any card). With a PlayStation controller, install
-   SDL3 too. Each comes straight from its maker and is checked before it is used.
+4. **Install the extras** under *System > Components*: the DirectX 12 Agility SDK, and what your card
+   uses. With an NVIDIA card that is NVIDIA Streamline, which brings DLSS, frame generation and
+   Reflex. With a PlayStation controller, install SDL3 too.
 5. **Choose the game**: on the *Play* page, click *Browse…* and pick the game's program in the
-   folder of your copy. The launcher checks the game's version and your PC, and tells you if
-   anything is missing.
-6. **Click Play.** The first start prepares the shaders while tempo's start screen shows how far it
-   is; this takes a few minutes, once. The controls wait until it is done. Later starts are quick.
-7. **In the game**, press **F10** (or *View* and *Menu* together on a controller) to open tempo's
-   settings: graphics, upscaling, frame generation, controls and more. Most changes apply at once.
+   folder of your copy. The launcher tells you if anything is missing.
+6. **Click Play.** The first start prepares the game's shaders, which takes a few minutes, once: the
+   start screen shows how far it is. Later starts are quick.
 
 <p align="center">
   <img src="docs/screenshots/start-screen.webp" alt="tempo's start screen: the metronome, the name and the shaders' progress" width="70%">
 </p>
 
-Later versions come through the launcher: it says when one is out, and *System > Updates* puts it
-in ([Updates](#updates)).
+### Choosing a picture
 
-### Controllers
+The *Play* page has presets, from the lightest to the heaviest. Taking one keeps your own choices
+under *Custom*, a click away.
 
-Keyboard and mouse, and Xbox controllers, work as they are. The button prompts follow what you
-last touched. For a PlayStation controller (DualShock 4 or DualSense), install SDL3 on the
-launcher's *System* page, under *Components*.
+| Preset | What it is |
+| --- | --- |
+| **Series S** | The game's own picture on that console: the lightest of the consoles'. |
+| **Series X** | The game's own picture on that console. |
+| **Series X+** | Where tempo starts: the Series X's picture with less grain, flicker and stains in light, reflections and shadows. |
+| **PS5 Pro** | The Series X+ with ray-traced shadows and fuller indirect light, through your card's upscaler. |
+| **Performance** | For cards with 8 GB or less: fewer pixels, and lighter shadows, trees, fog and hair. |
+| **Beyond consoles** | The finest light and shadows, for a card with time to spare. |
+
+Not sure? Start as it is, run the benchmark, and see what *Settings > For this PC* suggests.
+
+### In the game
+
+Press **F10**, or *View* and *Menu* together on a controller, to change settings while you play.
+Most changes apply at once.
+
+Keyboard and mouse, and Xbox controllers, work as they are. A PlayStation controller (DualShock 4
+or DualSense) needs SDL3, under *System > Components*. The button prompts follow what you last
+touched.
+
+<p align="center">
+  <img src="docs/screenshots/menu.webp" alt="The settings menu over the game, blurred (the background here is simulated)" width="98%">
+</p>
 
 ### Updating
 
-Download the new release and extract it over the old folder (or into a new one). Your saves,
-profiles and settings are kept: they live in `%LOCALAPPDATA%\tempo`, or where you moved them
-([The launcher](#the-launcher)), not in tempo's folder.
+The launcher says when a new version is out, and *System > Updates* installs it. Your saves,
+profiles and settings are kept.
+
+If the *Play* page then says that DLSS, FSR or XeSS lacks files, install its component again under
+*System > Components*: a new version of tempo may need more of them.
 
 ### If something goes wrong
 
-- **The first start is slow**: that is the shaders being prepared; wait for the bar on the start screen
-  to fill.
-- **After a graphics driver update**, starts are slow again: under *System > Shaders*, prepare
-  the shaders ahead before playing.
-- **The game crashes or shows errors**: try again with *Safe mode* on (on the *Play* page), which
-  turns off the upscaler, frame generation and Reflex for that run, and loads no mod.
-- **To report a problem**, open an issue here with what you did, your graphics card and driver,
-  and the log of that run: the *Logs* page shows it, and the files are in
+- **The first start is slow**: the shaders are being prepared. Wait for the bar on the start screen
+  to fill. The same happens after some updates, and after a new graphics driver.
+- **The game crashes or shows errors**: turn on *Safe mode* (*Settings > tempo*) and try again. It
+  turns off the upscaler, frame generation, Reflex and mods for that run.
+- **To report a problem**, open an issue here with what you did, your graphics card and driver, and
+  the log of that run. The *Logs* page shows it, and the files are in
   `%LOCALAPPDATA%\tempo\data\logs`.
 
 ---
 
-The rest of this page is for those who want the details.
+# The details
+
+The rest of this page is for those who want to know more: [the launcher](#the-launcher),
+[light and reflections](#light-and-reflections), [HDR](#hdr), [components](#components),
+[updates](#updates), [mods](#mods), [performance](#performance), [how it works](#how-it-works),
+[building and contributing](#building-and-contributing).
 
 ## The launcher
 
 - **Play**: the game's program (its build is checked against the ones the layer knows), the
-  player, a preset for the whole picture and the settings changed most often, anything this
-  computer lacks of what the layer needs, how the shaders stand, then Play. The presets are
-  *Series S* and *Series X* (the game's own picture), *Series X+* (where tempo
-  starts: steadier light, reflections and shadows), *PS5 Pro*, *Performance* and *Beyond consoles*;
-  taking one keeps your own choices under *Custom*, a press away.
+  player, the presets and the settings changed most often, anything this computer or the choices
+  made lack, how the shaders stand, then Play.
 - **Settings**: nine pages by subject (display with the upscaler and the sharpener, picture,
-  textures, shadows, light and reflections, world, controls, the game, tempo itself), with a search; each option says what it
-  does and its default, and can be reset, and one that only matters with another's choice shows
-  under it once that is chosen. *For this PC* sets beside each choice what this computer asks for,
-  and why; *Changed* lists every option away from its default.
+  textures, shadows, light and reflections, world, controls, the game, tempo itself), with a search;
+  each option says what it does and its default, and can be reset, and one that only matters with
+  another's choice shows under it once that is chosen. *For this PC* sets beside each choice what
+  this computer asks for, and why; *Changed* lists every option away from its default.
 - **Profiles**: the players, each with its own gamertag and saves: the one the game opens with,
   made, renamed (the first, `Player`, too) and removed, its saves kept so it can come back or
   deleted with it. With more than one, a switch has the launcher ask who plays at each Play.
@@ -124,19 +144,17 @@ The rest of this page is for those who want the details.
   <img src="docs/screenshots/launcher-system.webp" alt="The launcher's System page" width="32%">
 </p>
 
-In the game, **F10** (or View and Menu together on a pad) opens the settings menu. The game's
-account picker opens tempo's own: pick a profile (the game opens with it next time too), or name
-a new one. A name or a text the game asks for is typed in the same box, on the keyboard or, with
-a pad, on the keyboard drawn in it.
+In the game, F10 opens the same settings, over the picture blurred and paused, driven by pad,
+keyboard or mouse; LB and RB turn its pages. What cannot change while the game runs waits for its
+next start: *Restart the game*, under the pages, starts it again. The game's account picker opens
+tempo's own: pick a profile (the game opens with it next time too), or name a new one. A name or a
+text the game asks for is typed in the same box, on the keyboard or, with a pad, on the keyboard
+drawn in it.
 
 The launcher and the menu are in the language Windows is shown in, where tempo has it: English,
 Brazilian Portuguese, Spanish, French, German, Italian, Russian, Simplified Chinese and Japanese
 (*Settings > tempo > Language* chooses another). Most were written without a native speaker's
 review, and corrections are welcome. The logs and errors are in English.
-
-<p align="center">
-  <img src="docs/screenshots/menu.webp" alt="The settings menu over the game, blurred (the background here is simulated)" width="98%">
-</p>
 
 Everything the layer writes is under `%LOCALAPPDATA%\tempo`: `data` (saves, settings, profiles,
 logs, mods) and `cache` (translated shaders, pipelines and decoded game data, which can always be
@@ -156,15 +174,19 @@ default:
 - The dark stains a lone ray left on polished floors are all but gone.
 - The ground behind someone who walks by, and what a cut brings into view, starts with
   much less smoke and grain.
+- Trees seen in still water have their leaves, not solid cards.
+- Far walls lit by lamps have no dark dashes that jump about.
 
-Four options in *Settings > Light and reflections* go further, or back to the game's own:
+These options in *Settings > Light and reflections* go further, or back to the game's own, and the
+*Series X* preset takes the game's own of them all:
 
 | Row | What it does |
 | --- | --- |
-| Reflection rays | *1 in 4 pixels*, the default, takes the grain out of glass at no cost we could measure; *1 a pixel* costs about 1.8 ms a frame on an RTX 4090 ([Performance](#performance)). |
+| Reflection rays | *1 in 4 pixels*, the default, takes the grain out of glass at no cost we could measure; *1 a pixel* costs about 1.8 ms a frame on an RTX 4090 and is not better on glass. |
 | Steady indirect light | *Long* averages the light over twice the frames: walls pulse less with DLSS and DLAA, and a light turned on or off takes longer to settle. |
 | Light in reflections | *Exact*, the default, or the game's own. |
 | Light cache | *Long*, the default, keeps the sun on far things seen in a reflection from a wide view. |
+| Cleaner reflections and shadows | On, the default, or the game's own: the stains, the smoke, the solid leaves and the dashes above. |
 
 What was measured, and how, is in [docs/notes/screen-probe-history.md](docs/notes/screen-probe-history.md),
 [docs/notes/glass-reflections.md](docs/notes/glass-reflections.md) and
@@ -270,42 +292,12 @@ Our focus is to bring together the fastest and most stable of that work, behind 
 experience for the player: one launcher and one in-game menu for every option, each with its
 default and a reset, prompts that follow the device in use, and nothing to edit by hand.
 
-### What tempo adds
+### In the code
 
-Over the code base and the forks it carries, for the player:
-
-- **One launcher** for everything: choosing the game and the console, profiles, every setting,
-  the shader caches and precompile, the vendors' runtimes, the run's log, a desktop shortcut.
-  It checks the computer and the game's build before Play, and Play brings the game's window
-  forward.
-- **Settings as controls, not files**: each option grouped by what it changes, shown with the
-  control its values call for (choices, sliders, lists), the default it falls back to named
-  under it, and a reset for the option, the page or everything. The video memory limits say
-  what they do in plain words.
-- **Advice from this PC**: *For this PC* names the options the card, the processor, the monitor or
-  the last minute played speak for another choice of, with why, and takes one or all when asked.
-- **A benchmark built in**, with a report to read, compare and copy.
-- **A start screen of its own**: the metronome beats while the shaders are prepared, with the
-  count under it, over the game's plain account screen.
-- **Ray-traced light that holds steady** at the console's few rays, by changes to the game's own
-  denoisers ([Light and reflections](#light-and-reflections)).
-- **The same options in the game**: the settings menu (F10, or View and Menu together) in the
-  launcher's look, over the game's picture blurred and paused, driven by pad, keyboard or mouse;
-  LB and RB turn its pages. Most changes take effect at once, and the resolution changes while
-  the game runs; for the rest, *Restart the game*, under its pages, starts it again, and
-  *Close the game* ends it.
-- **Prompts of the device in use**: the menu's and the game's own button prompts follow what was
-  last touched: an Xbox pad, a PlayStation pad or the keyboard's keys.
-- **Profiles in the game**: the game's account picker opens tempo's own, in the same look; a new
-  profile is named, and a text the game asks for typed, with the pad or the keyboard.
-- **Components fetched safely**: the vendors' runtimes are downloaded on request from their
-  vendors, checked against pinned SHA-256 sums and their signatures; nothing of theirs is shipped.
-- **Updates from the launcher**: it says when a newer tempo is out and, on a click, downloads it,
-  checks it, takes the place of the old one and starts again; *Roll back* returns to the version
-  before.
-
-And in the code:
-
+- **A native renderer in part**: on an NVIDIA card, the game engine's own functions that bind what a
+  draw reads are replaced by ours, which record host Direct3D 12 at once
+  ([docs/notes/native-renderer.md](docs/notes/native-renderer.md)). *Settings > Display > Native
+  renderer* turns it off, or on with another card.
 - Shader resources the game reads at fixed places are bound straight through the root signature
   (after vodka's port of Whiskey's promoted bindings), and long command lists are translated in
   pieces while the game still records them.
@@ -318,44 +310,28 @@ And in the code:
 
 ## Performance
 
-We measure with [VIrage](https://github.com/VIrage-bench/VIrage), an open benchmark that starts a
-new game and flies the camera along the same route, by day and by night, in the same weather, in
-every run. These are the results of its reference track at 3840x2160 with the graphics settings
-the game has on the console: the game's own upscaler, from a 2560x1440 picture.
+How the game runs as the Series X does it: 3840x2160, through the game's own upscaler from
+2560x1440, with the *Series X* preset, no limit of frames and HDR off. These are the scenes of the
+benchmark built into the launcher.
 
-| Part of the track | Average fps, the game's own rays | 99 % of the frames take at most | *Reflection rays* at quarter | at full |
-| --- | --- | --- | --- | --- |
-| **Whole track** | **60.0** | **29.1 ms** | **60.2** | **54.3** |
-| From the shore out over the water | 75.2 | 16.6 ms | 75.3 | 57.3 |
-| Over downtown streets | 58.3 | 25.9 ms | 58.4 | 54.5 |
-| Along the coast | 60.7 | 22.6 ms | 61.1 | 56.7 |
-| Down a town road | 62.2 | 22.1 ms | 62.7 | 58.7 |
-| A walk through a house | 60.6 | 21.9 ms | 60.4 | 52.8 |
-| A fast drive, 180 km/h | 54.4 | 33.4 ms | 54.5 | 51.3 |
+| Scene | Average | The slowest 1 % of frames take over |
+| --- | --- | --- |
+| **All eight** | **63 fps** | **23 ms** |
+| A crowded hotel pool | 55 | 22 |
+| An avenue at night, with a crowd | 52 | 25 |
+| A street in the rain | 66 | 20 |
+| A street at noon | 64 | 21 |
+| A beach | 74 | 17 |
+| Inside a house | 68 | 20 |
+| Wild country | 70 | 17 |
+| A fast drive at dusk | 58 | 29 |
 
-*Reflection rays* (*Settings > Light and reflections*) is how many rays trace the reflections.
-The game's own is one to four pixels at most, and one to sixteen on glass. **Quarter**, now the
-default, is one to four everywhere: reflections in glass are steadier and thin things in them come
-out whole, at no cost we could measure. **Full** is one a pixel and takes 1.8 ms more a frame; on
-glass the picture is not better than quarter's.
+Measured on 2026-12-27 with the code of 0.8.0, on a Ryzen 7 9800X3D, a GeForce RTX 4090 (driver
+621.47), 32 GB of memory and Windows 11: two runs, their frames together. In play the limit is 30,
+40, 60 or 120 frames a second, and is lifted here to see past it. Two runs of the same settings
+differ by up to 4 %. In the same scenes 0.7.0 was 3 % slower.
 
-Measured on 2026-12-21 on a Ryzen 7 9800X3D, a GeForce RTX 4090 (driver 621.47), 32 GB of memory
-and Windows 11, with the code of `develop` after 0.5.0, VIrage 0.7.3 and no mods. The frame-rate
-cap was lifted to see past it: in play it is 30, 40 or 60. Each number is the median of the runs
-in which VIrage saw no other program load the computer in that part: four to six runs at the
-game's own rays, two or three at the other two. Runs of the same settings differ by up to 5 %.
-
-To repeat it, in a Command Prompt opened in the folder VIrage is unpacked in:
-
-```
-set TEMPO_RESOLUTION=3840x2160
-set TEMPO_DISPLAY_MODE=window
-set TEMPO_FRAME_RATE=240
-set TEMPO_MODS=0
-virage.exe --track virage-reference --env-prefix TEMPO_ --executable <tempo.exe> --game <the game's program>
-```
-
-`TEMPO_RT_REFLECTION_RAYS=title`, `quarter` or `full` gives each of the columns.
+The launcher's *Benchmark* page runs the same scenes on your PC with the settings you have.
 
 ## Building and contributing
 
@@ -398,6 +374,8 @@ and built by `crates/tempo-opus` and `crates/tempo-deflate`; `TEMPO_OPUS_SRC` an
 - **Promoted bindings** (2026-12-15): from vodka 0.7.2, the shader resources read at fixed places
   bound through the root signature (in our measurements at 4K, about +9 % frames per second for
   the constant and buffer views, and 2 % more for the images).
+- **A native renderer beside the layer** (2026-12-27): the first of the engine's functions replaced by
+  ours, on by default with NVIDIA cards.
 
 ## Documents
 
