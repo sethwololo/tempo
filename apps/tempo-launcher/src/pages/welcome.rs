@@ -1,10 +1,11 @@
 //! The first start: what a new player is asked, one thing at a time, in the pages' place. The
-//! language; where the game is, where it was not found beside tempo; the player's name; the saves
-//! of other projects; and the components that suit the computer. Every step can be passed by, a
+//! language; the game, found beside tempo or by the player; the player's name; the saves of other
+//! projects; and the components that suit the computer. Every step can be passed by, a
 //! press on the strip along the foot goes back to one, and the last leads to Play.
 //!
 //! Whether it is shown is told by what tempo has kept ([`first_start`]): who has used tempo
-//! before never sees it, and one who closes the launcher half way finds it again.
+//! before never sees it, and one who closes the launcher half way finds it again. System has the
+//! way to go through it again ([`again`]), which leaves everything the player has.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -28,10 +29,12 @@ use crate::{App, Page};
 
 /// Whether the launcher opens with the steps: the player has not been through them, and nothing
 /// says tempo was used before they existed. `data` is tempo's data directory, which holds
-/// `choices`.
-pub fn first_start(data: &Path, choices: &Choices) -> bool {
+/// `choices`; where the player `moved` it, they have used tempo, though its drive may not be there
+/// now.
+pub fn first_start(data: &Path, moved: bool, choices: &Choices) -> bool {
     match choices.welcomed {
         Some(done) => !done,
+        None if moved => false,
         None => {
             let title = |folder: &PathBuf| {
                 let name = folder.file_name().unwrap_or_default().to_string_lossy();
@@ -131,6 +134,13 @@ pub fn skip(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Opens the steps for a player who asks for them. They have been through them, so the launcher
+/// does not open with them again where they are left half way.
+pub fn again(app: &mut App) {
+    app.choices.welcomed = Some(true);
+    app.welcome = Some(Welcome::default());
+}
+
 /// The steps are done with: the launcher opens on Play from now on.
 fn done(app: &mut App) {
     app.choices.welcomed = Some(true);
@@ -143,7 +153,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let Some(mut w) = app.welcome.take() else {
         return;
     };
-    app.choices.welcomed = Some(false);
+    app.choices.welcomed.get_or_insert(false);
     if w.ui(app, ui) {
         app.welcome = Some(w);
     } else {
@@ -267,13 +277,9 @@ impl Welcome {
         }
     }
 
-    /// The step after this one; the game's is passed by where the game is known.
     fn next(&mut self, app: &App) {
-        let after = Step::ALL.into_iter().skip_while(|s| *s != self.step);
-        let mut after = after
-            .skip(1)
-            .filter(|s| *s != Step::Game || !game_there(app));
-        if let Some(step) = after.next() {
+        let mut after = Step::ALL.into_iter().skip_while(|s| *s != self.step);
+        if let Some(step) = after.nth(1) {
             self.go(app, step);
         }
     }
@@ -411,6 +417,8 @@ impl Welcome {
                 }
             }
             Step::Saves if self.import.as_ref().is_some_and(|i| !i.chosen.is_empty()) => {
+                // (asked again: the game may have made some since the step was opened)
+                self.has_saves = has_saves_now(app);
                 let to = self.places(app);
                 if let Some(import) = &mut self.import {
                     import.start(app, ctx, to);
@@ -1047,8 +1055,14 @@ mod tests {
     #[test]
     fn only_who_never_used_tempo_is_welcomed() {
         let dir = scratch("start");
-        let shown = |data: &Path| first_start(data, &Choices::load(data));
+        let shown = |data: &Path| first_start(data, false, &Choices::load(data));
         assert!(shown(&dir) && shown(&dir.join("not there")));
+        // (a folder the player moved to a drive that is not there now)
+        assert!(!first_start(
+            &dir.join("not there"),
+            true,
+            &Choices::default()
+        ));
         // Each thing tempo leaves behind, alone, as an older version left it.
         for (name, folder) in [
             ("launcher.ini", false),

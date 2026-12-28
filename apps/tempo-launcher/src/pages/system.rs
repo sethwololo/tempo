@@ -279,6 +279,16 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         shortcut(app, ui);
     });
+    ui.add_space(16.0);
+    card(ui, |ui| {
+        caption(ui, tr("launcher.system.first_steps"));
+        ui.add_space(4.0);
+        dim(ui, tr("launcher.system.first_steps_about"));
+        ui.add_space(8.0);
+        if ui.button(tr("launcher.system.first_steps_again")).clicked() {
+            super::welcome::again(app);
+        }
+    });
 }
 
 /// The button that puts a shortcut to the launcher on the desktop

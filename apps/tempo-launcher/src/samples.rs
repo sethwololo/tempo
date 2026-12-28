@@ -386,8 +386,10 @@ fn the_first_start_leads_to_play_with_a_name_and_the_saves_of_another_project() 
     w.rest();
     let ini = |w: &Window| std::fs::read_to_string(w.data.join("launcher.ini")).unwrap();
     assert!(ini(&w).contains("welcomed = no"));
-    // The game is known, so its step is passed by; the button is the first thing under the words.
+    // The button is the first thing under the words.
     press_down(&mut w, 60.0, 70.0, |w| step(w) != Some(Step::Language));
+    assert_eq!(step(&w), Some(Step::Game));
+    press_down(&mut w, 60.0, 70.0, |w| step(w) != Some(Step::Game));
     assert_eq!(step(&w), Some(Step::Name));
     w.frame(vec![Event::Text("Ana".to_owned())]);
     w.frame(vec![Event::Key {
@@ -435,6 +437,49 @@ fn the_first_start_leads_to_play_with_a_name_and_the_saves_of_another_project() 
     press_down(&mut w, 60.0, 70.0, |w| step(w).is_none());
     assert!(w.app.page == Page::Play);
     assert!(ini(&w).contains("welcomed = yes"));
+}
+
+/// A player with a name and saves goes through the steps again: all they have stays, saves of
+/// another project go into a profile of their own, and a launcher closed half way opens on Play.
+#[test]
+fn the_steps_gone_through_again_leave_what_the_player_has() {
+    use tempo_core::profiles;
+    let step = |w: &Window| w.app.welcome.as_ref().map(Welcome::step);
+    let mut w = Window::new("again", "");
+    let list = people(&w);
+    w.app.reload_profiles();
+    let own = profiles::in_use(&w.data).unwrap();
+    let kept = |w: &Window| {
+        let title = w.app.title_folder().unwrap();
+        profiles::saves(&profiles::saves_folder(&title.join("saves"), own.xuid)).bytes
+    };
+    let bytes = kept(&w);
+    assert!(bytes > 0);
+    crate::pages::welcome::again(&mut w.app);
+    w.rest();
+    assert_eq!(w.app.choices.welcomed, Some(true));
+    for next in [Step::Game, Step::Name, Step::Saves] {
+        press_down(&mut w, 60.0, 70.0, |w| step(w) == Some(next));
+    }
+    assert_eq!(
+        profiles::in_use(&w.data).unwrap(),
+        own,
+        "the name as it was"
+    );
+
+    let import = saves_found(&w, &[("larp", 2_000, 400)]);
+    w.app.welcome = Some(Welcome::with_saves(import));
+    w.rest();
+    let row = (58.0 + 720.0 - 88.0) / 2.0 - 16.0;
+    w.press(pos2(1120.0 - 28.0 - 10.0 - 14.0 - 20.0, row));
+    let import = |w: &Window| w.app.welcome.as_ref().and_then(Welcome::import).cloned();
+    press_down(&mut w, 60.0, 70.0, |w| {
+        import(w).is_some_and(|i| i.going() || !i.came.is_empty())
+    });
+    wait(&mut w, |w| import(w).is_some_and(|i| !i.going()));
+    assert_eq!(kept(&w), bytes);
+    assert_eq!(profiles::list(&w.data).unwrap().len(), list.len() + 1);
+    assert_eq!(profiles::in_use(&w.data).unwrap(), own);
 }
 
 /// The way back, by the link and by the strip along the foot, and the way past all the steps.

@@ -249,7 +249,10 @@ impl App {
         app.read_language();
         if let Ok(data) = &app.data {
             saves::mend_all(data);
-            app.welcome = pages::welcome::first_start(data, &app.choices).then(Default::default);
+            let said = tempo_core::folders::find(tempo_core::folders::Folder::Data);
+            let moved = said.is_ok_and(|(_, said)| said == tempo_core::folders::Said::Player);
+            let first = pages::welcome::first_start(data, moved, &app.choices);
+            app.welcome = first.then(Default::default);
         }
         app
     }
