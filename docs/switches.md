@@ -234,7 +234,6 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_SCOPED_COPY_BARRIER=1` | Buffer-only copy waits narrowed to the buffer, shader, copy and ray-tracing stages, so render target and depth work is not drained. |
 | `TEMPO_CULL_FIRST=0` | The title's culling on the card may run before its pipelines are made, as before (on: never without them). |
 | `TEMPO_SHADOW_WAIT=0` | A draw of the title's shadows (a program with `Shadow` in its name) is skipped while its pipeline is made, as other draws are, instead of waiting for it. |
-| `TEMPO_DEPTH_UNORDERED=0` | Shaders write every depth texture through a colour twin copied in and out, as where the host has no unordered access to depth, instead of writing those of one plane (the lamps' shadow maps) as they are. |
 | `TEMPO_DYNAMIC_DEPTH_BIAS=0` | A pipeline with a depth bias is made with its own bias, one host pipeline for each, instead of sharing one made for dynamic depth bias whose bias the list sets. |
 | `TEMPO_PSO_FIRST_BIND_LOCK=0` | Threads may make a host pipeline's first `SetPipelineState` at the same moment (by default one at a time on NVIDIA's own driver, against a fault of that driver others saw). |
 

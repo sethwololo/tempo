@@ -3793,9 +3793,8 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
                 }
             }
             let mut desc = desc.as_ref().map(uav_desc);
-            // A depth texture's unordered access is its colour twin's where
-            // the host gives a depth texture none; else its own, in the
-            // same colour format of its family.
+            // A depth texture's unordered access is its colour twin's: the
+            // host gives a depth texture none.
             let twin = crate::resource::twin_resource(resource)
                 .and_then(|twin| Some((twin, twin_uav(twin, desc.as_ref())?)))
                 // A view of the depth plane of a texture with a stencil

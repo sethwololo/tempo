@@ -75,25 +75,25 @@ impl Component {
 pub const ALL: [Component; 6] = [
     Component {
         label: "DirectX 12 Agility SDK",
-        version: "1.621.0",
+        version: "1.620.2",
         about: key("launcher.components.microsofts_direct3d_12_runtime_newer_than"),
-        licence: "https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.621.0/License",
+        licence: "https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2/License",
         folder: vendor::AGILITY,
         source: Source::Archive {
-            url: "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.621.0/microsoft.direct3d.d3d12.1.621.0.nupkg",
-            sha256: "560fb6b1904812529fb505a71840674ec1f34bbe48fba47729170370cdaf0141",
-            bytes: 35_577_910,
+            url: "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
+            sha256: "70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc",
+            bytes: 35_006_223,
         },
         files: &[
             File {
                 name: "D3D12Core.dll",
                 from: "build/native/bin/x64/D3D12Core.dll",
-                sha256: "156098a8827828f378fc62d1a148b44cd062429e7dec14f109540f7b5b2048df",
+                sha256: "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313a3aeaa0",
             },
             File {
                 name: "d3d12SDKLayers.dll",
                 from: "build/native/bin/x64/d3d12SDKLayers.dll",
-                sha256: "c88965578df1e99c12beb178c77aee0c0359c85f0f50e506cb08afe12ec10cdd",
+                sha256: "3140822f550003d322b0a0681e0c40af7364c561296a1d7eeb96b3258c9cd32d",
             },
         ],
         signed: true,

@@ -217,7 +217,7 @@ Authenticode signature (where its maker signs it), and put in a folder beside `t
 
 | Folder | What | Without it |
 | --- | --- | --- |
-| `D3D12\` | Microsoft's Agility SDK 1.621.0 (`D3D12Core.dll`, `d3d12SDKLayers.dll`, from nuget.org) | Windows' own Direct3D 12 runtime |
+| `D3D12\` | Microsoft's Agility SDK 1.620.2 (`D3D12Core.dll`, `d3d12SDKLayers.dll`, from nuget.org) | Windows' own Direct3D 12 runtime |
 | `streamline\` | NVIDIA Streamline 2.14.16 (`sl.*.dll`) and its DLSS 310.9.16 models (`nvngx_*.dll`) | no DLSS, Ray Reconstruction or DLSS frame generation; Reflex is the driver's own |
 | `fsr\` | AMD FidelityFX 2.4.0 (loader, upscaler, frame generation) | no FSR |
 | `xess\` | Intel XeSS 3.0.2 (`libxess.dll`, `libxess_fg.dll`, `libxell.dll`) | no XeSS |

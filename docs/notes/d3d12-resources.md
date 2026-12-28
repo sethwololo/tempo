@@ -336,7 +336,7 @@ https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html (layout
 Used by: `tempo_gpu::hosted` (`unordered_on_host`, `layout_on_host`, `Texture::{host_layout,
 host_access, unordered}`), `tempo_gpu::record::texture_barrier`, `tempo_gpu::table::Tables::unordered`.
 
-## From the Agility SDK 1.621 the host's depth textures of one plane take unordered access
+## From the Agility SDK 1.621 the host's depth textures can take unordered access, and it gains nothing
 
 The refusal above is the runtime's rule, not the card's. The Agility SDK 1.621.0 lists "UAVs of
 depth/stencil textures promoted to retail", and its header names the query,
@@ -344,18 +344,24 @@ depth/stencil textures promoted to retail", and its header names the query,
 with driver 621.47 the answer is yes, and a texture made with both flags takes a depth view and an
 unordered access view in the colour format of its family, as on the console.
 
-So the title's shadow maps of 16 bits are written where they are. Without it, shaders write a colour
-texture beside each, and one is copied into the other where the title's barriers take the depth
-texture into the unordered access layout and out of it: about 14 stretches of copies a frame, 0.24 to
-0.32 ms of the card on a street at night at 1080p, against 4 stretches and 0.07 to 0.09 ms with it.
+It was built and taken out again (2026-12-28), with the title's 16-bit shadow maps written where they are.
+The copies between them and their colour twins fell from 0.24 to 0.32 ms of the card a frame, on a street at
+night at 1080p, to 0.07 to 0.09 ms. The frame did not follow. The same build with and without it, two
+runs a side, frames a second at 3840x2160 with the title's upscaler:
 
-The textures with a stencil plane keep their colour twins. Written in place by the title's tiled
-lighting, which draws against both planes at once right after, they cost more than the copies
-(measured 2026-12-28 with a compute pass that wrote both).
+| place | written where they are | through the twins |
+| --- | --- | --- |
+| street in rain | 64.0, 65.0 | 64.6, 65.9 |
+| street at night | 50.7, 53.5 | 53.1, 53.0 |
+| beach | 72.5, 73.3 | 74.0, 74.7 |
+
+Nor for the textures with a stencil plane: written in place by the title's tiled lighting, which draws against
+both planes at once right after, they cost more than the copies (a compute pass that wrote both). A new
+runtime also has every player's driver make its pipelines again once. So the twins stay, and the runtime at
+1.620.2.
 
 Source: public: https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.621.0 (its README and
-`d3d12.h`); measured: `TEMPO_CARD_TIMES=1` on the machine above, a short run each way.
-Used by: `tempo_gpu::resource::{host_unordered_depth, unordered_depth, twin_resource}`.
+`d3d12.h`); measured: `TEMPO_CARD_TIMES=1` and the runs above, on the machine above.
 
 ## A texture of four or five bits a channel is held in eight on the host
 
