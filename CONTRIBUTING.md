@@ -133,7 +133,8 @@ A release is cut from `develop`:
 3. Build the package here, with the counts of a played session
    ([docs/notes/release-pgo.md](docs/notes/release-pgo.md) says what to play and why):
    `scripts\dist.ps1 -Train -Install <folder>` puts the counting `tempo.exe` in an install's
-   folder; play there for a few minutes and close the game; `scripts\dist.ps1 -Pgo -Install
+   folder; play there for a few minutes (or run the benchmark, twice: with DLSS, and as tempo
+   starts) and close the game; `scripts\dist.ps1 -Pgo -Install
    <folder>` puts the install's own program back and makes `target\dist\tempo-X.Y.Z.zip`. It
    warns when functions changed since the session: play it again then.
 4. Tag it and push both: `git tag vX.Y.Z`, `git push origin main vX.Y.Z`.

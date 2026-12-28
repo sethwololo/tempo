@@ -27,6 +27,11 @@ with most of its time where the CPU limits the frame:
 Five to ten minutes are enough. The game runs slower while it counts. The counts come from the
 card the session ran on: paths taken only on another vendor's card stay cold.
 
+The launcher's benchmark can stand in for the player: its eight scenes hold crowds, night, rain, an
+interior, open country and a fast drive, each start loads a game, and no key is pressed. 0.8.0's counts
+are two runs of it, one with DLSS, Ray Reconstruction and frame generation, one as tempo starts. What it
+lacks are cutscenes, the map and the menus, which stay laid out as cold code.
+
 ## The counters are written every 15 seconds, and zeroed after each write
 
 Source: observed, 2026-12-19, this tree at 1.98.1.
