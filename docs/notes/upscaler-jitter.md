@@ -55,7 +55,7 @@ to 1.60 % of the screen with DLAA, 2.34 % to 2.82 % with Performance, 0.74 % to 
 and one reflection ray a pixel. The title's sequence stays.
 
 Source: measured — 2026-12-21, GeForce RTX 4090, 3840x2160 output, the start of VIrage 0.7.3's
-jason-house zone (the camera still), eight frames in a row, one run each.
+house zone (the camera still), eight frames in a row, one run each.
 Used by: nothing; kept so that it is not tried again.
 
 ## The FidelityFX path differs from the title's own upscaler in three more places, and they are not the noise

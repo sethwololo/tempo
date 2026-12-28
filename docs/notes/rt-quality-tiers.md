@@ -74,7 +74,7 @@ traced is the same in every block of the screen and another in another frame. So
 Lifting one of the two changes nothing on glass: the other still holds.
 
 Source: observed and measured — 2026-12-21, GeForce RTX 4090, 3840x2160 render and output, DLSS's
-DLAA (preset K) without Ray Reconstruction, the start of VIrage 0.7.3's jason-house zone (a glass
+DLAA (preset K) without Ray Reconstruction, the start of VIrage 0.7.3's house zone (a glass
 door that fills the screen, the camera still): every target of one frame dumped (diagnostics
 build, `TEMPO_CAPTURE`) a configuration, the ray words' bits and the texels equal to a neighbour
 counted; the two programs' translations, disassembled (`dxc -dumpbin`); the ceilings read in the

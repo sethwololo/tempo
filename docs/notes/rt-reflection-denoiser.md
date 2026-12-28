@@ -501,6 +501,6 @@ put 6 cm further each frame across a scripted still camera under a hotel's porch
 at 8:00 and 22:00, four passes a value. Each pass's last frame, 16 later, is taken off it, and so is
 what changes evenly, since the clouds' light drifts; the first value at night comes while the light
 still settles after the clock's jump. Only the values of one row compare.
-The flight: VIrage 0.7.3, its zone `vice-city-downtown-1`, 3840x2160 with the title's upscaler at 2/3,
+The flight: VIrage 0.7.3, its first downtown zone, 3840x2160 with the title's upscaler at 2/3,
 no frame limit, three runs each way in turns.
 Used by: `tempo_shader::emit::young_light` (`TEMPO_RT_YOUNG_LIGHT=title` puts the title's back).

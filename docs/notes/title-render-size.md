@@ -28,7 +28,7 @@ picture is brought to 3840x2160 after it. In the title's settings the mode is 0 
 As a Series S the title picks FidelityFX (7) by itself. The console's library for it is not run, so
 where none of the layer's upscalers is chosen the pick is answered with the title's own (6): at an
 output of 1920x1080 it renders at 1280x720 and its upscaler gives 1920x1080 (seen 2026-12-24 in
-VIrage's jason-house zone, to its end). Left at 7, the layer had no render size to give and gave the
+VIrage's house zone, to its end). Left at 7, the layer had no render size to give and gave the
 grid's least, 16x16, and the title stopped at the first texture it makes at half of that
 (`+0x16471C6`).
 
@@ -61,7 +61,7 @@ title memory made over a buffer the GPU owns (`tempo_gpu::regions`), with this s
 DLSS's DLAA alike (10 and 6 of them in two runs, 5 in one); none between 2560x1440 and 1920x1088.
 Nothing was seen in the picture.
 
-Source: measured — 2026-12-21, GeForce RTX 4090, VIrage 0.7.3's jason-house zone, one run of each
+Source: measured — 2026-12-21, GeForce RTX 4090, VIrage 0.7.3's house zone, one run of each
 part; the changes made in the F10 menu, two and three a run.
 Used by: `tempo_gpu::upscale::own_render_size`.
 
