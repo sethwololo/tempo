@@ -52,6 +52,12 @@ impl UpdatesPage {
         self.job.is_some()
     }
 
+    /// This version, where an update of tempo has just started its launcher.
+    pub fn updated(&self) -> Option<Version> {
+        let current = Version::current();
+        self.from.filter(|from| *from < current).map(|_| current)
+    }
+
     /// The latest release, where it is newer than this launcher.
     fn newer(&self) -> Option<&Release> {
         let release = self.latest.as_ref()?.get()?.as_ref().ok()?;
@@ -104,10 +110,8 @@ pub fn notice(app: &App) -> Option<String> {
             &[&release.version],
         ));
     }
-    let current = Version::current();
-    page.from
-        .filter(|from| !page.seen && *from < current)
-        .map(|_| trf("launcher.updates.updated_to", &[&current]))
+    let updated = page.updated().filter(|_| !page.seen)?;
+    Some(trf("launcher.updates.updated_to", &[&updated]))
 }
 
 /// What keeps an update from starting now, if anything.
@@ -123,6 +127,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     if app.updates.previous.is_none() {
         let kept = app.cache.as_deref().and_then(update::previous);
         app.updates.previous = Some(kept.map(|(version, _)| version));
+    }
+    // What this version needs that the one before did not.
+    if app.updates.updated().is_some() && super::components::notice(app, ui, true) {
+        ui.add_space(16.0);
     }
     card(ui, |ui| {
         caption(ui, tr("common.updates"));

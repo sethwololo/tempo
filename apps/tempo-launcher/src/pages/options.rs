@@ -69,7 +69,7 @@ pub struct Around {
 
 impl Around {
     /// Whether a PlayStation controller is connected, as looked at within the last two seconds.
-    fn playstation_pad(&mut self) -> bool {
+    pub fn playstation_pad(&mut self) -> bool {
         const EVERY: Duration = Duration::from_secs(2);
         match self.pad {
             Some((when, there)) if when.elapsed() < EVERY => there,
