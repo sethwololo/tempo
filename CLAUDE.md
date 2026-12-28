@@ -82,7 +82,17 @@ ignored.
 - **No network**: nothing reaches an external server on the title's behalf; network imports are
   offline, never passed through to the host.
 - **Known crates** over our own code where a maintained, fast one fits (architecture principle 7).
-- **Measure** a performance change before and after, and record the numbers in the commit message.
+- **Measure a batch, not each change** (decided 2026-12-27): a change is checked for being right (the
+  checks below, a short run in the game); performance is measured once for the batch it belongs to, with
+  the built-in benchmark, set as the title is played (a card's upscaler, or the title's own at 1/1), and the
+  numbers go in the commit that closes the batch.
+- **A prototype closes an idea**, never a study or an estimate of it. What another fork ships is built and
+  tried before it is turned down.
+- **The better picture is the default**: a picture steadier or truer than the console's ships on, with a
+  value that gives the title's own back. The console is the reference for what the picture shows.
+- **A function of the title's written anew** is written by two hands: one reads the original and states its
+  inputs, outputs and order; the other writes ours from that statement alone. Both run side by side in the
+  game, and their results are compared.
 
 ## Checks
 
@@ -96,9 +106,11 @@ cargo test --workspace
 
 ## Commits
 
-Commit only when the user asks. The message's subject is `crate: <what is now true>`, a present-tense
+Commits on `develop` and its branches need no asking, nor does merging a branch into `develop` once the
+checks pass; a push, a tag and a version always wait for the user's word. The message's subject is `crate: <what is now true>`, a present-tense
 sentence about behaviour ("loader: an import missing from the table traps with its dll and name"),
-followed by why and, for performance, the measurement. A ported feature may be one large commit.
+followed by why and, where a batch was measured, its numbers. A change that has translated shaders made
+again is gathered with others like it, so that a version has them made once. A ported feature may be one large commit.
 
 Work is committed on `develop` (or a branch from it, merged back); `main` only receives `develop`
 when a release is cut. Versions follow semantic versioning: the release sets `version` in

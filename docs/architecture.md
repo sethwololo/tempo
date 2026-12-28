@@ -82,7 +82,9 @@ calls, not the title's: it shows what a frame did, and does not run a changed la
    an unexpected state panics with the values that made it unexpected. A stub that invents a
    value is a bug waiting months to surface. The GPU side is tolerant: work it cannot make is
    skipped and counted, and the frame goes on.
-3. **Correct first, then fast**, with measurements before and after each performance change.
+3. **Correct first, then fast.** Performance is measured by the batch of changes, with the
+   built-in benchmark. A picture steadier or truer than the console's is the default, and the
+   title's own stays a choice.
 4. **Concrete types.** One function per console API method; a trait, a generic or a new crate
    needs a second real user first.
 5. **Facts have sources.** What a value means, what the title does and what the hardware does is

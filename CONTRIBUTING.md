@@ -58,8 +58,11 @@ These are not negotiable: a change that breaks one is refused, whatever it fixes
 - **Known crates** over our own code, where a maintained and fast one fits.
 - **Vendor-specific fixes act only on their vendor.** tempo is developed on NVIDIA; fixes for
   AMD and Intel cards, or other processors, are welcome when they change nothing elsewhere.
-- **Measure performance changes**: before and after, in the same scene, and put the numbers in
-  the commit message.
+- **Measure performance**: a pull request that is about speed says what it gains, in the same scene
+  before and after, with the game set as it is played. A series of small changes is measured once, as
+  a whole.
+- **A better picture is on by default**: where a change makes the picture steadier or truer than the
+  console's, it is the default, and a value of its option or switch gives the game's own back.
 - **Texts the player reads go through `tempo_theme::text`**: the code names a text by an id that
   stays when its words change (`tr("launcher.play.play")`), and each language, English too, is a
   JSON file of ids and texts in `crates/tempo-theme/locales/` (`en.json`, `pt-BR.json`, ...),
@@ -100,7 +103,7 @@ After cloning, enable the repository's hooks once: `git config core.hooksPath .g
   released versions only.
 - The subject is `crate: <what is now true>`, a present-tense sentence about behaviour
   (`tempo-hle: an import missing from the table traps with its dll and name`). The body says why,
-  and for performance, the measurement.
+  and for a change made for speed, the measurement.
 - One topic per pull request. Say how you tested it: the card and driver, the scene, what you
   looked at; for performance, the numbers before and after.
 - A port of a feature from another project may be one large commit; name the project, the
