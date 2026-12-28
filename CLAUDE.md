@@ -84,8 +84,10 @@ ignored.
 - **Known crates** over our own code where a maintained, fast one fits (architecture principle 7).
 - **Measure a batch, not each change** (decided 2026-12-27): a change is checked for being right (the
   checks below, a short run in the game); performance is measured once for the batch it belongs to, with
-  the built-in benchmark, set as the title is played (a card's upscaler, or the title's own at 1/1), and the
-  numbers go in the commit that closes the batch.
+  the built-in benchmark, and the numbers go in the commit that closes the batch. Whatever is kept or
+  published (that commit, the notes, the README, a release) is measured as the console is: the Series X
+  preset at 3840x2160 with the title's own upscaler, no limit of frames, HDR off. Parity with the console
+  comes first, what goes beyond it after; a run set as the title is played (DLSS) is for a look of our own.
 - **A prototype closes an idea**, never a study or an estimate of it. What another fork ships is built and
   tried before it is turned down.
 - **The better picture is the default**: a picture steadier or truer than the console's ships on, with a

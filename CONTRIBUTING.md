@@ -59,8 +59,8 @@ These are not negotiable: a change that breaks one is refused, whatever it fixes
 - **Vendor-specific fixes act only on their vendor.** tempo is developed on NVIDIA; fixes for
   AMD and Intel cards, or other processors, are welcome when they change nothing elsewhere.
 - **Measure performance**: a pull request that is about speed says what it gains, in the same scene
-  before and after, with the game set as it is played. A series of small changes is measured once, as
-  a whole.
+  before and after, with the *Series X* preset at 3840x2160, no limit of frames and HDR off. A series
+  of small changes is measured once, as a whole.
 - **A better picture is on by default**: where a change makes the picture steadier or truer than the
   console's, it is the default, and a value of its option or switch gives the game's own back.
 - **Texts the player reads go through `tempo_theme::text`**: the code names a text by an id that
