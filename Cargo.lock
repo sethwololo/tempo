@@ -3204,7 +3204,7 @@ dependencies = [
 
 [[package]]
 name = "tempo"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -3229,7 +3229,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-core"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -3243,14 +3243,14 @@ dependencies = [
 
 [[package]]
 name = "tempo-deflate"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "tempo-formats"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "bcpack-rs",
  "tempo-switch",
@@ -3258,7 +3258,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-game"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "memchr",
  "tempo-core",
@@ -3272,7 +3272,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-gpu"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -3295,7 +3295,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-hle"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -3320,7 +3320,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-launcher"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -3342,7 +3342,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-loader"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -3358,14 +3358,14 @@ dependencies = [
 
 [[package]]
 name = "tempo-opus"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "tempo-pe"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "object",
  "thiserror 2.0.21",
@@ -3373,7 +3373,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-pipeline"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-render"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "tempo-game",
  "tempo-shader",
@@ -3394,7 +3394,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-shader"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "blake3",
  "tempo-switch",
@@ -3407,14 +3407,14 @@ dependencies = [
 
 [[package]]
 name = "tempo-switch"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "tempo-theme"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "egui",
  "serde_json",
@@ -3423,7 +3423,7 @@ dependencies = [
 
 [[package]]
 name = "tempo-tracy"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "tempo-switch",
  "tracy-client",
