@@ -43,6 +43,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
+use tempo_core::vendor::Lack;
 use tempo_theme::text::trf;
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 
@@ -60,6 +61,9 @@ pub(crate) trait Runtime: Sync {
 
     /// It can answer in this run.
     fn ready(&self) -> bool;
+
+    /// Why it cannot, asked as it was found so.
+    fn lack(&self) -> Lack;
 
     /// The version that answers, where it says one.
     fn version(&self) -> Option<String> {
@@ -186,16 +190,27 @@ impl Upscaler {
     }
 
     /// Makes its runtime ready. Ok: the line to print; Err: why it is not
-    /// used, kept for [`Upscaler::there`].
+    /// used, kept for [`Upscaler::lack`].
     pub fn prepare(self) -> Result<String, String> {
         let Some(runtime) = self.runtime() else {
             return Ok(String::new());
         };
         let prepared = runtime.prepare();
-        if prepared.is_err() {
-            MISSING.fetch_or(1 << self as u32, Relaxed);
+        // (Ray Reconstruction comes with DLSS, and may be missing where that is there)
+        let with = (self == Upscaler::Dlss).then_some(Upscaler::RayReconstruction);
+        for upscaler in [Some(self), with].into_iter().flatten() {
+            if let Some(runtime) = upscaler.runtime().filter(|r| !r.ready()) {
+                LACKS[upscaler as usize].get_or_init(|| runtime.lack());
+            }
         }
         prepared
+    }
+
+    /// Why it cannot answer in this run, for the settings menu: as it was found at the start,
+    /// since files put in later are for the next one. `None` where it can, or where the reason is
+    /// neither ([`status`] says it is not there, the log why).
+    pub fn lack(self) -> Option<Lack> {
+        LACKS[self as usize].get().copied()
     }
 
     /// It can answer in this run.
@@ -205,7 +220,7 @@ impl Upscaler {
 
     /// One of ours that can be asked for in this run (for the settings menu).
     pub fn there(self) -> bool {
-        live() && self != Upscaler::Own && MISSING.load(Relaxed) & 1 << self as u32 == 0
+        live() && self != Upscaler::Own && self.lack().is_none()
     }
 }
 
@@ -232,9 +247,10 @@ static TAKEN: AtomicU64 = AtomicU64::new(NOT_TAKEN);
 const NOT_TAKEN: u64 = u64::MAX;
 const UPSCALER_SHIFT: u32 = 32;
 
-/// The upscalers whose runtime could not be readied in this run, a bit each by
-/// their number.
-static MISSING: AtomicU32 = AtomicU32::new(0);
+/// Why the upscalers whose runtime could not be readied in this run could not,
+/// by their number.
+static LACKS: [OnceLock<Lack>; Upscaler::ALL.len()] =
+    [const { OnceLock::new() }; Upscaler::ALL.len()];
 
 /// The title's request for its frame reset (`g_frame_reset_request`, a
 /// byte), as an address; 0 where the reset is not hooked, and what is asked
@@ -275,7 +291,7 @@ fn picked() -> Upscaler {
 }
 
 /// The upscaler asked for, as it can answer: one asked that is not ready
-/// ([`status`] says so, the log why) is DLSS where it is ready, else FSR where it is,
+/// (the settings menu says so, the log why) is DLSS where it is ready, else FSR where it is,
 /// else the title's own, so DLSS asked on an AMD or Intel card, a GeForce
 /// GTX card (no DLSS) or a saved setting is FSR.
 fn asked_upscaler() -> Upscaler {
@@ -286,7 +302,9 @@ fn asked_upscaler() -> Upscaler {
     )
 }
 
-fn pick(asked: Upscaler, ready: impl Fn(Upscaler) -> bool) -> Upscaler {
+/// The one that answers for `asked`. The settings' pages go by the same rule
+/// (`tempo_game::settings::Here`).
+pub fn pick(asked: Upscaler, ready: impl Fn(Upscaler) -> bool) -> Upscaler {
     [asked, Upscaler::Dlss, Upscaler::Fsr]
         .into_iter()
         .find(|&u| ready(u))
@@ -321,6 +339,8 @@ pub fn rr_status() -> String {
     }
     if Upscaler::RayReconstruction.ready() {
         status()
+    } else if Upscaler::RayReconstruction.lack().is_some() {
+        String::new()
     } else {
         not_available("Ray Reconstruction")
     }
@@ -405,11 +425,12 @@ pub fn live() -> bool {
 
 /// For the settings menu: how the upscaler stands against what was asked
 /// for: one asked that cannot be had, and which answers (with its version);
-/// empty with nothing to say. The log says why one is not there.
+/// empty with nothing to say. The log says why one is not there. The menu
+/// itself says of one that lacks files or a card for it ([`Upscaler::lack`]).
 pub fn status() -> String {
     let (asked, none) = (picked(), NOT_USED.load(Relaxed));
     let mut said = Vec::new();
-    if none && asked != Upscaler::Own || !asked.ready() {
+    if (none && asked != Upscaler::Own || !asked.ready()) && asked.lack().is_none() {
         said.push(not_available(asked.name()));
     }
     let taken = TAKEN.load(Relaxed);

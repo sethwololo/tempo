@@ -16,16 +16,17 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui::{Align2, FontId, Pos2, Rect, Stroke, pos2, vec2};
+use tempo_core::vendor::Lack;
 use tempo_game::settings::presets::{self, Preset};
 use tempo_game::settings::{
-    Console, Control, Now, Placed, SAFE_MODE, SETTINGS, Setting, file, from_the_display, shown_in,
-    size_of,
+    Console, Control, Here, Now, Placed, SAFE_MODE, SETTINGS, Said, Setting, file,
+    from_the_display, shown_in, size_of,
 };
 use tempo_theme::colour;
-use tempo_theme::controls::{self, Ends, WINDOW};
+use tempo_theme::controls::{self, Ends, Stands, WINDOW};
 use tempo_theme::text::{tr, tr_or, trf};
 
-use crate::App;
+use crate::{App, components, system};
 
 /// A choice of an option, by its place among them; none for its default.
 pub type Pick = Option<usize>;
@@ -65,6 +66,8 @@ pub fn current(parsed: &file::File, s: &Setting) -> Current {
 #[derive(Default)]
 pub struct Around {
     pad: Option<(Instant, bool)>,
+    /// Which of [`system::UPSCALERS`] had all its files at the last look.
+    whole: Option<[bool; 3]>,
 }
 
 impl Around {
@@ -80,6 +83,22 @@ impl Around {
             }
         }
     }
+
+    /// Looks at which upscalers' files are all there, beside the program `tempo`: true where that
+    /// is no longer as it was at the last look, whoever put them in or took them out.
+    pub fn files_changed(&mut self, tempo: &Path) -> bool {
+        let dir = tempo.parent().unwrap_or(tempo);
+        let whole = system::UPSCALERS.map(|folder| components::whole(folder, dir));
+        let before = self.whole.replace(whole);
+        before.is_some_and(|before| before != whole)
+    }
+}
+
+/// What can run here of the upscalers and what goes with them.
+fn here(app: &App) -> Here {
+    let answer = app.system.as_ref().and_then(|asked| asked.get());
+    let system = answer.and_then(|answer| answer.as_ref().ok());
+    system::here(system, app.around.whole.unwrap_or([true; 3]))
 }
 
 /// The settings of the title chosen.
@@ -91,6 +110,7 @@ pub struct Options {
     pub output: (u32, u32),
     ultrawide: bool,
     playstation_pad: bool,
+    here: Here,
     safe_mode: bool,
 }
 
@@ -100,10 +120,10 @@ impl Options {
         let path = app.title_folder()?.join("settings.ini");
         let text = std::fs::read_to_string(&path).unwrap_or_else(|_| file::default_text());
         let pad = app.around.playstation_pad();
-        Some(Options::of(path, file::File::parse(&text), pad))
+        Some(Options::of(path, file::File::parse(&text), pad, here(app)))
     }
 
-    fn of(path: PathBuf, file: file::File, playstation_pad: bool) -> Options {
+    fn of(path: PathBuf, file: file::File, playstation_pad: bool, here: Here) -> Options {
         let text = |key: &str| {
             let s = option(key);
             match current(&file, s) {
@@ -124,6 +144,7 @@ impl Options {
             output,
             ultrawide: u64::from(output.0) * 9 > u64::from(output.1) * 16,
             playstation_pad,
+            here,
             safe_mode,
             file,
         }
@@ -155,7 +176,44 @@ impl Options {
             console: self.console,
             ultrawide: self.ultrawide,
             playstation_pad: self.playstation_pad,
+            here: self.here,
         })
+    }
+
+    /// The choice `pick` is of `s`, by its text in the file; nothing for a default that is no
+    /// choice of it.
+    fn text_of(&self, s: &Setting, pick: Pick) -> &'static str {
+        pick.or(s.default_choice(self.console))
+            .map_or("", |i| s.choices[i].text)
+    }
+
+    /// Why `s` cannot be at `pick`, for the player; nothing where it can.
+    fn why(&self, s: &Setting, pick: Pick) -> Option<String> {
+        let why = self.here.why(s.key, self.text_of(s, pick))?;
+        Some(why.text(trf))
+    }
+
+    /// Why each choice of `s` that cannot be chosen cannot, for the player, and whether files are
+    /// all that some of them lack: those that [`Options::told_apart`] does not tell of.
+    pub fn whys(&self, s: &'static Setting) -> (Vec<String>, bool) {
+        let told = self.told_apart(s).and_then(|_| self.current(s).ok());
+        let whys = self
+            .here
+            .whys(s, told.map_or("", |pick| self.text_of(s, pick)));
+        let files = whys.iter().any(Said::files);
+        (whys.iter().map(|why| why.text(trf)).collect(), files)
+    }
+
+    /// What the player is to know under `s`: that what is chosen is not what the game runs with,
+    /// and why; and whether files are all it lacks. Nothing where the two are the same, or
+    /// something else holds the option.
+    pub fn told_apart(&self, s: &'static Setting) -> Option<(String, bool)> {
+        let chosen = self.text_of(s, self.current(s).ok()?);
+        let told = self.here.told_apart(s.key, chosen)?.text(trf);
+        let why = self.here.why(s.key, chosen)?.text(trf);
+        let files = self.here.lack(s.key, chosen) == Some(Lack::Files);
+        let free = self.held(s).is_none();
+        free.then(|| (format!("{told} {why}"), files))
     }
 
     pub fn changed(&self, s: &Setting) -> bool {
@@ -441,22 +499,34 @@ fn control(
     let default = s.default_choice(o.console);
     let now = current.clone().ok().map(|pick| pick.or(default));
     let at = now.and_then(|now| stops.iter().position(|&p| p == now));
+    let whys: Vec<Option<String>> = stops.iter().map(|&p| o.why(s, p)).collect();
     match (s.control(), &current) {
         (Control::Switch(off, on), Ok(_)) => {
             let is_on = at == Some(1);
-            let place = controls::switch(ui.painter(), right, is_on, changed);
-            let pressed = ui.interact(place.expand(4.0), id, egui::Sense::click());
+            let why = whys[1].as_ref();
+            // (one that is on and cannot be is still there to be turned off)
+            let can = is_on || why.is_none();
+            let place = match why {
+                Some(_) => controls::switch_lacking(ui.painter(), right, is_on, changed),
+                None => controls::switch(ui.painter(), right, is_on, changed),
+            };
+            let pressed = ui.interact(place.expand(4.0), id, sense(can));
             pressed.widget_info(|| {
                 egui::WidgetInfo::selected(
                     egui::WidgetType::Checkbox,
-                    ui.is_enabled(),
+                    ui.is_enabled() && can,
                     is_on,
                     label,
                 )
             });
-            hand(ui, &pressed, place, 11.0, did);
+            if can {
+                hand(ui, &pressed, place, 11.0, did);
+            }
             if pressed.clicked() {
                 did.to = Some(Some(if is_on { off } else { on }));
+            }
+            if let Some(why) = why {
+                pressed.on_hover_text(why);
             }
             place.left()
         }
@@ -506,8 +576,24 @@ fn control(
                 && current.is_ok()
                 && controls::segments_width(ui.painter(), WINDOW, &texts) <= room
             {
-                let row = buttons(ui, right, label, &texts, at, changed, did);
+                let lacking: Vec<bool> = whys.iter().map(Option::is_some).collect();
+                let runs = o.with_now(|now| now.runs(s));
+                let stands = Stands {
+                    on: at,
+                    changed,
+                    lacking: &lacking,
+                    instead: stops
+                        .iter()
+                        .position(|&p| Some(o.text_of(s, p)) == runs)
+                        .filter(|&i| Some(i) != at),
+                };
+                let row = buttons(ui, right, label, &texts, stands, did);
                 did.to = row.pressed.map(|i| stops[i]).or(did.to);
+                for (part, why) in row.parts.into_iter().zip(whys) {
+                    if let Some(why) = why {
+                        part.on_hover_text(why);
+                    }
+                }
                 return row.left;
             }
             // The run takes an option given at its start as it is written; another's is ignored.
@@ -537,7 +623,7 @@ fn control(
                 info
             });
             hand(ui, &field, place, 4.0, did);
-            if let Some(i) = list(&field, width, &texts, at) {
+            if let Some(i) = list(&field, width, &texts, at, &whys) {
                 did.to = Some(stops[i]);
                 did.visited = true;
             }
@@ -553,46 +639,60 @@ pub struct Buttons {
     /// The one pressed, and the one under the pointer or with the keyboard on it.
     pub pressed: Option<usize>,
     pub over: Option<usize>,
+    pub parts: Vec<egui::Response>,
 }
 
-/// A row of buttons, `texts` on them and the one it is `at` filled, its right side's middle at
+/// What a part that `can` be pressed is asked for; one that cannot is passed over by the keyboard.
+fn sense(can: bool) -> egui::Sense {
+    if can {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    }
+}
+
+/// A row of buttons, `texts` on them and standing as `stands` says, its right side's middle at
 /// `right`.
 pub fn buttons(
     ui: &egui::Ui,
     right: Pos2,
     label: &str,
     texts: &[String],
-    at: Option<usize>,
-    changed: bool,
+    stands: Stands,
     did: &mut Did,
 ) -> Buttons {
     let id = ui.id().with("control");
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let pointer = pointer.filter(|_| ui.rect_contains_pointer(ui.max_rect()));
-    let places = controls::segments(ui.painter(), WINDOW, right, texts, at, changed, pointer);
-    let (mut pressed, mut over) = (None, None);
+    let places = controls::segments(ui.painter(), WINDOW, right, texts, stands, pointer);
+    let (mut pressed, mut over, mut parts) = (None, None, Vec::new());
     for (i, place) in places.iter().enumerate() {
-        let button = ui.interact(*place, id.with(i), egui::Sense::click());
+        let can = !stands.lacking.get(i).is_some_and(|&l| l);
+        let button = ui.interact(*place, id.with(i), sense(can));
         button.widget_info(|| {
             egui::WidgetInfo::selected(
                 egui::WidgetType::RadioButton,
-                ui.is_enabled(),
-                at == Some(i),
+                ui.is_enabled() && can,
+                stands.on == Some(i),
                 format!("{label}: {}", texts[i]),
             )
         });
-        hand(ui, &button, *place, 3.0, did);
-        if button.clicked() && at != Some(i) {
+        if can {
+            hand(ui, &button, *place, 3.0, did);
+        }
+        if button.clicked() && stands.on != Some(i) {
             pressed = Some(i);
         }
         if button.hovered() || button.has_focus() {
             over = Some(i);
         }
+        parts.push(button);
     }
     Buttons {
         left: places.first().map_or(right.x, Rect::left),
         pressed,
         over,
+        parts,
     }
 }
 
@@ -616,13 +716,14 @@ pub fn hand(ui: &egui::Ui, part: &egui::Response, place: Rect, radius: f32, did:
     }
 }
 
-/// The list under a field that was pressed, `texts` in it and the one it is `at` lit; the one
-/// chosen.
+/// The list under a field that was pressed, `texts` in it and the one it is `at` lit; one that
+/// cannot be chosen says why (`whys`, by their places). The one chosen.
 pub fn list(
     field: &egui::Response,
     width: f32,
     texts: &[String],
     at: Option<usize>,
+    whys: &[Option<String>],
 ) -> Option<usize> {
     let mut chosen = None;
     egui::Popup::menu(field)
@@ -635,9 +736,14 @@ pub fn list(
             let area = egui::ScrollArea::vertical().max_height(330.0);
             area.show(ui, |ui| {
                 for (i, text) in texts.iter().enumerate() {
-                    let line = ui.selectable_label(at == Some(i), text);
+                    let why = whys.get(i).and_then(Option::as_ref);
+                    let line = egui::Button::selectable(at == Some(i), text);
+                    let line = ui.add_enabled(why.is_none(), line);
                     if line.clicked() && at != Some(i) {
                         chosen = Some(i);
+                    }
+                    if let Some(why) = why {
+                        line.on_disabled_hover_text(why);
                     }
                 }
             });
@@ -650,7 +756,11 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Options {
-        Options::of("settings.ini".into(), file::File::parse(text), false)
+        with(text, Here::default())
+    }
+
+    fn with(text: &str, here: Here) -> Options {
+        Options::of("settings.ini".into(), file::File::parse(text), false, here)
     }
 
     #[test]
@@ -683,6 +793,54 @@ mod tests {
         let o = read("safe_mode = on\nupscaler = dlss\n");
         assert_eq!(o.held(option("reflex")), Some(Held::SafeMode));
         assert_eq!(o.held(option("motion_blur")), None);
+    }
+
+    #[test]
+    fn a_choice_without_its_files_says_so_and_what_runs_instead() {
+        let here = Here {
+            dlss: Some(Lack::Files),
+            ray_reconstruction: Some(Lack::Files),
+            ..Here::default()
+        };
+        let text = "upscaler = dlss\nray_reconstruction = on\nsharpener = nis\n";
+        let (o, whole) = (with(text, here), read(text));
+        let s = option("upscaler");
+        let dlss = s.choices.iter().position(|c| c.text == "dlss");
+        assert!(o.why(s, dlss).is_some() && whole.why(s, dlss).is_none());
+        assert!(o.told_apart(s).is_some_and(|(_, files)| files));
+        assert_eq!(whole.told_apart(s), None);
+        assert_eq!(o.chosen(s), "dlss", "the choice stays");
+        let listed =
+            |key: &str| o.with_now(|now| option(key).place().is_some_and(|p| now.listed(p)));
+        assert!(listed("upscaler_mode"), "FSR's too");
+        assert!(!listed("ray_reconstruction") && !listed("sr_model"));
+        // What is held over the file is not the player's to act on.
+        let safe = with(&format!("safe_mode = on\n{text}"), here);
+        assert_eq!(safe.told_apart(s), None);
+    }
+
+    /// What the launcher installs for each vendor is what the layer looks for as it says why one of
+    /// its runtimes is not there (`Folder::lack`).
+    #[test]
+    fn the_launcher_and_the_layer_ask_for_the_same_files() {
+        for c in &components::ALL {
+            let names: Vec<&str> = c.files.iter().map(|f| f.name).collect();
+            assert_eq!(names, c.folder.files(), "{}", c.label);
+        }
+    }
+
+    #[test]
+    fn a_preset_is_in_use_whether_or_not_its_upscaler_can_run() {
+        let mut o = read("");
+        for (s, to) in Preset::Ps5Pro.choices(Some("dlss")) {
+            let text = to.map_or("default", |i| s.choices[i].text);
+            o.file.set(s.key, text, s.place().unwrap().section.page);
+        }
+        let here = Here {
+            dlss: Some(Lack::Files),
+            ..Here::default()
+        };
+        assert_eq!(with(&o.file.text(), here).preset(), Some(Preset::Ps5Pro));
     }
 
     #[test]

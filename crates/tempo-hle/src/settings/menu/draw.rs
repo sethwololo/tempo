@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use egui::{Align2, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use tempo_gpu::overlay::{self, Picture};
-use tempo_theme::controls::{self, Ends, OVER_GAME};
+use tempo_theme::controls::{self, Ends, OVER_GAME, Stands};
 use tempo_theme::text::{key, tr};
 use tempo_theme::{bold, colour, semibold};
 
@@ -36,12 +36,18 @@ pub(super) const OVER_HEADING: f32 = 20.0;
 pub(super) const GAP: f32 = 16.0;
 pub(super) const MORE: f32 = 44.0;
 pub(super) const OVER_MORE: f32 = 14.0;
+/// What is told under an option, in at most [`TOLD_LINES`].
+pub(super) const TOLD: f32 = 86.0;
+const TOLD_LINES: usize = 3;
 /// How far in an option that hangs on another stands.
 const CHILD: f32 = 20.0;
 const TEXT: f32 = 18.0;
 const SMALL: f32 = 16.5;
-/// The most lines an option's description takes.
+/// The most lines an option's description takes, with why some of its choices cannot be chosen
+/// before it.
 const ABOUT_LINES: usize = 4;
+/// Around the words of a box or a band.
+const BESIDE: f32 = 14.0;
 
 /// The list's height in the last picture, in points: how much of it is seen at once.
 static ROOM: AtomicU32 = AtomicU32::new(room_of(HEIGHT) as u32);
@@ -58,12 +64,19 @@ pub(super) fn list_room() -> f32 {
 /// An option's value as its row shows it.
 #[derive(Clone)]
 pub(super) enum Value {
-    Switch(bool),
+    Switch {
+        on: bool,
+        /// It cannot be turned on.
+        lacking: bool,
+    },
     /// Words, one chosen: a row of buttons where that is asked for and fits, else a field.
     Words {
         row: bool,
         texts: Vec<String>,
         at: Option<usize>,
+        /// Those that cannot be chosen, and the one in use in place of one of them.
+        lacking: Vec<bool>,
+        instead: Option<usize>,
     },
     Slider {
         stops: usize,
@@ -74,10 +87,7 @@ pub(super) enum Value {
     /// Fixed by the environment: its value.
     Fixed(String),
     /// What it is at, and what this computer speaks for.
-    Advised {
-        now: String,
-        to: String,
-    },
+    Advised { now: String, to: String },
 }
 
 #[derive(Clone)]
@@ -91,6 +101,11 @@ pub(super) enum What {
         child: bool,
         changed: bool,
         value: Value,
+    },
+    /// Under an option, what the game runs with in place of what it is at.
+    Told {
+        item: usize,
+        text: String,
     },
     More {
         item: usize,
@@ -115,6 +130,8 @@ pub(super) struct Line {
 /// What is said of the option under the cursor.
 #[derive(Clone, Default)]
 pub(super) struct Foot {
+    /// Why some of its choices cannot be chosen.
+    pub whys: String,
     pub about: String,
     pub line: String,
     /// The line says why the option cannot be changed.
@@ -138,6 +155,9 @@ pub(super) struct View {
     /// What the list says with nothing in it.
     pub empty: Option<&'static str>,
     pub foot: Foot,
+    /// A choice under the mouse, by its item and its place among the values, and what is said
+    /// of it in a box by it.
+    pub tip: Option<(usize, usize, String)>,
     pub device: Device,
 }
 
@@ -315,18 +335,26 @@ fn whole(ui: &mut egui::Ui, view: &View, hits: &mut Vec<(Rect, Hit)>) {
     tabs(painter, pages.shrink2(vec2(12.0, 12.0)), view, hits);
     options(painter, list, view, hits);
 
-    // What the option does, then its default and when a change takes effect.
+    // Why some of the option's choices cannot be chosen, what it does, then its default and when a
+    // change takes effect.
     let inner = foot.shrink2(vec2(30.0, 13.0));
-    let about = controls::lines(
-        painter,
-        &view.foot.about,
-        FontId::proportional(SMALL),
-        colour::TEXT,
-        inner.width(),
-        ABOUT_LINES,
-    );
-    let under = inner.top() + about.size().y + 5.0;
-    painter.galley(inner.min, about, colour::TEXT);
+    let mut under = inner.top();
+    let mut left = ABOUT_LINES;
+    for (text, ink) in [
+        (&view.foot.whys, colour::AMBER),
+        (&view.foot.about, colour::TEXT),
+    ] {
+        if text.is_empty() || left == 0 {
+            continue;
+        }
+        let font = FontId::proportional(SMALL);
+        let words = controls::lines(painter, text, font, ink, inner.width(), left);
+        left -= words.rows.len().min(left);
+        let at = pos2(inner.left(), under);
+        under += words.size().y;
+        painter.galley(at, words, ink);
+    }
+    under += 5.0;
     let ink = if view.foot.wrong {
         colour::ERROR
     } else {
@@ -349,6 +377,16 @@ fn whole(ui: &mut egui::Ui, view: &View, hits: &mut Vec<(Rect, Hit)>) {
     for (extent, &(_, act)) in extents.into_iter().zip(prompted) {
         hits.push((extent, Hit::Act(act)));
     }
+    if let Some((item, stop, text)) = &view.tip {
+        let of = |hit: &Hit| match hit {
+            Hit::Stop(i, s) => (i, s) == (item, stop),
+            Hit::Step(i, _) => i == item,
+            _ => false,
+        };
+        if let Some((place, _)) = hits.iter().find(|(_, hit)| of(hit)) {
+            tip(painter, *place, text, all);
+        }
+    }
     // The line around, rounded as the overlay's copy cuts the corners.
     painter.rect_stroke(
         all,
@@ -359,7 +397,21 @@ fn whole(ui: &mut egui::Ui, view: &View, hits: &mut Vec<(Rect, Hit)>) {
     ui.allocate_rect(all, egui::Sense::hover());
 }
 
-/// The tabs down `place`, between the buttons that turn them.
+/// `text` in a box under `place`, inside `all`.
+fn tip(painter: &egui::Painter, place: Rect, text: &str, all: Rect) {
+    const WIDE: f32 = 420.0;
+    let font = FontId::proportional(SMALL);
+    let words = painter.layout(text.to_owned(), font, colour::TEXT, WIDE - 2.0 * BESIDE);
+    let size = words.size() + vec2(2.0 * BESIDE, 20.0);
+    let left = (place.center().x - size.x / 2.0)
+        .min(all.right() - 12.0 - size.x)
+        .max(all.left() + 12.0);
+    let of = Rect::from_min_size(pos2(left, place.bottom() + 8.0), size);
+    let line = Stroke::new(1.0_f32, colour::LINE_STRONG);
+    painter.rect(of, 4.0, colour::RAISED, line, egui::StrokeKind::Inside);
+    painter.galley(of.min + vec2(BESIDE, 10.0), words, colour::TEXT);
+}
+
 /// The width that shows every page's name whole, each with room for its count of changes.
 fn pages_width(painter: &egui::Painter, view: &View) -> f32 {
     /// Around the column, around a name in it, and a count of two figures with the room by it.
@@ -372,6 +424,7 @@ fn pages_width(painter: &egui::Painter, view: &View) -> f32 {
     (widest + BESIDES).clamp(PAGES, PAGES_MOST).ceil()
 }
 
+/// The tabs down `place`, between the buttons that turn them.
 fn tabs(painter: &egui::Painter, place: Rect, view: &View, hits: &mut Vec<(Rect, Hit)>) {
     const TURN: f32 = 34.0;
     let turn = |hits: &mut Vec<(Rect, Hit)>, y: f32, next: bool| {
@@ -475,6 +528,20 @@ fn options(painter: &egui::Painter, place: Rect, view: &View, hits: &mut Vec<(Re
                 );
             }
             What::Gap => {}
+            What::Told { item, text } => {
+                let of = band
+                    .with_min_x(band.left() + BESIDE)
+                    .shrink2(vec2(0.0, 5.0));
+                painter.rect_filled(of, 0.0, colour::PANEL);
+                painter.rect_filled(of.with_max_x(of.left() + 3.0), 0.0, colour::AMBER);
+                let room = of.width() - 3.0 - 2.0 * BESIDE;
+                let font = FontId::proportional(SMALL);
+                let ink = colour::AMBER;
+                let words = controls::lines(&painter, text, font, ink, room, TOLD_LINES);
+                let top = of.center().y - words.size().y / 2.0;
+                painter.galley(pos2(of.left() + 3.0 + BESIDE, top), words, ink);
+                found.push((of, Hit::Item(*item)));
+            }
             What::More { item, open, text } => {
                 let on = view.at == *item;
                 if on {
@@ -581,8 +648,11 @@ fn control(
 ) -> f32 {
     let size = OVER_GAME;
     match value {
-        Value::Switch(on) => {
-            let place = controls::switch(painter, right, *on, changed);
+        Value::Switch { on, lacking } => {
+            let place = match lacking {
+                true => controls::switch_lacking(painter, right, *on, changed),
+                false => controls::switch(painter, right, *on, changed),
+            };
             hits.push((place.expand(6.0), Hit::Step(item, !*on)));
             place.left()
         }
@@ -601,8 +671,16 @@ fn control(
             row: true,
             texts,
             at,
+            lacking,
+            instead,
         } if controls::segments_width(painter, size, texts) <= room => {
-            let places = controls::segments(painter, size, right, texts, *at, changed, None);
+            let stands = Stands {
+                on: *at,
+                changed,
+                lacking,
+                instead: *instead,
+            };
+            let places = controls::segments(painter, size, right, texts, stands, None);
             let left = places.first().map_or(right.x, |r| r.left());
             hits.extend(
                 places
@@ -690,5 +768,51 @@ pub(super) fn check_hits(view: &View) {
             });
             assert!(changes || matches!(value, Value::Fixed(_)), "item {item}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempo_theme::text::Language;
+
+    use super::*;
+
+    /// What is told under an option is read whole, in every language, beside the widest column of
+    /// pages.
+    #[test]
+    fn what_is_told_under_an_option_fits_its_band() {
+        // Each with the names it is said of (`tempo_game::settings::Here`).
+        const TOLD_OF: [(&str, [&str; 2]); 5] = [
+            ("lack.runs_with", ["DLSS", "XeSS"]),
+            ("lack.runs_with_its_own", ["DLSS", ""]),
+            ("lack.runs_without", ["Ray Reconstruction", ""]),
+            ("lack.runs_without_frames", ["DLSS", ""]),
+            ("lack.runs_without_frames", ["DLSS / FSR", ""]),
+        ];
+        let ctx = egui::Context::default();
+        ctx.set_fonts(tempo_theme::fonts());
+        let mut seen = 0;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let room = WIDTH - PAGES_MOST - 2.0 * AROUND.x - 12.0 - 3.0 - 3.0 * BESIDE;
+            for language in Language::ALL {
+                let text = |id: &str, [first, second]: [&str; 2]| {
+                    let text = language.text(id).unwrap();
+                    text.replace("{0}", first).replace("{1}", second)
+                };
+                for (id, names) in TOLD_OF {
+                    for why in ["lack.files", "lack.card", "lack.card_frames"] {
+                        let said = format!("{} {}", text(id, names), text(why, names));
+                        let font = FontId::proportional(SMALL);
+                        let ink = colour::AMBER;
+                        let words =
+                            controls::lines(ui.painter(), &said, font, ink, room, TOLD_LINES);
+                        assert!(!words.elided, "{language:?}: {said}");
+                        assert!(words.size().y <= TOLD - 16.0, "{language:?}: {said}");
+                        seen += 1;
+                    }
+                }
+            }
+        });
+        assert!(seen > 0);
     }
 }

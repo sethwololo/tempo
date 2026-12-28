@@ -767,6 +767,114 @@ fn component_samples() {
     }
 }
 
+/// The upscaler's row on the Display page: under the first heading, its three rows and a gap.
+const UPSCALER_ROW: f32 = 58.0 + 20.0 + 26.0 + 3.0 * 44.0 + 14.0 + 22.0;
+
+/// A file of Streamline's that an older version did not need.
+fn newer_file(w: &Window) -> PathBuf {
+    let streamline = tempo_core::vendor::STREAMLINE.beside(&w.data);
+    streamline.join("sl.dlss.dll")
+}
+
+#[test]
+fn an_upscaler_is_there_to_be_chosen_once_its_files_are() {
+    let mut w = Window::new("files", "upscaler = the game's\n");
+    let newer = newer_file(&w);
+    std::fs::remove_file(&newer).unwrap();
+    w.app.page = Page::Settings;
+    w.rest();
+    w.press(settings_page(0));
+    let asked = w.app.system.clone().unwrap();
+    // Every place along the row's buttons, from the right.
+    let chosen = |w: &mut Window| -> Vec<String> {
+        let places = (0..16).map(|i| 1120.0 - 270.0 - 40.0 - 20.0 * i as f32);
+        let mut chosen = Vec::new();
+        for x in places {
+            w.press(pos2(x, UPSCALER_ROW));
+            let file = tempo_game::settings::file::File::parse(&w.settings());
+            let of = file.entries().filter(|e| e.key == "upscaler").last();
+            chosen.push(of.unwrap().value.to_owned());
+        }
+        chosen.dedup();
+        chosen
+    };
+    let without = chosen(&mut w);
+    assert!(without.contains(&"fsr".to_owned()), "{without:?}");
+    assert!(!without.contains(&"dlss".to_owned()), "{without:?}");
+    assert!(Arc::ptr_eq(&asked, w.app.system.as_ref().unwrap()));
+    // The components are installed while the page is open: what a run finds is asked again.
+    std::fs::write(&newer, "").unwrap();
+    let with = chosen(&mut w);
+    assert!(with.contains(&"dlss".to_owned()), "{with:?}");
+    assert!(!Arc::ptr_eq(&asked, w.app.system.as_ref().unwrap()));
+}
+
+/// The upscalers that cannot run here, and what is said of them, in the language of
+/// `TEMPO_LANGUAGE`: `cargo test -p tempo-launcher lacking_samples -- --ignored`.
+#[test]
+#[ignore = "writes pictures to look at"]
+fn lacking_samples() {
+    if let Some(language) = std::env::var(text::VARIABLE)
+        .ok()
+        .and_then(|code| text::Language::from_code(&code))
+    {
+        text::set(language);
+    }
+    let settings = |w: &mut Window, size| {
+        w.size = size;
+        w.app.page = Page::Settings;
+        w.rest();
+        w.press(settings_page(0));
+    };
+    // DLSS chosen, its folder an older version's: the page, then the mouse over the choice.
+    for (name, size) in [("lacking", (1120, 720)), ("lacking-least", (980, 600))] {
+        let mut w = Window::new(name, CHANGED);
+        std::fs::remove_file(newer_file(&w)).unwrap();
+        settings(&mut w, size);
+        w.point(pos2(320.0, UPSCALER_ROW));
+        w.picture(name);
+        let button = pos2(size.0 as f32 - 270.0 - 160.0, UPSCALER_ROW);
+        for _ in 0..6 {
+            w.point(button);
+            w.rest();
+        }
+        w.picture(&format!("{name}-tooltip"));
+    }
+    // Another maker's card, without XeSS's files: a reason of each kind.
+    let mut w = Window::new("lacking-card", "upscaler = dlss\nframe_generation = 2x\n");
+    let xess = tempo_core::vendor::XESS.beside(&w.data);
+    std::fs::remove_dir_all(xess).unwrap();
+    let radeon = "adapter AMD Radeon RX 9070 XT\nvendor 1002\nfsr yes\n\
+                  dlss no: the host card is AMD's, not NVIDIA's\n";
+    settings(&mut w, (1120, 860));
+    w.app.system = Some(Arc::new(OnceLock::from(Ok(crate::system::System::parse(
+        radeon,
+    )))));
+    w.point(pos2(320.0, UPSCALER_ROW));
+    w.picture("lacking-card");
+    // Ray Reconstruction on, which the driver refuses; the generator of frames too.
+    let text = "upscaler = dlss\nray_reconstruction = on\nframe_generation = 2x\n\
+                frame_generator = dlss\n";
+    let mut w = Window::new("lacking-rr", text);
+    settings(&mut w, (1120, 860));
+    w.app.system = Some(Arc::new(OnceLock::from(Ok(crate::system::System::parse(
+        "adapter NVIDIA GeForce RTX 4090\nvendor 10DE\nfsr yes\ndlss yes\n\
+         dlss-rr no: not on this driver\ndlss-fg no: not on this driver\n",
+    )))));
+    w.point(pos2(320.0, UPSCALER_ROW + 3.0 * 44.0));
+    w.picture("lacking-rr");
+    // Nothing but the game's own.
+    let mut w = Window::new("lacking-all", CHANGED);
+    for folder in crate::system::UPSCALERS {
+        std::fs::remove_dir_all(folder.beside(&w.data)).unwrap();
+    }
+    settings(&mut w, (980, 600));
+    w.point(pos2(320.0, UPSCALER_ROW));
+    w.picture("lacking-all");
+    w.app.page = Page::Play;
+    w.picture("lacking-play");
+}
+
 /// The benchmark's page alone, as [`launcher_samples`] writes it.
 #[test]
 #[ignore = "writes pictures to look at"]

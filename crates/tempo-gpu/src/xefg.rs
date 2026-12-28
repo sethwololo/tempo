@@ -184,6 +184,13 @@ pub(crate) fn presents() -> bool {
 
 static PRESENTS: AtomicBool = AtomicBool::new(false);
 
+/// Intel's swap chain was asked for in this run and could not be made ([`swap_chain`]).
+pub(crate) fn refused() -> bool {
+    REFUSED.load(Relaxed)
+}
+
+static REFUSED: AtomicBool = AtomicBool::new(false);
+
 /// The frames shown to each of the title's while XeSS FG generates now (0: not generating).
 static SHOWN_EACH: AtomicU32 = AtomicU32::new(0);
 /// If the user asked for a higher multiplier than Intel's SDK allows on this GPU
@@ -401,6 +408,19 @@ pub(crate) fn swap_chain(
     if !on() {
         return None;
     }
+    let made = made(factory, device, queue, hwnd, desc);
+    REFUSED.store(made.is_none(), Relaxed);
+    made
+}
+
+/// [`swap_chain`]'s proxy, or why there is none in the log.
+fn made(
+    factory: &IDXGIFactory2,
+    device: &ID3D12Device,
+    queue: &ID3D12CommandQueue,
+    hwnd: HWND,
+    desc: &DXGI_SWAP_CHAIN_DESC1,
+) -> Option<IDXGISwapChain3> {
     let api = api()?;
     let mut xell = null_mut();
     // SAFETY: the host device and room for the handle.

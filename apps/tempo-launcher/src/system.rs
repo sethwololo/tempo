@@ -13,6 +13,8 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use tempo_core::vendor::{self, Folder, Lack};
+use tempo_game::settings::Here;
 use tempo_game::settings::advice::Machine;
 use tempo_theme::text::{tr, trf};
 
@@ -75,6 +77,12 @@ impl System {
 
     fn nvidia(&self) -> bool {
         self.get("vendor") == Some("10DE")
+    }
+
+    /// Whether a run finds what the line `key` answers for; `None` where the check said nothing
+    /// of it.
+    fn has(&self, key: &str) -> Option<bool> {
+        self.get(key).map(|answer| answer == "yes")
     }
 
     /// The card in one line: its name, memory and driver.
@@ -200,6 +208,41 @@ impl System {
             ));
         }
         out
+    }
+}
+
+/// The folders of what [`here`] tells of.
+pub const UPSCALERS: [Folder; 3] = [vendor::STREAMLINE, vendor::FSR, vendor::XESS];
+
+/// What can run here of the upscalers and what goes with them, by the check's answers and by which
+/// of [`UPSCALERS`] has all its files (`whole`). Before there is an answer, or where the check has
+/// none, by the files alone.
+pub fn here(system: Option<&System>, whole: [bool; 3]) -> Here {
+    let [streamline, fsr, xess] = whole;
+    let has = |key| system.and_then(|s| s.has(key));
+    // (a run that finds it settles it, whatever is missing beside)
+    let lack = |found: Option<bool>, whole| match (found, whole) {
+        (Some(true), _) | (None, true) => None,
+        (Some(false), true) => Some(Lack::Card),
+        (_, false) => Some(Lack::Files),
+    };
+    let nvidia = system.is_some_and(System::nvidia);
+    let another_makers = !nvidia && system.is_some_and(|s| s.get("vendor").is_some());
+    let dlss = |key| match has(key) {
+        // (no file would bring it to another maker's card)
+        found if another_makers && found != Some(true) => Some(Lack::Card),
+        found => lack(found, streamline),
+    };
+    Here {
+        dlss: dlss("dlss"),
+        ray_reconstruction: dlss("dlss-rr"),
+        dlss_frames: dlss("dlss-fg"),
+        fsr: lack(has("fsr"), fsr),
+        fsr_frames: lack(has("fsr"), fsr),
+        xess: lack(has("xess"), xess),
+        // (made with the game's window: nothing answers for it before)
+        xess_frames: lack(None, xess),
+        nvidia,
     }
 }
 
@@ -393,6 +436,38 @@ software       none
         assert!(findings[0].1.contains("the driver's own size"));
         let other = small.replace("vendor         10DE", "vendor         1002");
         assert!(!System::parse(&other).shader_heap_small());
+    }
+
+    #[test]
+    fn what_cannot_run_here_lacks_its_files_or_its_card() {
+        const WHOLE: [bool; 3] = [true; 3];
+        let (files, card) = (Some(Lack::Files), Some(Lack::Card));
+        // Before the check has answered, the files alone say.
+        assert_eq!(here(None, WHOLE), Here::default());
+        let bare = here(None, [false, true, false]);
+        assert_eq!((bare.dlss, bare.ray_reconstruction), (files, files));
+        assert_eq!(
+            (bare.fsr, bare.xess, bare.xess_frames),
+            (None, files, files)
+        );
+        // The folder an older version filled: what a run finds in it stays.
+        let old = GOOD.replace("dlss           yes", "dlss           no: no sl.dlss.dll");
+        let old = here(Some(&System::parse(&old)), [false, true, true]);
+        assert_eq!((old.dlss, old.dlss_frames, old.nvidia), (files, None, true));
+        // (that check found no FidelityFX with the files there)
+        assert_eq!((old.fsr, old.fsr_frames), (card, card));
+        // Its files are all there and a driver has no Ray Reconstruction.
+        let driver = GOOD.replace("dlss-rr        yes", "dlss-rr        no: not on it");
+        let driver = here(Some(&System::parse(&driver)), WHOLE);
+        assert_eq!((driver.dlss, driver.ray_reconstruction), (None, card));
+        // No file brings DLSS to another maker's card.
+        let radeon = "vendor 1002\ndlss no: the host card is AMD's\nfsr yes\n";
+        let radeon = here(Some(&System::parse(radeon)), [false, true, false]);
+        assert_eq!((radeon.dlss, radeon.dlss_frames), (card, card));
+        assert_eq!(
+            (radeon.fsr, radeon.xess, radeon.nvidia),
+            (None, files, false)
+        );
     }
 
     #[test]

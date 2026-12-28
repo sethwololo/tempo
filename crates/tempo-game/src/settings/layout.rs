@@ -5,7 +5,10 @@
 //!
 //! An option that does something only with another one's choice is not shown without it, rather
 //! than shown greyed: it takes no room and says nothing the player cannot act on. It comes and
-//! goes as the choice changes, set in under the option it hangs on ([`Placed::child`]).
+//! goes as the choice changes, set in under the option it hangs on ([`Placed::child`]). What it
+//! hangs on is what runs, which is not always what is chosen: an upscaler whose files are missing
+//! gives its place to another. Those choices are the one thing that is shown greyed
+//! ([`super::here`]).
 //!
 //! An option of [`super::SETTINGS`] that is on no page is still read from the settings file: it
 //! is one nobody found an effect of (docs/notes/title-settings.md, "Twenty-six of the title's
@@ -13,7 +16,7 @@
 
 use std::sync::OnceLock;
 
-use super::{Console, SETTINGS, Setting};
+use super::{Console, Here, SETTINGS, Setting};
 
 /// A page of the launcher's settings and of the menu, and a section of the settings file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +87,7 @@ impl Page {
 /// What an option needs to be shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Need {
-    /// The option of this key at one of these choices, and shown itself.
+    /// The option of this key running at one of these choices, and shown itself.
     Chosen(&'static str, &'static [&'static str]),
     /// An output wider than 16:9.
     Ultrawide,
@@ -562,6 +565,8 @@ pub struct Now<'a> {
     pub ultrawide: bool,
     /// A PlayStation controller is connected.
     pub playstation_pad: bool,
+    /// What can run here of the upscalers and what goes with them.
+    pub here: Here,
 }
 
 impl Now<'_> {
@@ -572,6 +577,11 @@ impl Now<'_> {
             Some(i) if chosen.eq_ignore_ascii_case("default") => s.choices[i].text,
             _ => chosen,
         }
+    }
+
+    /// What runs of `s`: its choice, or what stands in for one that cannot ([`Here::runs`]).
+    pub fn runs(&self, s: &Setting) -> Option<&'static str> {
+        self.here.runs(s.key, self.choice(s))
     }
 
     /// Whether `s` is at something other than its default.
@@ -589,7 +599,8 @@ impl Now<'_> {
                 .iter()
                 .find(|other| other.setting.key == *key)
                 .is_some_and(|other| {
-                    any_of.contains(&self.choice(other.setting)) && self.listed(other)
+                    let runs = self.runs(other.setting);
+                    runs.is_some_and(|c| any_of.contains(&c)) && self.listed(other)
                 }),
             Need::Ultrawide => self.ultrawide,
             Need::PlayStationPad => self.playstation_pad,
@@ -636,6 +647,7 @@ mod tests {
             console: Console::SeriesX,
             ultrawide: false,
             playstation_pad: false,
+            here: Here::default(),
         }
     }
 
@@ -778,6 +790,70 @@ mod tests {
     }
 
     #[test]
+    fn what_only_one_upscaler_has_goes_by_the_one_that_runs() {
+        use tempo_core::vendor::Lack;
+        let chosen = |s: &Setting| match s.key {
+            "upscaler" => "dlss",
+            "ray_reconstruction" => "on",
+            "frame_generation" => "2x",
+            _ => "default",
+        };
+        let shown = |here| {
+            let page = Now {
+                here,
+                ..now(&chosen)
+            }
+            .page(Page::Display, false);
+            let mut keys = keys(&page);
+            keys.retain(|k| {
+                let place = page.iter().find(|p| p.setting.key == *k).unwrap();
+                ["upscaler", "frame_generation"].contains(&place.section.id)
+            });
+            keys
+        };
+        let missing = Some(Lack::Files);
+        assert_eq!(
+            shown(Here {
+                dlss: missing,
+                ray_reconstruction: missing,
+                ..Here::default()
+            }),
+            [
+                "upscaler",
+                "upscaler_mode",
+                "frame_generation",
+                "frame_generator"
+            ],
+            "FSR in DLSS's place"
+        );
+        assert_eq!(
+            shown(Here {
+                dlss: missing,
+                ray_reconstruction: missing,
+                fsr: missing,
+                ..Here::default()
+            }),
+            ["upscaler", "scaling_mode", "taa"],
+            "the game's own, for want of any other"
+        );
+        assert_eq!(
+            shown(Here {
+                ray_reconstruction: missing,
+                ..Here::default()
+            }),
+            [
+                "upscaler",
+                "upscaler_mode",
+                "sr_model",
+                "ray_reconstruction",
+                "frame_generation",
+                "frame_generator"
+            ],
+            "DLSS without Ray Reconstruction"
+        );
+    }
+
+    #[test]
     fn a_further_option_shows_when_asked_for_or_changed() {
         let none = |_: &Setting| "default";
         let sun = |s: &Setting| {
@@ -808,6 +884,7 @@ mod tests {
             console: Console::SeriesX,
             ultrawide: true,
             playstation_pad: true,
+            here: Here::default(),
         };
         assert!(keys(&all.page(Page::Display, false)).contains(&"hud_scale"));
         assert!(keys(&all.page(Page::Controls, false)).contains(&"ds_lightbar"));
