@@ -29,7 +29,9 @@
 //! frame in a street scene standing still, and what LarperZ3n traced characters in their bind pose
 //! for a single frame to. So at every submission that holds a list which asked, the slots written
 //! since the last look, and only those, are made and their memory asked, in a second list of ours
-//! sent after the pass's and before the title's ([`late_views`]). A pass still being made at a
+//! sent after the pass's and before the title's ([`late_views`]). The thread here makes them as soon as
+//! the title submits ([`submitted`]): `crate::behind`'s line comes to a submission a millisecond or two after
+//! that, and finds only their asks left; views written after the title's call are of lists to come. A pass still being made at a
 //! present is made again when it ends, for the frame that begins (its look was a frame old), and its
 //! first list is dropped. The memory itself is read when our lists are submitted.
 //!
@@ -73,6 +75,16 @@ struct State {
     ready: Option<Detached>,
     /// A present came while a pass was being made: another is made once it ends.
     again: bool,
+    /// The title's submissions numbered so far ([`submitted`]).
+    submissions: u64,
+    /// The views written before the submission of this number were made.
+    looked: u64,
+    /// The title submitted, and views wait: they are to be made by the thread here.
+    early_asked: bool,
+    /// They are being made.
+    early_running: bool,
+    /// What those made since the last pass read, for the next list of ours to ask.
+    early: Vec<crate::draw::HeapAsk>,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the host list in `ready` is touched by the thread
@@ -87,18 +99,24 @@ static STATE: Mutex<State> = Mutex::new(State {
     covered: false,
     ready: None,
     again: false,
+    submissions: 0,
+    looked: 0,
+    early_asked: false,
+    early_running: false,
+    early: Vec::new(),
 });
-/// A pass is asked for.
+/// A pass or views are asked for.
 static WORK: Condvar = Condvar::new();
-/// A pass was made.
+/// A pass or views were made.
 static MADE: Condvar = Condvar::new();
 
 /// Since the last report: passes made, their microseconds, lists sent, lists dropped unsent,
 /// times a submitting thread stood for a pass and their microseconds (and the longest), asks
 /// served by a pass of ours, asks that took the pass inside their list; passes made again for a
-/// present that came during them; lists sent with views written since the last look, those views,
-/// their microseconds (and the longest).
-static STATS: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
+/// present that came during them; lists sent with views written since the last look, those views the
+/// submitting threads made, their microseconds (and the longest); the views made by the thread here, and
+/// their microseconds.
+static STATS: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 const PASSES: usize = 0;
 const PASS_US: usize = 1;
 const SENT: usize = 2;
@@ -113,6 +131,8 @@ const LATE: usize = 10;
 const LATE_VIEWS: usize = 11;
 const LATE_US: usize = 12;
 const LATE_MOST: usize = 13;
+const EARLY_VIEWS: usize = 14;
+const EARLY_US: usize = 15;
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -232,24 +252,47 @@ fn started() -> bool {
 /// The pass's thread.
 fn serve() {
     loop {
-        let heap = {
+        let (heap, pass, submissions) = {
             let mut st = state();
-            while !st.asked {
+            while !st.asked && !st.early_asked {
                 st = WORK.wait(st).unwrap_or_else(|e| e.into_inner());
             }
-            st.asked = false;
-            st.running = true;
-            hold(&st)
+            // (A pass makes the views that wait too.)
+            st.early_asked = false;
+            let pass = std::mem::take(&mut st.asked);
+            st.running = pass;
+            st.early_running = !pass;
+            (hold(&st), pass, st.submissions)
         };
         // bandaid (`TEMPO_CHAIN_PRIO`): at the level found now.
         crate::front::chain_thread();
         crate::front::refresh_levels();
         let began = Instant::now();
+        if !pass {
+            let mut asks = Vec::new();
+            let views = catch_up(heap, &mut asks);
+            let_go(heap);
+            STATS[EARLY_VIEWS].fetch_add(views as u64, Relaxed);
+            STATS[EARLY_US].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
+            let mut st = state();
+            st.early.append(&mut asks);
+            st.early_running = false;
+            st.looked = st.looked.max(submissions);
+            drop(st);
+            MADE.notify_all();
+            continue;
+        }
         let made = make(heap as This);
         let_go(heap);
         STATS[PASSES].fetch_add(1, Relaxed);
         STATS[PASS_US].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
-        let stale = at_made(&mut state(), made);
+        let stale = {
+            let mut st = state();
+            if made.is_some() {
+                st.looked = st.looked.max(submissions);
+            }
+            at_made(&mut st, made)
+        };
         MADE.notify_all();
         if let Some(list) = stale {
             STATS[AGAIN].fetch_add(1, Relaxed);
@@ -280,6 +323,9 @@ fn at_made(st: &mut State, made: Option<Detached>) -> Option<Detached> {
     st.ready = made;
     if st.ready.is_none() {
         st.covered = false;
+    } else {
+        // The pass asks what every view of the heap reads, those made before it too.
+        st.early.clear();
     }
     None
 }
@@ -338,22 +384,36 @@ fn views_wait(heap: usize) -> bool {
             .is_some_and(|host| host.buffers_changed())
 }
 
-/// The buffer views the title wrote into `heap` since something last looked, made and their memory
-/// asked, in a host list of its own: the list, closed; none where there are none.
-fn late_views(heap: usize) -> Option<Detached> {
+/// The buffer views the title wrote into `heap` (0: none) since something last looked, made; what
+/// they read is added to `asks`. How many.
+fn catch_up(heap: usize, asks: &mut Vec<crate::draw::HeapAsk>) -> usize {
     if !views_wait(heap) {
-        return None;
+        return 0;
     }
     // (Alive: the caller holds a reference.)
     let heap = crate::descriptor::heap(heap as This);
-    let host = heap.host()?;
+    (heap.host()).map_or(0, |host| {
+        crate::draw::State::heap_catch_up(heap, host, asks)
+    })
+}
+
+/// What the views the thread here made read (`asks`), asked in a host list of its own, and first, where
+/// `look`, the buffer views the title wrote into `heap` since something last looked, made and asked with
+/// them: the list, closed; none where there is nothing to ask.
+fn late_views(heap: usize, look: bool, mut asks: Vec<crate::draw::HeapAsk>) -> Option<Detached> {
     let began = Instant::now();
+    let views = if look { catch_up(heap, &mut asks) } else { 0 };
+    if views == 0 && asks.is_empty() {
+        return None;
+    }
+    // (Alive: the caller holds a reference.)
+    let host = crate::descriptor::heap(heap as This).host()?;
     let list = crate::list::spare_list(0)?;
     list.reset();
     if let Some(buffer) = host.strides_buffer() {
         list.keep(buffer);
     }
-    let views = crate::draw::State::heap_catch_up(heap, host, &list);
+    crate::draw::State::heap_asked(asks, &list);
     list.close();
     let us = began.elapsed().as_micros() as u64;
     STATS[LATE].fetch_add(1, Relaxed);
@@ -401,6 +461,28 @@ pub(crate) fn kick() {
     }
 }
 
+/// The title submits lists the line has yet to come to: the views written so far are made
+/// meanwhile, on the thread here. The submission's number, for [`before_hosts`]; none where the
+/// thread here makes nothing.
+pub(crate) fn submitted() -> Option<u64> {
+    if !on() {
+        return None;
+    }
+    let mut st = state();
+    st.submissions += 1;
+    let number = st.submissions;
+    // (Under the lock: `st` holds the heap's reference.)
+    if st.running || st.early_running || views_wait(st.heap) {
+        // (Those being made now may have been taken before the last of these was written.)
+        st.early_asked = true;
+        drop(st);
+        WORK.notify_one();
+    } else if !st.asked && !st.early_asked {
+        st.looked = number;
+    }
+    Some(number)
+}
+
 /// Whether the frame's pass is still to be sent, made yet or not.
 fn pass_waits(st: &State) -> bool {
     (st.covered || order()) && (st.ready.is_some() || st.running || st.asked)
@@ -408,13 +490,17 @@ fn pass_waits(st: &State) -> bool {
 
 /// Whether a list of ours goes ahead of a submission that holds a list which asked: the frame's
 /// pass, or views written since something last looked.
-fn anything_waits() -> bool {
+fn anything_waits(number: Option<u64>) -> bool {
     if !on() && !order() {
         return false;
     }
     let st = state();
     // (Under the lock: `st` holds the heap's reference.)
-    pass_waits(&st) || views_wait(st.heap)
+    let views = match number {
+        Some(number) => st.looked < number,
+        None => st.early_running || views_wait(st.heap),
+    };
+    pass_waits(&st) || views || !st.early.is_empty()
 }
 
 /// On the thread that submits the title's `lists` (translated, closed), before they are taken: if
@@ -425,22 +511,29 @@ pub(crate) fn before(lists: &[This], kind: u32) -> Option<(Vec<Detached>, Vec<us
     before_hosts(
         lists.iter().flat_map(|&l| crate::list::host_lists_of(l)),
         kind,
+        None,
     )
 }
 
 /// [`before`] for the host lists of a submission, taken from the title's lists already
-/// (`crate::list::Late`), to a title queue of `kind`.
+/// (`crate::list::Late`), to a title queue of `kind`. Of the submission `number` ([`submitted`]), the
+/// views written before the title's call; without one, those written until now.
 pub(crate) fn before_hosts<'a>(
     mut hosts: impl Iterator<Item = &'a crate::host::HostList>,
     kind: u32,
+    number: Option<u64>,
 ) -> Option<(Vec<Detached>, Vec<usize>)> {
-    if !anything_waits() || !hosts.any(|h| h.used(ASKED)) {
+    if !anything_waits(number) || !hosts.any(|h| h.used(ASKED)) {
         return None;
     }
     let mut st = state();
-    if pass_waits(&st) && (st.running || st.asked) {
+    // (Views asked for and not begun are made here, sooner than the thread wakes.)
+    let looked = |st: &State| number.is_some_and(|number| st.looked >= number);
+    let making =
+        |st: &State| pass_waits(st) && (st.running || st.asked) || st.early_running && !looked(st);
+    if making(&st) {
         let began = Instant::now();
-        while st.running || st.asked {
+        while making(&st) {
             st = MADE
                 .wait_timeout(st, std::time::Duration::from_millis(20))
                 .unwrap_or_else(|e| e.into_inner())
@@ -452,13 +545,19 @@ pub(crate) fn before_hosts<'a>(
         STATS[STOOD_MOST].fetch_max(us, Relaxed);
     }
     let pass = st.ready.take();
+    let asks = std::mem::take(&mut st.early);
     let heap = hold(&st);
+    let look = (!looked(&st)).then_some(st.submissions);
     drop(st);
     if pass.is_some() {
         STATS[SENT].fetch_add(1, Relaxed);
     }
-    let late = late_views(heap);
+    let late = late_views(heap, look.is_some(), asks);
     let_go(heap);
+    if let Some(submissions) = look {
+        let mut st = state();
+        st.looked = st.looked.max(submissions);
+    }
     let compute = crate::queues::compute_list(kind);
     let lists: Vec<Detached> = pass
         .into_iter()
@@ -486,7 +585,7 @@ pub(crate) fn report(frames: f64) {
          lists sent ahead of the first list that asked, {:.2} dropped unsent; submitting threads stood for a pass {:.2} times, \
          {:.2} ms (longest {:.1}); lists that asked: {:.1} served by a pass made elsewhere, {:.1} made the pass themselves or \
          found it made inside a list; {:.3} passes made again for a present that came during them; views written since the last \
-         look: {:.1} in {:.2} lists sent ahead, {:.3} ms (longest {:.2})",
+         look: {:.1} in {:.2} lists sent ahead, {:.3} ms (longest {:.2}), after {:.1} the thread here made in {:.3} ms",
         v[PASSES] / frames,
         if v[PASSES] > 0.0 {
             v[PASS_US] / 1000.0 / v[PASSES]
@@ -505,6 +604,8 @@ pub(crate) fn report(frames: f64) {
         v[LATE] / frames,
         v[LATE_US] / 1000.0 / frames,
         v[LATE_MOST] / 1000.0,
+        v[EARLY_VIEWS] / frames,
+        v[EARLY_US] / 1000.0 / frames,
     );
 }
 
@@ -529,6 +630,11 @@ mod tests {
             covered: false,
             ready: None,
             again: false,
+            submissions: 0,
+            looked: 0,
+            early_asked: false,
+            early_running: false,
+            early: Vec::new(),
         }
     }
 
@@ -561,6 +667,20 @@ mod tests {
         st.running = true;
         at_made(&mut st, None);
         assert!(!st.asked && !st.covered);
+    }
+
+    #[test]
+    fn a_pass_dropped_for_a_later_one_is_waited_for_again() {
+        let mut st = State {
+            running: true,
+            submissions: 3,
+            ..idle(1)
+        };
+        at_kick(&mut st);
+        st.looked = 3;
+        at_made(&mut st, None);
+        // Its views were made, but what they read is asked by the pass to come.
+        assert!(st.looked == 3 && pass_waits(&st));
     }
 
     #[test]

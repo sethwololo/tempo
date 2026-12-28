@@ -488,7 +488,7 @@ pub(crate) fn copy_known(src: *const u8, dst: *mut u8, len: usize) -> bool {
         install();
         // SAFETY: `dst` is the caller's mapped writable memory of `len`
         // bytes; a fault reading the source goes to the failure return.
-        unsafe { tempo_read_in_place(dst, src, len) == 0 }
+        unsafe { read_in_place(dst, src, len) == 0 }
     }
     #[cfg(not(target_arch = "x86_64"))]
     {

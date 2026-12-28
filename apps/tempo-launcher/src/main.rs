@@ -231,8 +231,6 @@ pub struct App {
     note: Option<String>,
     /// The first start's steps, in the pages' place until they are done with.
     welcome: Option<pages::welcome::Welcome>,
-    /// A component was being installed at the last frame.
-    installing: bool,
 }
 
 impl App {
@@ -295,7 +293,6 @@ impl App {
             closing: false,
             note: None,
             welcome: None,
-            installing: false,
         };
         app.reload_profiles();
         app
@@ -493,8 +490,10 @@ impl App {
             }
             ui.add_space(40.0);
             ui.spacing_mut().item_spacing.x = 26.0;
+            let waits = !self.components.asking().is_empty();
             for page in Page::BAR {
-                if pages::tab(ui, page.label(), self.page == page, whole.height()) {
+                let marked = waits && page == Page::System;
+                if pages::tab(ui, page.label(), self.page == page, whole.height(), marked) {
                     self.page = page;
                 }
             }
@@ -521,6 +520,12 @@ impl App {
             && pages::link(ui, &said, 14.0).clicked()
         {
             self.open_system(pages::system::Tab::Updates);
+        }
+        if let Some(percent) = self.components.percent() {
+            let said = trf("launcher.main.installing_components_percent", &[&percent]);
+            if fits(ui, &said) && pages::link(ui, &said, 14.0).clicked() {
+                self.open_system(pages::system::Tab::Components);
+            }
         }
         if self.precompile.running() {
             let said = match pages::shaders::progress_now(self) {
@@ -680,11 +685,7 @@ impl App {
         self.precompile_ended();
         self.textures.poll();
         pages::updates::poll(self, ctx);
-        // What a run finds changes with the components: `tempo check` is asked again.
-        let installing = self.components.installing();
-        if std::mem::replace(&mut self.installing, installing) && !installing {
-            self.system = None;
-        }
+        pages::components::poll(self, ctx);
         if self.game.running() || self.making() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
@@ -706,6 +707,7 @@ impl App {
             .show_inside(ui, |ui| self.bar(ui));
         if self.page != self.shown {
             self.shown = self.page;
+            self.components.seen();
             if matches!(self.page, Page::Play | Page::Profiles) {
                 self.reload_profiles();
             }

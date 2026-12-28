@@ -7,7 +7,6 @@
 //! before never sees it, and one who closes the launcher half way finds it again.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
@@ -15,16 +14,15 @@ use egui::{Align2, FontId, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2
 use tempo_core::folders::Folder;
 use tempo_core::profiles;
 use tempo_core::vendor;
-use tempo_game::settings::advice::Machine;
 use tempo_theme::text::{self, Language, tr, trf};
 use tempo_theme::{bold, colour, controls, semibold};
 
 use super::import::{Import, has_saves, new_name};
 use super::options::{Options, option};
 use super::profiles::{name_field, refusal, size_and_last};
-use super::{SIDE, link, play, prose, shaders, text_width};
+use super::{SIDE, components, link, play, prose, text_width};
 use crate::choices::Choices;
-use crate::components::{self, ALL, Found};
+use crate::components::ALL;
 use crate::saves::{self, To};
 use crate::{App, Page};
 
@@ -74,9 +72,6 @@ impl Step {
     }
 }
 
-/// What each of the components asked about holds, by their places in [`ALL`].
-type Held = Vec<(usize, Found)>;
-
 /// The steps as they stand.
 #[derive(Default)]
 pub struct Welcome {
@@ -95,10 +90,6 @@ pub struct Welcome {
     import: Option<Import>,
     /// The profile in use has saves already: none is brought over them.
     has_saves: bool,
-    /// What the components that suit this computer hold, being read or read.
-    held: Option<Arc<OnceLock<Held>>>,
-    /// A component was being installed at the last frame.
-    installing: bool,
 }
 
 /// What a step's left half says and offers.
@@ -108,6 +99,8 @@ struct Said<'a> {
     about: Vec<(String, egui::Color32)>,
     /// The amber button's words; none while something must end first.
     button: Option<String>,
+    /// What keeps it from being pressed for a moment.
+    blocked: Option<&'static str>,
     /// The words of the link beside the way back.
     other: Option<&'a str>,
 }
@@ -142,6 +135,7 @@ pub fn skip(app: &mut App, ui: &mut egui::Ui) {
 fn done(app: &mut App) {
     app.choices.welcomed = Some(true);
     app.page = Page::Play;
+    app.components.seen();
     app.reload_profiles();
 }
 
@@ -176,15 +170,6 @@ impl Welcome {
         Welcome {
             import: Some(import),
             ..Welcome::at(Step::Saves)
-        }
-    }
-
-    /// The step of the components with what they hold (tests).
-    #[cfg(test)]
-    pub fn with_components(held: Held) -> Welcome {
-        Welcome {
-            held: Some(Arc::new(OnceLock::from(held))),
-            ..Welcome::at(Step::Components)
         }
     }
 
@@ -259,17 +244,6 @@ impl Welcome {
             import.poll(app);
             self.has_saves = has_saves_now(app);
         }
-        let installing = app.components.installing();
-        if std::mem::replace(&mut self.installing, installing) && !installing {
-            self.held = None;
-        }
-        if self.step == Step::Components
-            && self.held.is_none()
-            && !installing
-            && let Some(which) = recommended(app)
-        {
-            self.held = Some(look_at(&app.tempo, which, ctx));
-        }
     }
 
     /// Goes on to `step`, this one kept for the way back.
@@ -313,6 +287,7 @@ impl Welcome {
                 headline: tr("launcher.welcome.welcome"),
                 about: line("launcher.welcome.about"),
                 button: go_on(),
+                blocked: None,
                 other: None,
             },
             Step::Game if game_there(app) => {
@@ -326,6 +301,7 @@ impl Welcome {
                     headline: tr("launcher.welcome.the_game_is_here"),
                     about: vec![build, (path.unwrap_or_default(), colour::DIM)],
                     button: go_on(),
+                    blocked: None,
                     other: Some(tr("launcher.play.change")),
                 }
             }
@@ -339,6 +315,7 @@ impl Welcome {
                     headline: tr("launcher.welcome.where_is_the_game"),
                     about,
                     button: Some(tr("launcher.play.browse").to_owned()),
+                    blocked: None,
                     other: Some(tr("launcher.welcome.not_now")),
                 }
             }
@@ -346,6 +323,7 @@ impl Welcome {
                 headline: tr("launcher.welcome.what_are_you_called"),
                 about: line("launcher.welcome.about_the_name"),
                 button: go_on(),
+                blocked: None,
                 other: None,
             },
             Step::Saves => self.said_of_saves(app),
@@ -363,6 +341,7 @@ impl Welcome {
                 headline: tr("launcher.welcome.no_saves_found"),
                 about,
                 button: Some(tr("launcher.welcome.continue").to_owned()),
+                blocked: None,
                 other: Some(tr("launcher.profiles.choose_a_folder")),
             };
         }
@@ -383,37 +362,40 @@ impl Welcome {
             headline: tr("launcher.welcome.bring_your_saves"),
             about: vec![(about.to_owned(), colour::TEXT)],
             button: (!import.going() && !running).then(|| button.to_owned()),
+            blocked: None,
             other: None,
         }
     }
 
     fn said_of_components(&self, app: &App) -> Said<'static> {
-        let to_play = Some(tr("launcher.welcome.go_to_play").to_owned());
-        let said = |headline, about: &str, button, other| Said {
+        let page = &app.components;
+        let lacking = page.lacking();
+        let suits = tr("launcher.welcome.for_your_computer");
+        let (headline, about) = if page.installing() {
+            (suits, tr("launcher.welcome.the_downloads_go_on"))
+        } else if !looked_at(app) {
+            (suits, tr("common.looking_at_this_pc"))
+        } else if lacking.is_empty() {
+            let ready = tr("launcher.welcome.everything_is_ready");
+            (ready, tr("launcher.welcome.nothing_is_missing"))
+        } else {
+            (suits, tr("launcher.welcome.about_the_components"))
+        };
+        let asks = asks_for_components(app);
+        let button = match asks {
+            false => tr("launcher.welcome.go_to_play").to_owned(),
+            true if lacking.iter().all(|&i| page.failure(i).is_some()) => {
+                tr("launcher.components.try_again").to_owned()
+            }
+            true => components::wording(page, &lacking),
+        };
+        Said {
             headline,
             about: vec![(about.to_owned(), colour::TEXT)],
-            button,
-            other,
-        };
-        let headline = tr("launcher.welcome.for_your_computer");
-        if app.components.installing() {
-            let about = tr("launcher.welcome.the_installs_end_by_themselves");
-            return said(headline, about, to_play, Some(tr("common.cancel")));
+            button: Some(button),
+            blocked: components::busy(app).filter(|_| asks),
+            other: asks.then(|| tr("launcher.welcome.not_now")),
         }
-        let Some(held) = self.held.as_ref().and_then(|h| h.get()) else {
-            return said(headline, tr("common.looking_at_this_pc"), to_play, None);
-        };
-        let lacking = lacking(held);
-        if lacking.is_empty() {
-            let headline = tr("launcher.welcome.everything_is_ready");
-            let about = tr("launcher.welcome.nothing_is_missing");
-            return said(headline, about, to_play, None);
-        }
-        let bytes: u64 = lacking.iter().map(|&i| ALL[i].download_bytes()).sum();
-        let button = trf("launcher.welcome.install_mb", &[&megabytes(bytes)]);
-        let about = tr("launcher.welcome.about_the_components");
-        let not_now = tr("launcher.welcome.not_now");
-        said(headline, about, Some(button), Some(not_now))
     }
 
     /// Does what was `pressed` at the left; false once the last step is done with.
@@ -434,22 +416,10 @@ impl Welcome {
                     import.start(app, ctx, to);
                 }
             }
-            Step::Components if app.components.installing() => {
-                if button {
-                    return false;
-                }
-                for job in app.components.installs.iter().flatten() {
-                    job.cancel.store(true, Ordering::Relaxed);
-                }
+            Step::Components if button && asks_for_components(app) => {
+                components::start(app, ctx, app.components.lacking());
             }
-            Step::Components => {
-                let held = self.held.as_ref().and_then(|h| h.get());
-                let lacking = held.map(lacking).unwrap_or_default();
-                if !button || lacking.is_empty() {
-                    return false;
-                }
-                install(app, ctx, &lacking);
-            }
+            Step::Components => return false,
             _ => self.next(app),
         }
         true
@@ -509,7 +479,7 @@ impl Welcome {
             ui.add_space(30.0);
             let mut pressed = None;
             if let Some(text) = &said.button {
-                if big_button(ui, text) {
+                if big_button(ui, text, said.blocked) {
                     pressed = Some(Pressed::Button);
                 }
                 ui.add_space(20.0);
@@ -650,22 +620,28 @@ impl Welcome {
         ui.add_space(6.0);
     }
 
-    /// The components that suit this computer, each with what it is for and how it stands.
-    fn components_ui(&self, app: &App, ui: &mut egui::Ui) {
-        let held = self.held.as_ref().and_then(|h| h.get());
-        let which: Vec<usize> = match held {
-            Some(held) => held.iter().map(|(i, _)| *i).collect(),
-            None => recommended(app).unwrap_or_default(),
-        };
-        if which.is_empty() {
+    /// The components that suit this computer, each with what it is for and how it stands, and
+    /// their installs while they run.
+    fn components_ui(&self, app: &mut App, ui: &mut egui::Ui) {
+        app.components.shown();
+        if !looked_at(app) {
             ui.horizontal(|ui| {
                 ui.add_space(14.0);
                 prose(ui, tr("common.looking_at_this_pc"), 15.0, colour::DIM);
             });
+            return;
         }
-        for i in which {
-            let found = held.and_then(|h| h.iter().find(|(of, _)| *of == i));
-            component_row(app, ui, i, found.map(|(_, found)| found));
+        for i in app.components.suiting() {
+            component_row(app, ui, i);
+        }
+        if app.components.installing() {
+            ui.add_space(2.0);
+            ui.separator();
+            let inner = egui::Margin::symmetric(14, 12);
+            egui::Frame::new().inner_margin(inner).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                components::under_way(app, ui);
+            });
         }
     }
 
@@ -780,41 +756,45 @@ fn version(label: &str) -> String {
     trf("launcher.play.version", &[&version])
 }
 
-fn megabytes(bytes: u64) -> String {
-    match bytes as f64 / 1e6 {
-        few if few < 10.0 => format!("{few:.1}"),
-        many => format!("{many:.0}"),
-    }
-}
-
 fn has_saves_now(app: &App) -> bool {
     let data = app.data.as_ref();
     data.is_ok_and(|data| has_saves(data, app.in_use))
 }
 
-/// The amber button, as large as Play's, and wider where its words are.
-fn big_button(ui: &mut egui::Ui, text: &str) -> bool {
+/// The amber button, as large as Play's, and wider where its words are; dim while it is
+/// `blocked`.
+fn big_button(ui: &mut egui::Ui, text: &str, blocked: Option<&str>) -> bool {
     let room = ui.available_width();
     let wide = (text_width(ui, text, bold(22.0)) + 56.0).clamp(250.0, room.max(250.0));
-    let (place, button) = ui.allocate_exact_size(vec2(wide, 64.0), Sense::click());
-    button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
-    let fill = match button.hovered() {
-        true => colour::AMBER_LIT,
-        false => colour::AMBER,
+    let on = blocked.is_none();
+    let sense = match on {
+        true => Sense::click(),
+        false => Sense::hover(),
+    };
+    let (place, button) = ui.allocate_exact_size(vec2(wide, 64.0), sense);
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, text));
+    let (fill, ink) = match (on, button.hovered()) {
+        (false, _) => (colour::RAISED, colour::DIM),
+        (true, true) => (colour::AMBER_LIT, colour::GROUND),
+        (true, false) => (colour::AMBER, colour::GROUND),
     };
     ui.painter().rect_filled(place, 4.0, fill);
-    let words = controls::cut(ui.painter(), text, bold(22.0), colour::GROUND, wide - 24.0);
+    let words = controls::cut(ui.painter(), text, bold(22.0), ink, wide - 24.0);
     let at = place.center() - words.size() / 2.0;
-    ui.painter().galley(at, words, colour::GROUND);
+    ui.painter().galley(at, words, ink);
     if button.has_focus() {
         let around = Stroke::new(2.0_f32, colour::IVORY);
         ui.painter()
             .rect_stroke(place.expand(4.0), 6.0, around, StrokeKind::Inside);
     }
-    if button.hovered() {
+    if on && button.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    button.clicked()
+    let pressed = button.clicked();
+    if let Some(why) = blocked {
+        button.on_hover_text(why);
+    }
+    pressed
 }
 
 /// The languages, each by its own name.
@@ -989,66 +969,17 @@ fn beside(dir: &Path, known: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     programs.find(|program| known(program))
 }
 
-/// The components that suit this computer, by their places in [`ALL`]; nothing until `tempo
-/// check` has said which card it has.
-fn recommended(app: &App) -> Option<Vec<usize>> {
-    let machine = match &app.system {
-        Some(system) => match system.get()? {
-            Ok(system) => system.machine((0, 0)),
-            Err(_) => Machine::default(),
-        },
-        None => Machine::default(),
-    };
-    Some(suited(&machine, crate::pads::playstation()))
+/// What suits this computer is known: `tempo check` has said which card it has, or could not, and
+/// the components' folders have been read.
+fn looked_at(app: &App) -> bool {
+    let answered = (app.system.as_ref()).is_none_or(|system| system.get().is_some());
+    (answered || app.components.card_known()) && !app.components.suiting().is_empty()
 }
 
-/// Direct3D's runtime for all, the card maker's own (a GeForce with no RTX has no DLSS, and FSR
-/// runs on it), and SDL where a PlayStation controller is connected.
-fn suited(machine: &Machine, playstation_pad: bool) -> Vec<usize> {
-    let card = match machine.vendor {
-        0x10DE if machine.card.contains("RTX") => Some(vendor::STREAMLINE),
-        0x10DE | 0x1002 => Some(vendor::FSR),
-        0x8086 => Some(vendor::XESS),
-        _ => None,
-    };
-    let suits = |folder: vendor::Folder| {
-        folder == vendor::AGILITY
-            || Some(folder) == card
-            || (folder == vendor::SDL && playstation_pad)
-    };
-    let all = ALL.iter().enumerate();
-    all.filter(|(_, c)| suits(c.folder))
-        .map(|(i, _)| i)
-        .collect()
-}
-
-/// Reads what the folders of `which` hold, beside the program `tempo`, on a thread.
-fn look_at(tempo: &Path, which: Vec<usize>, ctx: &egui::Context) -> Arc<OnceLock<Held>> {
-    let out = Arc::new(OnceLock::new());
-    let (dir, held, ctx) = (tempo.with_file_name(""), out.clone(), ctx.clone());
-    std::thread::spawn(move || {
-        let found = |i: usize| components::found(&ALL[i], &ALL[i].folder.beside(&dir));
-        let _ = held.set(which.into_iter().map(|i| (i, found(i))).collect());
-        ctx.request_repaint();
-    });
-    out
-}
-
-/// Those of `held` that are not there as tempo wants them.
-fn lacking(held: &Held) -> Vec<usize> {
-    let lacking = held.iter().filter(|(_, f)| *f != Found::Installed);
-    lacking.map(|(i, _)| *i).collect()
-}
-
-/// Installs the components `which`, as their own page does.
-fn install(app: &mut App, ctx: &egui::Context, which: &[usize]) {
-    let dir = app.tempo.with_file_name("");
-    for &i in which {
-        let ctx = ctx.clone();
-        let folder = ALL[i].folder.beside(&dir);
-        let job = components::install(&ALL[i], folder, move || ctx.request_repaint());
-        app.components.installs[i] = Some(job);
-    }
+/// There are components to install, and nothing installs them yet.
+fn asks_for_components(app: &App) -> bool {
+    let page = &app.components;
+    looked_at(app) && !page.installing() && !page.lacking().is_empty()
 }
 
 /// What a component is for, in a few words.
@@ -1062,33 +993,28 @@ fn purpose(folder: vendor::Folder) -> &'static str {
     }
 }
 
-/// The row of the component `i`: its name, what it is for, and at the right its size or how it
-/// stands, `found` as its folder was read; while it is installed, how much has come.
-fn component_row(app: &App, ui: &mut egui::Ui, i: usize, found: Option<&Found>) {
+/// The row of the component `i`: its name and size, how it stands, in the words of the
+/// components' page, and what it is for or why it could not be installed.
+fn component_row(app: &App, ui: &mut egui::Ui, i: usize) {
     let c = &ALL[i];
-    let job = app.components.installs[i].as_ref();
-    let ended = job.and_then(|j| j.outcome.get());
-    let running = job.filter(|_| ended.is_none());
+    let page = &app.components;
+    let (stands, ink) = components::stands(page, i).unwrap_or_default();
     ui.add_space(12.0);
     ui.horizontal(|ui| {
         ui.add_space(14.0);
-        let (stands, ink) = match (running, found) {
-            (Some(job), _) => {
-                let p = job.progress.lock().unwrap();
-                let (done, total) = (megabytes(p.done), megabytes(p.total));
-                (trf("common.of", &[&done, &total]) + " MB", colour::TEXT)
-            }
-            (None, Some(Found::Installed)) => {
-                (tr("launcher.components.installed").to_owned(), colour::OK)
-            }
-            _ => (megabytes(c.download_bytes()) + " MB", colour::DIM),
-        };
+        let size = components::megabytes(c.download_bytes());
+        let size = trf("launcher.welcome.mb", &[&size]);
+        let size = (ui.painter()).layout_no_wrap(size, FontId::proportional(13.0), colour::DIM);
         let wide = text_width(ui, &stands, FontId::proportional(14.0));
         let room = ui.available_width() - 14.0 - wide - 12.0;
         let font = semibold(16.0);
-        let name = controls::cut(ui.painter(), c.label, font, colour::IVORY, room);
-        let (at, _) = ui.allocate_exact_size(name.size(), Sense::hover());
+        let most = room - size.size().x - 9.0;
+        let name = controls::cut(ui.painter(), c.label, font, colour::IVORY, most);
+        let both = vec2(name.size().x + 9.0 + size.size().x, name.size().y);
+        let (at, _) = ui.allocate_exact_size(both, Sense::hover());
+        let beside = at.min + vec2(name.size().x + 9.0, 0.93 * (16.0 - 13.0));
         ui.painter().galley(at.min, name, colour::IVORY);
+        ui.painter().galley(beside, size, colour::DIM);
         let layout = egui::Layout::right_to_left(egui::Align::Center);
         ui.with_layout(layout, |ui| {
             ui.add_space(14.0);
@@ -1099,19 +1025,9 @@ fn component_row(app: &App, ui: &mut egui::Ui, i: usize, found: Option<&Found>) 
     let inner = egui::Margin::symmetric(14, 0);
     egui::Frame::new().inner_margin(inner).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        prose(ui, purpose(c.folder), 14.0, colour::TEXT);
-        if let Some(job) = running {
-            let made = {
-                let p = job.progress.lock().unwrap();
-                (p.done, p.total)
-            };
-            ui.add_space(6.0);
-            shaders::progress_bar(Some(made), ui);
-        }
-        if let Some(Err(why)) = ended
-            && why != components::CANCELLED
-        {
-            prose(ui, why, 14.0, colour::ERROR);
+        match page.failure(i) {
+            Some(why) => prose(ui, why, 14.0, colour::ERROR),
+            None => prose(ui, purpose(c.folder), 14.0, colour::TEXT),
         }
     });
     ui.add_space(12.0);
@@ -1193,25 +1109,5 @@ mod tests {
             Some(title)
         );
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn each_card_is_offered_its_maker_s_component() {
-        let of = |vendor: u32, card: &str, pad: bool| -> Vec<&str> {
-            let machine = Machine {
-                vendor,
-                card: card.to_owned(),
-                ..Default::default()
-            };
-            let which = suited(&machine, pad);
-            which.into_iter().map(|i| ALL[i].folder.name).collect()
-        };
-        let rtx = "NVIDIA GeForce RTX 4070";
-        assert_eq!(of(0x10DE, rtx, false), ["D3D12", "streamline"]);
-        assert_eq!(of(0x10DE, rtx, true), ["D3D12", "streamline", "sdl"]);
-        assert_eq!(of(0x10DE, "GeForce GTX 1660", false), ["D3D12", "fsr"]);
-        assert_eq!(of(0x1002, "Radeon RX 7800 XT", false), ["D3D12", "fsr"]);
-        assert_eq!(of(0x8086, "Intel Arc B580", false), ["D3D12", "xess"]);
-        assert_eq!(of(0, "", false), ["D3D12"]);
     }
 }

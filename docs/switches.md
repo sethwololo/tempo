@@ -224,7 +224,6 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_BEHIND_LATE=0` | On by default; needs `TEMPO_BEHIND` and `TEMPO_DEFER_PIECE` above 0 (and not in a diagnostics build). `0` turns it off. The title's ExecuteCommandLists does not wait for its lists' translation: a list's close makes the rest of its notes its last piece, the pieces not yet run go to the line with the submission, and the line's thread runs or waits for them. The title's next frame begins once they have all run. |
 | `TEMPO_LATE_MOST` | The most host lists in the air before the submitting thread waits for fewer. |
 | `TEMPO_LIST_KEEP_KB` | The largest a host list's containers may stay, in KiB, when the list is kept for reuse. |
-| `TEMPO_MIRROR_AHEAD=1` | The slots a submission's texture drain makes are made on a helper thread, in order, while the submission goes on. |
 | `TEMPO_HEAP_PASS_THREADS=<n>` | The heap pass's looks at the slots made by n threads (1 to 8; 1). |
 | `TEMPO_MADE_STRIPES=<n>` | A host heap's record of made slots in n parts (2 to 64), each with its own lock (1). |
 | `TEMPO_OWNERLESS_VIEWS=<n>` | Views out of use kept: n (0: all); a million with `TEMPO_VIEW_LEAKS=1`. |

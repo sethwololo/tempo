@@ -49,8 +49,8 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
    played on larp, Darner, VODKA or another project like them; and the components that suit your
    PC. Those are the DirectX 12 Agility SDK and your card's own: with an NVIDIA RTX card, NVIDIA
    Streamline, which brings DLSS, frame generation and Reflex. With a PlayStation controller
-   connected, SDL3 too. Every step can be skipped: *Play*, *Profiles* and *System > Components*
-   have the same later.
+   connected, SDL3 too. Every step can be skipped: *Play*, *Profiles* and *System > Components*,
+   where the launcher marks what your card and your choices use, have the same later.
 5. **Click Play.** The first start prepares the game's shaders, which takes a few minutes, once: the
    start screen shows how far it is. Later starts are quick.
 
@@ -92,8 +92,8 @@ touched.
 The launcher says when a new version is out, and *System > Updates* installs it. Your saves,
 profiles and settings are kept.
 
-If the *Play* page then says that DLSS, FSR or XeSS lacks files, install its component again under
-*System > Components*: a new version of tempo may need more of them.
+A new version may need newer components. The *Play* page then says which one and what would run
+without it, and its button installs them all right there.
 
 ### If something goes wrong
 
@@ -218,7 +218,9 @@ HDR, and the numbers measured, are in [docs/notes/hdr.md](docs/notes/hdr.md).
 ### Components
 
 Each is downloaded from its maker when asked, checked against the SHA-256 the launcher pins and its
-Authenticode signature (where its maker signs it), and put in a folder beside `tempo.exe`:
+Authenticode signature (where its maker signs it), and put in a folder beside `tempo.exe`. The files
+already there stay until the new ones are whole and checked, and are then swapped all at once; a
+download cut short goes on from where it stopped:
 
 | Folder | What | Without it |
 | --- | --- | --- |

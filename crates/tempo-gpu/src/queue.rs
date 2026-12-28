@@ -748,11 +748,12 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         // bandaid experiment (`crate::defer::late_on`): the call does not wait for the lists'
         // translation; the line's thread does, where it sends the submission.
         if !this.is_null() && crate::behind::on() && crate::list::late_fits(lists) {
+            let number = crate::heapahead::submitted();
             let late = crate::list::detach_late(lists);
             _par.translated();
             // (An upscaler dispatch is recorded at the title's call, so its inputs are there.)
             let inputs = crate::framegen::taken(lists);
-            crate::behind::submit_late(this as usize, late, inputs);
+            crate::behind::submit_late(this as usize, late, number, inputs);
             return;
         }
         // bandaid (`crate::defer`): the lists' calls are translated before anything looks at them.

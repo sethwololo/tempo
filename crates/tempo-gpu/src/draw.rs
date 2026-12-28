@@ -28,6 +28,7 @@ use crate::tablefill::Described;
 
 mod by_words;
 mod given;
+mod watched;
 
 /// A root argument as the title set it.
 #[derive(Debug, Clone, Default)]
@@ -1897,6 +1898,9 @@ struct Picked {
     entry: Option<u32>,
 }
 
+/// Memory a view of the heap reads: its host copy, and from where to where.
+pub(crate) type HeapAsk = (std::sync::Arc<crate::shadow::Shadow>, u64, u64);
+
 /// The pass's slots of one host heap, with what names the ones to look at
 /// again: a release by the entry of the view it ends, a change of host
 /// copies by the memory it is told for.
@@ -1914,7 +1918,7 @@ struct Picks {
     /// (entry, slot) of the slots whose record names a table entry.
     by_entry: std::collections::BTreeSet<(u32, u32)>,
     /// The slots of each watched range.
-    by_watch: crate::host::FastMap<(u64, u64), std::collections::BTreeSet<u32>>,
+    by_watch: watched::Watched,
     /// Per host copy that slots' views read (by the copy's address): what
     /// they read of it ([`Span`]). Kept as slots are taken and put: a pass
     /// refreshes each copy over the span its views cover, and working the
@@ -1928,8 +1932,9 @@ struct Picks {
     /// Those of `spans` whose copy a pass asks for more than holding it: it is brought up to date
     /// (not [`crate::shadow::Shadow::only_held`]).
     asked: crate::host::FastSet<usize>,
-    /// Those that are buffer objects' copies: a pass asks them only while a write lock is open on some object.
-    objects: crate::host::FastSet<usize>,
+    /// Those that are buffer objects' copies, as (object, copy), by their addresses: a pass asks them only while a
+    /// write lock is open on the object.
+    objects: std::collections::BTreeSet<(usize, usize)>,
     /// The slots whose view reads a copy.
     views: u32,
 }
@@ -2020,7 +2025,9 @@ impl Picks {
                 if span.from.is_empty() {
                     self.spans.remove(&key);
                     self.asked.remove(&key);
-                    self.objects.remove(&key);
+                    if let Some(object) = shadow.object_at() {
+                        self.objects.remove(&(object, key));
+                    }
                     let group = std::sync::Arc::make_mut(&mut self.groups[Self::group(key)]);
                     if let Some(at) = group.iter().position(|s| std::sync::Arc::ptr_eq(s, shadow)) {
                         group.swap_remove(at);
@@ -2029,12 +2036,7 @@ impl Picks {
                 self.views -= 1;
             }
         }
-        if let Some(at) = self.by_watch.get_mut(&was.watch) {
-            at.remove(&slot);
-            if at.is_empty() {
-                self.by_watch.remove(&was.watch);
-            }
-        }
+        self.by_watch.remove(was.watch, slot);
         Some(was)
     }
 
@@ -2051,8 +2053,8 @@ impl Picks {
                 std::sync::Arc::make_mut(&mut self.groups[Self::group(key)]).push(shadow.clone());
                 if !shadow.only_held() {
                     self.asked.insert(key);
-                } else if shadow.uploaded() {
-                    self.objects.insert(key);
+                } else if let Some(object) = shadow.object_at() {
+                    self.objects.insert((object, key));
                 }
                 Span {
                     shadow: shadow.clone(),
@@ -2064,7 +2066,7 @@ impl Picks {
             *span.to.entry(*to).or_default() += 1;
             self.views += 1;
         }
-        self.by_watch.entry(picked.watch).or_default().insert(slot);
+        self.by_watch.insert(picked.watch, slot);
         self.slots.insert(slot, picked);
     }
 
@@ -4614,8 +4616,9 @@ impl State {
         if list.pass_state_left() {
             self.set_again(list);
         }
-        // (bandaid `TEMPO_CARD_MARKS=lists`: no mark at a draw or dispatch.)
+        // (bandaid `TEMPO_CARD_MARKS=lists`: no mark at a draw or dispatch but behind the layer's own work.)
         if crate::cardzones::lists_only() {
+            crate::cardzones::title(list);
         } else if compute || crate::cardzones::draws_by_pipeline() {
             crate::cardzones::mark(list, p.pso.as_raw() as u64, || {
                 crate::cardzones::pipeline(p)
@@ -5421,14 +5424,15 @@ impl State {
     }
 
     /// The buffer views the title wrote into `heap` (its host side `host`) since a pass last looked:
-    /// each is made, kept as the pass keeps it, and its memory asked of `list` (`crate::heapahead`).
-    /// How many; none before the heap's first pass, which looks at every slot.
+    /// each is made and kept as the pass keeps it, and what it reads is added to `asks`, for a list
+    /// sent before any that reads through it to ask (`crate::heapahead`). How many; none before the
+    /// heap's first pass, which looks at every slot.
     ///
     /// After LarperZ3n's `heap_catch_up` (see `crate::heapahead`).
     pub(crate) fn heap_catch_up(
         heap: &crate::descriptor::Heap,
         host: &crate::descriptor::host::HostHeap,
-        list: &HostList,
+        asks: &mut Vec<HeapAsk>,
     ) -> usize {
         let _zone = tempo_tracy::zone_fine!("draw: heap buffer views catch-up");
         let key = std::ptr::from_ref(host) as usize;
@@ -5440,7 +5444,6 @@ impl State {
             return 0;
         }
         let slots = host.buffer_changes();
-        let mut asks = Vec::with_capacity(slots.len());
         for &index in &slots {
             if looks_lean() {
                 PASS_MAKING.set((key, index.wrapping_add(1)));
@@ -5465,11 +5468,14 @@ impl State {
             }
         }
         PASS_MAKING.set((0, 0));
-        drop(kept);
+        slots.len()
+    }
+
+    /// What [`State::heap_catch_up`] found its views to read, asked of `list`.
+    pub(crate) fn heap_asked(asks: Vec<HeapAsk>, list: &HostList) {
         for (shadow, from, to) in asks {
             shadow.refresh(list, from, to - from, Ask::sized(Who::HeapViews, to - from));
         }
-        slots.len()
     }
 
     /// The pass of [`State::heap_buffers`] over the buffer views of `heap` (its host side `host`):
@@ -5523,12 +5529,7 @@ impl State {
                 }
                 let released = slots.len();
                 if !changes.is_empty() {
-                    let changes = joined(changes);
-                    for (watch, at) in &picks.by_watch {
-                        if meets(&changes, *watch) {
-                            slots.extend(at.iter().copied());
-                        }
-                    }
+                    picks.by_watch.meeting(&joined(changes), &mut slots);
                 }
                 why[0] = written as u64;
                 why[1] = (released - written) as u64;
@@ -5905,10 +5906,10 @@ impl State {
             if cfg!(feature = "diagnostics") {
                 picks.spans.keys().filter_map(of).collect()
             } else {
-                let open = crate::bufobj::any_open().then_some(&picks.objects);
-                let open = open.into_iter().flatten().filter(|&key| {
-                    (picks.spans.get(key)).is_some_and(|span| span.shadow.uploaded_open())
-                });
+                let open = crate::bufobj::open_now();
+                let open = (open.iter())
+                    .flat_map(|&object| picks.objects.range((object, 0)..=(object, usize::MAX)))
+                    .map(|(_, key)| key);
                 picks.asked.iter().chain(open).filter_map(of).collect()
             }
         };
