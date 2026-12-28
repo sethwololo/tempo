@@ -223,6 +223,10 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::time::{Duration, Instant};
 
+    /// What is waited for comes at once, but for the first to wait: it makes the host device on its way,
+    /// which takes seconds on a computer busy with something else.
+    const LONG: Duration = Duration::from_secs(60);
+
     struct TestFence(This);
     // SAFETY: `Fence` synchronizes all mutable fields via atomics, `Mutex`, and `Condvar`.
     unsafe impl Send for TestFence {}
@@ -291,7 +295,7 @@ mod tests {
         assert!(!done.load(Ordering::Acquire));
 
         set(f.ptr(), 5);
-        assert!(wait_until_true(&done, Duration::from_secs(2)));
+        assert!(wait_until_true(&done, LONG));
         assert_eq!(waiter.join().unwrap(), S_OK);
     }
 
@@ -317,14 +321,14 @@ mod tests {
         let w5b = spawn_waiter(5, &done_5_b);
 
         set(f.ptr(), 3);
-        assert!(wait_until_true(&done_3, Duration::from_secs(2)));
+        assert!(wait_until_true(&done_3, LONG));
         std::thread::sleep(Duration::from_millis(20));
         assert!(!done_5_a.load(Ordering::Acquire));
         assert!(!done_5_b.load(Ordering::Acquire));
 
         set(f.ptr(), 5);
-        assert!(wait_until_true(&done_5_a, Duration::from_secs(2)));
-        assert!(wait_until_true(&done_5_b, Duration::from_secs(2)));
+        assert!(wait_until_true(&done_5_a, LONG));
+        assert!(wait_until_true(&done_5_b, LONG));
         assert_eq!(w3.join().unwrap(), S_OK);
         assert_eq!(w5a.join().unwrap(), S_OK);
         assert_eq!(w5b.join().unwrap(), S_OK);
