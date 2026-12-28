@@ -27,6 +27,7 @@ use std::sync::atomic::AtomicUsize;
 use tempo_game::hooks::{CallSite, Function};
 use tempo_hle::mips as layer;
 
+use crate::title::Changes;
 use title::{AT, At};
 
 /// Puts the layer in the image at `base`. All or nothing: the code at every place is compared before
@@ -98,44 +99,22 @@ pub fn install(blake3_hex: &str, base: usize) -> Result<(), String> {
         (&m.rows_drawable, loaded::drawable as *const () as usize),
     ];
 
-    let functions = instead
-        .iter()
-        .map(|&(f, _)| f)
-        .chain(before.iter().map(|&(f, ..)| f));
-    let mut code = functions
-        .map(|f| (f.rva, f.entry))
-        .chain(calls.iter().map(|&(c, _)| (c.rva, c.bytes.as_slice())));
+    let changes = Changes {
+        instead: &instead,
+        before: &before,
+        calls: &calls,
+        code: &[],
+    };
     // SAFETY: the image is mapped at `base`, and has code at each place.
-    let other = code.find(|&(rva, bytes)| unsafe {
-        std::slice::from_raw_parts((base + rva) as *const u8, bytes.len()) != bytes
-    });
-    if let Some((rva, _)) = other {
+    if let Err(rva) = unsafe { changes.compare(base) } {
         return Err(format!(
             "the code at title+{rva:#x} is not what the table of the functions that hold textures in memory says (mips), \
              and the layer serves textures through them only"
         ));
     }
     let _ = AT.set(At { m, base });
-    let placed = |rva: usize, r: Result<(), tempo_loader::DetourError>| match r {
-        Ok(()) => tracing::debug!("hook: title+{rva:#x} comes to the layer (mips)"),
-        Err(e) => panic!("title+{rva:#x} was not changed after it was compared (mips): {e}"),
-    };
-    // SAFETY (each): the table is for this exact image, compared above; the hook has the signature of the
+    // SAFETY: the table is for this exact image, compared above; each hook has the signature of the
     // function, or of the one called; no title code runs yet.
-    for (f, hook) in instead {
-        placed(f.rva, unsafe {
-            tempo_loader::replace(base + f.rva, f.entry, hook)
-        });
-    }
-    for (f, hook, original) in before {
-        placed(f.rva, unsafe {
-            tempo_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original)
-        });
-    }
-    for (c, hook) in calls {
-        placed(c.rva, unsafe {
-            tempo_loader::call_site(base + c.rva, &c.bytes, hook)
-        });
-    }
+    unsafe { changes.place(base, "mips") };
     Ok(())
 }

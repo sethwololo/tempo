@@ -113,7 +113,8 @@ pub fn against(list: usize, compute: bool, original: impl FnOnce()) {
     }
 }
 
-/// The draws' root constants and views that `some` of the notes set: by parameter and dword.
+/// The draws' root constants and views that `some` of the notes set: by parameter and dword (of a view,
+/// the last two stand for its address and its size).
 fn roots(notes: &Notes, some: &[Note]) -> BTreeMap<(u32, u32), u64> {
     let mut roots = BTreeMap::new();
     for note in some {
@@ -130,14 +131,14 @@ fn roots(notes: &Notes, some: &[Note]) -> BTreeMap<(u32, u32), u64> {
                     roots.insert((slot, offset + k as u32), value.into());
                 }
             }
-            // (Not its size: the engine's setter tells it once, and ours was first.)
             Note::View {
                 compute: false,
                 slot,
                 address,
-                ..
+                size,
             } => {
-                roots.insert((slot, u32::MAX), address);
+                roots.insert((slot, u32::MAX - 1), address);
+                roots.insert((slot, u32::MAX), size);
             }
             _ => {}
         }

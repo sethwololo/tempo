@@ -11,9 +11,10 @@
 //! to the release (`crate::streamed`), and a vertex copy's bytes, written
 //! at each of its fills.
 //!
-//! **What is done with it.** The front end replaces `gbuf_create_resource`
-//! (`apps/tempo` `pieces.rs`): a buffer whose memory lies in the arena
-//! gets a piece here ([`make`]), its +0x18 stays the system copy and its
+//! **What is done with it.** The front end stands before
+//! `gbuf_create_resource` (`apps/tempo` `pieces.rs`): a buffer whose memory
+//! lies in the arena gets a piece here ([`make`]), and the title's function
+//! makes the buffer over it; its +0x18 is then the system copy again and its
 //! +0x38 is the piece's address, and the title's readers of +0x38 as a GPU
 //! address (the root view setters, the ray-tracing geometry, its views and
 //! resource objects, made from it by the title's own callers) name the
@@ -1004,7 +1005,7 @@ fn said_once(once: &'static std::sync::Once, text: &'static str) {
 
 /// The title creates buffer object `object` (its vtable `vtable`, bind
 /// `bind`) over `len` bytes of memory at `system` (`gbuf_create_resource`,
-/// replaced by the front end). Memory in the arena gets a piece: its
+/// which the front end stands before). Memory in the arena gets a piece: its
 /// address, which the object's +0x38 holds from now on, its bytes as they
 /// are now on their way up. None for memory outside the arena, and
 /// (counted) when the card or the range has no room: the buffer is then
@@ -1525,7 +1526,7 @@ pub(crate) fn ours(at: usize, len: usize, kind: Ours) {
 }
 
 /// The compute graph's source object `object` (`gbuf_uav_alias_slot_create_q`,
-/// replaced by the front end) asks for `size` bytes over its buffer: its
+/// which the front end stands before) asks for `size` bytes over its buffer: its
 /// piece's address, the memory the title's new buffer is made at. None
 /// (counted) for a source with no piece; a size past the piece's end is
 /// counted and the piece's address given.

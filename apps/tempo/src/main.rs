@@ -27,6 +27,7 @@ mod run;
 mod shader;
 mod subrender;
 mod textures;
+mod title;
 mod translate;
 mod weather;
 

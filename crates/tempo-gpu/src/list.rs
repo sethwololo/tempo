@@ -2630,11 +2630,11 @@ fn read_back(
     Ok(())
 }
 
-/// The title's copy of a readback item's level, where it states it
-/// (`gctx_copy_from_texture_memory_q`, `crate::copyback::buffers`
-/// `item_copy`): subresource `subresource` of title texture `resource` into
-/// the item's block `buffer` at `footprint`, recorded in title list `this`
-/// where it stands, as a read back of [`copy_texture_region`]'s.
+/// The title's copy of a readback item's level, where it records it
+/// ([`copy_memory`], `crate::copyback::buffers` `item_copy`): subresource
+/// `subresource` of title texture `resource` into the item's block `buffer`
+/// at `footprint`, recorded in title list `this` where it stands, as a read
+/// back of [`copy_texture_region`]'s.
 /// False if there is no list or host copy.
 pub(crate) fn copy_into_block(
     this: This,
@@ -2932,7 +2932,12 @@ fn clear_dsv_now(
 
 /// `CopyMemoryToMemoryX(destination, source, size, flags)`: GPU addresses
 /// are title memory, copied at submission like buffer copies (if mapped).
+/// A block of the layer's as the destination names what is copied there: a
+/// readback item's level of a texture the card writes.
 extern "system" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags: u32) {
+    if crate::copyback::buffers::item_copy(this as usize, dst as usize) {
+        return;
+    }
     settle(this, "copy_memory");
     let _probe = crate::noteprobe::timed(this as usize, 32, false);
     let _zone = tempo_tracy::zone_fine!("list: copy memory");
@@ -3232,14 +3237,9 @@ pub(crate) fn root_constants(this: This, compute: bool, slot: u32, values: &[u32
     set(this, slot, values.len() as u32, values.as_ptr(), 0);
 }
 
-pub(crate) fn root_view(this: This, compute: bool, slot: u32, address: u64, written: bool) {
-    let set = match (compute, written) {
-        (false, false) => state::graphics_srv,
-        (false, true) => state::graphics_uav,
-        (true, false) => state::compute_srv,
-        (true, true) => state::compute_uav,
-    };
-    set(this, slot, address);
+/// A root view of `size` bytes (0: not known) bound at `slot`.
+pub(crate) fn root_view(this: This, compute: bool, slot: u32, address: u64, size: u64) {
+    state::view(this, compute, slot, address, size);
 }
 
 /// The title's draw state (decision 0007, step 3), kept for its draws or
@@ -3480,116 +3480,56 @@ mod state {
             s.set_constants(false, slot, items(values, count), offset)
         });
     }
-    /// Root constant buffer, shader resource and unordered access views.
-    pub(super) extern "system" fn compute_view(this: This, slot: u32, address: u64) {
+    /// A root view at `slot`, of `size` bytes as far as the engine says (0: it
+    /// does not): it goes with the view to the draws that use it.
+    #[inline]
+    pub(super) fn view(this: This, compute: bool, slot: u32, address: u64, size: u64) {
         crate::noteprobe::call(this as usize, 24);
         let _zone = tempo_tracy::zone_fine!("list: root view");
-        #[cfg(feature = "diagnostics")]
-        crate::writers::view(true, slot, address, false);
         if let Some(mut n) = super::noting(this) {
             n.notes.push(crate::defer::Note::View {
-                compute: true,
+                compute,
                 slot,
                 address,
-                size: 0,
+                size,
             });
             return;
         }
-        with_state(this, |_, s| s.set_view(true, slot, address, 0));
+        with_state(this, |_, s| s.set_view(compute, slot, address, size));
     }
-    pub(super) extern "system" fn graphics_view(this: This, slot: u32, address: u64) {
-        crate::noteprobe::call(this as usize, 24);
-        let _zone = tempo_tracy::zone_fine!("list: root view");
+    /// The title's bind of one: a constant buffer.
+    fn constants_view(this: This, compute: bool, slot: u32, address: u64) {
         #[cfg(feature = "diagnostics")]
-        crate::writers::view(false, slot, address, false);
-        if let Some(mut n) = super::noting(this) {
-            n.notes.push(crate::defer::Note::View {
-                compute: false,
-                slot,
-                address,
-                size: 0,
-            });
-            return;
-        }
-        with_state(this, |_, s| s.set_view(false, slot, address, 0));
+        crate::writers::view(compute, slot, address, false);
+        view(this, compute, slot, address, 0);
     }
-    /// The size the engine's setter stored for a root view bound now on
-    /// this thread (`crate::rootsize::bound`; 0: none, and always 0 on a
-    /// build without the hooks): it goes with the view to the draws that
-    /// use it. Diagnostics: the bind is counted, and with
-    /// `TEMPO_WRITERS=1` its binder noted, apart if the hooks are in and
-    /// gave no size.
-    fn root_size(compute: bool, uav: bool, slot: u32, address: u64) -> u64 {
+    /// A shader resource view, or with `uav` an unordered access view: with
+    /// its size where the engine's own function binds it
+    /// (`crate::rootsize`). Diagnostics: the bind is counted, and with
+    /// `TEMPO_WRITERS=1` its binder noted, apart if it has no size.
+    fn resource_view(this: This, compute: bool, uav: bool, slot: u32, address: u64) {
         let size = crate::rootsize::bound(compute, uav, slot, address);
         #[cfg(feature = "diagnostics")]
-        {
-            let sizeless = crate::rootsize::is_hooked() && address != 0 && size.is_none();
-            crate::writers::view(compute, slot, address, sizeless);
-        }
-        size.unwrap_or(0)
+        crate::writers::view(compute, slot, address, address != 0 && size.is_none());
+        view(this, compute, slot, address, size.unwrap_or(0));
     }
-    /// Root shader resource and unordered access views have entries of
-    /// their own: bound as the views above, with the size the engine has
-    /// for a shader resource view (`crate::rootsize`).
+    pub(super) extern "system" fn compute_view(this: This, slot: u32, address: u64) {
+        constants_view(this, true, slot, address);
+    }
+    pub(super) extern "system" fn graphics_view(this: This, slot: u32, address: u64) {
+        constants_view(this, false, slot, address);
+    }
     pub(super) extern "system" fn compute_srv(this: This, slot: u32, address: u64) {
-        crate::noteprobe::call(this as usize, 24);
-        let _zone = tempo_tracy::zone_fine!("list: root view");
-        let size = root_size(true, false, slot, address);
-        if let Some(mut n) = super::noting(this) {
-            n.notes.push(crate::defer::Note::View {
-                compute: true,
-                slot,
-                address,
-                size,
-            });
-            return;
-        }
-        with_state(this, |_, s| s.set_view(true, slot, address, size));
+        resource_view(this, true, false, slot, address);
     }
     pub(super) extern "system" fn graphics_srv(this: This, slot: u32, address: u64) {
-        crate::noteprobe::call(this as usize, 24);
-        let _zone = tempo_tracy::zone_fine!("list: root view");
-        let size = root_size(false, false, slot, address);
-        if let Some(mut n) = super::noting(this) {
-            n.notes.push(crate::defer::Note::View {
-                compute: false,
-                slot,
-                address,
-                size,
-            });
-            return;
-        }
-        with_state(this, |_, s| s.set_view(false, slot, address, size));
+        resource_view(this, false, false, slot, address);
     }
     pub(super) extern "system" fn compute_uav(this: This, slot: u32, address: u64) {
-        crate::noteprobe::call(this as usize, 24);
-        let _zone = tempo_tracy::zone_fine!("list: root view");
-        let size = root_size(true, true, slot, address);
-        if let Some(mut n) = super::noting(this) {
-            n.notes.push(crate::defer::Note::View {
-                compute: true,
-                slot,
-                address,
-                size,
-            });
-            return;
-        }
-        with_state(this, |_, s| s.set_view(true, slot, address, size));
+        resource_view(this, true, true, slot, address);
     }
     pub(super) extern "system" fn graphics_uav(this: This, slot: u32, address: u64) {
-        crate::noteprobe::call(this as usize, 24);
-        let _zone = tempo_tracy::zone_fine!("list: root view");
-        let size = root_size(false, true, slot, address);
-        if let Some(mut n) = super::noting(this) {
-            n.notes.push(crate::defer::Note::View {
-                compute: false,
-                slot,
-                address,
-                size,
-            });
-            return;
-        }
-        with_state(this, |_, s| s.set_view(false, slot, address, size));
+        resource_view(this, false, true, slot, address);
     }
     pub(super) extern "system" fn index_buffer(this: This, view: *const IndexView) {
         crate::noteprobe::call(this as usize, 24);

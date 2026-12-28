@@ -148,3 +148,8 @@ The launcher updates itself from the release (`apps/tempo-launcher/src/update.rs
 is kept: a tag `vX.Y.Z`, a file `tempo-X.Y.Z.zip` whose one folder holds `tempo.exe` and
 `tempo-launcher.exe`, and the SHA-256 GitHub publishes for that file. `scripts/dist.ps1` makes
 the package so; a launcher already out refuses one made otherwise.
+
+Up to 0.8.0 the front end had versions of some of the title's functions written from the title's code
+(`mips.rs`, `copyback.rs`, `pieces.rs` and one function of `hooks.rs`, in `apps/tempo/src`). The title's
+own functions run in their place since 2026-12-28, and those versions were taken out of the history: a
+commit or a tag from before does not build.

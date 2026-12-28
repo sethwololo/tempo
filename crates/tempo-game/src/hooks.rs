@@ -16,13 +16,9 @@ pub struct Function {
     pub rip_relative: &'static [usize],
 }
 
-/// Streamed buffers on the card as pieces of the layer's buffers
-/// (`tempo_gpu` `pieces`, `apps/tempo` `pieces.rs`): the title functions
-/// that give a buffer object its GPU address or read one, replaced whole
-/// (each with its first instructions, compared before the replacement's
-/// jump is written over them), the loads of +0x18 as a GPU address
-/// rewritten to read +0x38, and the title functions, globals and offsets the
-/// replacements use.
+/// Streamed buffers on the card as pieces of the layer's buffers (`tempo_gpu` `pieces`, `apps/tempo`
+/// `pieces.rs`): the title's functions the layer stands before, and the loads that take the other of a
+/// buffer's two addresses.
 #[derive(Debug, Clone, Copy)]
 pub struct Pieces {
     /// `gbuf_create_resource(buf, init) -> byte`: the buffer's memory (its
@@ -36,33 +32,19 @@ pub struct Pieces {
     /// pitches, +0x10 the resource to unmap, +0x18 the size, +0x30 the
     /// resource, +0x38 the subresource).
     pub lock: Function,
-    /// `gctx_set_root_srv(context, address, size) -> size` and
-    /// `cctx_set_root_srv`: store a root shader resource view's address and
-    /// size in the recording context.
-    pub graphics_root_view: Function,
-    pub compute_root_view: Function,
-    /// `xmem_bvh_title_geometry_from_drawable_q(out, geometry, opaque,
-    /// own_format)`: a 48-byte ray-tracing geometry from a drawable's.
-    pub bvh_geometry: Function,
     /// `gbuf_uav_alias_slot_create_q(slot, key, source) -> byte`: an
     /// unordered-access buffer over the compute graph's constants.
     pub uav_alias: Function,
-    /// The thirteen `mov rdx, [reg+18h]` that load a buffer's memory as the
-    /// address given to a root view setter.
+    /// The loads of a buffer's memory (+0x18) that want the card's address
+    /// (+0x38): thirteen give it to a root view setter, three to a
+    /// ray-tracing geometry; and the one, in the lock, of the card's address
+    /// that wants the memory.
     pub loads: &'static [Load],
-    pub calls: PiecesCalls,
-    pub globals: PiecesGlobals,
-    /// In the graphics context: the root view's address and size, the
-    /// dirty byte (bit 0x10), the transient page whose reference the setter
-    /// lets go. In the compute context: the address, the size, the dirty
-    /// byte.
-    pub graphics_address_at: usize,
-    pub graphics_size_at: usize,
-    pub graphics_dirty_at: usize,
-    pub graphics_page_at: usize,
-    pub compute_address_at: usize,
-    pub compute_size_at: usize,
-    pub compute_dirty_at: usize,
+    /// The vtables a buffer object has at its creation when placed in a
+    /// streamed resource (`gbuf_place_from_resource`) and when a vertex
+    /// buffer (`gbuf_vertex_buffer_create`, a vertex copy's in the arena).
+    pub placed_vtable: usize,
+    pub vertex_vtable: usize,
 }
 
 /// A load in title code rewritten in place: its bytes and what they become
@@ -72,63 +54,6 @@ pub struct Load {
     pub rva: usize,
     pub old: &'static [u8],
     pub new: &'static [u8],
-}
-
-/// Title functions the pieces' replacements call, by offset in the image.
-#[derive(Debug, Clone, Copy)]
-pub struct PiecesCalls {
-    /// `xmem_alloc_gpu_memory(gpu_kind, cpu_kind, size, align) -> memory`.
-    pub alloc_gpu_memory: usize,
-    /// `xmem_free_gpu_memory(cpu_kind, memory)`.
-    pub free_gpu_memory: usize,
-    /// `gbuf_wants_d3d_resource(buf) -> byte`.
-    pub wants_d3d_resource: usize,
-    /// `rdev_check_hresult_fatal_q(hr)`.
-    pub check_hresult: usize,
-    /// `desc_view_pool_alloc_thunk(out)`: a slot of the view pool, its
-    /// record's address at `out+0` (56 bytes of room).
-    pub view_pool_alloc: usize,
-    /// `gctx_transient_page_release_ref(context, page) -> byte`.
-    pub transient_page_release: usize,
-    /// `tex_get_plane_layout_cached(out, desc, bind, swizzle, plane)`: a
-    /// plane's layout (0x6C8 bytes): +0x10 an array slice's bytes; per mip
-    /// from +0x38, 0x70 apart: +0 the size, +8 the offset, +0x10 the dword
-    /// the lock takes at +0xC, +0x1C the one it takes at +8 (the pitches).
-    pub plane_layout: usize,
-    /// `d3dx_format_bits_per_element_q(format) -> bits`.
-    pub bits_per_element: usize,
-    /// `gbuf_new_rw(count, stride, cpu_kind, init, bind, gpu_kind, format,
-    /// format2, owner) -> buffer`.
-    pub new_rw: usize,
-    /// `gbuf_uav_alias_slot_make_views_q(views, buffer)`; the views' release
-    /// `sub_141190230(views)`; `gbuf_release_q(buffer)`.
-    pub alias_make_views: usize,
-    pub alias_views_release: usize,
-    pub buffer_release: usize,
-}
-
-/// Title globals the pieces' replacements read, by offset in the image.
-#[derive(Debug, Clone, Copy)]
-pub struct PiecesGlobals {
-    /// `g_rdev_device` (its method +0x428 makes a resource at an address)
-    /// and `g_rdev_device_main` (byte +0x18: its method +0x88 writes a
-    /// constant-view record; else the record is written inline).
-    pub device: usize,
-    pub device_main: usize,
-    /// The resource interface's identifier the creation passes, and the
-    /// qword of the buffer description's format, sample count, quality and
-    /// layout (`qword_14615C080`).
-    pub resource_iid: usize,
-    pub buffer_desc: usize,
-    /// The pager's windows: A's base, their size, B's base.
-    pub window_a: usize,
-    pub window_size: usize,
-    pub window_b: usize,
-    /// The vtables a buffer object has at its creation when placed in a
-    /// streamed resource (`gbuf_place_from_resource`) and when a vertex
-    /// buffer (`gbuf_vertex_buffer_create`, a vertex copy's in the arena).
-    pub placed_vtable: usize,
-    pub vertex_vtable: usize,
 }
 
 /// The streaming pager's statements about its physical chunks, the bytes
@@ -425,41 +350,40 @@ pub struct UpscalerMode {
     pub interface_size: [usize; 2],
 }
 
-/// The textures the card writes and the title's CPU reads by address
-/// (`tempo_gpu` `copyback::buffers`): the title functions
-/// `apps/tempo` `copyback.rs` replaces whole (each with its first
-/// instructions, compared before the replacement's jump is written), the
-/// query step's call it retargets, the title functions and globals the
-/// replacements use, and the points where the diagnostics check judges the
-/// water's reads.
+/// The title's reads of textures the card writes (`apps/tempo` `copyback.rs`): the calls that ask where
+/// the processor reads one, the readback items' functions, and the points where the diagnostics check
+/// judges the water's reads.
 #[derive(Debug, Clone, Copy)]
 pub struct CopyBack {
-    /// `tex_rtgt_cpu_view_init_q(view, rtgt, _)`: a region map's CPU view.
-    pub view_init: Function,
-    /// `tex_water_query_cpu_views_setup_q(query, slots, f, f, f) -> byte`
-    /// (its one caller drops the result).
-    pub views_setup: Function,
-    /// `tex_water_uav_target_create_cpu_view_q(object, format, width,
-    /// height, cpu)`: a water set target with its CPU pointer (+0x10).
-    pub target_create: Function,
+    /// Calls of `tex_cpu_address_of_q(memory, resource) -> address`. Over a
+    /// region map of the ocean: in `tex_rtgt_cpu_view_init_q`, and twice in
+    /// `tex_water_query_cpu_views_setup_q`, for a view with no address.
+    pub region_maps: [CallSite; 3],
+    /// Over a water set's target, in its making
+    /// (`tex_water_uav_target_create_cpu_view_q`).
+    pub water_target: CallSite,
+    /// Over a query's target, in `tex_water_query_readback_step_q` (state
+    /// 3), which reads it right after.
+    pub query_read: CallSite,
     /// `tex_water_targets_a_clear_cpu_q()`: set A's ten targets zeroed
     /// through their pointers.
     pub targets_a_clear: Function,
-    /// `gctx_copy_from_texture_memory_q(context, item)`: a readback item's
-    /// copy into its destination (+0x50).
-    pub copy_from_texture: Function,
-    /// `tex_readback_item_free_copy_dest_q(item)`: frees +0x50.
-    pub free_copy_dest: Function,
     /// `tex_water_query_item_create(item, layout)`: one of the 32 water
-    /// query items, with its target (+0x278 the target object, +0x288 its
-    /// texture).
+    /// query items, with its target's texture at +0x288.
     pub query_item_create: Function,
-    /// The call of `tex_cpu_address_of_q(memory, resource)` in
-    /// `tex_water_query_readback_step_q` (state 3): a query target's address,
-    /// read right after.
-    pub query_read: CallSite,
-    pub calls: CopyBackCalls,
-    pub globals: CopyBackGlobals,
+    /// `xmem_readback_item_alloc_dest_q(item)`: sizes a readback item, makes
+    /// its layout, and says where the processor reads its texture (+0x18):
+    /// the texture's memory, or a copy (+0x50).
+    pub item_destination: Function,
+    /// The branch in it that leaves out the question whether a copy is
+    /// wanted, taken when the pager's two windows are one.
+    pub item_copies: Load,
+    /// `fn(&description) -> layout`, which it calls: the object that says
+    /// where a texture's texels are.
+    pub item_layout: usize,
+    /// The call of the title's free in
+    /// `tex_readback_item_free_copy_dest_q(item)`, over +0x50.
+    pub item_free: CallSite,
     /// The read points the check judges: `tex_water_region_map_sample_q(query,
     /// out, xy)`, whose query holds the views' count at +12 and their CPU
     /// addresses at +24 and +120, 32 bytes apart.
@@ -499,60 +423,6 @@ pub struct RainHeightRange {
     /// heights), written only by the phase's update
     /// (`pass_rain_collision_update_view`).
     pub range_at: usize,
-}
-
-/// Title functions the copy-back replacements call, by offset in the image.
-#[derive(Debug, Clone, Copy)]
-pub struct CopyBackCalls {
-    /// `d3dx_format_bits_per_element_q(format) -> bits`.
-    pub bits_per_element: usize,
-    /// `sub_1400063F0() -> thread id` (`GetCurrentThreadId`, zero-extended),
-    /// which the title keeps in its TLS block.
-    pub thread_id: usize,
-    /// `tex_water_uav_target_create_q(object, format, width, height, lifetime,
-    /// cpu, _)`.
-    pub uav_target_create: usize,
-    /// `tex_water_uav_target_create_square_q(object, format, size, lifetime,
-    /// bind)`.
-    pub uav_target_create_square: usize,
-    /// `sub_141FB66C0(buffer, layout)`: one of a query item's two plain
-    /// CPU buffers.
-    pub query_item_buffer: usize,
-    /// The three CPU sampler view fills the query setup calls first:
-    /// `tex_cpu_view_fill_watersystemheightmap_q`,
-    /// `tex_cpu_view_fill_heightmap_bc7_q`, `tex_cpu_view_fill_rgba8_256x128_q`.
-    pub fill_watersystemheightmap: usize,
-    pub fill_heightmap_bc7: usize,
-    pub fill_rgba8_256x128: usize,
-    /// `tex_get_gpu_address(texture) -> address`.
-    pub gpu_address: usize,
-    /// `gctx_cmdlist_begin(context + list_begin_at)`.
-    pub cmdlist_begin: usize,
-    /// `j_j_xmem_free_any_allocator_0(memory)`.
-    pub free: usize,
-}
-
-/// Title globals and offsets the copy-back replacements read.
-#[derive(Debug, Clone, Copy)]
-pub struct CopyBackGlobals {
-    /// `g_tex_region_map_layout_q`: the region views' layout object.
-    pub region_map_layout: usize,
-    /// The three sampler views the query setup needs filled (their first
-    /// qword: the view's address field is tested): `xmmword_147ED03D0`,
-    /// `qword_147EC8950`, `xmmword_147ED0410`.
-    pub views: [usize; 3],
-    /// `qword_147EC8678`: what the setup puts at query+0xD0; and the float
-    /// at `qword_14A91D740` it puts at query+0xD8.
-    pub query_sampler: usize,
-    pub query_scale: usize,
-    /// In the graphics context: its command list (`+0x127C8`) and what
-    /// `gctx_cmdlist_begin` takes (`+0x12780`).
-    pub context_list: usize,
-    pub context_begin: usize,
-    /// In the calling thread's TLS block 0: the thread id cached (`+0x1438`)
-    /// and its flag (`+0x1440`).
-    pub tls_thread_id: usize,
-    pub tls_thread_id_set: usize,
 }
 
 /// Water set B as `tex_water_set_b_sample_cpu` reads it: a ring of three
@@ -721,10 +591,9 @@ pub struct SettingsManager {
 
 /// The streaming pager's entry points, which the layer's allocator
 /// (`tempo_gpu::pager`) replaces whole: every call the rest of the title
-/// makes into the pager for memory, and the readback's destination, which
-/// decides between a copy and a read in place by the pager's windows. Each
-/// `entry` is the function's first whole instructions, compared before the
-/// replacement's jump is written over them.
+/// makes into the pager for memory. Each `entry` is the function's first
+/// whole instructions, compared before the replacement's jump is written
+/// over them.
 #[derive(Debug, Clone, Copy)]
 pub struct StreamPager {
     /// `xmem_pager_init(window_size, pool_size) -> bool`: reserves (or takes
@@ -740,12 +609,6 @@ pub struct StreamPager {
     /// `xmem_pager_span_encode(address, size) -> u64`: a read's destination
     /// as a span of pool pages, 0 for none (the read then names the address).
     pub span_encode: Function,
-    /// `xmem_readback_item_alloc_dest_q(item) -> i64`, and the title
-    /// functions it calls: the format substitution, the blocks of a
-    /// dimension, the bits per element, the getter's make and set, whether
-    /// a copy is wanted, `xmem_new16`, the size of a plain texture.
-    pub readback_dest: Function,
-    pub readback_calls: ReadbackCalls,
     /// Offsets in the image of `g_xmem_pager_lock` and the functions that
     /// take and give it.
     pub lock: usize,
@@ -769,26 +632,6 @@ pub struct StreamPager {
     pub window_a: usize,
     pub window_size: usize,
     pub window_b: usize,
-}
-
-/// Title functions `xmem_readback_item_alloc_dest_q` calls, by offset.
-#[derive(Debug, Clone, Copy)]
-pub struct ReadbackCalls {
-    /// `fn(format) -> format`, for formats 20, 40, 55 and 118.
-    pub substitute: usize,
-    /// `fn(dimension, format, 0) -> blocks`.
-    pub blocks: usize,
-    /// `d3dx_format_bits_per_element_q(format)`.
-    pub bits: usize,
-    /// `fn(&block) -> getter` and `fn(item, getter)`.
-    pub getter: usize,
-    pub set_getter: usize,
-    /// `tex_readback_copy_wanted_q(attributes, flags)`.
-    pub copy_wanted: usize,
-    /// `xmem_new16(size)`.
-    pub new16: usize,
-    /// `fn(&item.desc) -> bytes`.
-    pub plain_size: usize,
 }
 
 /// The title's shared tables of views, one per global shader block and
@@ -1485,24 +1328,6 @@ const HOOKS: &[Hooks] = &[Hooks {
             entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55],
             rip_relative: &[],
         },
-        graphics_root_view: Function {
-            rva: 0x4F8_0240,
-            // Three pushes and the frame's allocation.
-            entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20],
-            rip_relative: &[],
-        },
-        compute_root_view: Function {
-            rva: 0x248_FF90,
-            // The load of window A's base, RIP-relative.
-            entry: &[0x4C, 0x8B, 0x0D, 0x29, 0xDB, 0x98, 0x07],
-            rip_relative: &[3],
-        },
-        bvh_geometry: Function {
-            rva: 0x4EE_0430,
-            // Three pushes.
-            entry: &[0x41, 0x57, 0x41, 0x56, 0x56],
-            rip_relative: &[],
-        },
         uav_alias: Function {
             rva: 0x06E_B570,
             // Four pushes.
@@ -1587,39 +1412,33 @@ const HOOKS: &[Hooks] = &[Hooks {
                 old: &[0x48, 0x8B, 0x50, 0x18],
                 new: &[0x48, 0x8B, 0x50, 0x38],
             },
+            // xmem_bvh_title_geometry_from_drawable_q: the vertex buffer, the
+            // index buffer, the buffer of packed indices.
+            Load {
+                rva: 0x4EE_0493,
+                old: &[0x4D, 0x8B, 0x5F, 0x18],
+                new: &[0x4D, 0x8B, 0x5F, 0x38],
+            },
+            Load {
+                rva: 0x4EE_053D,
+                old: &[0x48, 0x8B, 0x42, 0x18],
+                new: &[0x48, 0x8B, 0x42, 0x38],
+            },
+            Load {
+                rva: 0x4EE_04F4,
+                old: &[0x48, 0x8B, 0x40, 0x18],
+                new: &[0x48, 0x8B, 0x40, 0x38],
+            },
+            // tex_lock, of a buffer with no resource object: the memory for
+            // the card's address.
+            Load {
+                rva: 0x512_16D6,
+                old: &[0x49, 0x8B, 0x42, 0x38],
+                new: &[0x49, 0x8B, 0x42, 0x18],
+            },
         ],
-        calls: PiecesCalls {
-            alloc_gpu_memory: 0x247_4690,
-            free_gpu_memory: 0x010_86B0,
-            wants_d3d_resource: 0x55A_C2B0,
-            check_hresult: 0x4E9_B660,
-            view_pool_alloc: 0x006_DE60,
-            transient_page_release: 0x4DA_9F50,
-            plane_layout: 0x512_1980,
-            bits_per_element: 0x4D9_F3C0,
-            new_rw: 0x06E_BAA0,
-            alias_make_views: 0x06E_B6B0,
-            alias_views_release: 0x119_0230,
-            buffer_release: 0x4FA_F600,
-        },
-        globals: PiecesGlobals {
-            device: 0x75D_F048,
-            device_main: 0x875_9D00,
-            resource_iid: 0x63F_A690,
-            buffer_desc: 0x615_C080,
-            window_a: 0x9E1_DAC0,
-            window_size: 0x9E1_DAC8,
-            window_b: 0x9E1_DAD0,
-            placed_vtable: 0x61E_0350,
-            vertex_vtable: 0x65F_6FB0,
-        },
-        graphics_address_at: 0xDA40,
-        graphics_size_at: 0xDA60,
-        graphics_dirty_at: 0x24,
-        graphics_page_at: 0x4_7A00,
-        compute_address_at: 0xDAC0,
-        compute_size_at: 0xDAE0,
-        compute_dirty_at: 0x1_252C,
+        placed_vtable: 0x61E_0350,
+        vertex_vtable: 0x65F_6FB0,
     }),
     streamed: Some(StreamedChunks {
         place: Function {
@@ -1687,22 +1506,6 @@ const HOOKS: &[Hooks] = &[Hooks {
             rva: 0x4FF_D920,
             entry: &[0x41, 0x56, 0x56, 0x57, 0x53],
             rip_relative: &[],
-        },
-        // Six pushes (r15, r14, rsi, rdi, rbp, rbx).
-        readback_dest: Function {
-            rva: 0x97_99E0,
-            entry: &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53],
-            rip_relative: &[],
-        },
-        readback_calls: ReadbackCalls {
-            substitute: 0x248_4B20,
-            blocks: 0x515_1F10,
-            bits: 0x4D9_F3C0,
-            getter: 0x97_9BC0,
-            set_getter: 0x19_C380,
-            copy_wanted: 0x4F6_68F0,
-            new16: 0x4F9_7130,
-            plain_size: 0x97_9820,
         },
         lock: 0x71B_FAD8,
         lock_fn: 0x4B40,
@@ -2115,23 +1918,27 @@ const HOOKS: &[Hooks] = &[Hooks {
         set_slot: 0x40,
     }),
     copy_back: Some(CopyBack {
-        // push rsi, rdi, rbx; sub rsp, 20h.
-        view_init: Function {
-            rva: 0x1FE_2E30,
-            entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20],
-            rip_relative: &[],
+        region_maps: [
+            CallSite {
+                rva: 0x1FE_2EC5,
+                bytes: [0xE8, 0x76, 0xFA, 0xFE, 0x02],
+            },
+            CallSite {
+                rva: 0x4F4_1A04,
+                bytes: [0xE8, 0x37, 0x0F, 0x09, 0x00],
+            },
+            CallSite {
+                rva: 0x4F4_1A20,
+                bytes: [0xE8, 0x1B, 0x0F, 0x09, 0x00],
+            },
+        ],
+        water_target: CallSite {
+            rva: 0x291_347B,
+            bytes: [0xE8, 0xC0, 0xF4, 0x6B, 0x02],
         },
-        // push r15, r14, rsi, rdi, rbp, rbx.
-        views_setup: Function {
-            rva: 0x4F4_1850,
-            entry: &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53],
-            rip_relative: &[],
-        },
-        // push rsi, rdi; sub rsp, 38h.
-        target_create: Function {
-            rva: 0x291_3410,
-            entry: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38],
-            rip_relative: &[],
+        query_read: CallSite {
+            rva: 0x149_1356,
+            bytes: [0xE8, 0xE5, 0x15, 0xB4, 0x03],
         },
         // sub rsp, 28h; movsxd rax, [rip+disp] (never run again: its
         // displacement needs no fixing).
@@ -2143,49 +1950,27 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[],
         },
         // push rsi, rdi, rbx; sub rsp, 30h.
-        copy_from_texture: Function {
-            rva: 0x97_9650,
-            entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30],
-            rip_relative: &[],
-        },
-        // push rsi; sub rsp, 20h.
-        free_copy_dest: Function {
-            rva: 0x1F7_9130,
-            entry: &[0x56, 0x48, 0x83, 0xEC, 0x20],
-            rip_relative: &[],
-        },
-        // push rsi, rdi, rbx; sub rsp, 30h.
         query_item_create: Function {
             rva: 0x292_60E0,
             entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30],
             rip_relative: &[],
         },
-        query_read: CallSite {
-            rva: 0x149_1356,
-            bytes: [0xE8, 0xE5, 0x15, 0xB4, 0x03],
+        // push r15, r14, rsi, rdi, rbp, rbx.
+        item_destination: Function {
+            rva: 0x97_99E0,
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53],
+            rip_relative: &[],
         },
-        calls: CopyBackCalls {
-            bits_per_element: 0x4D9_F3C0,
-            thread_id: 0x63F0,
-            uav_target_create: 0x291_34E0,
-            uav_target_create_square: 0x291_34B0,
-            query_item_buffer: 0x1FB_66C0,
-            fill_watersystemheightmap: 0xB_4760,
-            fill_heightmap_bc7: 0xB_46E0,
-            fill_rgba8_256x128: 0xB_4670,
-            gpu_address: 0x4EC_C8F0,
-            cmdlist_begin: 0x18_8430,
-            free: 0x4D9_C130,
+        // je, then a no-op of its two bytes.
+        item_copies: Load {
+            rva: 0x97_9B38,
+            old: &[0x74, 0x12],
+            new: &[0x66, 0x90],
         },
-        globals: CopyBackGlobals {
-            region_map_layout: 0x7EC_8940,
-            views: [0x7ED_03D0, 0x7EC_8950, 0x7ED_0410],
-            query_sampler: 0x7EC_8678,
-            query_scale: 0xA91_D740,
-            context_list: 0x1_27C8,
-            context_begin: 0x1_2780,
-            tls_thread_id: 0x1438,
-            tls_thread_id_set: 0x1440,
+        item_layout: 0x97_9BC0,
+        item_free: CallSite {
+            rva: 0x1F7_914A,
+            bytes: [0xE8, 0xE1, 0x2F, 0xE2, 0x02],
         },
         // push r15, r14, r13, r12.
         region_sample: Function {

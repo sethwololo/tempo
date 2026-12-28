@@ -37,8 +37,8 @@ enum Root {
     /// A descriptor table's first descriptor (an address in a heap).
     Table(u64),
     Constants(Vec<u32>),
-    /// A root view's GPU address, and the size the engine's setter stored
-    /// for it right before the bind (`crate::rootsize`; 0: none).
+    /// A root view's GPU address, and the size the engine has for it
+    /// (`crate::rootsize`; 0: none).
     View(u64, u64),
 }
 
@@ -2144,7 +2144,7 @@ pub(crate) fn is_promoted(slot: u8) -> bool {
 /// shortcut: a root view has no size; constant buffers are taken as 64 KiB
 /// (cut at their buffer's end).
 ///
-/// `size`: what the engine's setter stored for the view (0: nothing).
+/// `size`: what the engine has for the view (0: nothing).
 fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Option<u64> {
     let _part = crate::tparts::part(crate::tparts::ROOT_VIEW);
     // A root view at a null address: a buffer of zeros, what a null view
@@ -2397,7 +2397,7 @@ fn view_bias(
 }
 
 /// Brings a root shader resource view at `address` in `shadow` up to date
-/// for a draw: with a `size` from the engine's setter (`crate::rootsize`)
+/// for a draw: with a `size` of the engine's (`crate::rootsize`)
 /// that many bytes, copied whole at submission with nothing asked of the
 /// guards (`Shadow::refresh_exact`); without one `len` bytes from there,
 /// as root views always were. Counted either way (diagnostics).
@@ -6091,7 +6091,7 @@ impl State {
 
     /// Diagnostics: the unordered access views the bound pipeline's stages
     /// name, into `keys`: root views by the title's address and the size
-    /// its setter stored (4 bytes when none), the first view of each table
+    /// the engine has (4 bytes when none), the first view of each table
     /// entry the program reads as unordered access (buffers by the range
     /// they view, textures by resource); the layer's own slots and the views
     /// a program picks from the heap by index are not seen. Whether a stage

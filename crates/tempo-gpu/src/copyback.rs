@@ -8,8 +8,8 @@
 //! host, so the texture's title memory holds what it held before; nothing
 //! is landed there. The title reaches a buffer two ways:
 //! - by address: the water's targets and the readback items over a texture
-//!   the card writes, where the title took the texture's own memory (the
-//!   front end replaces those functions);
+//!   the card writes, where the title asks for the texture's own memory
+//!   (the front end answers its calls: `apps/tempo` `copyback.rs`);
 //! - by a read Map ([`mapped`]): the textures the title Maps with a read
 //!   lock (the exposure value targets, the trail map's byte grids, the 1k
 //!   block), whose Map is answered with the buffer's address in place of

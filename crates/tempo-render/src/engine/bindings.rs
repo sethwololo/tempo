@@ -154,11 +154,13 @@ struct RecordPlaces {
     written: usize,
 }
 
-/// Where the values are, in the context: ready tables, constants, the addresses of root views.
+/// Where the values are, in the context: ready tables, constants, the addresses of root views, and
+/// the bytes of those that are read (eight a view, as the addresses).
 struct ValuePlaces {
     ready: usize,
     constants: usize,
     read: usize,
+    sizes: usize,
     written: usize,
 }
 
@@ -184,17 +186,35 @@ impl Pipe {
             Pipe::Dispatches => (0x3_2160, 0x4_75A0),
             Pipe::Async => (0x3_1CE0, 0x4_7120),
         };
-        let (read, written) = match self {
-            Pipe::Draws => (0xDA40, 0xDA80),
-            Pipe::Dispatches | Pipe::Async => (0xDAC0, 0xDB00),
+        let (read, sizes, written) = match self {
+            Pipe::Draws => (0xDA40, 0xDA60, 0xDA80),
+            Pipe::Dispatches | Pipe::Async => (0xDAC0, 0xDAE0, 0xDB00),
         };
         ValuePlaces {
             ready,
             constants,
             read,
+            sizes,
             written,
         }
     }
+}
+
+/// A root view as a context has it, for a root parameter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RootView {
+    pub param: u8,
+    /// 0 for none.
+    pub address: u64,
+    /// Its bytes, 0 where the engine keeps no count of them.
+    pub size: u64,
+}
+
+/// The address and the bytes of the first root view that is read, as `context` has them for the work
+/// of `pipe`: the only one the engine sets.
+pub fn first_read(context: Context, pipe: Pipe) -> (u64, u64) {
+    let places = pipe.values();
+    (context.get(places.read), context.get(places.sizes))
 }
 
 /// What the programs of a pipe take, and where a context has it.
@@ -282,19 +302,22 @@ impl Bindings {
         }
     }
 
-    /// The root views of a run ([`Self::read`], [`Self::written`]): the root parameter and the
-    /// address of each, 0 for none.
-    pub fn root_views(&self, written: bool) -> impl Iterator<Item = (u8, u64)> {
+    /// The root views of a run ([`Self::read`], [`Self::written`]).
+    pub fn root_views(&self, written: bool) -> impl Iterator<Item = RootView> {
         let values = self.pipe.values();
-        let (run, place) = if written {
-            (self.written, values.written)
+        let (run, place, sizes) = if written {
+            (self.written, values.written, None)
         } else {
-            (self.read, values.read)
+            (self.read, values.read, Some(values.sizes))
         };
         let context = self.context;
         (0..run.count).map(move |i| {
-            let address = context.get(place + 8 * usize::from(i));
-            (run.first.wrapping_add(i), address)
+            let at = 8 * usize::from(i);
+            RootView {
+                param: run.first.wrapping_add(i),
+                address: context.get(place + at),
+                size: sizes.map_or(0, |sizes| context.get(sizes + at)),
+            }
         })
     }
 
@@ -402,6 +425,7 @@ mod tests {
             .with(0x3_2160 + 8, 0xABCDusize)
             .with(0x4_7A48, [1u32, 2, 3, 4])
             .with(0xDA40, [0x1000u64, 0])
+            .with(0xDA60, [0x40u64, 0])
             .with(0xDA80, 0x2000u64);
         let bindings = Bindings::of(made.context(), Pipe::Draws).unwrap();
         let tables: Vec<_> = bindings.tables().map(|(i, _, param)| (i, param)).collect();
@@ -413,7 +437,19 @@ mod tests {
         let views = [8, 9, 10, 11].map(|p| bindings.root_view(p).map(|a| a.0));
         assert_eq!(views, [Some(0x1000), None, Some(0x2000), None]);
         let runs = [false, true].map(|w| bindings.root_views(w).collect::<Vec<_>>());
-        assert_eq!(runs, [vec![(8, 0x1000), (9, 0)], vec![(10, 0x2000)]]);
+        let view = |param, address, size| RootView {
+            param,
+            address,
+            size,
+        };
+        assert_eq!(
+            runs,
+            [
+                vec![view(8, 0x1000, 0x40), view(9, 0, 0)],
+                vec![view(10, 0x2000, 0)]
+            ]
+        );
+        assert_eq!(first_read(made.context(), Pipe::Draws), (0x1000, 0x40));
         assert_eq!(Bindings::of(made.context(), Pipe::Async), None);
     }
 

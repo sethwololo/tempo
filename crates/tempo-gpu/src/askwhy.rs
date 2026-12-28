@@ -33,7 +33,7 @@
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
 pub(crate) enum Who {
-    /// A root shader resource view the engine's setter gave a size.
+    /// A root shader resource view the engine told a size of.
     RootSrvSized,
     /// A root shader resource view without one.
     RootSrv,

@@ -119,7 +119,7 @@ pub(crate) fn observing() -> bool {
     tempo_switch::flag!("TEMPO_WRITERS")
 }
 static VIEWS: Mutex<Option<HashMap<([u64; DEPTH], u8), Seen>>> = Mutex::new(None);
-/// Those of them the engine's setters gave no size for (`crate::rootsize`).
+/// Those of them bound with no size of the engine's (`crate::rootsize`).
 static SIZELESS: Mutex<Option<HashMap<([u64; DEPTH], u8), Seen>>> = Mutex::new(None);
 
 /// A guard fault at `at`, from the faulting thread's `context`: unwinds the
@@ -248,9 +248,9 @@ fn object_words(object: Option<Option<&'static str>>) -> String {
 }
 
 /// The title bound a root view at `address` (`compute`, root `slot`): the
-/// title's frames above ours. `sizeless`: the hooks in the engine's setters
-/// are in and none of them stored a size for this address, so the chain
-/// leads to a setter not hooked yet. With [`observing`] only: the walk
+/// title's frames above ours. `sizeless`: the engine told no size for
+/// it, so the chain leads to a bind that does not come through the engine's
+/// functions the front end stands before. With [`observing`] only: the walk
 /// up the stack is made at every bind.
 pub(crate) fn view(compute: bool, slot: u32, address: u64, sizeless: bool) {
     if !observing() {

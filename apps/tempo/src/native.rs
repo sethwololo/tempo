@@ -4,12 +4,15 @@
 //! The engine's write each table of views into memory and have the console's list bind it. Ours
 //! read what the engine's context has bound (`tempo_render::engine`) and hand it to the list's
 //! notes as the host wants it (`tempo_gpu::native`): no table is written, and none read back. Work
-//! that wants more than that is left to the engine's own function.
+//! that wants more than that is left to the engine's own function, and so is all of it where the
+//! option is off: that function binds a root view by its address alone, so the layer is told the
+//! view's size beside it, which the context has (`tempo_gpu::rootsize`).
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tempo_gpu::native::{self, Answer, Table, Work, check};
+use tempo_gpu::rootsize;
 use tempo_render::engine::bindings::{self, Bindings, Line, Shows};
 use tempo_render::engine::block::Block;
 use tempo_render::engine::calls::Engine;
@@ -20,13 +23,10 @@ use tempo_render::engine::functions::{BUILD, DISPATCH_ARGUMENTS, DRAW_ARGUMENTS}
 static ORIGINALS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 static ENGINE: OnceLock<Engine> = OnceLock::new();
 
-/// Puts ours in place in the image at `base`, unless `TEMPO_NATIVE` turns it off. Which card draws
-/// is not known yet: on one that has it off by default, ours leave each call to the engine's.
-/// Another build keeps the layer whole. Call before the title runs.
+/// Puts ours in place in the image at `base`. Where the option is off, ours leave each call to the
+/// engine's (which card draws is not known yet). Another build keeps the layer whole. Call before
+/// the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
-    if !native::may_be_on() {
-        return;
-    }
     if blake3_hex != BUILD {
         tracing::warn!("native recording: not for this build of the title; the layer draws");
         return;
@@ -59,7 +59,7 @@ pub fn install(blake3_hex: &str, base: usize) {
 
 /// In place of the engine's function for a draw's arguments, `fn(context, raised bits)`.
 extern "system" fn draw_arguments(context: usize, raised: u64) {
-    let again = match ENGINE.get() {
+    let again = match ENGINE.get().filter(|_| !native::stays_off()) {
         // SAFETY: the engine calls this with a context of its own, on the thread that records there.
         Some(engine) => match unsafe { of_draw(engine, Context::new(context), raised) } {
             (Answer::Done, list) if check::on() => {
@@ -74,13 +74,23 @@ extern "system" fn draw_arguments(context: usize, raised: u64) {
     engines_draw(context, raised, again);
 }
 
+/// Runs `original`, the engine's own function that binds the arguments of the work of `pipe` in
+/// `context`, one of the engine's: the layer is told the size of the root view it may bind.
+fn engines(context: usize, pipe: Pipe, original: impl FnOnce()) {
+    // SAFETY: the engine calls these functions with a context of its own, on the thread that
+    // records there.
+    let (address, size) = bindings::first_read(unsafe { Context::new(context) }, pipe);
+    rootsize::told(pipe != Pipe::Draws, address, size, original);
+}
+
 /// The engine's own function for a draw's arguments; `all`: it binds every table again.
 fn engines_draw(context: usize, raised: u64, all: bool) {
     let tables = (0..native::TABLES).fold(0, |all, i| all | bits::table(i));
     // SAFETY: the function as it was, with its own arguments.
     let original: extern "system" fn(usize, u64) =
         unsafe { std::mem::transmute(ORIGINALS[0].load(Ordering::Acquire)) };
-    original(context, raised | if all { tables } else { 0 });
+    let raised = raised | if all { tables } else { 0 };
+    engines(context, Pipe::Draws, || original(context, raised));
 }
 
 /// In place of the engine's functions for a dispatch's arguments, `fn(context)`.
@@ -98,7 +108,8 @@ fn of_dispatch(context: usize, pipe: Pipe, original: &AtomicUsize) {
     // SAFETY: the function as it was, with its own argument.
     let original: extern "system" fn(usize) =
         unsafe { std::mem::transmute(original.load(Ordering::Acquire)) };
-    let Some(engine) = ENGINE.get() else {
+    let original = |context| engines(context, pipe, || original(context));
+    let Some(engine) = ENGINE.get().filter(|_| !native::stays_off()) else {
         return original(context);
     };
     // SAFETY: the engine calls this with a context of its own, on the thread that records there.
@@ -182,8 +193,8 @@ unsafe fn of_draw(engine: &Engine, context: Context, raised: u64) -> (Answer, us
         (Bindings::written_raised(raised), true),
     ] {
         if raised {
-            for (param, address) in bindings.root_views(written) {
-                native::view(list, false, param, address, written);
+            for view in bindings.root_views(written) {
+                native::view(list, false, view.param, view.address, view.size);
             }
         }
     }

@@ -10,9 +10,10 @@
 //! level in the console's plain layout, whose rows are aligned to 256 bytes
 //! as a copy's rows into a buffer are, so the title's readers find each
 //! texel in a copy of the level into a buffer where they looked for it in
-//! the texture's memory. The front end replaces those functions whole and
-//! retargets the query step's one call; each asks here for the texture's
-//! buffer by its resource object ([`texture_buffer`]).
+//! the texture's memory. The front end takes the one call by which each of
+//! those functions asks for the address (`apps/tempo` `copyback.rs`), and
+//! asks here for the texture's buffer by its resource object
+//! ([`texture_buffer`]).
 //!
 //! **By a read Map** ([`Case::ReadMap`], `super::mapped`): the textures the
 //! title Maps with a read lock and reads on the CPU (the exposure value
@@ -51,8 +52,9 @@
 //! frames after their request, through the item's source (+0x18) and
 //! getter (+0x38). Such an item gets a buffer of the item's size, rows in
 //! order at the item's row pitch (+0x58), as its copy destination (+0x50)
-//! and source; its copy of the item's level is recorded in the title's
-//! list at the title's `gctx_copy_from_texture_memory_q` ([`item_copy`],
+//! and source. The title then records a copy of the texture's memory to
+//! that destination, as for any item with a copy of its own; the list finds
+//! a block there and records the copy of the item's level ([`item_copy`],
 //! `crate::list::copy_into_block`), the texture's content at that place in
 //! the list, where the console's read in place found its content at the
 //! read.
@@ -571,8 +573,8 @@ pub(super) fn ran(k: &Kept, frame: u64) {
 /// handle), neither depth nor multisampled, that the host renders to or
 /// writes (a target or unordered access flag), or wrote by a copy or
 /// resolve, and has a host copy. Any other (the title's loaded and mip
-/// textures, at handles, which the layer's replacements of rows 32 and 35
-/// give their images; the title's own fallback textures) is the title's.
+/// textures, at handles, `crate::mips`; the title's own fallback textures)
+/// is the title's.
 pub fn card_written(resource: usize) -> bool {
     let this = resource as crate::object::This;
     if !crate::resource::is_resource(this) {

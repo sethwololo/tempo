@@ -91,3 +91,40 @@ colours that is read the same way, did not come up.
 
 Source: measured 2026-12-28 — three of the benchmark's scenes in one run, 3840x2160 with the title's own
 upscaler.
+
+## Textures the card writes: five calls ask for their memory, and an item says where to read
+
+One function of the title's (+0x4fd2940) gives the processor's address of a texture's memory. For
+textures the card writes it is called in five places, all of the water's: the ocean's region maps
+(three), the targets of the simulation around the player, and the targets of the height queries. What
+the title does with the address is read texels there, by an object that says where each lies. These
+textures all have one level, in plain rows of a multiple of 256 bytes, so a copy of the level in a
+buffer reads the same. A target of the simulation forgets the address when the title releases it.
+
+Any other reading is an item: its size, a layout, and where to read, with a copy's destination if the
+title wants one. The title then records a copy of the texture's memory to that destination, whatever it
+is. It wants one only when the pager's two windows are two; here they are at one address, so its test of
+that is taken out and the rest of its choice stands. An item over a texture the card writes gets a block
+of the layer's as its destination, and a plain layout, which the title makes from the item's own
+description with the swizzle mode 0.
+
+Source: observed — the title disassembled at the functions named in `crates/tempo-game/src/hooks.rs`
+(`CopyBack`), and the runs below.
+Used by: `apps/tempo/src/copyback.rs`, `tempo_gpu::copyback::buffers`.
+
+Here too the layer had its own versions, of six functions, and the title's ran against them before they
+went:
+
+| What ran | Times | Different |
+|---|---|---|
+| a height query read | 826,708 | 0 |
+| a query's target made | 32 | 0 |
+| a target of the simulation made | 34 | 0 |
+| a region map's view made | 16 | 0 |
+| an item sized and given where to read | 11 | 0 |
+
+No item over a texture the card writes came up by itself. One was asked for by hand, of a region map of
+the ocean that has a buffer of its own: the title made it, recorded its copy, read it and freed it, and
+its 65,536 texels were those of the map's buffer.
+
+Source: measured 2026-12-28 — as above.

@@ -142,10 +142,10 @@ pub fn on() -> bool {
     }
 }
 
-/// Whether [`on`] may come to be so in this run: the engine's functions are to be detoured.
-pub fn may_be_on() -> bool {
-    !cfg!(feature = "diagnostics")
-        && (!told() || alternated() || tempo_switch::flag!("TEMPO_NATIVE"))
+/// Whether it is off and stays so in this run: the engine's functions are all there is to run.
+#[inline]
+pub fn stays_off() -> bool {
+    !on() && (cfg!(feature = "diagnostics") || !alternated())
 }
 
 /// It is played and measured on NVIDIA's cards alone so far.
@@ -160,7 +160,8 @@ fn told() -> bool {
 }
 
 fn alternated() -> bool {
-    std::env::var("TEMPO_AB").is_ok_and(|v| v.contains("TEMPO_NATIVE"))
+    static ALTERNATED: OnceLock<bool> = OnceLock::new();
+    *ALTERNATED.get_or_init(|| std::env::var("TEMPO_AB").is_ok_and(|v| v.contains("TEMPO_NATIVE")))
 }
 
 /// An entry of a table that a pipeline's programs read.
@@ -1090,9 +1091,9 @@ pub fn constants(list: usize, compute: bool, param: u8, values: &[u32]) {
     crate::list::root_constants(list as This, compute, param.into(), values);
 }
 
-/// A root view at the title's address `address`, read or `written`.
-pub fn view(list: usize, compute: bool, param: u8, address: u64, written: bool) {
-    crate::list::root_view(list as This, compute, param.into(), address, written);
+/// A root view at the title's address `address`, of `size` bytes (0: the engine has no count of them).
+pub fn view(list: usize, compute: bool, param: u8, address: u64, size: u64) {
+    crate::list::root_view(list as This, compute, param.into(), address, size);
 }
 
 /// Behind the report of the card's time (`TEMPO_CARD_TIMES`), over `frames` frames.

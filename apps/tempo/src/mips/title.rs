@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use tempo_game::hooks::CallSite;
 
 use super::layer;
+pub(super) use crate::title::{call1, call2, call3, get, put};
 
 /// The table of the build and where the image is.
 pub(super) struct At {
@@ -20,48 +21,6 @@ pub(super) fn at() -> &'static At {
 
 /// The bits of an entry's first word that hold its texinfo.
 const TEXINFO: u64 = 0x1FFF_FFFF_FFFF_FFF8;
-
-/// A value of `T` at `at` (title memory, any alignment).
-///
-/// # Safety
-/// `at` is readable for `T`.
-pub(super) unsafe fn get<T: Copy>(at: usize) -> T {
-    // SAFETY: by the caller.
-    unsafe { (at as *const T).read_unaligned() }
-}
-
-/// # Safety
-/// `at` is writable for `T`.
-pub(super) unsafe fn put<T>(at: usize, value: T) {
-    // SAFETY: by the caller.
-    unsafe { (at as *mut T).write_unaligned(value) }
-}
-
-/// Calls the title's function at `f`. A full register an argument.
-///
-/// # Safety
-/// `f` is a function of the title's of one argument, right for it.
-pub(super) unsafe fn call1(f: usize, a: u64) -> u64 {
-    // SAFETY: by the caller.
-    let f: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(f) };
-    f(a)
-}
-
-/// # Safety
-/// As [`call1`], of two.
-pub(super) unsafe fn call2(f: usize, a: u64, b: u64) -> u64 {
-    // SAFETY: by the caller.
-    let f: extern "system" fn(u64, u64) -> u64 = unsafe { std::mem::transmute(f) };
-    f(a, b)
-}
-
-/// # Safety
-/// As [`call1`], of three.
-pub(super) unsafe fn call3(f: usize, a: u64, b: u64, c: u64) -> u64 {
-    // SAFETY: by the caller.
-    let f: extern "system" fn(u64, u64, u64) -> u64 = unsafe { std::mem::transmute(f) };
-    f(a, b, c)
-}
 
 impl At {
     /// The address of what is at `rva` of the image.

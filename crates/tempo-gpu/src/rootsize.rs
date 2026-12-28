@@ -3,36 +3,26 @@
 //! The title binds a root view by address alone, so a view is taken as all
 //! that is left of its buffer (`crate::draw`: `root_srv`, `root_uav`,
 //! `root_view`), and all of that is brought up to date for every draw. The
-//! engine knows the size: its setters store it beside the address before
-//! the bind. The front end replaces those setters (`apps/tempo`
-//! `pieces.rs`) and passes on what each stores ([`learned`]): the address
-//! as it will be bound, the size, and whether it is the compute setter or
-//! the graphics one.
+//! engine knows the size: it keeps it in its context beside the address,
+//! and leaves it out only when it binds.
 //!
-//! **Carried, not looked up.** What a setter stored is kept for the thread
-//! that ran it and for its kind (compute or graphics), and the next root
-//! shader resource view bind of that kind on that thread takes it if it
-//! binds that very address, in the same frame or the next ([`bound`]); it
-//! is then used up. The size travels with the bound root
-//! (`crate::draw::Root::View`) to every draw or dispatch that uses it. An
-//! address-to-size map, as this module first kept, gave sizes to binds the
-//! setters never saw: the structure builder's compute binds (pulls1: 74 of
-//! its 620 slot 7 binds a frame) matched an address some other view of
-//! some other size once had. The binds are counted both ways in the report
-//! (diagnostics). What is left to chance: code of the title other than the
-//! engine's view setup binding, on the same thread, the same address
-//! between the setter and the engine's own bind; it would take the
-//! engine's size.
+//! Three functions of the engine's bind the root views of its contexts, and
+//! nothing else reads the addresses to do it. All three come to the front
+//! end first (`apps/tempo` `native.rs`), which reads the size there: with
+//! the native recording it binds the view itself, with its size; else the
+//! engine's function runs inside [`told`], and the bind it makes of that
+//! address on that thread takes the size ([`bound`]). It travels with the
+//! bound root (`crate::draw::Root::View`) to every draw or dispatch that
+//! uses it.
 //!
 //! **What it is used for.** A root shader resource view with a size is
 //! brought up to date for exactly that many bytes, copied whole from title
 //! memory with nothing asked of the guards or the write watch
 //! (`crate::host`'s `Step::Exact`, `Shadow::take_exact`); the view itself
-//! still runs to the copy's end. Without a size (no setter ran for it,
-//! another address, a bind on another thread, an unordered access view, a
-//! constant buffer, a build without the hooks) the view is brought up to
-//! date as before, all that is left of its buffer, and counted as a
-//! fallback (diagnostics). With submissions sent ahead the checks of what
+//! still runs to the copy's end. Without a size (a bind of other code's, an
+//! unordered access view, a constant buffer) the view is brought up to date
+//! as before, all that is left of its buffer, and counted as a fallback
+//! (diagnostics). With submissions sent ahead the checks of what
 //! flights in the air may write take the exact ranges as reads of title
 //! memory, as they take plain refreshes (`crate::host`: `blocked_by_steps`,
 //! `stale_under_flights`); they are never done on the card behind the
@@ -56,33 +46,17 @@
 
 use std::cell::Cell;
 #[cfg(feature = "diagnostics")]
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 #[cfg(feature = "diagnostics")]
 use std::sync::Mutex;
-#[cfg(feature = "diagnostics")]
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-static HOOKED: AtomicBool = AtomicBool::new(false);
-/// Diagnostics: sizes by address, the last one stored for each: only to
-/// count the binds the old rule would have given a size and the carried
-/// one does not.
-#[cfg(feature = "diagnostics")]
-static SIZES: Mutex<Option<HashMap<u64, u64>>> = Mutex::new(None);
-#[cfg(feature = "diagnostics")]
-static LEARNED: AtomicU64 = AtomicU64::new(0);
-/// Diagnostics: sizes stored by a setter and never taken by a bind
-/// (another stored over them first).
-#[cfg(feature = "diagnostics")]
-static UNCONSUMED: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "diagnostics")]
 static TALLY: Mutex<Option<Tally>> = Mutex::new(None);
 
 thread_local! {
-    /// What the setters of each kind (graphics, compute) last stored on
-    /// this thread and no bind has taken yet: (address, size, frame);
-    /// address 0 for none.
-    static SET: [Cell<(u64, u64, u64)>; 2] = const { [Cell::new((0, 0, 0)), Cell::new((0, 0, 0))] };
+    /// The view the engine's function that runs on this thread is to bind
+    /// ([`told`]): whether for dispatches, its address (0: none) and size.
+    static TOLD: Cell<(bool, u64, u64)> = const { Cell::new((false, 0, 0)) };
 }
 
 #[cfg(feature = "diagnostics")]
@@ -110,9 +84,6 @@ struct Binds {
     sized: u64,
     unknown: u64,
     null: u64,
-    /// Of `unknown`, those the old rule (any size ever stored for the
-    /// address) would have given a size.
-    by_address: u64,
 }
 
 /// Views made ready for a draw or a dispatch.
@@ -131,69 +102,24 @@ struct Uses {
     unknown_taken: u64,
 }
 
-/// The setters are replaced: binds take the sizes they store from here on
-/// (and binds and uses are counted, diagnostics).
-pub fn hooked() {
-    HOOKED.store(true, Relaxed);
-}
-
-/// Whether the setters are replaced.
-#[cfg(feature = "diagnostics")]
-pub(crate) fn is_hooked() -> bool {
-    HOOKED.load(Relaxed)
-}
-
-/// A setter of the compute kind (`compute`) or the graphics one stored
-/// `address` for a bind to come on this thread, with the view's `size` in
-/// bytes.
-pub fn learned(compute: bool, address: u64, size: u64) {
-    if address == 0 {
-        return;
-    }
-    let frame = crate::frame::current();
-    let before = SET.with(|set| set[usize::from(compute)].replace((address, size, frame)));
-    #[cfg(feature = "diagnostics")]
-    {
-        LEARNED.fetch_add(1, Relaxed);
-        if before.0 != 0 {
-            UNCONSUMED.fetch_add(1, Relaxed);
-        }
-        let mut sizes = SIZES.lock().unwrap_or_else(|e| e.into_inner());
-        sizes.get_or_insert_with(HashMap::new).insert(address, size);
-    }
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = before;
-}
-
-#[cfg(feature = "diagnostics")]
-fn size_of_view(address: u64) -> Option<u64> {
-    let sizes = SIZES.lock().unwrap_or_else(|e| e.into_inner());
-    sizes.as_ref()?.get(&address).copied()
+/// Runs `bind`, the engine's function that binds what a context has for its
+/// draws (or, with `compute`, its dispatches), of which one view that is
+/// read lies at `address` and has `size` bytes.
+pub fn told<R>(compute: bool, address: u64, size: u64, bind: impl FnOnce() -> R) -> R {
+    TOLD.set((compute, address, size));
+    let result = bind();
+    TOLD.set((false, 0, 0));
+    result
 }
 
 /// The title bound a root shader resource view (or, with `uav`, an
 /// unordered access view) at `address` at root parameter `slot`, on this
-/// thread. Returns the size the engine's setter of that kind stored on
-/// this thread for this address in this frame or the last, if one did and
-/// no bind took it yet (it is used up now); never for an unordered access
-/// view. Nothing without the hooks.
+/// thread: its size, if the engine told it ([`told`]). Never for an
+/// unordered access view.
 pub(crate) fn bound(compute: bool, uav: bool, slot: u32, address: u64) -> Option<u64> {
-    if !HOOKED.load(Relaxed) {
-        return None;
-    }
-    let size = if uav || address == 0 {
-        None
-    } else {
-        SET.with(|set| {
-            let entry = &set[usize::from(compute)];
-            let (at, size, frame) = entry.get();
-            (at == address && crate::frame::current().saturating_sub(frame) <= 1).then(|| {
-                entry.set((0, 0, 0));
-                size
-            })
-        })
-        .filter(|&size| size > 0)
-    };
+    let (kind, at, size) = TOLD.get();
+    let size =
+        (!uav && address != 0 && (kind, at) == (compute, address) && size > 0).then_some(size);
     #[cfg(feature = "diagnostics")]
     tally_bind(compute, uav, slot, address, size);
     #[cfg(not(feature = "diagnostics"))]
@@ -204,7 +130,6 @@ pub(crate) fn bound(compute: bool, uav: bool, slot: u32, address: u64) -> Option
 /// Diagnostics: a bind as [`bound`] answered it, counted.
 #[cfg(feature = "diagnostics")]
 fn tally_bind(compute: bool, uav: bool, slot: u32, address: u64, size: Option<u64>) {
-    let by_address = address != 0 && size.is_none() && size_of_view(address).is_some();
     let mut tally = TALLY.lock().unwrap_or_else(|e| e.into_inner());
     let binds = tally
         .get_or_insert_with(Tally::default)
@@ -214,10 +139,7 @@ fn tally_bind(compute: bool, uav: bool, slot: u32, address: u64, size: Option<u6
     match (address, size) {
         (0, _) => binds.null += 1,
         (_, Some(_)) => binds.sized += 1,
-        (_, None) => {
-            binds.unknown += 1;
-            binds.by_address += u64::from(by_address);
-        }
+        (_, None) => binds.unknown += 1,
     }
 }
 
@@ -227,9 +149,6 @@ fn tally_bind(compute: bool, uav: bool, slot: u32, address: u64, size: Option<u6
 /// holds from there on (diagnostics).
 #[cfg(feature = "diagnostics")]
 pub(crate) fn used(uav: bool, address: u64, size: u64, taken: u64, left: u64) {
-    if !HOOKED.load(Relaxed) {
-        return;
-    }
     let mut tally = TALLY.lock().unwrap_or_else(|e| e.into_inner());
     let tally = tally.get_or_insert_with(Tally::default);
     let uses = &mut tally.uses[usize::from(uav)];
@@ -268,37 +187,21 @@ pub(crate) fn taken_exact(ranges: usize, bytes: u64, busy: u64, us: u64) {
 }
 
 /// Logs what was counted since the last report, per frame, and starts
-/// over. Nothing without the hooks (diagnostics).
+/// over (diagnostics).
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report(frames: f64) {
-    if !HOOKED.load(Relaxed) {
-        return;
-    }
-    let held = SIZES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map_or(0, HashMap::len);
     let tally = TALLY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take()
         .unwrap_or_default();
-    tracing::debug!(
-        "  root view sizes: used, sized views by size; {:.0} a frame stored by the engine's setters, {:.1} a frame \
-         stored over before a bind took them; {held} addresses seen",
-        LEARNED.swap(0, Relaxed) as f64 / frames,
-        UNCONSUMED.swap(0, Relaxed) as f64 / frames
-    );
     for ((compute, uav, slot), b) in &tally.binds {
         tracing::debug!(
-            "  root view binds, {} {} slot {slot}: {:.1} a frame with a size carried from the setter on the bind's \
-             thread, {:.1} without ({:.1} of them with a size by address alone), {:.1} null",
+            "  root view binds, {} {} slot {slot}: {:.1} a frame with the engine's size, {:.1} without, {:.1} null",
             if *compute { "compute" } else { "graphics" },
             if *uav { "UAV" } else { "SRV" },
             b.sized as f64 / frames,
             b.unknown as f64 / frames,
-            b.by_address as f64 / frames,
             b.null as f64 / frames
         );
     }

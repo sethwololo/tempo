@@ -734,8 +734,7 @@ pub fn streamed_final(blake3_hex: &str, base: usize) {
 
 /// Where the title keeps what the replacements of its pager read: the
 /// windows' bases and size, the prereserved window and its size (offsets
-/// resolved to addresses), and the functions the readback's destination
-/// calls.
+/// resolved to addresses).
 static PAGER_GLOBALS: std::sync::OnceLock<PagerGlobals> = std::sync::OnceLock::new();
 
 struct PagerGlobals {
@@ -744,8 +743,6 @@ struct PagerGlobals {
     window_b: usize,
     prereserved: usize,
     prereserved_size: usize,
-    readback: tempo_game::hooks::ReadbackCalls,
-    base: usize,
 }
 
 fn pager_globals() -> &'static PagerGlobals {
@@ -861,11 +858,6 @@ pub fn stream_pager(blake3_hex: &str, base: usize, budget: Option<u64>) -> Resul
             p.span_encode,
             pager_span_encode as *const () as usize,
         ),
-        (
-            "xmem_readback_item_alloc_dest_q",
-            p.readback_dest,
-            readback_dest as *const () as usize,
-        ),
     ];
     // SAFETY: the image is mapped at `base`; each entry's bytes are read.
     let differs = replacements
@@ -884,8 +876,6 @@ pub fn stream_pager(blake3_hex: &str, base: usize, budget: Option<u64>) -> Resul
         window_b: base + p.window_b,
         prereserved: base + p.prereserved,
         prereserved_size: base + p.prereserved_size,
-        readback: p.readback_calls,
-        base,
     });
     tempo_hle::pager::install(
         tempo_hle::pager::Title {
@@ -1733,25 +1723,6 @@ extern "system" fn upscaler_mode_picked() -> u32 {
 /// The title's viewport records, as addresses ([`camera_source`]).
 static VIEWPORTS: std::sync::OnceLock<(tempo_game::hooks::Viewports, usize, u32)> =
     std::sync::OnceLock::new();
-
-/// The calling thread's block of the title's static thread-local data.
-/// The title's code reads it as slot 0 of the thread's TLS array (it was
-/// built as the process's executable); the loader maps the title as a
-/// library with a TLS index of its own and redirects those loads
-/// (`tempo_loader::title_tls_index`), so code of ours that does what a
-/// title function does takes the block from that index. Slot 0 is another
-/// module's block: a write at a title offset there lands past its end, in
-/// whatever the heap put behind it.
-pub(crate) fn title_tls_block() -> usize {
-    let array: usize;
-    // SAFETY: reads the TEB's pointer to the calling thread's TLS array.
-    unsafe {
-        std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags))
-    };
-    let index = tempo_loader::title_tls_index().unwrap_or(0) as usize;
-    // SAFETY: the array has a slot for every TLS index of the process.
-    unsafe { ((array + index * 8) as *const usize).read() }
-}
 
 /// The camera of the frame the calling thread draws, from the title's
 /// viewport record: the one `pass_postfx_chain_q` takes its upscaler's
