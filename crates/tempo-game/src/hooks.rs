@@ -367,6 +367,24 @@ pub struct RangeAllocator {
     pub is_free_node_head: Load,
 }
 
+/// The two slots in which the title hands a frame's audio commands to its mixer
+/// (docs/notes/audio-slots.md, `apps/tempo` `audio_slots.rs`).
+#[derive(Debug, Clone, Copy)]
+pub struct AudioSlots {
+    /// The frame's wait for the slot it fills next: `(client)`.
+    pub wait: Function,
+    /// The mixer's taking of every client's full slots, once a mix: `(mixer)`.
+    pub take: Function,
+    /// Offset in the image of the address of the clients' table.
+    pub clients: usize,
+    /// `(walk) -> command`, the next of a slot's commands or null.
+    pub next_command: usize,
+    /// `(mixer, command)`.
+    pub run_command: usize,
+    /// `(semaphore, count)`.
+    pub release: usize,
+}
+
 /// The title's pick of its upscaler (`TEMPO_UPSCALER`, `tempo_gpu::dlss`).
 #[derive(Debug, Clone, Copy)]
 pub struct UpscalerMode {
@@ -1367,6 +1385,7 @@ pub struct Hooks {
     /// Upstream PR #466: the title's 16-bit range allocator: its slot ensure under the
     /// allocator's own lock and its free-node check made to reject the -1 link (issue #395).
     pub range_allocator: Option<RangeAllocator>,
+    pub audio_slots: Option<AudioSlots>,
     /// More recording threads than the build's five (`crate::subrender`).
     pub subrender: Option<&'static crate::subrender::Subrender>,
     pub viewports: Option<Viewports>,
@@ -1937,6 +1956,26 @@ const HOOKS: &[Hooks] = &[Hooks {
     }),
     subrender: Some(&crate::subrender::SUBRENDER),
     // Upstream PR #466 (issue #395). push rsi, rdi, rbp, rbx; sub rsp, 28h; mov ebp, [r8+4]; mov rdi, r8.
+    audio_slots: Some(AudioSlots {
+        // The frame's allocation, and a compare of the mixer's address with null.
+        wait: Function {
+            rva: 0x3A_80B0,
+            entry: &[
+                0x48, 0x83, 0xEC, 0x28, 0x48, 0x83, 0x3D, 0xCC, 0xBF, 0x57, 0x0A, 0x00,
+            ],
+            rip_relative: &[7],
+        },
+        // Five pushes.
+        take: Function {
+            rva: 0x43A_6B40,
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53],
+            rip_relative: &[],
+        },
+        clients: 0x9AE_9950,
+        next_command: 0x55C_BE40,
+        run_command: 0x4EE_D290,
+        release: 0x4DA_A220,
+    }),
     range_allocator: Some(RangeAllocator {
         slot_ensure: Function {
             rva: 0xBC_0380,

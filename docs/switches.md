@@ -298,6 +298,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_OCCLUSION=0` | On by default on a processor with AVX-512: the title's software occlusion runs in 512-bit vectors, with the same results (`apps/tempo/src/occlusion.rs`, `docs/notes/occlusion.md`). `0`: the title's own functions. |
 | `TEMPO_JOB_LOOK=0` / `=1` | One of the title's job workers that finds no job sleeps at once, or looks on for `TEMPO_JOB_LOOK_US` (30) microseconds first, `TEMPO_JOB_LOOK_MOST` (all) of them at the same time (`apps/tempo/src/jobs.rs`). Unset, it looks on where the process has 12 logical processors or more: the mean frame is shorter with 12 and 16 of them (0.33 and 0.49 ms) and longer with 8 (0.82 ms). |
 | `TEMPO_PATCH_WAITS=1` | A console wait another thread replaced while this one ran it goes on into the replacement. |
+| `TEMPO_AUDIO_SLOTS=0` | On by default: a frame whose audio commands the mixer has not taken yet does not wait for it, they are kept and run in their turn (`apps/tempo/src/audio_slots.rs`, `docs/notes/audio-slots.md`). |
 
 ### Sound
 
