@@ -76,9 +76,8 @@ const NO_SCREEN_GRADIENT_DM: &[Code] = include!("by_hash/no_screen_gradient_dm.r
 /// [`NO_VIGNETTE`].
 const NO_LENS_FLARE: &[Code] = include!("by_hash/no_lens_flare.rs");
 
-/// `TEMPO_RT_CACHE_CELLS=long` (the `rt_cache_cells` row): entries of [`CODE`]'s kind that make
-/// the cells the irradiance cache's own rays mark live 255 frames, not 64; see the file. Off, as
-/// [`NO_VIGNETTE`].
+/// The entries of [`CODE`]'s kind that make the cells the irradiance cache's own rays mark live 255
+/// frames, not 64; see the file. On unless `TEMPO_RT_CACHE_CELLS=title` (the `rt_cache_cells` row).
 const LONG_CACHE_CELLS: &[Code] = include!("by_hash/long_cache_cells.rs");
 
 /// `TEMPO_RT_LIGHT_HISTORY=long` (the `rt_light_history` row): the entry of [`CODE`]'s kind that
@@ -112,9 +111,15 @@ const CONTACT_SHADOWS: &[Code] = include!("by_hash/contact_shadows.rs");
 /// rays meet; see the file. On unless `TEMPO_RT_REFLECTION_LEAVES=title`.
 const REFLECTED_LEAVES: &[Code] = include!("by_hash/reflected_leaves.rs");
 
+/// `TEMPO_PICTURE_FIXES=title` (the `clean_reflections` row): the corrections that have no row of their own
+/// are off, as each one's switch at `title` turns it off.
+fn title_picture() -> bool {
+    tempo_switch::word!("TEMPO_PICTURE_FIXES", ["title"]).is_some()
+}
+
 /// `TEMPO_RT_YOUNG_LIGHT=title`: without [`super::young_light`].
 fn title_young_light() -> bool {
-    tempo_switch::word!("TEMPO_RT_YOUNG_LIGHT", ["title"]).is_some()
+    title_picture() || tempo_switch::word!("TEMPO_RT_YOUNG_LIGHT", ["title"]).is_some()
 }
 
 fn light_history() -> Option<&'static str> {
@@ -122,19 +127,19 @@ fn light_history() -> Option<&'static str> {
 }
 
 fn title_reflection_history() -> bool {
-    tempo_switch::word!("TEMPO_RT_REFLECTION_HISTORY", ["title"]).is_some()
+    title_picture() || tempo_switch::word!("TEMPO_RT_REFLECTION_HISTORY", ["title"]).is_some()
 }
 
 fn title_contact_shadows() -> bool {
-    tempo_switch::word!("TEMPO_CONTACT_SHADOWS", ["title"]).is_some()
+    title_picture() || tempo_switch::word!("TEMPO_CONTACT_SHADOWS", ["title"]).is_some()
 }
 
 fn title_reflected_leaves() -> bool {
-    tempo_switch::word!("TEMPO_RT_REFLECTION_LEAVES", ["title"]).is_some()
+    title_picture() || tempo_switch::word!("TEMPO_RT_REFLECTION_LEAVES", ["title"]).is_some()
 }
 
 fn long_cache_cells() -> bool {
-    tempo_switch::word!("TEMPO_RT_CACHE_CELLS", ["long"]).is_some()
+    tempo_switch::word!("TEMPO_RT_CACHE_CELLS", ["long", "title"]) != Some("title")
 }
 
 fn no_lens_flare() -> bool {

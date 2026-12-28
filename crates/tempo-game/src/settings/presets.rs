@@ -1,4 +1,5 @@
-//! Whole pictures to choose at once: those of the three consoles, and two for a PC's card.
+//! Whole pictures to choose at once: those of the three consoles, the one tempo starts with, and two for a
+//! PC's card.
 //!
 //! A preset is what makes the picture: the console the title runs as, the upscaler with what hangs
 //! on it and the sharpener, the textures, the shadows, the light and the world. What goes by taste or by the
@@ -15,11 +16,14 @@ use super::{Console, Now, Page, Placed, Setting, placed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Preset {
-    /// The title's own values as each console it was made for.
+    /// The title's own values as each console it was made for, and its own light, reflections and
+    /// shadows, with none of the layer's corrections of them.
     SeriesS,
     SeriesX,
     /// The Series X's with what the PS5 Pro adds, as far as the options go.
     Ps5Pro,
+    /// What nothing chosen is: the Series X's own values, with the layer's corrections.
+    Tempo,
     /// For a card of little memory: fewer pixels, and the Series S's weight where it shows least.
     Performance,
     /// Over any console's, for a card with time to spare.
@@ -36,6 +40,14 @@ const PS5_PRO: &[Set] = &[
     ("global_illumination_quality", "high"),
     ("rt_directional_shadows", "high"),
     ("rt_local_shadows", "medium"),
+];
+
+/// The picture as the title makes it: the layer's corrections of it off.
+const UNCORRECTED: &[Set] = &[
+    ("clean_reflections", THE_GAMES),
+    ("rt_light_history", THE_GAMES),
+    ("rt_hit_light", THE_GAMES),
+    ("rt_cache_cells", THE_GAMES),
 ];
 
 const BEYOND_CONSOLES: &[Set] = &[
@@ -62,11 +74,12 @@ const THE_GAMES: &str = "the game's";
 
 impl Preset {
     pub const CONSOLES: [Preset; 3] = [Preset::SeriesS, Preset::SeriesX, Preset::Ps5Pro];
-    pub const PC: [Preset; 2] = [Preset::Performance, Preset::BeyondConsoles];
-    const ALL: [Preset; 5] = [
+    pub const PC: [Preset; 3] = [Preset::Tempo, Preset::Performance, Preset::BeyondConsoles];
+    const ALL: [Preset; 6] = [
         Preset::SeriesS,
         Preset::SeriesX,
         Preset::Ps5Pro,
+        Preset::Tempo,
         Preset::Performance,
         Preset::BeyondConsoles,
     ];
@@ -77,6 +90,7 @@ impl Preset {
             Preset::SeriesS => "presets.series_s.name",
             Preset::SeriesX => "presets.series_x.name",
             Preset::Ps5Pro => "presets.ps5_pro.name",
+            Preset::Tempo => "presets.tempo.name",
             Preset::Performance => "presets.performance.name",
             Preset::BeyondConsoles => "presets.beyond_consoles.name",
         }
@@ -87,6 +101,7 @@ impl Preset {
             Preset::SeriesS => "presets.series_s.about",
             Preset::SeriesX => "presets.series_x.about",
             Preset::Ps5Pro => "presets.ps5_pro.about",
+            Preset::Tempo => "presets.tempo.about",
             Preset::Performance => "presets.performance.about",
             Preset::BeyondConsoles => "presets.beyond_consoles.about",
         }
@@ -102,7 +117,7 @@ impl Preset {
 
     /// Whether it asks for the card's own upscaler: what the card is has to be known to take it.
     pub const fn by_the_card(self) -> bool {
-        !matches!(self, Preset::SeriesS | Preset::SeriesX)
+        !matches!(self, Preset::SeriesS | Preset::SeriesX | Preset::Tempo)
     }
 
     /// The options away from the console's own values, with `upscaler` for the card's.
@@ -116,7 +131,8 @@ impl Preset {
             sets.push(("upscaler", upscaler));
         }
         match self {
-            Preset::SeriesS | Preset::SeriesX => {}
+            Preset::SeriesS | Preset::SeriesX => sets.extend(UNCORRECTED),
+            Preset::Tempo => {}
             Preset::Ps5Pro | Preset::BeyondConsoles => {
                 sets.extend(match self {
                     Preset::Ps5Pro => PS5_PRO,
@@ -266,7 +282,7 @@ mod tests {
                 assert_eq!(stands(&preset.choices(card)), Some(preset), "{card:?}");
             }
         }
-        assert_eq!(stands(&[]), Some(Preset::SeriesX), "nothing chosen");
+        assert_eq!(stands(&[]), Some(Preset::Tempo), "nothing chosen");
     }
 
     #[test]

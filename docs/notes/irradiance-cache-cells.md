@@ -83,8 +83,8 @@ and every other mark left at 64, the reflected trees kept the sun over two burst
 (1,000 frames; before, three dark stretches in each burst). The cells in use stayed 33,700
 (34,000 at the most before), the pool at 32,768.
 
-This is the `rt_cache_cells` row (`TEMPO_RT_CACHE_CELLS=long`), off by default: the title's own
-64 stays.
+This is the default since 2026-12-27; `rt_cache_cells` at the game's own (`TEMPO_RT_CACHE_CELLS=title`)
+puts the 64 back.
 
 Source: measured — 2026-12-20, two runs of the same view with the marks changed, the first also
 changing the reflections' trace's marks (not needed).

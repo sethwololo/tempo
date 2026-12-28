@@ -353,6 +353,7 @@ pub const SECTIONS: &[Section] = &[
         "reflections",
         "Reflections",
         &[
+            row("clean_reflections"),
             row("rt_reflection_rays"),
             row("rt_hit_light"),
             row("mirror_quality"),

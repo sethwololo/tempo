@@ -1,6 +1,6 @@
-// The entries of `by_hash::LONG_CACHE_CELLS` (`TEMPO_RT_CACHE_CELLS=long`): data only, read by
+// The entries of `by_hash::LONG_CACHE_CELLS` (off with `TEMPO_RT_CACHE_CELLS=title`): data only, read by
 // the code there; not part of the translator's identity (`crate::sources`): each program's cache
-// key takes what applies to it (`crate::emit::rules_for`), and only with the switch on.
+// key takes what applies to it (`crate::emit::rules_for`).
 //
 // The irradiance cache's probe gather (`CS_IrradianceCache_GatherVBuffer_WithFar`,
 // b58eb3ca6ee46427) marks the cell each of its rays ends in as in use: it stores 64 in the cell's

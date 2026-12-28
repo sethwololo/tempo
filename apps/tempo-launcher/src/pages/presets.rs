@@ -66,7 +66,7 @@ impl Stand {
 
     /// Whether what is in use is not what an untouched settings file has.
     fn changed(&self) -> bool {
-        self.now != Pick::Preset(Preset::SeriesX)
+        self.now != Pick::Preset(Preset::Tempo)
     }
 }
 

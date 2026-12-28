@@ -381,7 +381,7 @@ fn a_preset_is_taken_and_the_player_s_own_choices_brought_back() {
     take(&mut w, 0);
     assert_eq!(chosen(&w, "console"), "series s");
     assert_eq!(chosen(&w, "upscaler"), "default");
-    take(&mut w, 5);
+    take(&mut w, 6);
     for line in CHANGED.lines().filter(|l| l.contains('=')) {
         assert!(w.settings().lines().any(|l| l == line), "{line}");
     }

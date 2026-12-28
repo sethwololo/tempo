@@ -1418,12 +1418,20 @@ pub const SETTINGS: &[Setting] = &[
         &[v("the game's", 0.0, "title"), v("exact", 1.0, "")],
     ),
     launch(
+        "clean_reflections",
+        "Cleaner reflections and shadows",
+        "Takes out what the console leaves in them: dark stains on polished floors, solid leaves in water, smoke behind who walks, dashes on walls lit by lamps.",
+        "TEMPO_PICTURE_FIXES",
+        "on",
+        &[v("the game's", 0.0, "title"), v("on", 1.0, "")],
+    ),
+    launch(
         "rt_cache_cells",
         "Light cache",
         "Long keeps the light of far places for longer: trees flicker less in reflections.",
         "TEMPO_RT_CACHE_CELLS",
-        "the game's",
-        &[v("the game's", 0.0, ""), c("long", 1.0)],
+        "long",
+        &[v("the game's", 0.0, "title"), v("long", 1.0, "")],
     ),
     launch(
         "anisotropy",
