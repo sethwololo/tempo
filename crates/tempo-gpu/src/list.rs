@@ -916,6 +916,83 @@ pub(crate) fn with_recording<R>(
     Some(f(host, &mut state))
 }
 
+/// Whether builds of structures recorded into `this` go to a host list of their own
+/// ([`with_structures`]): one of our graphics lists, with [`crate::queues::structures_beside`].
+pub(crate) fn takes_structures(this: This) -> bool {
+    if this.is_null() || !crate::queues::structures_beside() {
+        return false;
+    }
+    // SAFETY: as in [`with_recording`].
+    let table = unsafe { this.cast::<*const ()>().read() };
+    let ours = table == LIST_FUNCTIONS.0.as_ptr().cast()
+        || table == NEWER_LIST_FUNCTIONS.0.as_ptr().cast();
+    // SAFETY: one of our lists, by its table; its kind never changes.
+    ours && unsafe { (*this.cast::<List>()).kind } == 0
+}
+
+/// Runs `f` for builds of structures the title records into list `this`, with the host list that
+/// takes the work that readies what they read (the title's host list so far) and the one that
+/// takes the builds, a list of the compute queue's behind it. Both are parts of the title's list
+/// ([`Part`]) from then on, and the title's calls go on in a new host list. Builds with nothing
+/// between them that does work (a barrier of buffers does none: a build waits for the builds
+/// before it) go to the same two. `None` for a list that takes none ([`takes_structures`]), or
+/// without a host list to be had: nothing ran.
+pub(crate) fn with_structures<R>(
+    this: This,
+    f: impl FnOnce(&crate::host::HostList, &crate::host::HostList) -> R,
+) -> Option<R> {
+    if !takes_structures(this) {
+        return None;
+    }
+    settle(this, "the layer's work in the list");
+    // SAFETY: one of our lists; a list is recorded by one thread at a time and is not submitted
+    // while it records.
+    let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+    let current = list.host.as_ref()?;
+    let goes_on = current.untouched() && list.gate.is_empty();
+    if let [.., inputs, builds] = &list.earlier[..]
+        && goes_on
+        && builds.host.structures_open()
+    {
+        return Some(f(&inputs.host, &builds.host));
+    }
+    let builds = fresh_list(2).filter(|l| l.compute)?;
+    let fresh = fresh_list(list.kind)?;
+    crate::cardzones::own(&builds, crate::cardzones::START);
+    builds.begin_structures(true);
+    end_structures(list);
+    // The title's queries open here go on in the next part.
+    let open = crate::query::hand_over(list.host.as_ref()?);
+    let inputs = list.host.replace(fresh)?;
+    inputs.begin_structures(false);
+    list.earlier.push(Part {
+        waits: std::mem::take(&mut list.gate),
+        host: inputs,
+        state: None,
+    });
+    list.earlier.push(Part {
+        waits: Vec::new(),
+        host: builds,
+        state: None,
+    });
+    // What the title set so far, on the new host list.
+    if let Some(host) = list.host.as_ref() {
+        (list.state.lock().unwrap_or_else(|e| e.into_inner())).replay(host);
+        crate::query::take_over(host, open);
+    }
+    let [.., inputs, builds] = &list.earlier[..] else {
+        return None;
+    };
+    Some(f(&inputs.host, &builds.host))
+}
+
+/// The parts of `list` that take builds of structures and their inputs, if open, take no more.
+fn end_structures(list: &List) {
+    for part in list.earlier.iter().rev() {
+        part.host.end_structures();
+    }
+}
+
 /// The host side of a submitted list, taken from it: a queue that waits
 /// for a fence runs it later, and the title may reset the list meanwhile.
 /// With it go the upload memory and the dynamic descriptor slots its
@@ -1756,6 +1833,8 @@ extern "system" fn close(this: This) -> HRESULT {
             crate::defer::queue(this as usize, slot);
         }
     } else if let Some(host) = host_list(this) {
+        // SAFETY: the title passes one of our lists.
+        end_structures(unsafe { &*this.cast::<List>() });
         host.close();
     }
     crate::parwaits::closed();

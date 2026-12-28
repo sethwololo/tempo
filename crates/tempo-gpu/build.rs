@@ -102,6 +102,7 @@ const PROGRAMS: &[Program] = &[
         INDIRECT,
     ),
     ("rt_decode", "hlsl/rt_decode.hlsl", "main", "cs_6_0", &[]),
+    ("rt_inputs", "hlsl/rt_inputs.hlsl", "main", "cs_6_0", &[]),
     (
         "rt_positions",
         "hlsl/rt_positions.hlsl",

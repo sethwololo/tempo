@@ -74,7 +74,8 @@ pub(crate) const GRAPHICS: usize = 0;
 /// The host queue of the title's compute queues.
 pub(crate) const COMPUTE: usize = 1;
 
-/// `TEMPO_COMPUTE_QUEUE=1`: host queue [`COMPUTE`] is a compute queue
+/// `TEMPO_COMPUTE_QUEUE=1`, or structures built there ([`rt_queue`]): host
+/// queue [`COMPUTE`] is a compute queue
 /// (`D3D12_COMMAND_LIST_TYPE_COMPUTE`), which the card runs beside the
 /// graphics queue; without it, a second direct queue, which takes the host
 /// lists as they are made (all direct) and every resource state the layer
@@ -92,12 +93,57 @@ pub(crate) fn compute_lists() -> bool {
     *ON.get_or_init(|| {
         // (A submission waited for goes to the graphics queue, whatever its
         // lists: `Host::execute`.)
-        let on = tempo_switch::flag!("TEMPO_COMPUTE_QUEUE") && !one() && crate::host::late();
+        let asked = tempo_switch::flag!("TEMPO_COMPUTE_QUEUE") || rt_queue();
+        let on = asked && !one() && crate::host::late();
         if on {
-            tracing::info!("host queues: the title's compute queues run on a compute queue (TEMPO_COMPUTE_QUEUE=1)");
+            tracing::info!("host queues: the title's compute queues run on a compute queue");
         }
         on
     })
+}
+
+/// `TEMPO_RT_QUEUE`: 1 or 0; without it, on an NVIDIA card, the only maker's it was run on.
+fn rt_queue() -> bool {
+    match std::env::var_os("TEMPO_RT_QUEUE") {
+        Some(_) => tempo_switch::flag!("TEMPO_RT_QUEUE"),
+        None => crate::vendor::vendor() == crate::vendor::NVIDIA,
+    }
+}
+
+/// Whether the ray-tracing structures the title builds on its graphics queue are built on host
+/// queue [`COMPUTE`], a compute queue then ([`compute_lists`]), beside the graphics work the
+/// title recorded after them, up to the first list that reads or writes a structure
+/// (`crate::list::with_structures`, `crate::host::Host::execute_beside`;
+/// `docs/notes/rt-structures-queue.md`).
+pub(crate) fn structures_beside() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = rt_queue() && compute_lists();
+        if on {
+            tracing::info!("host queues: ray-tracing structures are built on the compute queue");
+        }
+        on
+    })
+}
+
+/// The submissions a graphics queue's submission with builds of structures goes out as: of each
+/// of its lists in order, whether it holds builds alone and whether it reads or writes a
+/// structure. The builds go to [`COMPUTE`]; the lists behind them go out up to the first that
+/// uses a structure, which starts a submission of its own, as only that one has to wait for the
+/// builds.
+pub(crate) fn beside(lists: &[(bool, bool)]) -> Vec<(usize, std::ops::Range<usize>)> {
+    let mut parts: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
+    let mut unmet = false;
+    for (i, &(builds, uses)) in lists.iter().enumerate() {
+        let queue = if builds { COMPUTE } else { GRAPHICS };
+        let meets = !builds && uses && unmet;
+        unmet = builds || (unmet && !meets);
+        match parts.last_mut() {
+            Some((on, range)) if *on == queue && !meets => range.end = i + 1,
+            _ => parts.push((queue, i..i + 1)),
+        }
+    }
+    parts
 }
 
 /// `TEMPO_QUEUE_ORDER=title`: a texture both queues name, one of them
@@ -533,4 +579,50 @@ pub(crate) fn line(frames: f64) {
         u[GRAPHICS][2],
         u[COMPUTE][2],
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{COMPUTE, GRAPHICS, beside};
+
+    const OTHER: (bool, bool) = (false, false);
+    const USES: (bool, bool) = (false, true);
+    const BUILDS: (bool, bool) = (true, true);
+
+    #[test]
+    fn lists_go_beside_builds_up_to_the_first_that_uses_a_structure() {
+        assert_eq!(
+            beside(&[OTHER, OTHER, BUILDS, OTHER, OTHER, USES, OTHER, USES]),
+            [
+                (GRAPHICS, 0..2),
+                (COMPUTE, 2..3),
+                (GRAPHICS, 3..5),
+                (GRAPHICS, 5..8)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_use_right_behind_builds_or_before_them_asks_no_more_parts() {
+        assert_eq!(
+            beside(&[USES, OTHER, BUILDS, USES, OTHER]),
+            [(GRAPHICS, 0..2), (COMPUTE, 2..3), (GRAPHICS, 3..5)]
+        );
+        assert_eq!(beside(&[OTHER, USES, USES]), [(GRAPHICS, 0..3)]);
+        assert_eq!(beside(&[]), []);
+    }
+
+    #[test]
+    fn later_builds_are_met_again() {
+        assert_eq!(
+            beside(&[BUILDS, BUILDS, OTHER, BUILDS, OTHER, USES, USES]),
+            [
+                (COMPUTE, 0..2),
+                (GRAPHICS, 2..3),
+                (COMPUTE, 3..4),
+                (GRAPHICS, 4..5),
+                (GRAPHICS, 5..7)
+            ]
+        );
+    }
 }

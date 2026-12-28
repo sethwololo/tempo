@@ -2,7 +2,54 @@
 
 use super::*;
 
+/// [`HostList::structures`]' states.
+const STRUCTURES_OPEN: u8 = 1;
+const STRUCTURES_CLOSED: u8 = 2;
+/// The part before the builds, open for what readies their inputs.
+const STRUCTURES_INPUTS: u8 = 3;
+
 impl HostList {
+    /// Makes this list the part of a title's list that takes its builds of structures (`builds`),
+    /// or the part before it, which takes the work that readies what they read: open until
+    /// [`HostList::end_structures`].
+    pub(crate) fn begin_structures(&self, builds: bool) {
+        let state = if builds {
+            STRUCTURES_OPEN
+        } else {
+            STRUCTURES_INPUTS
+        };
+        self.structures.store(state, Ordering::Relaxed);
+    }
+
+    /// Whether this list holds builds of structures alone, for the compute queue.
+    pub(crate) fn structures(&self) -> bool {
+        matches!(
+            self.structures.load(Ordering::Relaxed),
+            STRUCTURES_OPEN | STRUCTURES_CLOSED
+        )
+    }
+
+    /// Whether the title's list may still add builds to it.
+    pub(crate) fn structures_open(&self) -> bool {
+        self.structures.load(Ordering::Relaxed) == STRUCTURES_OPEN
+    }
+
+    /// Closes the list if it takes builds, or what readies their inputs, and is still open.
+    pub(crate) fn end_structures(&self) {
+        let next = match self.structures.load(Ordering::Relaxed) {
+            STRUCTURES_OPEN => STRUCTURES_CLOSED,
+            STRUCTURES_INPUTS => 0,
+            _ => return,
+        };
+        self.structures.store(next, Ordering::Relaxed);
+        self.close();
+    }
+
+    /// Whether this list reads or writes a structure or what the layer keeps of one.
+    pub(crate) fn uses_structures(&self) -> bool {
+        self.rt_read.load(Ordering::Relaxed) || self.rt_write.load(Ordering::Relaxed)
+    }
+
     /// Notes that this list recorded a ray-tracing traversal read so cross-queue
     /// submissions carrying RT structure/positions writes are ordered against it.
     pub(crate) fn note_rt_read(&self) {

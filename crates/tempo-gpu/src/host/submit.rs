@@ -194,12 +194,18 @@ impl Host {
     /// flight in the air, as what the title's shaders read through views
     /// picked from a heap is not tracked. Counted as a send if `touches`
     /// says a flight names what it writes, else as could not tell, by the
-    /// send's `kind` (a `SEND_` place of `crate::queues`). The send is
+    /// send's `kind` (a `SEND_` place of `crate::queues`). Builds of
+    /// structures alone ([`Touch::builds`]) are waited for only where
+    /// `touches` says so, or where tiles they may read go. The send is
     /// marked for the compute queue's lists ([`Host::sends_signal`]).
     pub(super) fn graphics_send(&self, kind: usize, touches: impl Fn(&Touch) -> bool) {
         self.sends_made.store(true, Ordering::Relaxed);
         let decided = self.flights(crate::queues::COMPUTE, 0, |flights, waited| {
-            let live: Vec<_> = flights.iter().filter(|f| f.0 > waited).collect();
+            let beside = |t: &Touch| t.builds && kind != crate::queues::SEND_TILES && !touches(t);
+            let live: Vec<_> = flights
+                .iter()
+                .filter(|f| f.0 > waited && !f.1.is_some_and(beside))
+                .collect();
             let latest = live.last()?.0;
             Some((latest, live.iter().any(|(_, t)| t.is_none_or(&touches))))
         });
@@ -385,6 +391,13 @@ impl Host {
             self.sends_at.load(Ordering::Acquire),
             crate::queues::WHY_SEND,
         );
+        // Builds of structures read what any list before them wrote (not told apart).
+        if c.builds {
+            raise(
+                self.signalled[GRAPHICS].load(Ordering::Acquire),
+                crate::queues::WHY_SHARED,
+            );
+        }
         let mut found = [0; 2];
         if let Some((shared, untold)) = self.flights(GRAPHICS, floor, |flights, waited| {
             across(COMPUTE, c, flights, waited, floor)
@@ -455,6 +468,12 @@ impl Host {
         if order.is_empty() {
             crate::list::recycle(lists, &order);
             return;
+        }
+        if queue == crate::queues::GRAPHICS
+            && crate::queues::structures_beside()
+            && order.iter().any(|&i| lists[i].host().structures())
+        {
+            return self.execute_beside(lists, &order, after);
         }
         // The profiler's zones of what is done here around the submission.
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Join);
@@ -532,6 +551,47 @@ impl Host {
         // landing wakes: not here, on the thread the frame waits for, nor
         // on the relay, whose landings every settle waits for.)
         drop(submitted);
+    }
+
+    /// [`Host::execute_late`] of a graphics queue's submission with builds of structures in host
+    /// lists of their own ([`HostList::structures`]): those run on the compute queue behind what
+    /// comes before them, and the lists after them beside them, up to the first that reads or
+    /// writes a structure. That one and the rest are a submission of their own, which goes behind
+    /// the builds as any other that touches them does ([`meet`]).
+    fn execute_beside(&self, lists: Vec<crate::list::Detached>, order: &[usize], after: [u64; 2]) {
+        // (A list named twice runs once, as its parts go out one by one.)
+        let mut named = vec![false; lists.len()];
+        let mut runs: Vec<usize> = Vec::with_capacity(order.len());
+        for &i in order {
+            if !std::mem::replace(&mut named[i], true) {
+                runs.push(i);
+            }
+        }
+        if runs.len() < order.len() {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                tracing::warn!(
+                    "command lists: a list named twice by a submission with builds of ray-tracing structures runs once \
+                     (said once)"
+                )
+            });
+        }
+        let kinds: Vec<(bool, bool)> = (runs.iter())
+            .map(|&i| {
+                let list = lists[i].host();
+                list.end_structures();
+                (list.structures(), list.uses_structures())
+            })
+            .collect();
+        let mut lists: Vec<Option<crate::list::Detached>> = lists.into_iter().map(Some).collect();
+        for (queue, part) in crate::queues::beside(&kinds) {
+            let part: Vec<_> = (runs[part].iter())
+                .filter_map(|&i| lists[i].take())
+                .collect();
+            let order = (0..part.len()).collect();
+            self.execute_late(part, order, queue, after);
+        }
+        crate::list::recycle(lists.into_iter().flatten().collect(), &[]);
     }
 
     /// Runs `list`, a closed list of frame generation's
@@ -844,11 +904,14 @@ impl Host {
             }
         }
         if setup && queue == crate::queues::GRAPHICS {
-            self.order(
-                crate::queues::GRAPHICS,
-                submitted[crate::queues::COMPUTE],
-                crate::queues::WHY_SETUP,
-            );
+            // (Not behind builds of structures alone: the lists that use
+            // those go behind them, [`meet`].)
+            let all = if crate::queues::structures_beside() {
+                self.compute_at.load(Ordering::Relaxed)
+            } else {
+                submitted[crate::queues::COMPUTE]
+            };
+            self.order(crate::queues::GRAPHICS, all, crate::queues::WHY_SETUP);
         }
         // Uploads into title texture objects at the title's events
         // (`crate::texevents`, the video planes): on the queue ahead of
@@ -1172,6 +1235,9 @@ impl Host {
                     "a submission sent ahead could not be followed by a signal ({e})"
                 )),
             };
+            if queue == crate::queues::COMPUTE && touch.as_ref().is_none_or(|t| !t.builds) {
+                self.compute_at.store(fence, Ordering::Relaxed);
+            }
             let back = declared_writes(runs);
             let closed = closed_ranges(runs);
             let backs: Vec<(usize, usize)> = runs

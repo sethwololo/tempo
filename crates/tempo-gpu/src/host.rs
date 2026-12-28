@@ -96,6 +96,9 @@ pub(crate) struct Host {
     /// The graphics queue's fence value signalled behind the layer's last
     /// sends ([`Host::sends_signal`]).
     sends_at: std::sync::atomic::AtomicU64,
+    /// The compute queue's fence value behind the newest submission there that is not one of
+    /// structure builds alone ([`Host::execute_beside`]).
+    compute_at: std::sync::atomic::AtomicU64,
     /// The copy queue: copies from upload memory into buffers in the
     /// card's memory, run beside the host queues ([`Host::copy_send`]); its
     /// fence, signalled behind each send.
@@ -2461,6 +2464,7 @@ fn create() -> windows::core::Result<Host> {
             ordered: [const { std::sync::atomic::AtomicU64::new(0) }; 2],
             sends_made: std::sync::atomic::AtomicBool::new(false),
             sends_at: std::sync::atomic::AtomicU64::new(0),
+            compute_at: std::sync::atomic::AtomicU64::new(0),
             copy_queue,
             copy_fence,
             copy_sent: std::sync::atomic::AtomicU64::new(0),
@@ -2810,6 +2814,10 @@ pub(crate) struct HostList {
     /// (`rt::record_jobs` or `rt::copied`), for cross-queue ordering in [`Touch`].
     rt_read: std::sync::atomic::AtomicBool,
     rt_write: std::sync::atomic::AtomicBool,
+    /// A part of a title's graphics list that takes its builds of structures, for the compute
+    /// queue, or the part before it, which takes the work that readies what they read
+    /// (`crate::list::with_structures`): one of the `STRUCTURES_` states; 0 for any other list.
+    structures: std::sync::atomic::AtomicU8,
     /// What the title's list holds that this host list does not show, as
     /// [`Repeat`] bits; set when a submission takes it ([`HostList::mark`]).
     repeat: std::sync::atomic::AtomicU8,
@@ -4903,6 +4911,9 @@ struct Touch {
     /// acceleration structures / positions pools.
     rt_read: bool,
     rt_write: bool,
+    /// A submission of structure builds alone ([`HostList::structures`]): no shader runs in it,
+    /// and what of the title's it reads lies in the copies it holds.
+    builds: bool,
     /// The value of its host queue's fence signalled last before its
     /// lists: its marks (the signals behind its groups,
     /// [`Host::send_groups`]) and its fence are above it, and no other
@@ -5010,6 +5021,7 @@ impl Touch {
                 add(&mut t.steps, shadow, from, end);
             }
         }
+        t.builds = runs.iter().all(|list| list.structures());
         // The layer's own: a texture taken to a copy layout and back.
         for &key in &noted.moves {
             t.textures
@@ -5230,7 +5242,9 @@ fn across(
         }
     }
     crate::queues::unordered(queue, pairs);
-    if let Some(&(fence, Some(newest))) = flights.last()
+    // (Builds of structures read no texture.)
+    let newest = (flights.iter().rev()).find(|(_, f)| f.is_none_or(|f| !f.builds));
+    if let Some(&(fence, Some(newest))) = newest
         && fence > waited
     {
         let n = untold(t, newest);
@@ -6495,7 +6509,7 @@ pub(crate) fn late_signal(fence: crate::object::This, value: u64) -> bool {
 // From LarpCity 06f513b8 (#5507, GPL-3.0-or-later).
 #[cfg(test)]
 mod rt_order_tests {
-    use super::{Touch, meet};
+    use super::{TexUse, Touch, across, meet};
 
     #[test]
     fn meet_orders_cross_queue_rt_writes_without_serializing_non_rt_work() {
@@ -6527,6 +6541,42 @@ mod rt_order_tests {
         assert!(!meet(&none, &write).order);
         assert!(!meet(&read, &none).order);
         assert!(!meet(&none, &none).order);
+    }
+
+    #[test]
+    fn builds_of_structures_are_waited_for_by_what_uses_one_alone() {
+        let texture = |bracket| {
+            let u = TexUse {
+                write: false,
+                bracket,
+            };
+            Touch {
+                textures: [(1, u)].into_iter().collect(),
+                ..Touch::default()
+            }
+        };
+        let builds = Touch {
+            rt_write: true,
+            builds: true,
+            ..Touch::default()
+        };
+        let traces = Touch {
+            rt_read: true,
+            ..texture(true)
+        };
+        let other = Touch::default();
+        // A list that takes a texture to a copy layout waits for what may read it through a
+        // heap: not for builds, but for the flight before them.
+        assert_eq!(
+            across(0, &texture(true), &[(5, Some(&builds))], 0, 0),
+            (0, None)
+        );
+        let both = [(4, Some(&other)), (5, Some(&builds))];
+        assert_eq!(
+            across(0, &texture(true), &both, 0, 0),
+            (0, Some((4, [1, 0])))
+        );
+        assert_eq!(across(0, &traces, &both, 0, 0).0, 5);
     }
 }
 
@@ -7874,6 +7924,7 @@ impl Host {
                 card_reads: Mutex::default(),
                 rt_read: std::sync::atomic::AtomicBool::new(false),
                 rt_write: std::sync::atomic::AtomicBool::new(false),
+                structures: std::sync::atomic::AtomicU8::new(0),
                 repeat: std::sync::atomic::AtomicU8::new(0),
                 hudless: std::sync::atomic::AtomicU64::new(0),
                 hudless_scene: std::sync::atomic::AtomicU64::new(0),
@@ -8294,6 +8345,7 @@ impl HostList {
             .clear();
         self.rt_read.store(false, Ordering::Relaxed);
         self.rt_write.store(false, Ordering::Relaxed);
+        self.structures.store(0, Ordering::Relaxed);
         self.repeat.store(0, Ordering::Relaxed);
         if let Some(c) = self
             .card_constants

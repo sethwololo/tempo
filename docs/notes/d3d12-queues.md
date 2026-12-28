@@ -193,14 +193,14 @@ compute queue's 9.
 VIrage zones, 3840x2160, an RTX 4090 at 2,775 MHz and a Ryzen 7 9800X3D, 2026-12-24, frames a second
 (each number a run):
 
-| | jason-house | the same, render scale 1/1 | vice-city-downtown-1 |
+| | a house | the same, render scale 1/1 | downtown |
 |---|---|---|---|
 | eight threads, no asynchronous compute (the default) | 62.2 | 44.6, 44.4 | 60.3, 59.4 |
 | five threads, a second graphics queue | 52.2, 52.1, 52.3 | | |
 | five threads, a compute queue, the title's order | 60.6, 59.8, 60.4 | 43.0, 42.8 | 55.5 |
 
 So the compute queue gives 15 % over the second graphics queue, which is the comparison other forks
-publish, and loses 3 to 8 % to the default. By the lists' timestamps in jason-house the compute queue
+publish, and loses 3 to 8 % to the default. By the lists' timestamps at the house the compute queue
 takes 2.7 ms of work a frame and the graphics queue loses about 2, but the graphics queue's gaps grow
 from 2.4 to 3.9 to 4.3 ms: seven waits for the compute queue at about 0.2 ms each, and the more
 submissions. Downtown the title is also slower to submit with five threads (the card with nothing of
@@ -210,6 +210,9 @@ for its contexts, and each thread would take two).
 
 One of the sixteen runs with the compute queue ended in an access violation as the scene appeared (a jump into
 the thread's own stack, below the title's code); not explained, and not seen in the runs without it.
+
+The ray-tracing structures the title builds on its graphics queue go to that queue whatever the number
+of threads: rt-structures-queue.md.
 
 Source: observed: the runs above (`TEMPO_CARD_TIMES=1`, a diagnostics build's queue lines, D3D12's
 debug layer); public:

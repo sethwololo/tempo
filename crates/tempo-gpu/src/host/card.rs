@@ -207,6 +207,10 @@ impl Host {
             .flights(crate::queues::COMPUTE, 0, |flights, waited| {
                 let live: Vec<_> = flights.iter().filter(|f| f.0 > waited).collect();
                 let latest = live.last()?.0;
+                // (Builds of structures alone are waited for only where they name a copy.)
+                let untold = (live.iter().rev())
+                    .find(|(_, t)| t.is_none_or(|t| !t.builds))
+                    .map_or(0, |f| f.0);
                 let mut named: Option<FastSet<usize>> = Some(FastSet::default());
                 for (_, t) in &live {
                     match (t, named.as_mut()) {
@@ -222,7 +226,7 @@ impl Host {
                         _ => named = None,
                     }
                 }
-                Some((latest, named))
+                Some((latest, untold, named))
             })
             .flatten();
         // With the relay: the order of the queue is held from here until
@@ -266,7 +270,7 @@ impl Host {
         if !dirty.is_empty() || !copies.is_empty() {
             self.sends_made.store(true, Ordering::Relaxed);
         }
-        if let Some((latest, named)) = &air
+        if let Some((latest, untold, named)) = &air
             && (!dirty.is_empty() || !copies.is_empty())
         {
             let key = |s: &Arc<crate::shadow::Shadow>| Arc::as_ptr(s) as usize;
@@ -276,10 +280,10 @@ impl Host {
                         .iter()
                         .any(|c| n.contains(&key(&c.src)) || n.contains(&key(&c.dst)))
             });
-            let why = if touches {
-                crate::queues::WHY_SEND
+            let (latest, why) = if touches {
+                (latest, crate::queues::WHY_SEND)
             } else {
-                crate::queues::WHY_UNTOLD
+                (untold, crate::queues::WHY_UNTOLD)
             };
             if self.order(crate::queues::GRAPHICS, *latest, why) && !touches {
                 crate::queues::untold_send(crate::queues::SEND_COPIES);
