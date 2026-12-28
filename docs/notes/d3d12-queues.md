@@ -205,8 +205,7 @@ takes 2.7 ms of work a frame and the graphics queue loses about 2, but the graph
 from 2.4 to 3.9 to 4.3 ms: seven waits for the compute queue at about 0.2 ms each, and the more
 submissions. Downtown the title is also slower to submit with five threads (the card with nothing of
 ours 1.9 ms a frame, against 0.5). High priority for the compute queue changed nothing. Not tried: a
-card of another vendor, and eight threads with asynchronous compute (the title has twelve track slots
-for its contexts, and each thread would take two).
+card of another vendor.
 
 One of the sixteen runs with the compute queue ended in an access violation as the scene appeared (a jump into
 the thread's own stack, below the title's code); not explained, and not seen in the runs without it.
@@ -219,3 +218,40 @@ debug layer); public:
 https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html,
 https://learn.microsoft.com/en-us/windows/win32/direct3d12/user-mode-heap-synchronization.
 Used by: `tempo_gpu::queues::{compute_lists, title_orders}`, `tempo_gpu::barriers::compute`.
+
+## No kind of the title's asynchronous work pays on an RTX 4090, so its contexts are not lent to eight threads
+
+The title has twelve track slots for its contexts and each recording thread would take two, so eight
+threads cannot have asynchronous compute as they are. larp-more-better 0.9 lends three contexts among
+the eight and sends some kinds of work alone (`apps/larp/src/native/async_lend.rs`,
+GPL-3.0-or-later: the kinds, and where they are asked for, are from there). What a lent context could
+give was measured first, with the title's own five threads, whose code for it is whole.
+
+A function at `<exe>+0x522DDA0` answers whether a kind of work, a mask of bits, is asynchronous: all
+its bits are in a word that an initializer sets to 0xDE4F (`<exe>+0x1CA31F0`), and asynchronous
+compute is on. 0x40 is the builds of ray-tracing structures, 0x4 the rays behind them, 0x1800 one
+more pass; 0x1844 is what that fork sends unless told otherwise.
+
+The benchmark's scenes at 3840x2160, the title's upscaler, HDR off, five threads, a compute queue, an
+RTX 4090 and a Ryzen 7 9800X3D, 2026-12-28; the median frame in ms, each number a run:
+
+| | pool | neon | drive |
+|---|---|---|---|
+| asynchronous compute off | 18.16, 18.18 | 19.14, 18.84 | 17.52, 17.87 |
+| on, the title's kinds (0xDE4F) | 19.86, 19.53 | 21.41, 20.31 | 19.89, 19.73 |
+| the same, the title's order (`TEMPO_QUEUE_ORDER=title`) | 19.68 | 21.29 | 19.88 |
+| on, 0x1844 | 18.96 | 20.93 | 19.81 |
+| on, 0x1800 | 18.71 | 21.31 | 19.08 |
+| on, 0x44 | 18.67 | 19.70 | 19.48 |
+| on, no kind | 18.41 | 19.70 | 19.78 |
+| eight threads, off (the default) | 17.85, 18.02 | 19.03, 18.41 | 17.26, 17.14 |
+
+The title's kinds cost 1.2 to 2.6 ms a frame, and the card's own time of a frame grows by 0.5 to 2.2
+of them. No choice of kinds is faster than none beyond what two runs differ by, and none reaches
+asynchronous compute off. What there was to gain, the structures' builds, the layer takes on its own
+without the title's contexts (rt-structures-queue.md; it was on in every run above). A card that runs
+two queues beside each other at less cost may answer otherwise.
+
+Source: observed: the runs above, with the word at `<exe>+0x1CA31F0` and the switch of asynchronous
+compute patched by a build made for it; the title disassembled at `<exe>+0x522DDA0`.
+Used by: nothing; it is why `apps/tempo/src/subrender.rs` leaves asynchronous compute off.
