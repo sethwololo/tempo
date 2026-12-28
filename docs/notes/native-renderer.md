@@ -2,8 +2,11 @@
 
 A second way to draw the title, beside the layer: the engine's own functions that write the
 console's commands are replaced by ours, which record host D3D12 at once. Its code is
-`crates/tempo-render`. In the game, with `TEMPO_NATIVE=1`, the arguments of draws and dispatches are
-ours so far (below, "In the game, a function at a time"); the rest of a frame is the layer's.
+`crates/tempo-render`. In the game the arguments of draws and dispatches are ours so far (below, "In the
+game, a function at a time"); the rest of a frame is the layer's.
+
+It is on by default on NVIDIA's cards since 2026-12-27, after it was played there; on another maker's it is
+an option (`native_renderer`, `TEMPO_NATIVE=1`) until it is played on one.
 
 ## Decision
 
@@ -218,6 +221,22 @@ view on which a renderer of this kind gave 8 %: ours is short of that there. One
 fps on it from run to run, by whether a thread of Windows' own `System` process is busy beside the game, so
 its number is the weakest of the four. For five minutes each at 3840x2160 the balcony (69.0 fps) and the three
 streets (67.3, 53.7 and 58.1) ran without an error, the card's memory steady.
+
+Set as the Series X (3840x2160 with the title's own upscaler, its own picture, no limit of frames, HDR off), 16
+logical processors, all that came after 0.7.0 against it, two runs of each in turn, the built-in benchmark's
+eight scenes, 2026-12-27:
+
+| | 0.7.0 | The native renderer on | |
+|---|---|---|---|
+| Hotel pool | 52.7, 51.9 fps | 56.1, 54.0 fps | +5.3 % |
+| Avenue at night with a crowd | 50.7, 51.2 | 52.3, 52.3 | +2.7 % |
+| Street in the rain | 65.5, 64.4 | 65.9, 65.6 | +1.2 % |
+| Street at noon | 61.2, 60.2 | 63.9, 63.6 | +5.1 % |
+| Beach | 71.3, 73.0 | 72.6, 74.8 | +2.2 % |
+| Inside a house | 66.8, 66.9 | 67.7, 68.3 | +1.8 % |
+| Wild country | 70.0, 69.5 | 70.6, 70.0 | +0.8 % |
+| A drive | 54.8, 55.8 | 57.7, 57.7 | +4.4 % |
+| All, by the time of a frame | 60.6 | 62.5 | +3.0 % |
 
 The picture, 2026-12-26: sixteen views standing still (day, night, rain, glass, rooms, water, neon), the switch
 turned every second while each is shown, the median of each side's photos. In all of them the two sides differ

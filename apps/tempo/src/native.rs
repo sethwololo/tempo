@@ -1,4 +1,4 @@
-//! The renderer's own functions in the engine's place (`TEMPO_NATIVE=1`,
+//! The renderer's own functions in the engine's place (the `native_renderer` option,
 //! docs/notes/native-renderer.md): so far, those that bind a draw's or a dispatch's arguments.
 //!
 //! The engine's write each table of views into memory and have the console's list bind it. Ours
@@ -20,11 +20,11 @@ use tempo_render::engine::functions::{BUILD, DISPATCH_ARGUMENTS, DRAW_ARGUMENTS}
 static ORIGINALS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 static ENGINE: OnceLock<Engine> = OnceLock::new();
 
-/// Puts ours in place in the image at `base`, where `TEMPO_NATIVE` asks for it (or `TEMPO_AB`
-/// alternates it). Another build keeps the layer whole. Call before the title runs.
+/// Puts ours in place in the image at `base`, unless `TEMPO_NATIVE` turns it off. Which card draws
+/// is not known yet: on one that has it off by default, ours leave each call to the engine's.
+/// Another build keeps the layer whole. Call before the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
-    let alternated = std::env::var("TEMPO_AB").is_ok_and(|v| v.contains("TEMPO_NATIVE"));
-    if !native::on() && !alternated {
+    if !native::may_be_on() {
         return;
     }
     if blake3_hex != BUILD {
@@ -48,7 +48,7 @@ pub fn install(blake3_hex: &str, base: usize) {
             tempo_loader::detour(at, f.entry, &[], hook, &ORIGINALS[original])
         };
         match placed {
-            Ok(()) => tracing::info!("native recording: ours where {} (TEMPO_NATIVE=1)", f.what),
+            Ok(()) => tracing::info!("native recording: placed where {}", f.what),
             Err(e) => tracing::warn!(
                 "native recording: title+{:#x} not placed: {e}; the layer has it",
                 f.rva

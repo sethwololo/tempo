@@ -2271,6 +2271,10 @@ fn create() -> windows::core::Result<Host> {
     // And Streamline (DLSS, Reflex) on an NVIDIA card: it is there before
     // the device and what is made on it.
     crate::vendor::at_adapter(host_adapter_luid());
+    tracing::info!(
+        on = crate::native::on(),
+        "native recording: on by default on an NVIDIA card (TEMPO_NATIVE, the native_renderer option)"
+    );
     let streamline = crate::streamline::load();
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {

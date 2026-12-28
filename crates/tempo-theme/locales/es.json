@@ -710,7 +710,7 @@
   "settings.mouse_sensitivity.label": "Sensibilidad",
   "settings.movies.about": "Omitir todos quita también los de dentro del juego.",
   "settings.movies.label": "Vídeos de inicio",
-  "settings.native_renderer.about": "Experimental. La misma imagen con menos trabajo para el procesador: cerca de un 5% más de fotogramas donde es él quien limita, ninguno donde limita la tarjeta gráfica. Para la versión 1.0.2.1 del juego.",
+  "settings.native_renderer.about": "La misma imagen con menos trabajo para el procesador: cerca de un 5% más de fotogramas donde es él quien limita, ninguno donde limita la tarjeta gráfica. Auto lo activa con una tarjeta NVIDIA. Para la versión 1.0.2.1 del juego.",
   "settings.native_renderer.label": "Renderizador nativo",
   "settings.nis_edges.about": "El contraste que NIS toma por un borde. Más bajo realza detalles más finos, y el grano con ellos; más alto, solo bordes fuertes. 1.0 es el de NVIDIA.",
   "settings.nis_edges.label": "Umbral de borde",

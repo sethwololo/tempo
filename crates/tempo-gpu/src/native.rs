@@ -128,11 +128,39 @@ pub(crate) static LOST: AtomicU64 = AtomicU64::new(0);
 /// then without by [`plan::Unplanned`].
 static PLANS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-/// Whether tables are found here (`TEMPO_NATIVE=1`; read at each use, so that `TEMPO_AB`
-/// can alternate it).
+/// Whether tables are found here: as `TEMPO_NATIVE` says; unset, on an NVIDIA card (read at each
+/// use, so that `TEMPO_AB` can alternate it, and because the card is known only once the host
+/// device is about to be made).
 #[inline]
 pub fn on() -> bool {
-    !cfg!(feature = "diagnostics") && tempo_switch::flag!("TEMPO_NATIVE")
+    if cfg!(feature = "diagnostics") {
+        return false;
+    }
+    match told() {
+        true => tempo_switch::flag!("TEMPO_NATIVE"),
+        false => by_default_on(crate::vendor::vendor()),
+    }
+}
+
+/// Whether [`on`] may come to be so in this run: the engine's functions are to be detoured.
+pub fn may_be_on() -> bool {
+    !cfg!(feature = "diagnostics")
+        && (!told() || alternated() || tempo_switch::flag!("TEMPO_NATIVE"))
+}
+
+/// It is played and measured on NVIDIA's cards alone so far.
+fn by_default_on(vendor: u32) -> bool {
+    vendor == crate::vendor::NVIDIA
+}
+
+/// The switch was given, or is alternated: the card has no say.
+fn told() -> bool {
+    static TOLD: OnceLock<bool> = OnceLock::new();
+    *TOLD.get_or_init(|| std::env::var_os("TEMPO_NATIVE").is_some() || alternated())
+}
+
+fn alternated() -> bool {
+    std::env::var("TEMPO_AB").is_ok_and(|v| v.contains("TEMPO_NATIVE"))
 }
 
 /// An entry of a table that a pipeline's programs read.
@@ -1113,6 +1141,14 @@ pub(crate) fn report(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_is_on_by_default_on_nvidia_s_cards_alone() {
+        use crate::vendor::{AMD, INTEL, NVIDIA};
+        assert!(by_default_on(NVIDIA));
+        // (0: the maker is not known)
+        assert!(![AMD, INTEL, 0].into_iter().any(by_default_on));
+    }
 
     fn found(id: u32, words: (u32, u32), reads: (u32, u32), asked: (u32, u32)) -> Found {
         let span = |(at, len)| Span { at, len };

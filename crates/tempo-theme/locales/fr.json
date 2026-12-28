@@ -710,7 +710,7 @@
   "settings.mouse_sensitivity.label": "Sensibilité",
   "settings.movies.about": "Tout passer retire aussi celles du jeu lui-même.",
   "settings.movies.label": "Vidéos d'introduction",
-  "settings.native_renderer.about": "Expérimental. La même image avec moins de travail pour le processeur : environ 5 % d'images en plus là où c'est lui qui limite, aucune là où c'est la carte graphique. Pour la version 1.0.2.1 du jeu.",
+  "settings.native_renderer.about": "La même image avec moins de travail pour le processeur : environ 5 % d'images en plus là où c'est lui qui limite, aucune là où c'est la carte graphique. Auto l'active avec une carte NVIDIA. Pour la version 1.0.2.1 du jeu.",
   "settings.native_renderer.label": "Moteur de rendu natif",
   "settings.nis_edges.about": "Le contraste que NIS prend pour un bord. Plus bas accentue des détails plus fins, et le grain avec ; plus haut, seulement les bords nets. 1.0 est celui de NVIDIA.",
   "settings.nis_edges.label": "Seuil de bord",

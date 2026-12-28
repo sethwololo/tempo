@@ -1571,10 +1571,10 @@ pub const SETTINGS: &[Setting] = &[
     launch(
         "native_renderer",
         "Native renderer",
-        "Experimental. The same picture with less work for the processor: about 5% more frames where it is what limits them, none where the graphics card is. For game version 1.0.2.1.",
+        "The same picture with less work for the processor: about 5% more frames where it is what limits them, none where the graphics card is. Auto turns it on with an NVIDIA card. For game version 1.0.2.1.",
         NATIVE_VAR,
-        "off",
-        &[v("off", 0.0, ""), v("on", 1.0, "1")],
+        "auto",
+        &[v("auto", 0.0, ""), v("off", 1.0, "0"), v("on", 2.0, "1")],
     ),
     launch(
         "safe_mode",
