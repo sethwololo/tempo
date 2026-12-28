@@ -26,6 +26,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use tempo_core::vendor::Lack;
 use windows::core::Interface;
 
 use crate::draw::State;
@@ -177,6 +178,10 @@ impl upscale::Runtime for Fsr {
 
     fn ready(&self) -> bool {
         PREPARED.get().is_some_and(Result::is_ok)
+    }
+
+    fn lack(&self) -> Lack {
+        tempo_core::vendor::FSR.lack()
     }
 
     /// The one the last context made runs, else the newest the runtime offers

@@ -39,6 +39,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use tempo_core::vendor::Lack;
 use windows::core::Interface;
 
 use crate::draw::State;
@@ -209,6 +210,10 @@ impl upscale::Runtime for Xess {
 
     fn ready(&self) -> bool {
         self.prepare().is_ok()
+    }
+
+    fn lack(&self) -> Lack {
+        tempo_core::vendor::XESS.lack()
     }
 
     fn version(&self) -> Option<String> {

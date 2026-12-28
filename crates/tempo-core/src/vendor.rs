@@ -13,6 +13,15 @@ pub struct Folder {
     pub variable: Option<&'static str>,
 }
 
+/// Why something that stands on a vendor's files cannot run here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lack {
+    /// Files of the vendor's folder are missing: installing them may be all it takes.
+    Files,
+    /// The files are there, and this graphics card or its driver cannot do it.
+    Card,
+}
+
 /// Microsoft's Agility SDK runtime: where `D3D12SDKPath` points, so never
 /// elsewhere.
 pub const AGILITY: Folder = Folder {
@@ -63,5 +72,41 @@ impl Folder {
             return Some(named.into());
         }
         Some(self.beside(std::env::current_exe().ok()?.parent()?))
+    }
+
+    /// Every file the launcher installs there. A runtime may do with fewer.
+    pub fn files(self) -> &'static [&'static str] {
+        match self {
+            AGILITY => &["D3D12Core.dll", "d3d12SDKLayers.dll"],
+            STREAMLINE => &[
+                "sl.interposer.dll",
+                "sl.common.dll",
+                "sl.dlss.dll",
+                "sl.dlss_d.dll",
+                "sl.dlss_g.dll",
+                "sl.reflex.dll",
+                "sl.pcl.dll",
+                "nvngx_dlss.dll",
+                "nvngx_dlssd.dll",
+                "nvngx_dlssg.dll",
+            ],
+            FSR => &[
+                "amd_fidelityfx_loader_dx12.dll",
+                "amd_fidelityfx_upscaler_dx12.dll",
+                "amd_fidelityfx_framegeneration_dx12.dll",
+            ],
+            XESS => &["libxess.dll", "libxess_fg.dll", "libxell.dll"],
+            DIRECTSTORAGE => &["dstorage.dll", "dstoragecore.dll"],
+            SDL => &["SDL3.dll"],
+            _ => &[],
+        }
+    }
+
+    /// Why what stands on the folder's files cannot run, asked by a run that found it so.
+    pub fn lack(self) -> Lack {
+        match self.of_this_run() {
+            Some(dir) if self.files().iter().all(|f| dir.join(f).is_file()) => Lack::Card,
+            _ => Lack::Files,
+        }
     }
 }
