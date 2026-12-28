@@ -6,25 +6,45 @@ impl Host {
     /// Lists of ours just went to host queue `queue`: the clock's signal
     /// goes behind them, and that queue's idle stretch, if one was under
     /// way, ends here, with the card's if the other queue was idle too
-    /// ([`CARD_CLOCK_US`]).
+    /// ([`CARD_CLOCK_US`]). A submission to the compute queue also signals
+    /// the sends to the graphics queue ahead of it ([`Host::card_ahead`]).
     pub(super) fn card_sent(&self, queue: usize) {
         let Some(clock) = self.card_clock() else {
             return;
         };
         let _host = crate::submitzones::within(crate::submitzones::Kind::Host);
         let mut state = clock.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.sent[queue] += 1;
-        // SAFETY: our queue and the clock's fence.
-        let _ = unsafe { self.queues[queue].Signal(&clock.fences[queue], state.sent[queue]) };
-        if state.idle[queue].take().is_some() {
-            if let Some((since, worked_then)) = state.none.take() {
-                CARD_CLOCK_US[0].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
-                CARD_CLOCK_US[1].fetch_add(worked().saturating_sub(worked_then), Ordering::Relaxed);
-            }
-            clock_both(&mut state);
+        let ahead = std::mem::take(&mut state.ahead) && queue != crate::queues::GRAPHICS;
+        for queue in ahead
+            .then_some(crate::queues::GRAPHICS)
+            .into_iter()
+            .chain([queue])
+        {
+            state.sent[queue] += 1;
+            // SAFETY: our queue and the clock's fence.
+            let _ = unsafe { self.queues[queue].Signal(&clock.fences[queue], state.sent[queue]) };
+            state.runs(queue);
         }
         drop(state);
+        if ahead {
+            clock.sent[crate::queues::GRAPHICS].notify_one();
+        }
         clock.sent[queue].notify_one();
+    }
+
+    /// A list of ours just went to the graphics queue ahead of the lists of
+    /// the submission this thread prepares: the queue's idle stretch ends
+    /// here. No signal goes behind it (one a list made most of the 25 a
+    /// frame, each a call into the driver and a wake of the clock's
+    /// thread): the submission's own, moments later, is behind it too
+    /// ([`Host::card_sent`]).
+    pub(super) fn card_ahead(&self) {
+        let Some(clock) = self.card_clock() else {
+            return;
+        };
+        let mut state = clock.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.ahead = true;
+        state.runs(crate::queues::GRAPHICS);
     }
 
     /// Whether the host has what copies in the card's memory need (three
@@ -405,7 +425,7 @@ impl Host {
                     "host copies in the card's memory could not be brought up to date ({e})"
                 ));
             }
-            self.card_sent(crate::queues::GRAPHICS);
+            self.card_ahead();
             used.push((None, sync));
         }
         // Behind the send-up, in a list of their own (every buffer starts
@@ -448,7 +468,7 @@ impl Host {
                     "copies between host copies on the card could not be sent ({e})"
                 ));
             }
-            self.card_sent(crate::queues::GRAPHICS);
+            self.card_ahead();
             used.push((None, sync));
         }
         // The copies' buffers live until the flight lands.

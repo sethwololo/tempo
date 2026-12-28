@@ -108,6 +108,8 @@ use windows::core::Interface;
 /// The mark at the start of a list ([`own`]): what the title records before
 /// its first draw or dispatch there (clears, copies, barriers).
 pub(crate) const START: &str = "list start, before a draw or dispatch";
+/// The title's draws and dispatches behind work of the layer's own, with the lists' own stamps alone ([`title`]).
+const TITLE: &str = "the title's draws and dispatches, behind work of the layer's";
 
 /// The mark of the present's copy, a list of the layer's own on the graphics
 /// queue ([`layer`]): where the card's frame ends ([`frame_sum`]).
@@ -342,6 +344,8 @@ unsafe impl Send for Marks {}
 pub(crate) struct OnList {
     /// What the last mark was for (0: none since the reset).
     key: AtomicU64,
+    /// The last mark was for work of the layer's own ([`own`]), not the title's.
+    layers: std::sync::atomic::AtomicBool,
     marks: Mutex<Marks>,
 }
 
@@ -359,6 +363,7 @@ impl OnList {
             return;
         }
         self.key.store(0, Ordering::Relaxed);
+        self.layers.store(false, Ordering::Relaxed);
         let mut m = self.marks();
         m.marks.clear();
         (m.on, m.closed, m.probed) = (false, 0, false);
@@ -443,7 +448,21 @@ pub(crate) fn mark(list: &HostList, what: u64, name: impl FnOnce() -> Cow<'stati
 /// [`mark`] for work of the layer's own, by its name.
 #[inline(always)]
 pub(crate) fn own(list: &HostList, name: &'static str) {
+    if !on() {
+        return;
+    }
+    let titles = name == START || name == TITLE;
+    list.zones.layers.store(!titles, Ordering::Relaxed);
     mark(list, name.as_ptr() as u64, || Cow::Borrowed(name));
+}
+
+/// A draw or dispatch of the title's begins, with no mark of its own ([`lists_only`]): one mark where work of the
+/// layer's own was the last, so that what the title records behind it is not counted as the layer's.
+#[inline(always)]
+pub(crate) fn title(list: &HostList) {
+    if on() && list.zones.layers.load(Ordering::Relaxed) {
+        own(list, TITLE);
+    }
 }
 
 /// A mark of `zones`, the marks of `list`, open.

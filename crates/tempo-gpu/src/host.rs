@@ -1500,8 +1500,8 @@ static COPY_BACK: [std::sync::atomic::AtomicU64; 2] = [
 /// neither standing at a wait for the other (the card could run both); and
 /// per queue how long it stood at a wait for the other ([`card_clock_held`]).
 ///
-/// Every send of lists to a queue is followed by a signal on a fence of the
-/// clock's own for that queue ([`Host::card_sent`]). A thread of the clock
+/// Every submission of lists to a queue is followed by a signal on a fence of
+/// the clock's own for that queue ([`Host::card_sent`]). A thread of the clock
 /// per queue waits for the newest signal on it and notes the moment the
 /// card reached it with nothing newer sent; the next send to that queue
 /// ends that queue's idle stretch.
@@ -1560,6 +1560,9 @@ struct CardClock {
 struct ClockState {
     /// Signals sent so far on each queue's fence.
     sent: [u64; 2],
+    /// Lists went to the graphics queue with no signal behind them yet
+    /// ([`Host::card_ahead`]).
+    ahead: bool,
     /// Per queue, since when the card has reached its last signal (`None`
     /// while something sent to it is not run).
     idle: [Option<std::time::Instant>; 2],
@@ -1576,6 +1579,21 @@ struct ClockState {
     /// While both have something sent and not run and neither stands at a
     /// wait for the other: since when.
     both: Option<std::time::Instant>,
+}
+
+impl ClockState {
+    /// Something was sent to `queue`: its idle stretch, if one was under
+    /// way, is over, and the card's if the other queue was idle too.
+    fn runs(&mut self, queue: usize) {
+        if self.idle[queue].take().is_none() {
+            return;
+        }
+        if let Some((since, worked_then)) = self.none.take() {
+            CARD_CLOCK_US[0].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
+            CARD_CLOCK_US[1].fetch_add(worked().saturating_sub(worked_then), Ordering::Relaxed);
+        }
+        clock_both(self);
+    }
 }
 
 /// After a change of a queue's idle or held time: starts or ends the
@@ -1678,7 +1696,9 @@ fn card_clock_watch(clock: &'static CardClock, queue: usize) {
         }
         seen = target;
         let mut state = clock.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.sent[queue] == target && state.idle[queue].is_none() {
+        // (What went ahead of a submission is not run yet as far as the clock knows: that submission's signal says.)
+        let ahead = state.ahead && queue == crate::queues::GRAPHICS;
+        if state.sent[queue] == target && !ahead && state.idle[queue].is_none() {
             let now = std::time::Instant::now();
             state.idle[queue] = Some(now);
             clock_both(&mut state);
@@ -7697,6 +7717,7 @@ impl Host {
                     host: self.fences.clone(),
                     state: Mutex::new(ClockState {
                         sent: [0; 2],
+                        ahead: false,
                         idle: [Some(now); 2],
                         none: None,
                         waits: Default::default(),

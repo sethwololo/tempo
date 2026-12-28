@@ -4618,6 +4618,7 @@ impl State {
         }
         // (bandaid `TEMPO_CARD_MARKS=lists`: no mark at a draw or dispatch but behind the layer's own work.)
         if crate::cardzones::lists_only() {
+            crate::cardzones::title(list);
         } else if compute || crate::cardzones::draws_by_pipeline() {
             crate::cardzones::mark(list, p.pso.as_raw() as u64, || {
                 crate::cardzones::pipeline(p)

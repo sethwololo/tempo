@@ -234,7 +234,7 @@ impl Host {
                 "readback objects' bytes could not be sent up ({e})"
             ));
         }
-        self.card_sent(crate::queues::GRAPHICS);
+        self.card_ahead();
         let mut held: Vec<std::sync::Arc<crate::shadow::Shadow>> = Vec::new();
         for send in owned {
             // Until this submission has finished (it is counted started);
@@ -570,7 +570,7 @@ impl Host {
         match sent {
             Ok(()) => {
                 self.sends_made.store(true, Ordering::Relaxed);
-                self.card_sent(crate::queues::GRAPHICS);
+                self.card_ahead();
                 pass.sent(number);
             }
             Err(e) => {
@@ -752,7 +752,7 @@ impl Host {
                 h.set_sent(number);
             }
             keep_small(number, (lease, list), Vec::new());
-            self.card_sent(crate::queues::GRAPHICS);
+            self.card_ahead();
         }
         // Until this submission has finished (it is counted started).
         for upload in drained.uploads {
@@ -951,7 +951,7 @@ impl Host {
             crate::mips::sent(*handle);
         }
         keep_small(number, (lease, list), Vec::new());
-        self.card_sent(crate::queues::GRAPHICS);
+        self.card_ahead();
         // Until this submission has finished (it is counted started).
         for buffer in buffers {
             retire(buffer);
@@ -1046,7 +1046,7 @@ impl Host {
             ));
         }
         keep_small(number, (lease, list), Vec::new());
-        self.card_sent(crate::queues::GRAPHICS);
+        self.card_ahead();
         // Until this submission has finished (it is counted started).
         for u in uploads {
             retire(u.buffer);
