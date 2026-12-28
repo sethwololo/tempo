@@ -403,3 +403,25 @@ observed: the heap's census above, the host's largest shader-visible view heap
 a run (2026-12-08).
 Used by: `tempo_gpu::heap`, `tempo_gpu::descriptor::{view_heap, id, view_of}`,
 `tempo_gpu::table::Tables::heap_texture`, `tempo_gpu::record::Recorder::read_heap`.
+
+## Nothing reads the host slots of the title's persistent tables through the tables' own places
+
+Most of what the title copies with `CopyDescriptorsSimple` are views that go into tables it keeps from
+frame to frame, inside its view heap. A program reads such a table by the address the title binds, and
+the layer answers that with slots it stages from the records in the table; a program that picks a view
+by its number in the heap picks among the title's pool of single views, which lies elsewhere. The
+tables the title fills in a frame and throws away never had host slots made for their own places, as
+the title writes them with no call to the device, and nothing misses them.
+
+So a view copied into a persistent table is not made there, and what the slot held is let go. In a
+crowd by a pool 313 views a frame had been made for submissions to come to, and 30 are; on a street at
+night 530, and 234. The thread that submits spent 0.74 and 1.39 ms a frame on them.
+
+What is left is made on the thread that makes the frame's pass over the heap's buffer views, from the
+title's call on: its submission is reached 1 to 2 ms later, and only the views written before the call
+matter to it. The submitting thread keeps 0.13 and 0.21 ms, with what the views read asked for.
+
+Source: observed: which slots the translated programs read, and the counts of `TEMPO_PAR_WAITS=1` in
+short runs of two scenes (Ryzen 7 9800X3D, RTX 4090, 1080p, 2026-12-28).
+Used by: `tempo_gpu::tablefill::persistent_slot`, `tempo_gpu::descriptor` (`copy_simple`),
+`tempo_gpu::heapahead`.

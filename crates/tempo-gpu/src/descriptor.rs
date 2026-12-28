@@ -2175,7 +2175,18 @@ pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u6
             };
         }
         for i in 0..u64::from(count) {
-            mirror(dst + i * step, host::By::Write);
+            let handle = dst + i * step;
+            // Most copies are of a frame's views into the title's persistent tables, whose own host slots
+            // nothing reads: none is made there.
+            if kind == VIEWS_KIND && crate::tablefill::persistent_slot(handle) {
+                if let Some((heap, index)) = shader_slot(handle)
+                    && let Some(Some(host)) = heap.host.get()
+                {
+                    host.let_go(index, handle);
+                }
+            } else {
+                mirror(handle, host::By::Write);
+            }
         }
         // The only writes into the title's persistent tables.
         if kind == VIEWS_KIND {
