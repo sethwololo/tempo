@@ -54,10 +54,13 @@ $kept = if ($Install) { Join-Path $Install 'tempo-before-training.exe' } else { 
 # unit has the unit's name in the counts. Returns cargo's lines (its warnings are on the error
 # stream, which `cmd` joins: PowerShell would stop at the first).
 function Build-Tempo([string]$flags, [string]$dir, [string]$features) {
-    $before = $env:RUSTFLAGS, $env:CARGO_PROFILE_DIST_LTO, $env:CARGO_PROFILE_DIST_CODEGEN_UNITS
+    $before = $env:RUSTFLAGS, $env:CARGO_PROFILE_DIST_LTO, $env:CARGO_PROFILE_DIST_CODEGEN_UNITS, $env:RUSTC_BOOTSTRAP
     $env:RUSTFLAGS = "-Ctarget-feature=+avx2,+fma $flags".Trim()
     $env:CARGO_PROFILE_DIST_LTO = 'thin'
     $env:CARGO_PROFILE_DIST_CODEGEN_UNITS = '16'
+    # (some crates compile other code where the compiler's unstable features are let in, and a function
+    # that differs between the two builds takes no counts)
+    $env:RUSTC_BOOTSTRAP = $null
     try {
         $lines = cmd /c "cargo build --profile dist -p tempo $features --target $target --target-dir $dir 2>&1"
         if ($LASTEXITCODE -ne 0) {
@@ -66,7 +69,7 @@ function Build-Tempo([string]$flags, [string]$dir, [string]$features) {
         }
         return $lines
     } finally {
-        $env:RUSTFLAGS, $env:CARGO_PROFILE_DIST_LTO, $env:CARGO_PROFILE_DIST_CODEGEN_UNITS = $before
+        $env:RUSTFLAGS, $env:CARGO_PROFILE_DIST_LTO, $env:CARGO_PROFILE_DIST_CODEGEN_UNITS, $env:RUSTC_BOOTSTRAP = $before
     }
 }
 

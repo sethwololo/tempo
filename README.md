@@ -324,20 +324,20 @@ benchmark built into the launcher.
 
 | Scene | Average | The slowest 1 % of frames take over |
 | --- | --- | --- |
-| **All eight** | **63 fps** | **23 ms** |
-| A crowded hotel pool | 55 | 22 |
-| An avenue at night, with a crowd | 52 | 25 |
-| A street in the rain | 66 | 20 |
-| A street at noon | 64 | 21 |
+| **All eight** | **65 fps** | **22 ms** |
+| A crowded hotel pool | 56 | 21 |
+| An avenue at night, with a crowd | 54 | 24 |
+| A street in the rain | 69 | 17 |
+| A street at noon | 65 | 26 |
 | A beach | 74 | 17 |
-| Inside a house | 68 | 20 |
-| Wild country | 70 | 17 |
-| A fast drive at dusk | 58 | 29 |
+| Inside a house | 69 | 19 |
+| Wild country | 72 | 15 |
+| A fast drive at dusk | 60 | 28 |
 
-Measured on 2026-12-27 with the code of 0.8.0, on a Ryzen 7 9800X3D, a GeForce RTX 4090 (driver
-621.47), 32 GB of memory and Windows 11: two runs, their frames together. In play the limit is 30,
-40, 60 or 120 frames a second, and is lifted here to see past it. Two runs of the same settings
-differ by up to 4 %. In the same scenes 0.7.0 was 3 % slower.
+Measured on 2026-12-28 with 0.9.0 as it is packaged, on a Ryzen 7 9800X3D, a GeForce RTX 4090
+(driver 621.47), 32 GB of memory and Windows 11: two runs, their frames together. In play the limit is
+30, 40, 60 or 120 frames a second, and is lifted here to see past it. Two runs of the same settings
+differ by up to 4 %. In the same scenes, on the same day, 0.8.0 was 3 % slower.
 
 The launcher's *Benchmark* page runs the same scenes on your PC with the settings you have.
 

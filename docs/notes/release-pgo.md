@@ -28,8 +28,8 @@ Five to ten minutes are enough. The game runs slower while it counts. The counts
 card the session ran on: paths taken only on another vendor's card stay cold.
 
 The launcher's benchmark can stand in for the player: its eight scenes hold crowds, night, rain, an
-interior, open country and a fast drive, each start loads a game, and no key is pressed. 0.8.0's counts
-are two runs of it, one with DLSS, Ray Reconstruction and frame generation, one as tempo starts. What it
+interior, open country and a fast drive, each start loads a game, and no key is pressed. 0.8.0's and
+0.9.0's counts are two runs of it, one with DLSS, Ray Reconstruction and frame generation, one as tempo starts. What it
 lacks are cutscenes, the map and the menus, which stay laid out as cold code.
 
 ## The counters are written every 15 seconds, and zeroed after each write
@@ -116,3 +116,8 @@ A function's name in the counts holds a hash of its crate (`Cs7SzQFMOmcnB_9tempo
 makes from the package's version among others. A release that changes the version of every crate has
 no use for an earlier session's counts; one that changes only the two programs' keeps all but
 `tempo`'s own, 0.75 % of them in that session.
+
+The two builds are made with the same compiler's features too. The counting build of 0.9.0 was made in a
+shell with `RUSTC_BOOTSTRAP=1`, which lets some crates (`anyhow`, for one) compile other code, and the
+package without it: 40 functions differed, with 0.12 % of the counts, nearly all of them in one that runs
+once, as the title is loaded. The script clears the variable for both since (observed, 2026-12-28).
