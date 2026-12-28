@@ -112,7 +112,7 @@ pub fn notice(app: &App) -> Option<String> {
 
 /// What keeps an update from starting now, if anything.
 fn busy(app: &App) -> Option<&'static str> {
-    (app.game.running() || app.precompile.running() || app.components.installing())
+    (app.game.running() || app.making() || app.components.installing())
         .then(|| tr("common.not_while_the_game_the_precompile"))
 }
 

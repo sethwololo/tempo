@@ -22,14 +22,16 @@ enum Cache {
     Pipelines,
     Images,
     DirectStorage,
+    Textures,
 }
 
 impl Cache {
-    const ALL: [Cache; 4] = [
+    const ALL: [Cache; 5] = [
         Cache::Translations,
         Cache::Pipelines,
         Cache::Images,
         Cache::DirectStorage,
+        Cache::Textures,
     ];
 
     fn folder(self) -> &'static str {
@@ -38,6 +40,7 @@ impl Cache {
             Cache::Pipelines => "pipelines",
             Cache::Images => "images",
             Cache::DirectStorage => "dstorage",
+            Cache::Textures => "textures",
         }
     }
 
@@ -47,6 +50,7 @@ impl Cache {
             Cache::Pipelines => tr("launcher.shaders.compiled_shaders"),
             Cache::Images => tr("launcher.shaders.prepared_programs"),
             Cache::DirectStorage => tr("launcher.shaders.decoded_data"),
+            Cache::Textures => tr("launcher.textures.packs"),
         }
     }
 
@@ -56,6 +60,7 @@ impl Cache {
             Cache::Pipelines => tr("launcher.shaders.the_shaders_as_the_driver_compiled"),
             Cache::Images => tr("launcher.shaders.the_games_programs_prepared_to_run"),
             Cache::DirectStorage => tr("launcher.shaders.the_games_data_as_directstorage_decoded"),
+            Cache::Textures => tr("launcher.textures.made_again_only_here"),
         }
     }
 
@@ -92,8 +97,8 @@ pub struct ShadersPage {
     asked: Option<Cache>,
     /// A clearing under way, or done with its outcome.
     clearing: Option<(Cache, Arc<OnceLock<Result<(), String>>>)>,
-    /// The precompile ran at the last frame.
-    precompiling: bool,
+    /// The precompile or the textures' packing ran at the last frame.
+    making: bool,
     /// A clearing ran at the last frame.
     was_clearing: bool,
 }
@@ -109,7 +114,8 @@ impl ShadersPage {
 #[cfg(test)]
 impl ShadersPage {
     /// The page with its caches counted already (tests' pictures).
-    pub fn counted(sizes: Vec<(u64, u64)>) -> ShadersPage {
+    pub fn counted(mut sizes: Vec<(u64, u64)>) -> ShadersPage {
+        sizes.resize(Cache::ALL.len(), (0, 0));
         ShadersPage {
             sizes: Some(Arc::new(OnceLock::from(sizes))),
             ..Default::default()
@@ -166,6 +172,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             card(ui, |ui| precompile(app, ui, &ctx));
             ui.add_space(16.0);
+            card(ui, |ui| super::textures::ui(app, ui, &ctx));
+            ui.add_space(16.0);
             card(ui, |ui| caches(app, ui, &ctx, &cache));
         });
     if let Some(c) = app.shaders.asked {
@@ -188,7 +196,7 @@ pub fn thousands(n: u64) -> String {
 
 /// What keeps the precompile and the clearing from running now, if
 /// anything.
-fn busy(app: &App) -> Option<&'static str> {
+pub fn busy(app: &App) -> Option<&'static str> {
     if app.game.running() {
         Some(tr("launcher.shaders.the_game_is_running_the_precompile"))
     } else if !app.tempo.is_file() {
@@ -306,7 +314,7 @@ fn caches(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cache: &Path) {
                     ui.spinner();
                     return;
                 }
-                let can = blocked.is_none() && !app.precompile.running() && clearing.is_none();
+                let can = blocked.is_none() && !app.making() && clearing.is_none();
                 let clear = ui
                     .add_enabled(can, egui::Button::new(tr("launcher.shaders.clear")))
                     .on_disabled_hover_text(blocked.unwrap_or_else(|| {
@@ -470,6 +478,9 @@ pub fn cannot_precompile(app: &App) -> Option<&'static str> {
     if let Some(why) = busy(app) {
         return Some(why);
     }
+    if app.textures.running() {
+        return Some(tr("common.not_while_the_game_the_precompile"));
+    }
     let listed = app.cache.as_ref().is_some_and(|c| {
         crate::precompiled::facts(&app.tempo, c, None)
             .list
@@ -524,9 +535,9 @@ pub fn precompile_button(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, 
     }
 }
 
-/// The bar of a running precompile.
-pub fn progress_bar(app: &App, ui: &mut egui::Ui) {
-    let part = progress_now(app).map_or(0.0, |(made, of)| made as f32 / of.max(1) as f32);
+/// The bar of what is being made: how much, of how much.
+pub fn progress_bar(made: Option<(u64, u64)>, ui: &mut egui::Ui) {
+    let part = made.map_or(0.0, |(made, of)| made as f32 / of.max(1) as f32);
     let (bar, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
     let made = bar.with_max_x(bar.left() + bar.width() * part.clamp(0.0, 1.0));
@@ -591,7 +602,7 @@ fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     });
     if running {
         ui.add_space(12.0);
-        progress_bar(app, ui);
+        progress_bar(progress_now(app), ui);
     }
     let failed = match &app.precompile.state {
         State::Failed(_) => true,
@@ -617,10 +628,11 @@ fn precompile(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
     }
     // The sizes change with it: counted again once it ends.
-    if app.shaders.precompiling && !running {
+    let making = app.making();
+    if app.shaders.making && !making {
         app.shaders.sizes = None;
     }
-    app.shaders.precompiling = running;
+    app.shaders.making = making;
 }
 
 /// `<made> of <of> made`, the precompile's progress line.

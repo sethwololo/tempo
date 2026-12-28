@@ -3213,6 +3213,8 @@ dependencies = [
  "memchr",
  "mimalloc",
  "tempo-core",
+ "tempo-deflate",
+ "tempo-formats",
  "tempo-game",
  "tempo-gpu",
  "tempo-hle",
@@ -3289,6 +3291,7 @@ dependencies = [
  "tempo-tracy",
  "tracing",
  "windows",
+ "windows-core",
  "windows-sys 0.61.2",
  "zlib-rs",
 ]

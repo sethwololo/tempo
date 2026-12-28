@@ -241,8 +241,7 @@ fn every_page_is_laid_out_in_the_least_window() {
 fn a_page_opens_at_its_top_whatever_another_was_turned_to() {
     let mut w = Window::new("turned", "");
     w.size = (980, 600);
-    let sizes = vec![(0, 0); 4];
-    w.app.shaders = crate::pages::shaders::ShadersPage::counted(sizes);
+    w.app.shaders = crate::pages::shaders::ShadersPage::counted(Vec::new());
     let at = pos2(490.0, 400.0);
     w.point(at);
     w.app.page = Page::System;
@@ -454,6 +453,16 @@ fn launcher_samples() {
         w.app.page = page;
         w.picture(name);
     }
+    w.app.page = Page::System;
+    w.app.textures.state = State::Running {
+        since: Instant::now(),
+    };
+    let line = "textures       21513 of 59334 read".to_owned();
+    w.app.textures.log.lock().unwrap().lines.push_back(line);
+    w.picture("system-packing");
+    w.app.page = Page::Play;
+    w.picture("play-packing");
+    w.app.textures = Default::default();
     w.size = (980, 600);
     w.app.page = Page::Play;
     w.picture("least-play");

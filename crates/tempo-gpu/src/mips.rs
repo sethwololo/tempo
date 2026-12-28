@@ -228,7 +228,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -428,6 +428,9 @@ struct Buffer {
     /// With [`kept_check`], a read of a change answered from the store:
     /// what its bytes are compared with.
     check: Option<Box<Check>>,
+    /// The texture a pack brought its levels in ([`Hold::filled`]): its bytes
+    /// were never read, and its landing shows that texture.
+    filled: Option<Arc<Hosted>>,
 }
 
 /// A transient buffer's bytes, freed with the last reference to them: the
@@ -436,6 +439,11 @@ struct Buffer {
 struct Memory {
     at: *mut u8,
     len: usize,
+    /// Whether a pack brings the levels, as its first read to start found
+    /// (`crate::texture_packs::route`).
+    claim: OnceLock<Option<Arc<crate::texture_packs::Claim>>>,
+    /// What a pack has for the levels, to compare with them once detiled.
+    compared: OnceLock<crate::texture_packs::Compared>,
 }
 
 // SAFETY: plain heap memory, written by the storage workers through their
@@ -448,7 +456,12 @@ impl Memory {
     /// `len` zeroed bytes.
     fn zeroed(len: usize) -> Arc<Memory> {
         let at = Box::into_raw(vec![0u8; len].into_boxed_slice()).cast::<u8>();
-        Arc::new(Memory { at, len })
+        Arc::new(Memory {
+            at,
+            len,
+            claim: OnceLock::new(),
+            compared: OnceLock::new(),
+        })
     }
 
     /// The bytes, to read.
@@ -477,6 +490,160 @@ pub struct Hold {
     memory: Arc<Memory>,
     from: usize,
     len: usize,
+}
+
+/// What a pack has to bring to stand for a buffer's bytes.
+pub(crate) struct Target {
+    shape: Arc<Shape>,
+    /// The title levels, `[from, to)`, of each of the slices.
+    pub(crate) new: (u32, u32),
+    pub(crate) slices: u32,
+    /// The buffer's place in the range's image.
+    pub(crate) offset: u64,
+}
+
+impl Target {
+    pub(crate) fn layout(&self) -> &tempo_formats::texture::Layout {
+        self.shape.layout()
+    }
+
+    /// A texture for the levels, made, for DirectStorage to write.
+    pub(crate) fn fresh(&self) -> Option<Arc<Hosted>> {
+        let fresh = Hosted::for_storage(&self.shape)?;
+        fresh.texture(crate::texevents::Maker::Thread)?;
+        Some(fresh)
+    }
+
+    pub(crate) fn subresource(&self, hosted: &Hosted, level: u32, slice: u32) -> Option<u32> {
+        subresource(&self.shape, hosted, level, slice)
+    }
+}
+
+impl Hold {
+    /// Whether a pack brings the buffer's levels.
+    pub(crate) fn claim(&self) -> &OnceLock<Option<Arc<crate::texture_packs::Claim>>> {
+        &self.memory.claim
+    }
+
+    /// The request's place in the buffer.
+    pub(crate) fn from(&self) -> usize {
+        self.from
+    }
+
+    /// Another hold of the same bytes.
+    pub(crate) fn again(&self) -> Hold {
+        Hold {
+            memory: self.memory.clone(),
+            from: self.from,
+            len: self.len,
+        }
+    }
+
+    /// The buffer's levels are compared with what a pack has for them.
+    pub(crate) fn compare(&self, with: crate::texture_packs::Compared) {
+        let _ = self.memory.compared.set(with);
+    }
+
+    /// What the buffer brings, if a pack may stand for its bytes: every level
+    /// of its change, whole, nothing of it landed yet, and read by the card
+    /// alone.
+    pub(crate) fn target(&self) -> Option<Target> {
+        if self.len == 0 || kept_check() {
+            return None;
+        }
+        with_mips(|m| {
+            let b = m.buffers.get(&(self.memory.at as usize))?;
+            if !Arc::ptr_eq(&b.memory, &self.memory)
+                || b.covered != 0
+                || b.failed
+                || b.check.is_some()
+            {
+                return None;
+            }
+            let (id, handle, offset) = (b.change?, b.handle, b.offset);
+            let r = record_in(&mut m.slots, handle).ok()?;
+            let c = r.changes.iter().find(|c| c.id == id)?;
+            if r.range.cpu_read || (r.range.shifted && c.first > 0) {
+                return None;
+            }
+            c.hosted.as_ref()?;
+            let shape = c.shape.clone()?;
+            let layout = shape.layout();
+            let three_d = layout.desc.dimension == tempo_formats::texture::Dimension::Tex3d;
+            let len = self.memory.len as u64;
+            let whole = offset == 0 && len >= layout.size;
+            if !whole && (layout.thick || three_d || layout.desc.samples != 1) {
+                return None;
+            }
+            let new = (c.new.0, c.new.1.min(layout.desc.mips));
+            let slices = if three_d { 1 } else { layout.slices };
+            let held = whole
+                || (new.0..new.1).all(|level| {
+                    (0..slices).all(|slice| {
+                        let (from, to) = place(layout, level, slice);
+                        from >= offset && to <= offset + len
+                    })
+                });
+            (new.0 < new.1 && held).then(|| Target {
+                shape: shape.clone(),
+                new,
+                slices,
+                offset,
+            })
+        })
+    }
+
+    /// A pack brought the buffer's levels ([`Hold::target`]'s) in `fresh`: the
+    /// requests that name its bytes end without having written them
+    /// ([`landed`]), and with the last of them the change has the texture.
+    pub(crate) fn filled(&self, fresh: Arc<Hosted>) {
+        with_mips(|m| {
+            if let Some(b) = m.buffers.get_mut(&(self.memory.at as usize)) {
+                b.filled = Some(fresh);
+            }
+        });
+    }
+}
+
+/// The change `id` of `r` has the levels it brings in `fresh`, whose one
+/// buffer has landed: the texture is the change's own, or, where another
+/// buffer of the change may name the one it had, is copied into it.
+fn fill(r: &mut Record, id: u64, fresh: Arc<Hosted>) {
+    let Some(c) = r.changes.iter_mut().find(|c| c.id == id) else {
+        return;
+    };
+    c.open -= 1;
+    let (Some(shape), Some(hosted)) = (c.shape.clone(), c.hosted.clone()) else {
+        return;
+    };
+    let layout = shape.layout();
+    let slices = if layout.desc.dimension == tempo_formats::texture::Dimension::Tex3d {
+        1
+    } else {
+        layout.slices
+    };
+    let pieces: Vec<(u32, u32)> = (c.new.0..c.new.1.min(layout.desc.mips))
+        .flat_map(|level| (0..slices).map(move |slice| (level, slice)))
+        .collect();
+    if c.open == 0 && c.done.is_empty() {
+        c.hosted = Some(fresh);
+    } else {
+        let subresources = pieces
+            .iter()
+            .filter_map(|&(level, slice)| {
+                Some((
+                    subresource(&shape, &fresh, level, slice)?,
+                    subresource(&shape, &hosted, level, slice)?,
+                ))
+            })
+            .collect();
+        queue([Op::Copy {
+            from: fresh,
+            into: hosted,
+            subresources,
+        }]);
+    }
+    c.done.extend(pieces);
 }
 
 /// A read made only for [`kept_check`]: the found texture and what filled
@@ -848,6 +1015,7 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
                 covered: 0,
                 failed: false,
                 check,
+                filled: None,
             },
         );
         BUFFERS.fetch_add(1, Relaxed);
@@ -1132,6 +1300,12 @@ pub fn landed(into: Destination, ok: bool) {
         let mut b = m.buffers.remove(&start)?;
         BUFFERS.fetch_sub(1, Relaxed);
         let handle = b.handle;
+        if let Some(fresh) = b.filled.take() {
+            let r = record_in(&mut m.slots, handle).ok()?;
+            fill(r, b.change?, fresh);
+            advance(&mut m.store, handle, r);
+            return None;
+        }
         if b.failed {
             premise(UNLANDED, || {
                 format!(
@@ -1259,6 +1433,12 @@ pub fn landed(into: Destination, ok: bool) {
                 shape.layout().desc.samples,
             )
         });
+    }
+    if let (Some(compared), Some(Op::Upload { copies, .. })) = (b.memory.compared.get(), &d.upload)
+    {
+        let pieces = d.done.iter().zip(copies);
+        // SAFETY: the footprints detiled just now, from the mapping's start.
+        unsafe { compared.with(pieces.map(|(&(l, s), &(_, f))| (l, s, f)), d.base) };
     }
     // The buffer goes here, its bytes in upload memory: the map's reference
     // to its memory with it, which the memory outlives while a request still

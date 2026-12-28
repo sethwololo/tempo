@@ -185,6 +185,8 @@ pub struct App {
     precompile: Job,
     /// The precompile ran at the last frame: its end is seen once.
     precompiling: bool,
+    /// `tempo textures`, from the same tab.
+    textures: Job,
     page: Page,
     /// The page shown at the last frame: the profiles are read again as Play or Profiles opens.
     shown: Page,
@@ -256,6 +258,7 @@ impl App {
             measuring: false,
             precompile: Job::default(),
             precompiling: false,
+            textures: Job::default(),
             page: Page::Play,
             shown: Page::Play,
             ran: false,
@@ -430,6 +433,11 @@ impl App {
         system.driver().map(str::to_owned)
     }
 
+    /// The shaders or the texture packs are being made: the game and what changes its files wait.
+    fn making(&self) -> bool {
+        self.precompile.running() || self.textures.running()
+    }
+
     /// Keeps the record of a precompile that has just ended well, so the
     /// pages can say the shaders are made in later sessions too.
     fn precompile_ended(&mut self) {
@@ -504,6 +512,18 @@ impl App {
                     &[&(made * 100 / of.max(1))],
                 ),
                 None => tr("launcher.play.compiling_shaders").to_owned(),
+            };
+            if fits(ui, &said) && pages::link(ui, &said, 14.0).clicked() {
+                self.open_system(pages::system::Tab::Shaders);
+            }
+        }
+        if self.textures.running() {
+            let said = match pages::textures::progress(self) {
+                Some((read, of)) => trf(
+                    "launcher.main.packing_textures_percent",
+                    &[&(read * 100 / of.max(1))],
+                ),
+                None => tr("launcher.textures.packing").to_owned(),
             };
             if fits(ui, &said) && pages::link(ui, &said, 14.0).clicked() {
                 self.open_system(pages::system::Tab::Shaders);
@@ -641,8 +661,9 @@ impl App {
         }
         self.precompile.poll();
         self.precompile_ended();
+        self.textures.poll();
         pages::updates::poll(self, ctx);
-        if self.game.running() || self.precompile.running() {
+        if self.game.running() || self.making() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
     }

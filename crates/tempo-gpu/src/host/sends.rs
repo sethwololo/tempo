@@ -920,15 +920,10 @@ impl Host {
                 return Some(i);
             }
             let texture = hosted.texture(crate::texevents::Maker::Drain)?.clone();
-            let state = if hosted.ready() {
-                hosted.rest()
-            } else {
-                D3D12_RESOURCE_STATE_COPY_DEST
-            };
             seen.push(Seen {
                 hosted: hosted.clone(),
                 texture,
-                state,
+                state: hosted.state(),
             });
             Some(seen.len() - 1)
         }

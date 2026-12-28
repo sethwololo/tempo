@@ -76,7 +76,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         app.components.found = Some(look(&tempo_dir, &ctx));
     }
     let found = app.components.found.as_ref().and_then(|f| f.get()).cloned();
-    let busy = app.game.running() || app.precompile.running() || app.updates.running();
+    let busy = app.game.running() || app.making() || app.updates.running();
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {

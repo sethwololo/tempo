@@ -68,7 +68,7 @@ fn about(folder: Folder) -> &'static str {
 /// What keeps a folder from being changed now, if anything.
 fn busy(app: &App) -> Option<&'static str> {
     (app.game.running()
-        || app.precompile.running()
+        || app.making()
         || app.shaders.clearing()
         || app.components.installing()
         || app.updates.running())
@@ -246,7 +246,7 @@ pub fn over(app: &mut App, ctx: &egui::Context) {
     };
     if answer == Some(true) {
         // (a run that ended has its log open still)
-        for job in [&app.game, &app.precompile] {
+        for job in [&app.game, &app.precompile, &app.textures] {
             job.close_log();
         }
         let ctx = ctx.clone();

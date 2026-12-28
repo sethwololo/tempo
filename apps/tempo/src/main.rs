@@ -25,6 +25,7 @@ mod precompile;
 mod run;
 mod shader;
 mod subrender;
+mod textures;
 mod translate;
 mod weather;
 
@@ -71,6 +72,13 @@ static HEAP: tempo_gpu::Counting<mimalloc::MiMalloc> = tempo_gpu::Counting(mimal
 struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum PackEffort {
+    Fast,
+    Default,
+    Small,
 }
 
 #[derive(Subcommand)]
@@ -223,6 +231,24 @@ enum Command {
     /// the cache, so that the next start does not wait for them (after a
     /// driver update, or a cleared cache).
     Precompile,
+    /// Pack the title's textures once, from the user's own copy into the
+    /// cache, in a form the card unpacks by itself.
+    Textures {
+        /// The title's program, or its folder.
+        game: PathBuf,
+        /// Where the packs go, instead of the cache folder.
+        #[arg(long)]
+        to: Option<PathBuf>,
+        /// Only the archives whose path has this text in it.
+        #[arg(long)]
+        only: Option<String>,
+        /// How hard to pack: longer for smaller packs.
+        #[arg(long, value_enum, default_value_t = PackEffort::Fast)]
+        effort: PackEffort,
+        /// Compare the packs there are with their archives, and make none.
+        #[arg(long)]
+        check: bool,
+    },
     /// Put the larger shader heap into this program's NVIDIA driver profile,
     /// which a start tries and the driver refuses unless the program runs as
     /// administrator: run this once from an administrator prompt.
@@ -560,6 +586,23 @@ fn main() -> Result<()> {
             Some(benchmark::Asked::read(scenes.as_deref())?),
         ),
         Command::Precompile => precompile::run(),
+        Command::Textures {
+            game,
+            to,
+            only,
+            effort,
+            check,
+        } => textures::run(textures::Asked {
+            from: game,
+            to,
+            only,
+            effort: match effort {
+                PackEffort::Fast => tempo_gpu::directstorage::Effort::Fastest,
+                PackEffort::Default => tempo_gpu::directstorage::Effort::Default,
+                PackEffort::Small => tempo_gpu::directstorage::Effort::BestRatio,
+            },
+            check,
+        }),
         Command::Check => check::run(),
         Command::ProbeMemory { shader } => {
             let shader = shader.map(std::fs::read).transpose()?;

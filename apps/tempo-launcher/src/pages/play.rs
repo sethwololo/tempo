@@ -167,12 +167,15 @@ fn run(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>) {
     let there = game.as_deref().is_some_and(Path::is_file);
     let running = app.game.running();
     let compiling = app.precompile.running() && !running;
+    let packing = app.textures.running() && !running;
     let headline = if running {
         tr("launcher.main.the_game_is_running")
     } else if !app.tempo.is_file() {
         tr("common.no_tempo_exe_beside_the_launcher")
     } else if compiling {
         tr("launcher.play.compiling_shaders")
+    } else if packing {
+        tr("launcher.textures.packing")
     } else if app.updates.running() {
         tr("launcher.play.updating_tempo")
     } else if game.is_none() {
@@ -202,7 +205,7 @@ fn run(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>) {
         });
     } else if !app.tempo.is_file() {
         prose(ui, &app.tempo.display().to_string(), 15.0, colour::DIM);
-    } else if compiling || app.updates.running() {
+    } else if compiling || packing || app.updates.running() {
         prose(
             ui,
             tr("launcher.play.play_comes_back_when_it_ends"),
@@ -218,9 +221,9 @@ fn run(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>) {
     } else {
         who(app, ui, o);
     }
-    if compiling {
+    if compiling || packing {
         ui.add_space(26.0);
-        progress(app, ui);
+        progress(app, ui, packing);
     }
     ui.add_space(30.0);
     button(app, ui, there, running);
@@ -317,11 +320,14 @@ fn asking(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// The precompile under way: the metronome, how many shaders are made of how many, and the way
-/// to stop it.
-fn progress(app: &mut App, ui: &mut egui::Ui) {
+/// The precompile under way, or the textures' `packing`: the metronome, how much is made of how
+/// much, and the way to stop it.
+fn progress(app: &mut App, ui: &mut egui::Ui, packing: bool) {
     let ctx = ui.ctx().clone();
-    let made = super::shaders::progress_now(app);
+    let made = match packing {
+        true => super::textures::progress(app),
+        false => super::shaders::progress_now(app),
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 20.0;
         let (place, _) = ui.allocate_exact_size(vec2(74.0, 88.0), egui::Sense::hover());
@@ -331,6 +337,8 @@ fn progress(app: &mut App, ui: &mut egui::Ui) {
             ui.set_width(ui.available_width().min(336.0));
             ui.spacing_mut().item_spacing.y = 9.0;
             let said = match made {
+                Some(made) if packing => super::textures::gigabytes(made),
+                None if packing => tr("launcher.textures.looking").to_owned(),
                 Some((made, of)) => trf(
                     "common.of",
                     &[
@@ -341,9 +349,12 @@ fn progress(app: &mut App, ui: &mut egui::Ui) {
                 None => tr("launcher.play.reading_the_list_of_shaders").to_owned(),
             };
             ui.label(RichText::new(said).monospace().size(15.0));
-            super::shaders::progress_bar(app, ui);
+            super::shaders::progress_bar(made, ui);
             if link(ui, tr("common.stop"), 15.0).clicked() {
-                app.precompile.stop();
+                match packing {
+                    true => app.textures.stop(),
+                    false => app.precompile.stop(),
+                }
             }
         });
     });
@@ -351,7 +362,7 @@ fn progress(app: &mut App, ui: &mut egui::Ui) {
 
 /// The button: it starts the game, stops it, or chooses it where none is.
 fn button(app: &mut App, ui: &mut egui::Ui, there: bool, running: bool) {
-    let busy = app.precompile.running() || app.updates.running() || !app.tempo.is_file();
+    let busy = app.making() || app.updates.running() || !app.tempo.is_file();
     let (text, fill, ink, line) = if running {
         let stop = tr("common.stop");
         (stop, colour::RAISED, colour::IVORY, colour::LINE_STRONG)

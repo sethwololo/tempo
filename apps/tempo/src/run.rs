@@ -63,6 +63,7 @@ pub fn run(
     tempo_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.
     tempo_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
+    tempo_gpu::texture_packs::use_folder(cfg.cache_subdir("textures")?);
     let image = tempo_loader::load(&prepared, &images)?;
     // The title's watchdog is fed while a draw or dispatch waits for its
     // pipeline (`tempo_gpu::pipeline`, "wait for every pipeline").

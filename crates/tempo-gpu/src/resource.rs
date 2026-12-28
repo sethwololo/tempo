@@ -3269,11 +3269,11 @@ pub(crate) fn placed_host_desc(
 /// resource description `desc` (words), made in the copy destination state.
 pub(crate) fn placed_host_texture(
     desc: &[u32; 14],
+    state: windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_STATES,
 ) -> Option<windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
-    const COPY_DEST: u32 = 0x400;
     // SAFETY: 56 bytes in the description's layout.
     let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
-    host_texture(&d, COPY_DEST, std::ptr::null(), None, 0, false).map(|(t, _)| t)
+    host_texture(&d, state.0 as u32, std::ptr::null(), None, 0, false).map(|(t, _)| t)
 }
 
 /// Textures the title placed in its own memory and views without a

@@ -170,11 +170,8 @@ fn head(app: &mut App, ui: &mut egui::Ui) {
         title(ui, tr("benchmark.name"), tr("benchmark.about"));
     });
     let place = Rect::from_min_size(pos2(right - wide, top.y + 6.0), vec2(wide, 40.0));
-    let ready = measuring
-        || !running
-            && !app.precompile.running()
-            && app.choices.game.is_some()
-            && app.tempo.is_file();
+    let ready =
+        measuring || !running && !app.making() && app.choices.game.is_some() && app.tempo.is_file();
     let button = if measuring {
         egui::Button::new(label)
     } else {

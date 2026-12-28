@@ -28,10 +28,11 @@ use std::ffi::{CStr, c_char, c_void};
 use std::os::windows::fs::FileExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use tempo_formats::bcpack::{self, Tables};
 use tempo_gpu::mips::Destination;
+use tempo_gpu::texture_packs;
 
 mod stats;
 mod store;
@@ -166,10 +167,9 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     let seeks = seek_penalty(&file);
     tracing::debug!(path = name, iid = iid_text(iid), seek_penalty = ?seeks, "dstorage: file opened");
     let id = store::FileId::of(&name, &file);
-    let file = Instance::create(
-        Object::new("dstorage file", &FILE_VTABLE),
-        File::new(file, seeks, id),
-    );
+    let mut file = File::new(file, seeks, id);
+    file.pack = texture_packs::bind(&name, &file.file);
+    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), file);
     put(out, file)
 }
 
@@ -294,6 +294,9 @@ struct File {
     /// What the decoded-result store knows it by (`None`: its size and
     /// time could not be read; nothing of it is stored).
     id: Option<store::FileId>,
+    /// The pack that stands for it, if it is one of the title's texture
+    /// archives and has one.
+    pack: Option<Arc<texture_packs::Binding>>,
 }
 
 impl File {
@@ -305,6 +308,7 @@ impl File {
             readers: Mutex::new(Vec::new()),
             no_readers: AtomicBool::new(seeks != Some(false)),
             id,
+            pack: None,
         }
     }
 
@@ -553,6 +557,7 @@ mod help {
                 staging,
                 queued,
                 waited: true,
+                again: false,
             };
             drop(lanes);
             N[2].fetch_add(1, Relaxed);
@@ -747,6 +752,8 @@ struct Lanes {
     lane_now: [u64; 3],
     /// bandaid (`TEMPO_STORAGE_HELP=1`): the worker running each read (lane, sequence number).
     runners: HashMap<(u64, u64), usize>,
+    /// Reads started whose pack did not bring their levels: to run, before any other.
+    again: VecDeque<Job>,
 }
 
 /// A queue's requests in the scheduler.
@@ -787,6 +794,8 @@ struct Job {
     queued: Stamp,
     /// bandaid (`TEMPO_STORAGE_SPLIT=1`): started from a lane a title thread waits at.
     waited: bool,
+    /// Its pack did not bring its levels: it is run as any other.
+    again: bool,
 }
 
 // SAFETY: as for `Lane`.
@@ -831,6 +840,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                     now: 0,
                     lane_now: [0; 3],
                     runners: HashMap::new(),
+                    again: VecDeque::new(),
                 }),
                 work: Condvar::new(),
                 finished: Condvar::new(),
@@ -944,25 +954,66 @@ fn work(scheduler: &'static Scheduler, me: usize) {
     }
 }
 
-/// Runs a started read `job` and finishes it (a worker's, or a waiting title thread's with `TEMPO_STORAGE_HELP=1`).
+/// Runs a started read `job` and finishes it (a worker's, or a waiting title thread's with `TEMPO_STORAGE_HELP=1`),
+/// or leaves it to a pack, which ends it when the card has its levels.
 fn run_job(scheduler: &'static Scheduler, mut job: Job) {
-    {
+    if !job.again {
         stats::started(job.queued);
-        // A panic in the request or the landing fails the request instead
-        // of killing this worker, after whose death no job of its running
-        // ones would finish. Neither runs with the scheduler lock held.
-        let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            execute(&job.request, job.into.as_ref())
-        }))
-        .unwrap_or_else(|_| {
-            tracing::error!(
-                lane = job.lane,
-                seq = job.seq,
-                name = text(job.request.name),
-                "dstorage: request panicked; failing it and keeping the worker"
-            );
-            Err(WORKER_PANICKED)
-        });
+        if let Some(claim) = claim_of(&job) {
+            // The card reads it: nothing of it passes through the staging buffer.
+            let mut lanes = scheduler.lock();
+            lanes.staged -= std::mem::take(&mut job.staging);
+            lanes.runners.remove(&(job.lane, job.seq));
+            let starved = std::mem::take(&mut lanes.starved);
+            drop(lanes);
+            if starved {
+                scheduler.work.notify_all();
+            }
+            claim.then(Box::new(move |brought| {
+                if brought {
+                    end_job(scheduler, job, Ok(Served::Packed));
+                } else {
+                    job.again = true;
+                    scheduler.lock().again.push_back(job);
+                    scheduler.work.notify_one();
+                }
+            }));
+            return;
+        }
+    }
+    // A panic in the request or the landing fails the request instead
+    // of killing this worker, after whose death no job of its running
+    // ones would finish. Neither runs with the scheduler lock held.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        execute(&job.request, job.into.as_ref())
+    }))
+    .unwrap_or_else(|_| {
+        tracing::error!(
+            lane = job.lane,
+            seq = job.seq,
+            name = text(job.request.name),
+            "dstorage: request panicked; failing it and keeping the worker"
+        );
+        Err(WORKER_PANICKED)
+    });
+    end_job(scheduler, job, result);
+}
+
+/// The claim of the pack that brings the levels `job` reads, if one does.
+fn claim_of(job: &Job) -> Option<Arc<texture_packs::Claim>> {
+    let (Some(Destination::Buffer(hold)), r) = (&job.into, &job.request) else {
+        return None;
+    };
+    let pack = r.file_source().and_then(|file| {
+        // SAFETY: a file object we created; the request holds a reference on it.
+        unsafe { &*file }.state.pack.as_ref()
+    });
+    texture_packs::route(pack, hold, r.offset, r.destination_size)
+}
+
+/// Lands and finishes a read that has run.
+fn end_job(scheduler: &'static Scheduler, mut job: Job, mut result: Result<Served, HRESULT>) {
+    {
         // A read into a mip handle's transient buffer: its bytes are in
         // (or failed), and the buffer it completes is detiled and its copy
         // queued here, before the status entry after it is written
@@ -1005,6 +1056,9 @@ impl Lanes {
     /// its lane that has started the fewest bytes, if the staging buffer
     /// has room for it (or nothing else holds any).
     fn start(&mut self) -> Option<Job> {
+        if let Some(job) = self.again.pop_front() {
+            return Some(job);
+        }
         let busy = || self.lanes.iter().filter(|(_, l)| !l.reads.is_empty());
         // bandaid (`TEMPO_STORAGE_HELP=1`): a lane the title waits at goes first.
         let waited = busy()
@@ -1046,6 +1100,7 @@ impl Lanes {
             staging,
             queued,
             waited: lane_waited,
+            again: false,
         })
     }
 
@@ -2275,6 +2330,7 @@ mod reader_tests {
             readers: Mutex::new(Vec::new()),
             no_readers: AtomicBool::new(false),
             id: None,
+            pack: None,
         };
         let (mut a, mut b) = (state.reader().unwrap(), state.reader().unwrap());
         let handles = [
@@ -2398,6 +2454,7 @@ mod reader_tests {
             readers: Mutex::new(Vec::new()),
             no_readers: AtomicBool::new(false),
             id: None,
+            pack: None,
         };
         assert!(state.reader().is_none());
         assert!(state.no_readers.load(Ordering::Relaxed));

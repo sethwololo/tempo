@@ -300,7 +300,11 @@ pub const SECTIONS: &[Section] = &[
         Page::Textures,
         "memory",
         "Memory",
-        &[row("card_budget"), row("stream_budget")],
+        &[
+            row("card_budget"),
+            row("stream_budget"),
+            more("texture_packs"),
+        ],
     ),
     section(
         Page::Textures,

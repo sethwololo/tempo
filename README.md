@@ -222,6 +222,7 @@ Authenticode signature (where its maker signs it), and put in a folder beside `t
 | `fsr\` | AMD FidelityFX 2.4.0 (loader, upscaler, frame generation) | no FSR |
 | `xess\` | Intel XeSS 3.0.2 (`libxess.dll`, `libxess_fg.dll`, `libxell.dll`) | no XeSS |
 | `sdl\` | SDL 3.4.22 (`SDL3.dll`, not signed: checked by its SHA-256 alone) | PlayStation controllers are not read |
+| `directstorage\` | Microsoft DirectStorage 1.4.0 (`dstorage.dll`, `dstoragecore.dll`, from nuget.org) | no [texture packs](docs/notes/texture-packs.md): the processor unpacks the textures, as always |
 
 ### Updates
 

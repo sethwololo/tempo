@@ -35,6 +35,11 @@ pub const XESS: Folder = Folder {
     name: "xess",
     variable: Some("TEMPO_XESS_PATH"),
 };
+/// Microsoft's DirectStorage (`dstorage.dll`, `dstoragecore.dll`): packs of textures, made and read.
+pub const DIRECTSTORAGE: Folder = Folder {
+    name: "directstorage",
+    variable: Some("TEMPO_DIRECTSTORAGE_DIR"),
+};
 /// SDL3's `SDL3.dll`, which reads the host's pads (PlayStation's among them).
 pub const SDL: Folder = Folder {
     name: "sdl",

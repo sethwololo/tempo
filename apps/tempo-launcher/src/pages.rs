@@ -13,6 +13,7 @@ pub mod profiles;
 pub mod settings;
 pub mod shaders;
 pub mod system;
+pub mod textures;
 pub mod updates;
 
 use eframe::egui;

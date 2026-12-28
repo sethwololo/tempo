@@ -22,6 +22,7 @@ looks like a slip, and with what became of it where it was a switch once (`tempo
 | `TEMPO_FSR_PATH` | AMD FidelityFX's folder, in place of `fsr\` beside `tempo.exe`. |
 | `TEMPO_XESS_PATH` | Intel XeSS's folder (`libxess.dll`; for its frame generation `libxess_fg.dll` and `libxell.dll`), in place of `xess\` beside `tempo.exe`. |
 | `TEMPO_SDL_PATH` | The folder of `SDL3.dll` for host pads, in place of `sdl\` beside `tempo.exe`. |
+| `TEMPO_DIRECTSTORAGE_DIR` | Microsoft DirectStorage's folder (`dstorage.dll`, `dstoragecore.dll`), in place of `directstorage\` beside `tempo.exe`. |
 | `TEMPO_SHADER_REPLACE` | Our compiled replacement shaders, in place of `shader-replace` beside the executable or in the build tree (`shaders/replace/README.md`). Off unless the folder holds an `.enable` file (the launcher's System page writes and removes it, under Developer). |
 | `TEMPO_SHADERS_DIR` | At build time: the local folder holding `replace\` (replacement shader sources, kept out of the repository), compiled into `target\shader-replace`. |
 | `TEMPO_AFTERMATH_PATH` | NVIDIA Aftermath's library, in place of the executable's folder (builds with the `aftermath` feature). |
@@ -50,6 +51,7 @@ start.
 | `TEMPO_FRAME_GENERATOR` | `dlss` (through Streamline) or `fsr`. |
 | `TEMPO_REFLEX` | NVIDIA Reflex: `off`, `on` or `boost`. |
 | `TEMPO_TEXTURE_DETAIL` | Streamed textures 0, 1 or 2 levels coarser. |
+| `TEMPO_TEXTURE_PACKS` | `1`: the card reads and unpacks streamed textures itself, from the packs `tempo textures` made ([notes/texture-packs.md](notes/texture-packs.md)); off by default. `check`: the title's way, each read compared with what its pack has. |
 | `TEMPO_ANISOTROPY` | The least anisotropy of the samplers the title filters anisotropically, 2 to 16 (the `anisotropy` option's 16x); unset, the title's own. |
 | `TEMPO_LANGUAGE` | The language of tempo's own texts (`tempo_theme::text`): `auto` (the language Windows is shown in), `en`, `pt-br`, `es`, `fr`, `de`, `it`, `ru`, `zh-cn` or `ja`. Set for the launcher, it wins over the settings file there too. |
 | `TEMPO_CONSOLE` | The console the title sees where `tempo run --console` does not say: `series-x`, `series-s`, `pc` or `devkit`. |

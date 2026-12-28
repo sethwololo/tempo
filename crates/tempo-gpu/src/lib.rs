@@ -76,6 +76,7 @@ pub use copystat::Counting;
 pub(crate) mod cullfirst;
 pub mod descriptor;
 pub mod device;
+pub mod directstorage;
 pub mod dlss;
 mod draw;
 pub mod dxgi;
@@ -165,6 +166,7 @@ pub mod texevents;
 #[cfg(feature = "diagnostics")]
 mod texlevels;
 mod texture;
+pub mod texture_packs;
 mod titleviews;
 pub mod tonemap;
 pub(crate) mod xefg;

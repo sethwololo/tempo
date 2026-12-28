@@ -72,7 +72,7 @@ impl Component {
     }
 }
 
-pub const ALL: [Component; 5] = [
+pub const ALL: [Component; 6] = [
     Component {
         label: "DirectX 12 Agility SDK",
         version: "1.620.2",
@@ -215,6 +215,31 @@ pub const ALL: [Component; 5] = [
                 name: "libxell.dll",
                 from: "bin/libxell.dll",
                 sha256: "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7",
+            },
+        ],
+        signed: true,
+    },
+    Component {
+        label: "Microsoft DirectStorage",
+        version: "1.4.0",
+        about: key("launcher.components.makes_and_reads_texture_packs"),
+        licence: "https://www.nuget.org/packages/Microsoft.Direct3D.DirectStorage/1.4.0/License",
+        folder: vendor::DIRECTSTORAGE,
+        source: Source::Archive {
+            url: "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.directstorage/1.4.0/microsoft.direct3d.directstorage.1.4.0.nupkg",
+            sha256: "0838e7f71b14acfbd1ac7ecc5e943f6c95e4f4e679e8a67f8ff6e7c102414321",
+            bytes: 4_521_454,
+        },
+        files: &[
+            File {
+                name: "dstorage.dll",
+                from: "native/bin/x64/dstorage.dll",
+                sha256: "7f8d110fff4aaba15ba50135daf0584faa098942dc24f5853abfc66bd617e19d",
+            },
+            File {
+                name: "dstoragecore.dll",
+                from: "native/bin/x64/dstoragecore.dll",
+                sha256: "7a5d3c9b5dee9ac9ac10af6761f5bb46b498f57c45b87bfa50aaf95210490cd8",
             },
         ],
         signed: true,

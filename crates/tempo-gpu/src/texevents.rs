@@ -501,6 +501,9 @@ pub(crate) struct Hosted {
     /// it: the shader-read state ([`SHADER_READ`]); with a copy source too
     /// for a loaded handle's texture ([`Hosted::for_loaded`]).
     rest: D3D12_RESOURCE_STATES,
+    /// The state it is made in: the copy destination, for the copies of its first drain; the common
+    /// one where DirectStorage fills it ([`Hosted::for_storage`]).
+    first: D3D12_RESOURCE_STATES,
     /// Diagnostics: the first title level from which every level's bytes
     /// were there at its last read that went into a copy
     /// (`crate::texlevels::NEVER_READ`, `NONE_THERE`), for `crate::texlevels`.
@@ -609,6 +612,7 @@ impl Hosted {
             left: AtomicBool::new(false),
             entries: Default::default(),
             rest: SHADER_READ,
+            first: D3D12_RESOURCE_STATE_COPY_DEST,
             #[cfg(feature = "diagnostics")]
             present: std::sync::atomic::AtomicU32::new(crate::texlevels::NEVER_READ),
         })
@@ -628,6 +632,19 @@ impl Hosted {
         let mut hosted = Hosted::make(shape, MIP_HANDLE)?;
         hosted.rest = D3D12_RESOURCE_STATES(SHADER_READ.0 | D3D12_RESOURCE_STATE_COPY_SOURCE.0);
         Some(Arc::new(hosted))
+    }
+
+    /// For the levels of a mip handle's `shape` as DirectStorage writes them
+    /// (`crate::texture_packs`): as [`Hosted::for_handle`], made in the common state.
+    pub(crate) fn for_storage(shape: &Shape) -> Option<Arc<Hosted>> {
+        let mut hosted = Hosted::make(shape, MIP_HANDLE)?;
+        hosted.first = D3D12_RESOURCE_STATE_COMMON;
+        Some(Arc::new(hosted))
+    }
+
+    /// The state it is in before a drain: as it was made, or at rest.
+    pub(crate) fn state(&self) -> D3D12_RESOURCE_STATES {
+        if self.ready() { self.rest } else { self.first }
     }
 
     /// The state each drain leaves it in ([`Hosted::rest`]).
@@ -670,7 +687,7 @@ impl Hosted {
                 let _zone = tempo_tracy::zone!("texture events: a host texture for the placement");
                 let began = crate::parwaits::on().then(std::time::Instant::now);
                 let host = crate::host::host()?;
-                let Some(texture) = crate::resource::placed_host_texture(&self.title) else {
+                let Some(texture) = crate::resource::placed_host_texture(&self.title, self.first) else {
                     NOT_MADE.fetch_add(1, Relaxed);
                     return None;
                 };

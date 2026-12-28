@@ -1577,6 +1577,14 @@ pub const SETTINGS: &[Setting] = &[
         &[v("auto", 0.0, ""), v("off", 1.0, "0"), v("on", 2.0, "1")],
     ),
     launch(
+        "texture_packs",
+        "Texture packs",
+        "The graphics card unpacks the game's textures itself, which saves the processor work in places you see for the first time. The packs are made once, in the launcher (System > Shaders).",
+        "TEMPO_TEXTURE_PACKS",
+        "off",
+        &[v("off", 0.0, ""), v("on", 1.0, "1")],
+    ),
+    launch(
         "safe_mode",
         "Safe mode",
         "Opens without an upscaler, frame generation, Reflex or mods. Use it if the game does not open.",

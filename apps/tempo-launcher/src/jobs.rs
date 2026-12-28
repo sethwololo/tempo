@@ -1,6 +1,6 @@
-//! What the launcher runs: the game (`tempo run <game> --execute`) and the
-//! pipelines' precompile (`tempo precompile`), each a child process with
-//! no console ([`Job`]), its output read line by line into a log the pages
+//! What the launcher runs: the game (`tempo run <game> --execute`), the
+//! pipelines' precompile (`tempo precompile`) and the textures' packing
+//! (`tempo textures <game>`), each a child process with no console ([`Job`]), its output read line by line into a log the pages
 //! show and into a file of its own (`<data>/logs/<date> <time>.log`).
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -72,6 +72,14 @@ fn launch_env(cmd: &mut Command, file: &tempo_game::settings::file::File) {
 pub fn precompile(tempo: &Path, data: &Path) -> Command {
     let mut cmd = Command::new(tempo);
     cmd.arg("precompile");
+    piped(&mut cmd, data);
+    cmd
+}
+
+/// The command that packs the textures of the game `game` into the cache.
+pub fn textures(tempo: &Path, game: &Path, data: &Path) -> Command {
+    let mut cmd = Command::new(tempo);
+    cmd.arg("textures").arg(game);
     piped(&mut cmd, data);
     cmd
 }
