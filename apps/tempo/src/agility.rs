@@ -19,12 +19,15 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The version of the runtime in `D3D12\` (`D3D12_SDK_VERSION` of package
-/// 1.620.2), or what [`choose`] puts in its place before Direct3D 12 is
+/// 1.621.0), or what [`choose`] puts in its place before Direct3D 12 is
 /// loaded. (An atomic: the same bytes as a `u32`, in memory that can be
 /// written.)
 #[unsafe(no_mangle)]
 #[used]
-pub static D3D12SDKVersion: AtomicU32 = AtomicU32::new(620);
+pub static D3D12SDKVersion: AtomicU32 = AtomicU32::new(SHIPPED);
+
+/// The version tempo ships.
+const SHIPPED: u32 = 621;
 
 /// Windows reads [`D3D12SDKVersion`] when `d3d12.dll` is loaded; `build.rs`
 /// has that load wait for its first use, so this, first thing in `main`,
@@ -33,8 +36,8 @@ pub static D3D12SDKVersion: AtomicU32 = AtomicU32::new(620);
 /// - no `D3D12\D3D12Core.dll` beside the program, or one that is no Agility
 ///   runtime: Windows' own (System32's `D3D12Core.dll`, by the version it
 ///   exports). Buffer views are then made by element.
-/// - a `D3D12Core.dll` there of another version than 620: that version
-///   (asking for 620 of an older file makes Windows refuse Direct3D 12
+/// - a `D3D12Core.dll` there of another version than that: the file's own
+///   (asking for a newer one of an older file makes Windows refuse Direct3D 12
 ///   altogether, 0x887E0003).
 pub fn choose() {
     let _ = CHOSEN.set(chosen());
@@ -59,7 +62,7 @@ fn chosen() -> String {
             os_runtime(),
             "D3D12\\D3D12Core.dll is no Agility SDK runtime",
         ),
-        Some(Some(620)) => return "Agility SDK 620 (D3D12\\D3D12Core.dll)".to_owned(),
+        Some(Some(SHIPPED)) => return format!("Agility SDK {SHIPPED} (D3D12\\D3D12Core.dll)"),
         Some(Some(v)) => (v, "the version of D3D12\\D3D12Core.dll"),
     };
     D3D12SDKVersion.store(version, Ordering::Relaxed);

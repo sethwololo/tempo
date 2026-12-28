@@ -341,8 +341,62 @@ pub(crate) fn stands_in(this: This) -> bool {
             .is_some_and(|host| unsafe { host.GetDesc() }.Format.0 as u32 == target_format(own))
 }
 
+/// Whether the host gives a depth texture unordered access of its own, as the console does: the runtime of the
+/// Agility SDK 1.621 ("UAVs of depth/stencil textures", its release notes) with a driver that answers yes. Asked
+/// once. `TEMPO_DEPTH_UNORDERED=0` leaves every such texture its colour twin ([`Twin`]).
+fn host_unordered_depth() -> bool {
+    use windows::Win32::Graphics::Direct3D12::D3D12_FEATURE;
+    /// `D3D12_FEATURE_UAV_OF_DEPTH_STENCIL`, which the `windows` crate does not name yet; its answer is two BOOLs,
+    /// the first whether it is supported.
+    const UAV_OF_DEPTH_STENCIL: D3D12_FEATURE = D3D12_FEATURE(81);
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(&on) = ON.get() {
+        return on;
+    }
+    let Some(host) = crate::host::host() else {
+        return false;
+    };
+    *ON.get_or_init(|| {
+        let mut answer = [0i32; 2];
+        // SAFETY: a plain query into our own words, of the size the feature has; a runtime without it refuses.
+        let asked = unsafe {
+            host.device.CheckFeatureSupport(
+                UAV_OF_DEPTH_STENCIL,
+                answer.as_mut_ptr().cast(),
+                size_of_val(&answer) as u32,
+            )
+        };
+        let on =
+            asked.is_ok() && answer[0] != 0 && tempo_switch::flag!("TEMPO_DEPTH_UNORDERED", on);
+        tracing::info!(
+            supported = asked.is_ok() && answer[0] != 0,
+            "depth textures shaders write: {}",
+            if on {
+                "written as they are, those of one plane"
+            } else {
+                "written through a colour twin"
+            }
+        );
+        on
+    })
+}
+
+/// Whether shaders write the depth texture `desc` describes as it is, with no twin: the title asks for depth and
+/// unordered access both, it has the one plane and one sample, and the host does it. (One with a stencil plane
+/// keeps its twins: for the title's tiled lighting, which draws against both planes at once after, writing them in
+/// place was a net loss, measured 2026-12-28.)
+fn unordered_depth(desc: &ResourceDesc) -> bool {
+    // R32 and R16 typeless: the families of the depth formats of one plane.
+    const ONE_PLANE: [u32; 2] = [39, 53];
+    desc.dimension != BUFFER
+        && desc.flags & 6 == 6
+        && desc.sample_count <= 1
+        && ONE_PLANE.contains(&family(pc_format(desc.format)))
+        && host_unordered_depth()
+}
+
 /// Depth textures the title also asks unordered access for (the console
-/// allows both; the host copy loses the unordered access): how many were
+/// allows both; the host copy may lose the unordered access): how many were
 /// made, and how often such a texture was bound as the depth target,
 /// cleared as depth, and asked for an unordered access view the host could
 /// not give. Measured to decide what such textures need (a colour twin, or
@@ -350,14 +404,19 @@ pub(crate) fn stands_in(this: This) -> bool {
 pub(crate) static DEPTH_UNORDERED: [std::sync::atomic::AtomicU64; 4] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
-/// Whether the title asked for both depth and unordered access for `this`.
+/// Whether the title asked for both depth and unordered access for `this`
+/// and its host copy has no unordered access of its own ([`Twin`]).
 pub(crate) fn depth_and_unordered(this: This) -> bool {
-    !this.is_null() && resource(this).desc.flags & 6 == 6
+    !this.is_null() && twinned(&resource(this).desc)
+}
+
+fn twinned(desc: &ResourceDesc) -> bool {
+    desc.flags & 6 == 6 && !unordered_depth(desc)
 }
 
 /// The colour twin of a depth texture the title also writes as unordered
-/// access. The console allows both on one texture; the host gives a depth
-/// texture no unordered access, so shaders write a colour texture of the
+/// access. The console allows both on one texture; where the host does not
+/// ([`unordered_depth`]), shaders write a colour texture of the
 /// same size and format family instead, and one is copied into the other
 /// where the title's barriers take the depth texture into the unordered
 /// access layout and out of it (`crate::barriers`, `HostList::twin_in`,
@@ -411,12 +470,17 @@ pub(crate) static TWINS: [std::sync::atomic::AtomicU64; 4] =
 pub(crate) static PLANES: [std::sync::atomic::AtomicU64; 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
-/// The twin's texture, for the unordered access views of `this`.
+/// The texture unordered access views of the depth texture `this` are
+/// made of: its twin's, or its host copy where that takes them
+/// ([`unordered_depth`]).
 pub(crate) fn twin_resource<'a>(
     this: This,
 ) -> Option<&'a windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
     if this.is_null() {
         return None;
+    }
+    if unordered_depth(&resource(this).desc) {
+        return host_resource(this);
     }
     let (_, twin) = hosted(this, true)?;
     #[cfg(feature = "diagnostics")]
@@ -467,7 +531,10 @@ fn twin_texture(
     const UNORDERED_ACCESS: u32 = 0x8;
     // R32 and R16 typeless: the families of the depth formats of one plane.
     const ONE_PLANE: [u32; 2] = [39, 53];
-    if desc.dimension == BUFFER || desc.flags & DEPTH_AND_UNORDERED != DEPTH_AND_UNORDERED {
+    if desc.dimension == BUFFER
+        || desc.flags & DEPTH_AND_UNORDERED != DEPTH_AND_UNORDERED
+        || unordered_depth(desc)
+    {
         return None;
     }
     // R32G8X24 and R24G8 typeless: depth with a stencil plane, whose twin
@@ -1579,7 +1646,7 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         // In the layout the title created it with, as the host has that
         // layout (`crate::barriers`): the title's barriers of it start
         // there.
-        let layout = crate::barriers::made_in(r.host.layout, r.desc.flags & 6 == 6);
+        let layout = crate::barriers::made_in(r.host.layout, twinned(&r.desc));
         // A title's object at an address may be a member of the alias
         // pool, placed in its heap (`crate::poolheap`).
         let at = match r.backing {
@@ -2273,13 +2340,13 @@ fn host_desc(desc: &ResourceDesc) -> ResourceDesc {
     d.layout = 0;
     d.alignment = 0;
     d.flags &= PC_FLAGS;
-    // PC refuses depth targets that are also unordered-access (the console
-    // allows both; the title's shadow maps ask for it).
-    // The host copy loses the unordered access: shaders write a colour
-    // twin instead ([`Twin`]).
+    // Where PC refuses depth targets that are also unordered-access (the
+    // console allows both; the title's shadow maps ask for it), the host
+    // copy loses the unordered access: shaders write a colour twin instead
+    // ([`Twin`]).
     const DEPTH: u32 = 2;
     const UNORDERED: u32 = 4;
-    if d.flags & DEPTH != 0 {
+    if d.flags & DEPTH != 0 && !unordered_depth(desc) {
         d.flags &= !UNORDERED;
     }
     d.format = pc_format(d.format);

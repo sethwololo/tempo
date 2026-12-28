@@ -336,6 +336,27 @@ https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html (layout
 Used by: `tempo_gpu::hosted` (`unordered_on_host`, `layout_on_host`, `Texture::{host_layout,
 host_access, unordered}`), `tempo_gpu::record::texture_barrier`, `tempo_gpu::table::Tables::unordered`.
 
+## From the Agility SDK 1.621 the host's depth textures of one plane take unordered access
+
+The refusal above is the runtime's rule, not the card's. The Agility SDK 1.621.0 lists "UAVs of
+depth/stencil textures promoted to retail", and its header names the query,
+`D3D12_FEATURE_UAV_OF_DEPTH_STENCIL` (81), answered with whether the driver does it. On an RTX 4090
+with driver 621.47 the answer is yes, and a texture made with both flags takes a depth view and an
+unordered access view in the colour format of its family, as on the console.
+
+So the title's shadow maps of 16 bits are written where they are. Without it, shaders write a colour
+texture beside each, and one is copied into the other where the title's barriers take the depth
+texture into the unordered access layout and out of it: about 14 stretches of copies a frame, 0.24 to
+0.32 ms of the card on a street at night at 1080p, against 4 stretches and 0.07 to 0.09 ms with it.
+
+The textures with a stencil plane keep their colour twins. Written in place by the title's tiled
+lighting, which draws against both planes at once right after, they cost more than the copies
+(measured 2026-12-28 with a compute pass that wrote both).
+
+Source: public: https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.621.0 (its README and
+`d3d12.h`); measured: `TEMPO_CARD_TIMES=1` on the machine above, a short run each way.
+Used by: `tempo_gpu::resource::{host_unordered_depth, unordered_depth, twin_resource}`.
+
 ## A texture of four or five bits a channel is held in eight on the host
 
 The title places a 2560 x 1440 render target of format 115 (`B4G4R4A4_UNORM`), and the host
