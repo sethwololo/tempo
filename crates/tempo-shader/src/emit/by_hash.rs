@@ -108,6 +108,10 @@ const FEW_RAYS: &[Code] = include!("by_hash/few_rays.rs");
 /// off the surface; see the file. On unless `TEMPO_CONTACT_SHADOWS=title`.
 const CONTACT_SHADOWS: &[Code] = include!("by_hash/contact_shadows.rs");
 
+/// The entries of [`CODE`]'s kind that have the reflections read the texture of every leaf their
+/// rays meet; see the file. On unless `TEMPO_RT_REFLECTION_LEAVES=title`.
+const REFLECTED_LEAVES: &[Code] = include!("by_hash/reflected_leaves.rs");
+
 /// `TEMPO_RT_YOUNG_LIGHT=title`: without [`super::young_light`].
 fn title_young_light() -> bool {
     tempo_switch::word!("TEMPO_RT_YOUNG_LIGHT", ["title"]).is_some()
@@ -125,6 +129,10 @@ fn title_contact_shadows() -> bool {
     tempo_switch::word!("TEMPO_CONTACT_SHADOWS", ["title"]).is_some()
 }
 
+fn title_reflected_leaves() -> bool {
+    tempo_switch::word!("TEMPO_RT_REFLECTION_LEAVES", ["title"]).is_some()
+}
+
 fn long_cache_cells() -> bool {
     tempo_switch::word!("TEMPO_RT_CACHE_CELLS", ["long"]).is_some()
 }
@@ -135,7 +143,7 @@ fn no_lens_flare() -> bool {
 
 /// The rules of [`CODE`] (and, switched on, [`NO_VIGNETTE`], [`NO_SCREEN_GRADIENT_DM`],
 /// [`NO_LENS_FLARE`], [`LONG_CACHE_CELLS`], [`LIGHT_HISTORY`], [`CORNER_HISTORY`],
-/// [`PROBE_PLACES`], [`GLASS_HITS`], [`FEW_RAYS`], [`CONTACT_SHADOWS`] and
+/// [`PROBE_PLACES`], [`GLASS_HITS`], [`FEW_RAYS`], [`CONTACT_SHADOWS`], [`REFLECTED_LEAVES`] and
 /// [`super::young_light`]; in the translation of a Ray Reconstruction variant,
 /// [`rr_full_rate_count`]) for a program's GFX10 code as stored, on this host, in the table's
 /// order: a program may have several, each a stretch of its own.
@@ -153,6 +161,7 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         (super::hit_cells::asked(), GLASS_HITS),
         (!title_reflection_history(), FEW_RAYS),
         (!title_contact_shadows(), CONTACT_SHADOWS),
+        (!title_reflected_leaves(), REFLECTED_LEAVES),
         // (Ray Reconstruction takes the reflections as they come)
         (
             !title_young_light() && !RR_VARIANT.get(),
@@ -1486,6 +1495,31 @@ mod tests {
             assert!(lines[lines.len() - 2].contains(last), "{lines:?}");
         }
         assert!(at(0x0fd4)[0].contains("s_and_b32 s67, s7, 15"));
+    }
+
+    /// Each walk of the reflected leaves' programs has its two entries, in order and apart: the
+    /// count's compare, which keeps the test off where the title has it off, then the bit's.
+    #[test]
+    fn the_reflected_leaves_have_two_entries_a_walk() {
+        assert_eq!(REFLECTED_LEAVES.len(), 2 * 12);
+        for walk in REFLECTED_LEAVES.chunks(2) {
+            assert_eq!(walk[0].fnv, walk[1].fnv);
+            assert!(walk[1].from - walk[0].from < 0x40);
+            assert!(
+                walk.iter()
+                    .all(|e| e.to - e.from == 4 && e.words.len() == 1)
+            );
+            let code: Vec<u8> = [walk[0].words[0], walk[1].words[0], 0xBF81_0000]
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect();
+            let insts = crate::gfx10::decode(&code).expect("whole instructions");
+            assert!(insts[0].text(false).contains("v_cmpx_ne_u32 exec_lo, 0, v"));
+            assert!(insts[1].text(false).contains("s_nop"));
+        }
+        for pair in REFLECTED_LEAVES.windows(2) {
+            assert!(pair[0].fnv != pair[1].fnv || pair[0].to <= pair[1].from);
+        }
     }
 
     /// The entry of the reflections' resolve adds the mean's square over the rays' count to the
