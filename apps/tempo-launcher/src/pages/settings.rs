@@ -6,7 +6,10 @@
 //! by default and when a change takes effect.
 //!
 //! An option of another one's choice comes with that choice and goes with it, set in under it.
-//! The further options of a page come when they are asked for, or changed.
+//! The further options of a page come when they are asked for, or changed. An upscaler that cannot
+//! run here is the one kind of choice that is shown and cannot be pressed
+//! (`tempo_game::settings::Here`); where it was chosen all the same, what the game runs with is
+//! said under the option.
 //!
 //! Two more lists stand under the pages: what this computer speaks for beside what is chosen
 //! (`tempo_game::settings::advice`), each with why and a button that takes it, and every option
@@ -42,6 +45,8 @@ pub struct SettingsPage {
     more: Vec<Page>,
     /// The option spoken of at the right, by its key.
     at: Option<&'static str>,
+    /// The way to the components was pressed.
+    to_components: bool,
     /// Counts the lists shown: the rows of a list just opened stand there at once, and the ones
     /// that come and go in it move.
     visit: u32,
@@ -56,6 +61,7 @@ impl Default for SettingsPage {
             search: String::new(),
             more: Vec::new(),
             at: None,
+            to_components: false,
             visit: 0,
             asked: false,
         }
@@ -128,6 +134,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     part(info.shrink2(vec2(22.0, 22.0)), "info", &mut |ui| {
         changes.extend(about(app, ui, &o));
     });
+    if std::mem::take(&mut app.settings.to_components) {
+        app.open_system(super::system::Tab::Components);
+    }
     let ctx = ui.ctx().clone();
     if !changes.is_empty() {
         o.set(app, &ctx, changes);
@@ -492,7 +501,44 @@ fn one(
     if did.visited {
         page.at = Some(p.setting.key);
     }
+    if part == 1.0
+        && let Some((said, files)) = o.told_apart(p.setting)
+        && told_apart(ui, &said, files, child)
+    {
+        page.to_components = true;
+    }
     did.to.map(|to| (p.setting, to))
+}
+
+/// Under an option's row, that what is chosen is not what the game runs with; `files` are all it
+/// lacks, and the way to them stands there. True when that is pressed.
+fn told_apart(ui: &mut egui::Ui, said: &str, files: bool, child: bool) -> bool {
+    let left = if child { 2.0 * PAD } else { PAD };
+    let around = egui::Margin {
+        left: left as i8,
+        right: PAD as i8,
+        top: 2,
+        bottom: 10,
+    };
+    let inner = egui::Margin::symmetric(14, 10);
+    egui::Frame::new()
+        .outer_margin(around)
+        .show(ui, |ui| {
+            let shown = egui::Frame::new()
+                .fill(colour::PANEL)
+                .inner_margin(inner)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    prose(ui, said, 14.5, colour::AMBER);
+                    files && link(ui, tr("launcher.system.components"), 14.5).clicked()
+                });
+            let place = shown.response.rect;
+            let bar = place.with_max_x(place.left() + 3.0);
+            ui.painter().rect_filled(bar, 0.0, colour::AMBER);
+            shown.inner
+        })
+        .inner
 }
 
 /// The options of `shown` under their headings, one named as its only option left out; then the
@@ -657,40 +703,14 @@ fn keys(ui: &mut egui::Ui) {
 fn about(app: &mut App, ui: &mut egui::Ui, o: &Options) -> Vec<(&'static Setting, Pick)> {
     let whole = ui.max_rect();
     let mut changes = Vec::new();
-    ui.spacing_mut().item_spacing.y = 10.0;
-    let at = app.settings.at.map(options::option);
-    match at {
-        Some(s) => {
-            let name = RichText::new(s.label_in(tr_or))
-                .font(tempo_theme::bold(18.0))
-                .color(colour::IVORY);
-            ui.add(egui::Label::new(name).wrap());
-            prose(ui, s.about_in(tr_or), 14.5, colour::TEXT);
-            ui.add_space(2.0);
-            facts(ui, o, s);
-            match o.held(s) {
-                Some(Held::SafeMode) => {
-                    let said = tr("launcher.settings.safe_mode_keeps_it_off");
-                    prose(ui, said, 14.5, colour::TEXT);
-                }
-                Some(Held::Environment(_)) => {
-                    let said = tr("launcher.settings.the_launchers_environment_sets_this_the");
-                    prose(ui, said, 14.5, colour::ERROR);
-                }
-                None if o.changed(s) => {
-                    if link(ui, tr("launcher.settings.back_to_the_default"), 14.5).clicked() {
-                        changes.push((s, None));
-                    }
-                }
-                None => {}
-            }
-        }
-        None => {
-            let said = tr("launcher.settings.point_at_an_option_to_see");
-            prose(ui, said, 14.5, colour::DIM);
-        }
-    }
     let foot = whole.with_min_y(whole.bottom() - 110.0);
+    let body = whole.with_max_y(foot.top() - 8.0);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt(("about", app.settings.at))
+            .auto_shrink(false)
+            .show(ui, |ui| changes.extend(of_the_option(app, ui, o)));
+    });
     ui.painter().hline(
         foot.x_range(),
         foot.top(),
@@ -730,6 +750,54 @@ fn about(app: &mut App, ui: &mut egui::Ui, o: &Options) -> Vec<(&'static Setting
             crate::open_folder(folder);
         }
     });
+    changes
+}
+
+/// What the option under the pointer does, how it stands and why some of its choices cannot be
+/// chosen; the changes asked for.
+fn of_the_option(app: &mut App, ui: &mut egui::Ui, o: &Options) -> Vec<(&'static Setting, Pick)> {
+    let mut changes = Vec::new();
+    ui.spacing_mut().item_spacing.y = 10.0;
+    match app.settings.at.map(options::option) {
+        Some(s) => {
+            let name = RichText::new(s.label_in(tr_or))
+                .font(tempo_theme::bold(18.0))
+                .color(colour::IVORY);
+            ui.add(egui::Label::new(name).wrap());
+            prose(ui, s.about_in(tr_or), 14.5, colour::TEXT);
+            ui.add_space(2.0);
+            facts(ui, o, s);
+            match o.held(s) {
+                Some(Held::SafeMode) => {
+                    let said = tr("launcher.settings.safe_mode_keeps_it_off");
+                    prose(ui, said, 14.5, colour::TEXT);
+                }
+                Some(Held::Environment(_)) => {
+                    let said = tr("launcher.settings.the_launchers_environment_sets_this_the");
+                    prose(ui, said, 14.5, colour::ERROR);
+                }
+                None if o.changed(s) => {
+                    if link(ui, tr("launcher.settings.back_to_the_default"), 14.5).clicked() {
+                        changes.push((s, None));
+                    }
+                }
+                None => {}
+            }
+            let (whys, files) = o.whys(s);
+            for why in &whys {
+                prose(ui, why, 14.5, colour::TEXT);
+            }
+            // (what is told under the option has the way there already)
+            let files = files && !o.told_apart(s).is_some_and(|(_, files)| files);
+            if files && link(ui, tr("launcher.system.components"), 14.5).clicked() {
+                app.settings.to_components = true;
+            }
+        }
+        None => {
+            let said = tr("launcher.settings.point_at_an_option_to_see");
+            prose(ui, said, 14.5, colour::DIM);
+        }
+    }
     changes
 }
 

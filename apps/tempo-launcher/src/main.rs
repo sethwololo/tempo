@@ -666,6 +666,10 @@ impl App {
     /// What runs beside the window, looked at while it is minimized too: the game may ask to be
     /// started again then.
     fn watch(&mut self, ctx: &egui::Context) {
+        // (what a run finds is asked again)
+        if self.around.files_changed(&self.tempo) {
+            self.system = None;
+        }
         if self.system.is_none() && self.tempo.is_file() {
             self.system = Some(system::check(&self.tempo, ctx));
         }

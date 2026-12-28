@@ -127,10 +127,13 @@ fn row(
     );
     let right = pos2(band.right() - PAD, band.center().y);
     let texts: Vec<String> = picks.iter().map(|p| p.name().to_owned()).collect();
-    let at = picks.iter().position(|p| *p == stand.now);
-    let changed = stand.changed();
+    let stands = controls::Stands {
+        on: picks.iter().position(|p| *p == stand.now),
+        changed: stand.changed(),
+        ..Default::default()
+    };
     let mut did = options::Did::default();
-    let row = options::buttons(&ui, right, label, &texts, at, changed, &mut did);
+    let row = options::buttons(&ui, right, label, &texts, stands, &mut did);
     let from = band.left() + PAD;
     let font = egui::TextStyle::Body.resolve(ui.style());
     let name = controls::cut(
@@ -178,7 +181,7 @@ pub fn field(app: &App, ui: &mut egui::Ui, o: &Options) -> Option<Pick> {
     options::hand(ui, &field, place, 4.0, &mut Default::default());
     let texts: Vec<String> = picks.iter().map(|p| p.name().to_owned()).collect();
     let at = picks.iter().position(|p| *p == stand.now);
-    let chosen = options::list(&field, width, &texts, at).map(|i| picks[i]);
+    let chosen = options::list(&field, width, &texts, at, &[]).map(|i| picks[i]);
     field.on_hover_text(format!("{}\n\n{}", stand.now.about(), tr("presets.leaves")));
     chosen
 }

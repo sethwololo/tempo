@@ -221,7 +221,7 @@ fn frame_rate(now: &Now, machine: &Machine, played: Option<Played>) -> Option<Ad
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{Console, Setting};
+    use crate::settings::{Console, Here, Setting};
 
     /// The advice with every option at its default but those of `set`.
     fn with(
@@ -238,6 +238,7 @@ mod tests {
             console: Console::SeriesX,
             ultrawide: false,
             playstation_pad: false,
+            here: Here::default(),
         };
         advice(&now, machine, played)
             .iter()

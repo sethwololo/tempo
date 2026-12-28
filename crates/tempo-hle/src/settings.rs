@@ -32,7 +32,7 @@ use tempo_game::settings::{
 
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RESET_ONE, RESET_PAGE, RIGHT,
-    TOGGLE, UP, click, input, wheel,
+    TOGGLE, UP, click, hover, input, wheel,
 };
 
 /// An option's value: one of its choices, or `None`, the title's own (the

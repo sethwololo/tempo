@@ -82,6 +82,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
 
+use tempo_core::vendor::Lack;
 use tempo_theme::text::{tr, trf};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_NONE,
@@ -179,6 +180,11 @@ static FSR_RUNS: Mutex<Option<String>> = Mutex::new(None);
 /// Why a generator was given up for the run, once it was.
 static GAVE_UP: [OnceLock<String>; GENERATORS] = [const { OnceLock::new() }; GENERATORS];
 
+/// Why a generator [`prepare`] found not there is not, where files or the card are why; Intel's
+/// ([`crate::xefg`]) after the others.
+static LACKS: [OnceLock<Lack>; GENERATORS + 1] = [const { OnceLock::new() }; GENERATORS + 1];
+const XESS: usize = GENERATORS;
+
 /// Frame generation does without [`prepare`] only where the layer does not
 /// answer the title's upscaler.
 const NO_UPSCALER: &str = "the layer does not answer the title's upscaler, and the frame's depth and motion vectors come from its dispatch";
@@ -198,6 +204,34 @@ fn found(generator: Generator) -> Option<Result<u32, String>> {
 /// `generator` can generate in this run.
 fn can(generator: Generator) -> bool {
     GAVE_UP[generator.index()].get().is_none() && matches!(found(generator), Some(Ok(_)))
+}
+
+/// Why `generator` cannot generate in this run, for the settings menu: as it was found at the
+/// start. `None` where it can, or where the reason is neither (one given up after failures, no
+/// camera for this build of the title): [`status`] says it is not there, the log why.
+pub fn lack(generator: Generator) -> Option<Lack> {
+    LACKS[generator.index()].get().copied()
+}
+
+/// The same of XeSS's: that it is refused by the card is known only once it was asked for at a
+/// start.
+pub fn xess_lack() -> Option<Lack> {
+    let refused = crate::xefg::refused().then_some(Lack::Card);
+    LACKS[XESS].get().copied().or(refused)
+}
+
+/// The settings menu itself says why no frames are generated: of the generator asked for, and of
+/// those that would stand in for it.
+fn told() -> bool {
+    let lacks = |generator| lack(generator).is_some();
+    let neither = lacks(Generator::Dlss) && lacks(Generator::Fsr);
+    match ASKED_GENERATOR.load(Relaxed) {
+        1 if crate::vendor::vendor() == crate::vendor::NVIDIA => lacks(Generator::Dlss),
+        2 => lacks(Generator::Fsr),
+        3 => false,
+        5 => neither && xess_lack().is_some(),
+        _ => neither,
+    }
 }
 
 /// The most frames `generator` can generate to one of the title's, or why
@@ -247,8 +281,15 @@ pub(crate) fn through_streamline() -> bool {
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
 /// can generate, else FSR where it can.
 fn chosen() -> Generator {
-    match ASKED_GENERATOR.load(Relaxed) {
-        1 if crate::vendor::vendor() == crate::vendor::NVIDIA => Generator::Dlss,
+    let nvidia = crate::vendor::vendor() == crate::vendor::NVIDIA;
+    pick(ASKED_GENERATOR.load(Relaxed), nvidia, can)
+}
+
+/// The generator for the one `asked` for by its number, by whether the card is NVIDIA's and which
+/// `can` generate. The settings' pages go by the same rule (`tempo_game::settings::Here`).
+pub fn pick(asked: u32, nvidia: bool, can: impl Fn(Generator) -> bool) -> Generator {
+    match asked {
+        1 if nvidia => Generator::Dlss,
         2 => Generator::Fsr,
         3 => Generator::Mvfg,
         // DLSS asked on another card (AMD, Intel), where it is not there: FSR's
@@ -326,6 +367,9 @@ pub fn status() -> String {
         return String::new();
     }
     let Ok((generator, most)) = offered() else {
+        if told() {
+            return String::new();
+        }
         return not_available(match ASKED_GENERATOR.load(Relaxed) {
             0 => tr("settings.frame_generation.label"),
             _ => chosen().name(),
@@ -410,6 +454,13 @@ pub fn prepare() -> Vec<String> {
                 Generator::Mvfg => available_mvfg(),
             })
             .clone();
+        // (without the camera none can, whatever its files)
+        if found.is_err() && camera::is_read() {
+            LACKS[generator.index()].get_or_init(|| match generator {
+                Generator::Dlss => crate::dlss::lack(),
+                _ => tempo_core::vendor::FSR.lack(),
+            });
+        }
         let name = generator.name();
         lines.push(match found {
             Ok(most) => format!(
@@ -422,6 +473,9 @@ pub fn prepare() -> Vec<String> {
             ),
             Err(why) => format!("frame generation by {name} not there: {why}"),
         });
+    }
+    if tempo_core::vendor::XESS.lack() == Lack::Files {
+        LACKS[XESS].get_or_init(|| Lack::Files);
     }
     let ((generator, start), asked) = (wanted(), asked());
     let name = generator.name();

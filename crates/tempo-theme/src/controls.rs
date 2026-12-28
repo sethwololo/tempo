@@ -50,6 +50,24 @@ const TO_VALUE: f32 = 14.0;
 /// The end of a field its arrow stands in.
 pub const ARROW: f32 = 28.0;
 
+/// How a row of buttons stands. The default is of one with nothing chosen.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stands<'a> {
+    /// The one chosen.
+    pub on: Option<usize>,
+    /// Whether that is the player's.
+    pub changed: bool,
+    /// By its place, whether each cannot be chosen here; shorter where the last ones can.
+    pub lacking: &'a [bool],
+    /// The one in use where the chosen one cannot be.
+    pub instead: Option<usize>,
+}
+
+/// The ink of what is there and cannot be chosen.
+fn faint() -> Color32 {
+    colour::DIM.gamma_multiply(0.5)
+}
+
 /// The colour of a value: whether it is the player's.
 pub fn tone(changed: bool) -> Color32 {
     if changed {
@@ -82,15 +100,15 @@ pub fn segments_width(painter: &Painter, size: Size, labels: &[String]) -> f32 {
     widths(painter, size, labels).iter().sum::<f32>() + (n - 1.0) + 2.0
 }
 
-/// A row of buttons in one border, its right side's middle at `right`: the one `on` filled.
-/// Each button's place.
+/// A row of buttons in one border, its right side's middle at `right`: the one chosen filled. One
+/// that cannot be chosen is faint; chosen earlier, it has a line around it, and the one in use
+/// instead a plainer fill. Each button's place.
 pub fn segments(
     painter: &Painter,
     size: Size,
     right: Pos2,
     labels: &[String],
-    on: Option<usize>,
-    changed: bool,
+    stands: Stands,
     pointer: Option<Pos2>,
 ) -> Vec<Rect> {
     let widths = widths(painter, size, labels);
@@ -111,23 +129,31 @@ pub fn segments(
     let mut places = Vec::with_capacity(labels.len());
     for (i, (label, width)) in labels.iter().zip(widths).enumerate() {
         let button = Rect::from_min_size(pos2(x, group.top() + 1.0), vec2(width, size.button));
-        let lit = on == Some(i);
-        if lit {
-            let round = |outer: bool| if outer { RADIUS as u8 - 1 } else { 0 };
-            let corners = CornerRadius {
-                nw: round(i == 0),
-                sw: round(i == 0),
-                ne: round(i == last),
-                se: round(i == last),
-            };
-            painter.rect_filled(button, corners, tone(changed));
+        let on = stands.on == Some(i);
+        let lacking = stands.lacking.get(i).is_some_and(|&l| l);
+        let round = |outer: bool| if outer { RADIUS as u8 - 1 } else { 0 };
+        let corners = CornerRadius {
+            nw: round(i == 0),
+            sw: round(i == 0),
+            ne: round(i == last),
+            se: round(i == last),
+        };
+        if on && lacking {
+            let line = Stroke::new(1.0_f32, tone(stands.changed));
+            painter.rect_stroke(button, corners, line, StrokeKind::Inside);
+        } else if on {
+            painter.rect_filled(button, corners, tone(stands.changed));
+        } else if stands.instead == Some(i) {
+            painter.rect_filled(button, corners, colour::LINE_STRONG);
         }
-        let (font, ink) = match lit {
-            true => (semibold(size.text), colour::GROUND),
-            false if pointer.is_some_and(|p| button.contains(p)) => {
-                (FontId::proportional(size.text), colour::IVORY)
-            }
-            false => (FontId::proportional(size.text), colour::DIM),
+        let plain = FontId::proportional(size.text);
+        let (font, ink) = match (on, lacking) {
+            (true, true) => (plain, tone(stands.changed)),
+            (true, false) => (semibold(size.text), colour::GROUND),
+            (false, true) => (plain, faint()),
+            _ if stands.instead == Some(i) => (semibold(size.text), colour::IVORY),
+            _ if pointer.is_some_and(|p| button.contains(p)) => (plain, colour::IVORY),
+            _ => (plain, colour::DIM),
         };
         painter.text(button.center(), Align2::CENTER_CENTER, label, font, ink);
         x += width;
@@ -146,13 +172,33 @@ pub fn segments(
 
 /// A switch, its right side's middle at `right`. Its place.
 pub fn switch(painter: &Painter, right: Pos2, on: bool, changed: bool) -> Rect {
-    let place = Rect::from_min_size(pos2(right.x - SWITCH.x, right.y - SWITCH.y / 2.0), SWITCH);
-    let round = SWITCH.y / 2.0;
-    let (ground, edge, dot) = match (on, changed) {
+    let colours = match (on, changed) {
         (true, _) => (tone(changed), tone(changed), colour::GROUND),
         (false, true) => (colour::GROUND, colour::AMBER, colour::AMBER),
         (false, false) => (colour::GROUND, colour::LINE_STRONG, colour::DIM),
     };
+    switch_of(painter, right, on, colours)
+}
+
+/// A switch that cannot be turned on: faint, and a line alone where it was turned on earlier all
+/// the same. Its place.
+pub fn switch_lacking(painter: &Painter, right: Pos2, on: bool, changed: bool) -> Rect {
+    let colours = match on {
+        true => (colour::GROUND, tone(changed), tone(changed)),
+        false => (colour::GROUND, colour::LINE, faint()),
+    };
+    switch_of(painter, right, on, colours)
+}
+
+/// A switch of the colours of its ground, its edge and its dot.
+fn switch_of(
+    painter: &Painter,
+    right: Pos2,
+    on: bool,
+    (ground, edge, dot): (Color32, Color32, Color32),
+) -> Rect {
+    let place = Rect::from_min_size(pos2(right.x - SWITCH.x, right.y - SWITCH.y / 2.0), SWITCH);
+    let round = SWITCH.y / 2.0;
     painter.rect(
         place,
         round,
@@ -466,8 +512,14 @@ mod tests {
             let painter = ui.painter();
             let right = pos2(600.0, 100.0);
             let labels: Vec<String> = ["Low", "Medium", "High", "Ultra"].map(str::to_owned).into();
+            let stands = Stands {
+                on: Some(1),
+                changed: true,
+                lacking: &[false, true],
+                instead: Some(2),
+            };
             for size in [WINDOW, OVER_GAME] {
-                let places = segments(painter, size, right, &labels, Some(1), true, None);
+                let places = segments(painter, size, right, &labels, stands, None);
                 assert_eq!(places.len(), 4);
                 assert_eq!(places[3].right(), right.x - 1.0);
                 let whole = segments_width(painter, size, &labels);

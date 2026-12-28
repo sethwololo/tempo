@@ -13,6 +13,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use tempo_core::vendor::Lack;
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use windows::core::Interface;
 
@@ -114,6 +115,14 @@ pub fn prepare() -> Result<String, String> {
     ))
 }
 
+/// Why what NVIDIA's files bring is not there: no file would bring it to another maker's card.
+pub(crate) fn lack() -> Lack {
+    match crate::vendor::nvidia_only() {
+        Ok(()) => tempo_core::vendor::STREAMLINE.lack(),
+        Err(_) => Lack::Card,
+    }
+}
+
 /// DLSS as the title's upscaler: Super Resolution, or Ray Reconstruction
 /// (`rr`), whose frames without guides or camera Super Resolution does.
 pub(crate) struct Dlss {
@@ -139,6 +148,10 @@ impl Runtime for Dlss {
     fn ready(&self) -> bool {
         streamline::there(Part::SuperResolution).is_ok()
             && (!self.rr || streamline::there(Part::RayReconstruction).is_ok())
+    }
+
+    fn lack(&self) -> Lack {
+        lack()
     }
 
     fn version(&self) -> Option<String> {

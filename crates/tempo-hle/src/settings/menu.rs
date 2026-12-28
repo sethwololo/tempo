@@ -2,7 +2,7 @@
 //! View and Menu together, driven by a pad's d-pad or left stick, A, B, X,
 //! Y and the shoulders, by the keyboard's arrows, Enter, Escape, Delete, R,
 //! Q and E and the page keys (`crate::modules::gameinput` gives the buttons
-//! held at each of its polls), or by the mouse ([`click`], [`wheel`]).
+//! held at each of its polls), or by the mouse ([`click`], [`wheel`], [`hover`]).
 //! While it is open, and until everything is let go after it closes, the
 //! title is given no pad or keyboard input; while it is open the title is
 //! told it is constrained, as a console's own interface over it tells it
@@ -17,6 +17,11 @@
 //! its renderer's resources again for waits until the player stops changing it
 //! ([`SETTLES`]).
 //!
+//! An upscaler, a generator of frames or Ray Reconstruction that cannot run here is shown and
+//! cannot be chosen (`settings::Here`): left and right pass over it, and the foot says why while
+//! the cursor is on its row, as does a box by it under the mouse. Where it was chosen all the
+//! same, a band under the row says what the game runs with.
+//!
 //! This file is what the menu does; `draw` paints it, with egui on the processor
 //! (`tempo_gpu::overlay::paint`), in the launcher's look, for `tempo_gpu::overlay` to show
 //! over the game's picture, blurred.
@@ -29,8 +34,8 @@ use std::time::{Duration, Instant};
 
 use tempo_game::settings::advice::{Advice, Machine, Played, advice};
 use tempo_game::settings::{
-    Console, Control, Now, Page, Placed, SETTINGS, Setting, Target, When, file, from_the_display,
-    shown_in, size_of,
+    Console, Control, Here, Now, Page, Placed, SETTINGS, Setting, Target, When, file,
+    from_the_display, shown_in, size_of,
 };
 use tempo_gpu::overlay;
 use tempo_theme::text::{tr, tr_or, trf};
@@ -201,6 +206,10 @@ pub(super) struct Menu {
     device: Device,
     /// A PlayStation controller was connected as the menu opened.
     playstation_pad: bool,
+    /// What can run here of the upscalers and what goes with them, as the menu opened.
+    here: Here,
+    /// The choice under the mouse that cannot be chosen: its item and its place among the stops.
+    hovered: Option<(usize, usize)>,
     /// The computer, and the last minute played, as the menu opened.
     machine: Machine,
     played: Option<Played>,
@@ -239,7 +248,45 @@ fn with_now<R>(s: &State, f: impl FnOnce(&Now) -> R) -> R {
         console: console(),
         ultrawide: place_of("resolution").is_some_and(wide),
         playstation_pad: s.menu.playstation_pad,
+        here: s.menu.here,
     })
+}
+
+/// The choice option `o` is at with `pick`, by its text in the file; nothing for a default that is
+/// no choice of it.
+fn text_of(s: &State, o: usize, pick: Pick) -> &'static str {
+    let def = s.opts[o].def;
+    pick.or(def.default_choice(console()))
+        .map_or("", |i| def.choices[i].text)
+}
+
+/// Why option `o` cannot be at `pick`, for the player; nothing where it can.
+fn why(s: &State, o: usize, pick: Pick) -> Option<String> {
+    let why = s.menu.here.why(s.opts[o].def.key, text_of(s, o, pick))?;
+    Some(why.text(trf))
+}
+
+/// That what option `o` is at is not what the game runs with, and why; nothing where it is.
+fn told_apart(s: &State, o: usize) -> Option<String> {
+    let (pick, key) = (chosen(s, o), s.opts[o].def.key);
+    let told = s.menu.here.told_apart(key, text_of(s, o, pick))?;
+    Some(format!("{} {}", told.text(trf), why(s, o, pick)?))
+}
+
+/// What can run here of the upscalers and what goes with them, as this run found it at its start.
+fn here() -> Here {
+    use tempo_gpu::framegen::{self, Generator};
+    use tempo_gpu::upscale::Upscaler;
+    Here {
+        dlss: Upscaler::Dlss.lack(),
+        ray_reconstruction: Upscaler::RayReconstruction.lack(),
+        dlss_frames: framegen::lack(Generator::Dlss),
+        fsr: Upscaler::Fsr.lack(),
+        fsr_frames: framegen::lack(Generator::Fsr),
+        xess: Upscaler::Xess.lack(),
+        xess_frames: framegen::xess_lack(),
+        nvidia: tempo_gpu::vendor::vendor() == tempo_gpu::vendor::NVIDIA,
+    }
 }
 
 /// The console this run is, which the title's own values go by.
@@ -370,6 +417,7 @@ pub fn input(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             s.menu.swallow = None;
             s.menu.device = look::device();
             s.menu.playstation_pad = crate::modules::gameinput::playstation_pad_present();
+            s.menu.here = here();
             s.menu.machine = machine();
             s.menu.played =
                 tempo_gpu::overlay::perf::played().map(|(fps, card_ms)| Played { fps, card_ms });
@@ -462,6 +510,7 @@ fn close(s: &mut State) {
     }
     s.menu.repeat = None;
     s.menu.note = None;
+    s.menu.hovered = None;
     s.menu.reset_asked = None;
     s.menu.swallow = Some(Swallow::start(
         s.menu.held,
@@ -478,6 +527,7 @@ fn act_on(s: &mut State, act: u32) {
         return;
     }
     s.menu.note = None;
+    s.menu.hovered = None;
     if act & RESET_PAGE != 0 {
         if matches!(TABS[s.menu.tab], Tab::Page(_) | Tab::Changed) {
             ask_reset(s);
@@ -582,10 +632,10 @@ fn take_all(s: &mut State) {
 }
 
 /// Puts the cursor on item `at` of the tab shown and scrolls the list so that it is seen, its
-/// heading too where it is the first under one.
+/// heading too where it is the first under one, and what is told under it.
 fn stand_on(s: &mut State, items: &[Item], at: usize) {
     let tab = s.menu.tab;
-    let bands = bands(tab, items);
+    let bands = bands(s, tab, items);
     let whole = bands.last().map_or(0.0, |b| b.top + b.height);
     let seen = bands
         .iter()
@@ -596,7 +646,9 @@ fn stand_on(s: &mut State, items: &[Item], at: usize) {
                 Some(h) if matches!(h.what, What::Heading(_)) => h.top,
                 _ => bands[i].top,
             };
-            (top, bands[i].top + bands[i].height)
+            let told = bands.get(i + 1).filter(|b| b.what == What::Told(at));
+            let last = told.unwrap_or(&bands[i]);
+            (top, last.top + last.height)
         });
     let room = draw::list_room();
     let c = &mut s.menu.cursors[tab];
@@ -622,11 +674,13 @@ enum What {
     Gap,
     /// By its place among the items.
     Item(usize),
+    /// Under an item, what the game runs with in place of what it is at.
+    Told(usize),
 }
 
 /// The bands of tab `tab`'s list. The options stand under their headings, or under their
 /// pages' names in the list of those changed; a heading named as its first option is left out.
-fn bands(tab: usize, items: &[Item]) -> Vec<Band> {
+fn bands(s: &State, tab: usize, items: &[Item]) -> Vec<Band> {
     let mut bands: Vec<Band> = Vec::with_capacity(items.len() + 8);
     let mut y = 0.0;
     let mut put = |height: f32, before: f32, what| {
@@ -657,6 +711,11 @@ fn bands(tab: usize, items: &[Item]) -> Vec<Band> {
                     }
                 }
                 put(draw::ROW, 0.0, What::Item(i));
+                if TABS[tab] != Tab::ThisPc
+                    && place_of(p.setting.key).is_some_and(|o| told_apart(s, o).is_some())
+                {
+                    put(draw::TOLD, 0.0, What::Told(i));
+                }
             }
             Item::More | Item::All | Item::Leave => put(draw::MORE, draw::OVER_MORE, What::Item(i)),
         }
@@ -691,8 +750,8 @@ fn stop_of(opt: &Opt, stops: &[Pick], pick: Pick) -> Option<usize> {
     (0..stops.len()).min_by(|&a, &b| far(&stops[a]).total_cmp(&far(&stops[b])))
 }
 
-/// The next value of option `o`, or the one before; past an end, the other one where it goes
-/// `round` (a switch always does).
+/// The next value of option `o`, or the one before, one that cannot be chosen passed over; past an
+/// end, the other one where it goes `round` (a switch always does).
 fn step(s: &mut State, o: usize, forward: bool, round: bool) {
     let def = s.opts[o].def;
     let stops = stops(def);
@@ -701,22 +760,35 @@ fn step(s: &mut State, o: usize, forward: bool, round: bool) {
         return;
     };
     let round = round || n == 2;
-    let to = match (forward, at) {
-        (true, at) if at + 1 < n => at + 1,
-        (true, _) if round => 0,
-        (false, at) if at > 0 => at - 1,
-        (false, _) if round => n - 1,
-        _ => return,
+    let after = |at: usize| match (forward, at) {
+        (true, at) if at + 1 < n => Some(at + 1),
+        (true, _) if round => Some(0),
+        (false, at) if at > 0 => Some(at - 1),
+        (false, _) if round => Some(n - 1),
+        _ => None,
     };
-    set(s, o, stops[to]);
+    let Some(next) = after(at) else { return };
+    let mut ahead = std::iter::successors(Some(next), |&to| after(to)).take(n);
+    let can = ahead.find(|&to| to == at || why(s, o, stops[to]).is_none());
+    // (with nothing to go to, the one that cannot be says so)
+    set(s, o, stops[can.filter(|&to| to != at).unwrap_or(next)]);
 }
 
-/// Option `o` is to be at `to`: refused where the environment holds it, after a moment where
-/// the title resets its frame for it, else at once.
+/// Option `o` is to be at `to`: refused where the environment holds it or that cannot run here
+/// (its default is always taken), after a moment where the title resets its frame for it, else at
+/// once.
 fn set(s: &mut State, o: usize, to: Pick) {
     let opt = &s.opts[o];
     if let Some(var) = opt.def.env.filter(|_| opt.env.is_some()) {
         s.menu.note = Some(trf("menu.fixed_by_in_the_environment_not", &[&var]));
+        return;
+    }
+    if to.is_some() && why(s, o, to).is_some() {
+        let refused = match opt.def.control() {
+            Control::Switch(..) => opt.def.label_in(tr_or).to_owned(),
+            _ => pick_text(opt, to),
+        };
+        s.menu.note = Some(trf("lack.not_chosen", &[&refused]));
         return;
     }
     let to = opt.def.kept(to, console());
@@ -895,8 +967,17 @@ fn value_of(s: &State, o: usize) -> Value {
     let now = chosen(s, o);
     let at = stop_of(opt, &stops, now);
     let texts = || stops.iter().map(|&p| pick_text(opt, p)).collect::<Vec<_>>();
+    let lacking: Vec<bool> = stops.iter().map(|&p| why(s, o, p).is_some()).collect();
+    let runs = with_now(s, |now| now.runs(def));
+    let instead = stops
+        .iter()
+        .position(|&p| Some(text_of(s, o, p)) == runs)
+        .filter(|&i| Some(i) != at);
     match def.control() {
-        Control::Switch(..) => Value::Switch(at == Some(1)),
+        Control::Switch(..) => Value::Switch {
+            on: at == Some(1),
+            lacking: lacking[1],
+        },
         Control::Slider(_) => Value::Slider {
             stops: stops.len(),
             at,
@@ -909,11 +990,15 @@ fn value_of(s: &State, o: usize) -> Value {
             row: true,
             texts: texts(),
             at,
+            lacking,
+            instead,
         },
         Control::List => Value::Words {
             row: false,
             texts: texts(),
             at,
+            lacking,
+            instead,
         },
     }
 }
@@ -923,6 +1008,8 @@ fn value_of(s: &State, o: usize) -> Value {
 fn foot_of(s: &State, o: usize) -> Foot {
     let opt = &s.opts[o];
     let about = opt.def.about_in(tr_or).to_owned();
+    let whys = s.menu.here.whys(opt.def, text_of(s, o, chosen(s, o)));
+    let whys: Vec<String> = whys.iter().map(|why| why.text(trf)).collect();
     let hooked = s.manager.is_some() || !opt.def.target.in_block();
     let (line, wrong) = match (&opt.env, opt.def.env) {
         (Some((text, _)), Some(var)) => (
@@ -952,7 +1039,12 @@ fn foot_of(s: &State, o: usize) -> Foot {
             (said.join(" "), false)
         }
     };
-    Foot { about, line, wrong }
+    Foot {
+        whys: whys.join(" "),
+        about,
+        line,
+        wrong,
+    }
 }
 
 /// The view of the menu as it stands.
@@ -967,7 +1059,11 @@ fn view(s: &State) -> View {
     };
     let changed =
         |key: &str| place_of(key).is_some_and(|o| with_now(s, |now| now.changed(s.opts[o].def)));
-    let lines = bands(tab, &items)
+    let told = |i: usize| match items[i] {
+        Item::Option(p) => place_of(p.setting.key).and_then(|o| told_apart(s, o)),
+        _ => None,
+    };
+    let lines = bands(s, tab, &items)
         .into_iter()
         .map(|b| Line {
             top: b.top,
@@ -975,6 +1071,10 @@ fn view(s: &State) -> View {
             what: match b.what {
                 What::Heading(title) => draw::What::Heading(title),
                 What::Gap => draw::What::Gap,
+                What::Told(i) => draw::What::Told {
+                    item: i,
+                    text: told(i).unwrap_or_default(),
+                },
                 What::Item(i) => match items[i] {
                     Item::More => {
                         let Tab::Page(page) = TABS[tab] else {
@@ -1077,8 +1177,22 @@ fn view(s: &State) -> View {
             _ => tr("common.every_option_is_at_its_default"),
         }),
         foot,
+        tip: s.menu.hovered.and_then(|(item, stop)| {
+            let why = lacking_at(s, &items, item, stop)?;
+            Some((item, stop, why))
+        }),
         device: s.menu.device,
     }
+}
+
+/// Why stop `stop` of item `item` cannot be chosen; nothing where it can, or where there is no such
+/// item.
+fn lacking_at(s: &State, items: &[Item], item: usize, stop: usize) -> Option<String> {
+    let Item::Option(p) = items.get(item)? else {
+        return None;
+    };
+    let stop = *stops(p.setting).get(stop)?;
+    why(s, place_of(p.setting.key)?, stop)
 }
 
 /// The menu as it stands, shown from the next present.
@@ -1164,6 +1278,37 @@ pub fn click(fx: f32, fy: f32) -> bool {
     true
 }
 
+/// The mouse moved over the output, to `fx`, `fy` (fractions of its width and height): over a
+/// choice that cannot be chosen, the menu says why.
+pub fn hover(fx: f32, fy: f32) {
+    let mut guard = state();
+    let Some(s) = guard.as_mut().filter(|s| s.menu.open) else {
+        return;
+    };
+    let over = overlay::menu_point(fx, fy).and_then(draw::hit);
+    let hovered = over.and_then(|hit| lacking_under(s, hit));
+    if s.menu.hovered != hovered {
+        s.menu.hovered = hovered;
+        show(s);
+    }
+}
+
+/// The choice `hit` is a press on, where it cannot be chosen: its item and its place among the
+/// stops.
+fn lacking_under(s: &State, hit: Hit) -> Option<(usize, usize)> {
+    let items = items(s, s.menu.tab);
+    let (item, stop) = match hit {
+        Hit::Stop(item, stop) => (item, stop),
+        // A switch's: that it cannot be turned on.
+        Hit::Step(item, _) => match items.get(item)? {
+            Item::Option(p) if matches!(p.setting.control(), Control::Switch(..)) => (item, 1),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    lacking_at(s, &items, item, stop).map(|_| (item, stop))
+}
+
 /// The mouse's wheel turned over the output (`delta` up is positive): the
 /// cursor moves. True if the menu is open.
 pub fn wheel(delta: i32) -> bool {
@@ -1184,6 +1329,7 @@ pub fn wheel(delta: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempo_core::vendor::Lack;
 
     /// A state with nothing chosen, that writes its file in the tests' folder.
     fn blank(name: &str) -> State {
@@ -1299,6 +1445,197 @@ mod tests {
         let _ = std::fs::remove_file(&s.path);
     }
 
+    /// A run that found Streamline's folder without the files DLSS needs.
+    fn without_dlss() -> Here {
+        let missing = Some(Lack::Files);
+        Here {
+            dlss: missing,
+            ray_reconstruction: missing,
+            dlss_frames: missing,
+            nvidia: true,
+            ..Here::default()
+        }
+    }
+
+    /// Puts the options of `set` at their choices, as the file has them.
+    fn saved(s: &mut State, set: &[(&str, &str)]) {
+        for (key, text) in set {
+            let o = place_of(key).unwrap_or_else(|| panic!("{key}"));
+            s.opts[o].wanted = file::pick(s.opts[o].def, text).expect(text);
+        }
+    }
+
+    #[test]
+    fn a_choice_that_cannot_run_is_passed_over_and_refused_with_why() {
+        let mut s = blank("lacking");
+        s.menu.here = without_dlss();
+        page(&mut s, Page::Display);
+        stand(&mut s, "upscaler");
+        assert!(view(&s).foot.whys.contains("DLSS"));
+        act_on(&mut s, RIGHT);
+        assert_eq!(wanted(&s, "upscaler"), Some("fsr"), "past DLSS");
+        act_on(&mut s, LEFT);
+        assert_eq!(wanted(&s, "upscaler"), None);
+        let o = place_of("upscaler").unwrap();
+        let dlss = s.opts[o].def.choices.iter().position(|c| c.text == "dlss");
+        set(&mut s, o, dlss);
+        assert_eq!(wanted(&s, "upscaler"), None, "pressed with the mouse");
+        assert!(s.menu.note.take().is_some_and(|n| n.contains("DLSS")));
+        // The mouse over it has it say why, and over another nothing.
+        let items = items(&s, s.menu.tab);
+        let item = items.iter().position(|i| i.key() == "upscaler").unwrap();
+        assert_eq!(lacking_under(&s, Hit::Stop(item, 1)), Some((item, 1)));
+        assert_eq!(lacking_under(&s, Hit::Stop(item, 2)), None);
+        s.menu.hovered = Some((item, 1));
+        let tip = view(&s).tip.unwrap();
+        assert_eq!((tip.0, tip.1, tip.2.contains("DLSS")), (item, 1, true));
+        // With nowhere to go the row stays, and says so.
+        let missing = Some(Lack::Files);
+        s.menu.here = Here {
+            fsr: missing,
+            xess: missing,
+            ..without_dlss()
+        };
+        act_on(&mut s, RIGHT);
+        assert_eq!(wanted(&s, "upscaler"), None);
+        assert!(s.menu.note.is_some());
+        act_on(&mut s, CONFIRM);
+        assert_eq!(wanted(&s, "upscaler"), None);
+        let _ = std::fs::remove_file(&s.path);
+    }
+
+    #[test]
+    fn a_saved_choice_that_cannot_run_stays_and_is_told_apart_from_what_runs() {
+        let mut s = blank("told-apart");
+        saved(
+            &mut s,
+            &[("upscaler", "dlss"), ("ray_reconstruction", "on")],
+        );
+        page(&mut s, Page::Display);
+        assert!(keys(&s).contains(&"rr_model"));
+        let told = |s: &State| {
+            let lines = view(s).lines;
+            let told = lines.iter().filter_map(|l| match &l.what {
+                draw::What::Told { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+            told.collect::<Vec<_>>()
+        };
+        assert!(told(&s).is_empty());
+        s.menu.here = without_dlss();
+        // What only DLSS has goes with it; what FSR has too stays.
+        for gone in ["sr_model", "ray_reconstruction", "rr_model", "rr_glass"] {
+            assert!(!keys(&s).contains(&gone), "{gone}");
+        }
+        assert!(keys(&s).contains(&"upscaler_mode"));
+        let said = told(&s);
+        assert!(said.len() == 1 && said[0].contains("DLSS") && said[0].contains("FSR"));
+        let o = place_of("upscaler").unwrap();
+        let Value::Words { at, instead, .. } = value_of(&s, o) else {
+            panic!("a row of buttons");
+        };
+        assert_eq!((at, instead), (Some(1), Some(2)));
+        assert_eq!(wanted(&s, "upscaler"), Some("dlss"));
+        // The row and what is told under it are both seen while the cursor is on it.
+        stand(&mut s, "upscaler");
+        let of = bands(&s, s.menu.tab, &items(&s, s.menu.tab));
+        let band = of.iter().find(|b| matches!(b.what, What::Told(_))).unwrap();
+        let seen = s.menu.cursors[s.menu.tab].scroll + draw::list_room();
+        assert!(band.top + band.height <= seen);
+        // Once the files are there it runs again.
+        s.menu.here = Here::default();
+        assert!(told(&s).is_empty() && keys(&s).contains(&"rr_model"));
+    }
+
+    #[test]
+    fn a_switch_that_cannot_run_can_still_be_turned_off() {
+        let mut s = blank("lacking-switch");
+        saved(
+            &mut s,
+            &[("upscaler", "dlss"), ("ray_reconstruction", "on")],
+        );
+        s.menu.here = Here {
+            ray_reconstruction: Some(Lack::Card),
+            ..Here::default()
+        };
+        page(&mut s, Page::Display);
+        assert!(keys(&s).contains(&"sr_model") && !keys(&s).contains(&"rr_model"));
+        stand(&mut s, "ray_reconstruction");
+        act_on(&mut s, RIGHT);
+        settle(&mut s);
+        assert_eq!(wanted(&s, "ray_reconstruction"), None);
+        act_on(&mut s, RIGHT);
+        settle(&mut s);
+        assert_eq!(wanted(&s, "ray_reconstruction"), None);
+        assert!(s.menu.note.is_some());
+        let _ = std::fs::remove_file(&s.path);
+    }
+
+    /// The pages say what runs by a rule of their own (`settings::Here`): it is the layer's.
+    #[test]
+    fn what_the_menu_says_runs_is_what_the_layer_picks() {
+        use tempo_gpu::framegen::{self, Generator};
+        use tempo_gpu::upscale::{self, Upscaler};
+        const LACKS: [Option<Lack>; 2] = [None, Some(Lack::Files)];
+        for (dlss, fsr, xess) in
+            [0, 1, 2, 3, 4, 5, 6, 7].map(|n| (LACKS[n & 1], LACKS[n >> 1 & 1], LACKS[n >> 2]))
+        {
+            for nvidia in [false, true] {
+                let here = Here {
+                    dlss,
+                    ray_reconstruction: dlss,
+                    dlss_frames: dlss,
+                    fsr,
+                    fsr_frames: fsr,
+                    xess,
+                    xess_frames: xess,
+                    nvidia,
+                };
+                let upscalers = [
+                    ("the game's", Upscaler::Own),
+                    ("dlss", Upscaler::Dlss),
+                    ("fsr", Upscaler::Fsr),
+                    ("xess", Upscaler::Xess),
+                ];
+                let ready = |u: Upscaler| {
+                    let of = upscalers.iter().find(|(_, o)| *o == u).unwrap();
+                    here.lack("upscaler", of.0).is_none()
+                };
+                for (text, upscaler) in upscalers {
+                    let picked = upscale::pick(upscaler, ready);
+                    let runs = upscalers.iter().find(|(_, u)| *u == picked).unwrap().0;
+                    assert_eq!(here.runs("upscaler", text), Some(runs), "{here:?}: {text}");
+                }
+                let can = |g| match g {
+                    Generator::Dlss => dlss.is_none(),
+                    Generator::Fsr => fsr.is_none(),
+                    Generator::Mvfg => true,
+                };
+                for (text, asked) in [
+                    ("auto", 0),
+                    ("dlss", 1),
+                    ("fsr", 2),
+                    ("mvfg", 3),
+                    ("xess", 5),
+                ] {
+                    // (Intel's is a swap chain of its own, where it is there)
+                    if text == "xess" && xess.is_none() {
+                        continue;
+                    }
+                    let picked = framegen::pick(asked, nvidia, can);
+                    let name = picked.name().to_lowercase();
+                    let runs = match here.runs("frame_generator", text) {
+                        Some("auto") if dlss.is_none() => Some("dlss"),
+                        Some("auto") => Some("fsr"),
+                        runs => runs,
+                    };
+                    let picks = can(picked).then_some(name.as_str());
+                    assert_eq!(runs, picks, "{here:?}: {text}");
+                }
+            }
+        }
+    }
+
     /// A computer that speaks for an upscaler, HDR and a higher limit.
     fn fast() -> Machine {
         Machine {
@@ -1411,7 +1748,7 @@ mod tests {
         assert!(keys(&s).len() > few);
         stand(&mut s, "");
         let room = draw::list_room();
-        let bands = bands(s.menu.tab, &items(&s, s.menu.tab));
+        let bands = bands(&s, s.menu.tab, &items(&s, s.menu.tab));
         let whole = bands.last().map_or(0.0, |b| b.top + b.height);
         let scroll = s.menu.cursors[s.menu.tab].scroll;
         assert!((scroll - (whole - room).max(0.0)).abs() < 0.5, "{scroll}");
@@ -1458,17 +1795,17 @@ mod tests {
             fast_cores: 6,
             ..fast()
         };
-        for (key, text) in [
-            ("resolution", "2560x1440"),
-            ("upscaler", "dlss"),
-            ("ray_reconstruction", "on"),
-            ("frame_generation", "2x"),
-            ("exposure", "+0.25"),
-            ("motion_blur", "off"),
-        ] {
-            let o = place_of(key).unwrap_or_else(|| panic!("{key}"));
-            s.opts[o].wanted = file::pick(s.opts[o].def, text).expect(text);
-        }
+        saved(
+            &mut s,
+            &[
+                ("resolution", "2560x1440"),
+                ("upscaler", "dlss"),
+                ("ray_reconstruction", "on"),
+                ("frame_generation", "2x"),
+                ("exposure", "+0.25"),
+                ("motion_blur", "off"),
+            ],
+        );
         let write = |s: &mut State, name: String, (w, h): (u32, u32)| {
             draw::paint(&view(s), w, h);
             turn_to(s, s.menu.tab);
@@ -1499,6 +1836,55 @@ mod tests {
         page(&mut s, Page::Display);
         write(&mut s, "at-720".to_owned(), (1280, 720));
         write(&mut s, "at-1440".to_owned(), (2560, 1440));
+        // DLSS chosen without its files: the cursor on its row, then the mouse over it.
+        for option in &mut s.opts {
+            option.running = option.wanted;
+        }
+        let missing = Some(Lack::Files);
+        s.menu.here = without_dlss();
+        stand(&mut s, "upscaler");
+        write(&mut s, "lacking".to_owned(), (1920, 1080));
+        let of = |s: &State, key: &str| {
+            let items = items(s, s.menu.tab);
+            items.iter().position(|i| i.key() == key).unwrap()
+        };
+        stand(&mut s, "sharpener");
+        s.menu.hovered = Some((of(&s, "upscaler"), 1));
+        write(&mut s, "lacking-under-the-mouse".to_owned(), (1920, 1080));
+        s.menu.hovered = None;
+        stand(&mut s, "upscaler");
+        write(&mut s, "lacking-at-720".to_owned(), (1280, 720));
+        write(&mut s, "lacking-at-480".to_owned(), (640, 480));
+        // The generator of frames too, with nothing in its place.
+        saved(&mut s, &[("frame_generator", "dlss")]);
+        stand(&mut s, "frame_generator");
+        write(&mut s, "lacking-generator".to_owned(), (1920, 1080));
+        // Another maker's card without XeSS's files: a reason of each kind.
+        s.menu.here = Here {
+            dlss: Some(Lack::Card),
+            ray_reconstruction: Some(Lack::Card),
+            dlss_frames: Some(Lack::Card),
+            xess: missing,
+            xess_frames: missing,
+            ..Here::default()
+        };
+        stand(&mut s, "upscaler");
+        write(&mut s, "lacking-card".to_owned(), (1920, 1080));
+        // Ray Reconstruction alone.
+        s.menu.here = Here {
+            ray_reconstruction: missing,
+            ..Here::default()
+        };
+        stand(&mut s, "ray_reconstruction");
+        write(&mut s, "lacking-rr".to_owned(), (1920, 1080));
+        // Nothing but the game's own.
+        s.menu.here = Here {
+            fsr: missing,
+            xess: missing,
+            ..without_dlss()
+        };
+        stand(&mut s, "upscaler");
+        write(&mut s, "lacking-all".to_owned(), (1920, 1080));
     }
 
     #[test]
@@ -1512,7 +1898,13 @@ mod tests {
         ];
         // (the reasons stand there by themselves, shown from here)
         let advice = include_str!("../../../tempo-game/src/settings/advice.rs");
-        let reasons = advice.split('"').filter(|t| t.starts_with("advice."));
+        let here = include_str!("../../../tempo-game/src/settings/here.rs");
+        let advice = advice.split('"').filter(|t| t.starts_with("advice."));
+        // (the tests' there have the names after the id)
+        let here = here
+            .split('"')
+            .filter(|t| t.starts_with("lack.") && !t.contains(':'));
+        let reasons = advice.chain(here);
         let mut lacking: Vec<String> = sources
             .iter()
             .flat_map(|s| tempo_theme::text::literals(s))
