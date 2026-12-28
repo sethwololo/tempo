@@ -1403,6 +1403,11 @@ impl HostHeap {
         self.buffers.take_changed()
     }
 
+    /// Whether the next [`HostHeap::buffer_changes`] may give any slot (none taken).
+    pub(crate) fn buffers_changed(&self) -> bool {
+        self.buffers.any_changed()
+    }
+
     /// Whether title slot `index` is among those the next
     /// [`HostHeap::buffer_changes`] gives.
     #[cfg(feature = "diagnostics")]

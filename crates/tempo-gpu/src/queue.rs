@@ -1024,9 +1024,8 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             }
             // bandaid (`crate::heapahead`): the frame's pass over the heap's buffer views, made
             // ahead in a list of its own, goes first in the title's order when one of these lists
-            // asked for it.
-            let ahead =
-                crate::heapahead::before(lists, queue(this).kind).map(|list| (vec![list], vec![0]));
+            // asked for it, and with it the views written since the pass looked.
+            let ahead = crate::heapahead::before(lists, queue(this).kind);
             // bandaid (`crate::behind`): prepared and sent by the line's thread, behind this call.
             if crate::behind::on() {
                 if ahead.is_some() {

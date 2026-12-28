@@ -65,6 +65,12 @@ impl BufferIndex {
         self.changed.bits.contains(index)
     }
 
+    /// Whether [`BufferIndex::take_changed`] may give any slot now (true too where a take running
+    /// now has just taken the last ones).
+    pub(super) fn any_changed(&self) -> bool {
+        self.changed.pending.iter().any(|w| w.load(Acquire) != 0)
+    }
+
     /// The slots marked since the last call, in order.
     pub(super) fn take_changed(&self) -> Vec<u32> {
         self.changed.take()
@@ -249,7 +255,9 @@ mod tests {
         let from: Vec<u32> = sets.members.range(4096..).take(5).copied().collect();
         assert_eq!(bits.slots(4096, 5), from);
         let changed: Vec<u32> = sets.changed.iter().copied().collect();
+        assert!(bits.any_changed());
         assert_eq!(bits.take_changed(), changed);
+        assert!(!bits.any_changed());
         assert!(bits.take_changed().is_empty());
     }
 

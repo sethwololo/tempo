@@ -372,12 +372,8 @@ fn serve() {
                             taken.iter().map(|list| list.host()),
                             crate::queue::kind_of(queue as This),
                         );
-                        if let Some(ahead) = ahead {
-                            crate::queue::line_submit(
-                                queue as This,
-                                Some((vec![ahead], vec![0])),
-                                Vec::new(),
-                            );
+                        if ahead.is_some() {
+                            crate::queue::line_submit(queue as This, ahead, Vec::new());
                         }
                         (!taken.is_empty()).then_some((taken, order))
                     }

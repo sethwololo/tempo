@@ -82,7 +82,8 @@ under "Default switches".
   waits for an earlier one (`TEMPO_EXEC_HELP`).
 - The once-a-frame pass over the view heap's buffer views is made ahead of
   the frame on a thread of its own (`TEMPO_HEAP_AHEAD`), and a slot the pass
-  itself makes is not looked at again (`TEMPO_HEAP_LOOKS=lean`).
+  itself makes is not looked at again (`TEMPO_HEAP_LOOKS=lean`). The views the
+  title writes after the pass looked are made at the submissions that read them.
 - State a host list already has is not sent again (`TEMPO_HOST_DEDUPE`).
 - The heap pass and a submission stand aside for a thread asleep on a host
   heap's lock (`TEMPO_MADE_YIELD`).

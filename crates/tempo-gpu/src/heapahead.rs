@@ -23,10 +23,21 @@
 //! translated first. If the pass is not finished then, the submitting thread stands for it
 //! (counted); a frame that asks nothing drops the list unsent at the next present.
 //!
-//! What changes for the picture: the pass looks at the slots the title wrote up to the
-//! present before the frame, not up to the moment its first such draw was translated (about a
-//! fifth of a frame's 13,500 slot records were written by then; the rest were seen a frame
-//! late already). The memory itself is read when the pass's list is submitted, as before.
+//! The pass looks at the slots the title wrote up to the present before the frame. A buffer view
+//! is not made until something looks at its slot, so one written after that (a character's new bone
+//! or vertex buffer) was read by index with the slot's old view, or none, for a frame: 265 views a
+//! frame in a street scene standing still, and what LarperZ3n traced characters in their bind pose
+//! for a single frame to. So at every submission that holds a list which asked, the slots written
+//! since the last look, and only those, are made and their memory asked, in a second list of ours
+//! sent after the pass's and before the title's ([`late_views`]). A pass still being made at a
+//! present is made again when it ends, for the frame that begins (its look was a frame old), and its
+//! first list is dropped. The memory itself is read when our lists are submitted.
+//!
+//! The finding, the catch-up and the pass made again are LarperZ3n's
+//! (github.com/r3vansith/LarperZ3n, `crates/larp-gpu/src/viewpass.rs` and `State::heap_catch_up`,
+//! its eecfb515f by r3vansith; GPL-3.0), itself after bandaid's module here. There a list as it is
+//! recorded catches up into itself; here only submissions do, so that what a list submitted first
+//! reads never hangs on one submitted after it.
 //!
 //! A heap first seen, or a frame the thread here did not begin a pass for, takes the pass
 //! inside the list as before.
@@ -60,6 +71,8 @@ struct State {
     covered: bool,
     /// The pass made and not sent: its host list.
     ready: Option<Detached>,
+    /// A present came while a pass was being made: another is made once it ends.
+    again: bool,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the host list in `ready` is touched by the thread
@@ -73,6 +86,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     running: false,
     covered: false,
     ready: None,
+    again: false,
 });
 /// A pass is asked for.
 static WORK: Condvar = Condvar::new();
@@ -81,8 +95,10 @@ static MADE: Condvar = Condvar::new();
 
 /// Since the last report: passes made, their microseconds, lists sent, lists dropped unsent,
 /// times a submitting thread stood for a pass and their microseconds (and the longest), asks
-/// served by a pass of ours, asks that took the pass inside their list.
-static STATS: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+/// served by a pass of ours, asks that took the pass inside their list; passes made again for a
+/// present that came during them; lists sent with views written since the last look, those views,
+/// their microseconds (and the longest).
+static STATS: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
 const PASSES: usize = 0;
 const PASS_US: usize = 1;
 const SENT: usize = 2;
@@ -92,6 +108,11 @@ const STOOD_US: usize = 5;
 const STOOD_MOST: usize = 6;
 const SERVED: usize = 7;
 const INSIDE: usize = 8;
+const AGAIN: usize = 9;
+const LATE: usize = 10;
+const LATE_VIEWS: usize = 11;
+const LATE_US: usize = 12;
+const LATE_MOST: usize = 13;
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -161,7 +182,7 @@ pub(crate) fn made_in_order(
         if let Some(buffer) = host.strides_buffer() {
             list.keep(buffer);
         }
-        crate::draw::State::heap_pass(heap, host, &list);
+        crate::draw::State::heap_pass(heap, host, &list, frame);
         list.close();
         Detached::own(list)
     });
@@ -219,24 +240,71 @@ fn serve() {
             }
             st.asked = false;
             st.running = true;
-            st.heap
+            hold(&st)
         };
         // bandaid (`TEMPO_CHAIN_PRIO`): at the level found now.
         crate::front::chain_thread();
         crate::front::refresh_levels();
         let began = Instant::now();
         let made = make(heap as This);
+        let_go(heap);
         STATS[PASSES].fetch_add(1, Relaxed);
         STATS[PASS_US].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
-        {
-            let mut st = state();
-            st.running = false;
-            st.ready = made;
-            if st.ready.is_none() {
-                st.covered = false;
-            }
-        }
+        let stale = at_made(&mut state(), made);
         MADE.notify_all();
+        if let Some(list) = stale {
+            STATS[AGAIN].fetch_add(1, Relaxed);
+            crate::list::recycle(vec![list], &[]);
+        }
+    }
+}
+
+/// The state at the title's present ([`kick`]): the pass for the frame that begins is asked for,
+/// or made again once the one being made ends. The list made for the frame that ends and never
+/// sent, to drop.
+fn at_kick(st: &mut State) -> Option<Detached> {
+    let unsent = st.ready.take();
+    st.covered = st.heap != 0;
+    st.again = st.covered && st.running;
+    st.asked = st.covered && !st.running;
+    unsent
+}
+
+/// The state once a pass is `made` (its list, or none if none could be). Where a present came
+/// meanwhile ([`at_kick`]) the next one is asked for, and this one's list comes back to be dropped.
+fn at_made(st: &mut State, made: Option<Detached>) -> Option<Detached> {
+    st.running = false;
+    if std::mem::take(&mut st.again) {
+        st.asked = true;
+        return made;
+    }
+    st.ready = made;
+    if st.ready.is_none() {
+        st.covered = false;
+    }
+    None
+}
+
+/// The heap of `st`, with a reference of the caller's (0: none): alive while the caller walks it,
+/// whatever heap [`serves`] goes on to.
+fn hold(st: &State) -> usize {
+    if st.heap != 0 {
+        crate::object::add_ref(st.heap as This);
+    }
+    st.heap
+}
+
+/// Lets go of a reference taken on `heap` ([`hold`], [`serves`]); 0: none.
+fn let_go(heap: usize) {
+    if heap == 0 {
+        return;
+    }
+    // SAFETY: an object of the layer's a reference was taken on: its function table begins as
+    // IUnknown's, Release third.
+    unsafe {
+        let table = *(heap as *const *const [usize; 3]);
+        let release: extern "system" fn(This) -> u32 = std::mem::transmute((*table)[2]);
+        release(heap as This);
     }
 }
 
@@ -245,7 +313,7 @@ fn make(heap: This) -> Option<Detached> {
     if heap.is_null() {
         return None;
     }
-    // (Alive: a reference is held, [`serves`].)
+    // (Alive: the caller holds a reference.)
     let heap = crate::descriptor::heap(heap);
     let host = heap.host()?;
     let list = crate::list::spare_list(0)?;
@@ -254,8 +322,45 @@ fn make(heap: This) -> Option<Detached> {
     if let Some(buffer) = host.strides_buffer() {
         list.keep(buffer);
     }
-    crate::draw::State::heap_pass(heap, host, &list);
+    // A number of its own, apart from the frames': the pass runs around the moment the frame's number
+    // moves on, and one that found the number of the pass before it would leave the memory that is not
+    // write-watched as it was.
+    static KEY: AtomicU64 = AtomicU64::new(1 << 63);
+    crate::draw::State::heap_pass(heap, host, &list, KEY.fetch_add(1, Relaxed));
     list.close();
+    Some(Detached::own(list))
+}
+
+/// Whether the title wrote buffer views into `heap` (0: none) since something last looked.
+fn views_wait(heap: usize) -> bool {
+    heap != 0
+        && crate::descriptor::heap(heap as This)
+            .host()
+            .is_some_and(|host| host.buffers_changed())
+}
+
+/// The buffer views the title wrote into `heap` since something last looked, made and their memory
+/// asked, in a host list of its own: the list, closed; none where there are none.
+fn late_views(heap: usize) -> Option<Detached> {
+    if !views_wait(heap) {
+        return None;
+    }
+    // (Alive: the caller holds a reference.)
+    let heap = crate::descriptor::heap(heap as This);
+    let host = heap.host()?;
+    let began = Instant::now();
+    let list = crate::list::spare_list(0)?;
+    list.reset();
+    if let Some(buffer) = host.strides_buffer() {
+        list.keep(buffer);
+    }
+    let views = crate::draw::State::heap_catch_up(heap, host, &list);
+    list.close();
+    let us = began.elapsed().as_micros() as u64;
+    STATS[LATE].fetch_add(1, Relaxed);
+    STATS[LATE_VIEWS].fetch_add(views as u64, Relaxed);
+    STATS[LATE_US].fetch_add(us, Relaxed);
+    STATS[LATE_MOST].fetch_max(us, Relaxed);
     Some(Detached::own(list))
 }
 
@@ -273,15 +378,7 @@ pub(crate) fn serves(heap: usize) -> bool {
         let before = std::mem::replace(&mut st.heap, heap);
         st.covered = false;
         drop(st);
-        if before != 0 {
-            // SAFETY: an object of the layer's the reference above was taken on: its function
-            // table begins as IUnknown's, Release third.
-            unsafe {
-                let table = *(before as *const *const [usize; 3]);
-                let release: extern "system" fn(This) -> u32 = std::mem::transmute((*table)[2]);
-                release(before as This);
-            }
-        }
+        let_go(before);
         STATS[INSIDE].fetch_add(1, Relaxed);
         return false;
     }
@@ -297,20 +394,7 @@ pub(crate) fn kick() {
     if !on() {
         return;
     }
-    let unsent = {
-        let mut st = state();
-        let unsent = st.ready.take();
-        if st.heap == 0 {
-            st.covered = false;
-        } else if st.running || st.asked {
-            // (A pass longer than a frame: it is this frame's.)
-            st.covered = true;
-        } else {
-            st.asked = true;
-            st.covered = true;
-        }
-        unsent
-    };
+    let unsent = at_kick(&mut state());
     WORK.notify_one();
     if let Some(list) = unsent {
         STATS[DROPPED].fetch_add(1, Relaxed);
@@ -318,28 +402,37 @@ pub(crate) fn kick() {
     }
 }
 
-/// On the thread that submits the title's `lists` (translated, closed), before they are
-/// taken: if one of them asked for the heap's strides and the frame's pass is not sent yet,
-/// its list, to be sent first (the thread stands for a pass still being made).
-/// bandaid (`TEMPO_EXEC_BATCH`): whether [`before`] would put a pass's list ahead of `lists` (nothing waited for or
-/// taken).
-pub(crate) fn wants(lists: &[This]) -> bool {
+/// Whether the frame's pass is still to be sent, made yet or not.
+fn pass_waits(st: &State) -> bool {
+    (st.covered || order()) && (st.ready.is_some() || st.running || st.asked)
+}
+
+/// Whether a list of ours goes ahead of a submission that holds a list which asked: the frame's
+/// pass, or views written since something last looked.
+fn anything_waits() -> bool {
     if !on() && !order() {
         return false;
     }
-    {
-        let st = state();
-        if (!st.covered && !order()) || (st.ready.is_none() && !st.running && !st.asked) {
-            return false;
-        }
-    }
-    lists
-        .iter()
-        .flat_map(|&l| crate::list::host_lists_of(l))
-        .any(|h| h.used(ASKED))
+    let st = state();
+    // (Under the lock: `st` holds the heap's reference.)
+    pass_waits(&st) || views_wait(st.heap)
 }
 
-pub(crate) fn before(lists: &[This], kind: u32) -> Option<Detached> {
+/// bandaid (`TEMPO_EXEC_BATCH`): whether [`before`] would put lists of ours ahead of `lists` (nothing waited for or
+/// taken).
+pub(crate) fn wants(lists: &[This]) -> bool {
+    anything_waits()
+        && lists
+            .iter()
+            .flat_map(|&l| crate::list::host_lists_of(l))
+            .any(|h| h.used(ASKED))
+}
+
+/// On the thread that submits the title's `lists` (translated, closed), before they are taken: if
+/// one of them asked for the heap's strides, what is to be sent first, with its order: the frame's
+/// pass if it is not sent yet (the thread stands for one still being made), and the views written
+/// since something last looked.
+pub(crate) fn before(lists: &[This], kind: u32) -> Option<(Vec<Detached>, Vec<usize>)> {
     before_hosts(
         lists.iter().flat_map(|&l| crate::list::host_lists_of(l)),
         kind,
@@ -351,21 +444,12 @@ pub(crate) fn before(lists: &[This], kind: u32) -> Option<Detached> {
 pub(crate) fn before_hosts<'a>(
     mut hosts: impl Iterator<Item = &'a crate::host::HostList>,
     kind: u32,
-) -> Option<Detached> {
-    if !on() && !order() {
-        return None;
-    }
-    {
-        let st = state();
-        if (!st.covered && !order()) || (st.ready.is_none() && !st.running && !st.asked) {
-            return None;
-        }
-    }
-    if !hosts.any(|h| h.used(ASKED)) {
+) -> Option<(Vec<Detached>, Vec<usize>)> {
+    if !anything_waits() || !hosts.any(|h| h.used(ASKED)) {
         return None;
     }
     let mut st = state();
-    if st.running || st.asked {
+    if pass_waits(&st) && (st.running || st.asked) {
         let began = Instant::now();
         while st.running || st.asked {
             st = MADE
@@ -378,14 +462,28 @@ pub(crate) fn before_hosts<'a>(
         STATS[STOOD_US].fetch_add(us, Relaxed);
         STATS[STOOD_MOST].fetch_max(us, Relaxed);
     }
-    let list = st.ready.take();
-    if list.is_some() {
+    let pass = st.ready.take();
+    let heap = hold(&st);
+    drop(st);
+    if pass.is_some() {
         STATS[SENT].fetch_add(1, Relaxed);
     }
-    if crate::queues::compute_list(kind) {
-        return list.map(Detached::for_compute_queue);
-    }
-    list
+    let late = late_views(heap);
+    let_go(heap);
+    let compute = crate::queues::compute_list(kind);
+    let lists: Vec<Detached> = pass
+        .into_iter()
+        .chain(late)
+        .map(|list| {
+            if compute {
+                list.for_compute_queue()
+            } else {
+                list
+            }
+        })
+        .collect();
+    let order = (0..lists.len()).collect();
+    (!lists.is_empty()).then_some((lists, order))
 }
 
 /// With the frame line: over `frames` frames since the last.
@@ -398,7 +496,8 @@ pub(crate) fn report(frames: f64) {
         "bandaid heap ahead (TEMPO_HEAP_AHEAD), a frame: {:.2} passes made into a list of their own, {:.2} ms each; {:.2} of their \
          lists sent ahead of the first list that asked, {:.2} dropped unsent; submitting threads stood for a pass {:.2} times, \
          {:.2} ms (longest {:.1}); lists that asked: {:.1} served by a pass made elsewhere, {:.1} made the pass themselves or \
-         found it made inside a list",
+         found it made inside a list; {:.3} passes made again for a present that came during them; views written since the last \
+         look: {:.1} in {:.2} lists sent ahead, {:.3} ms (longest {:.2})",
         v[PASSES] / frames,
         if v[PASSES] > 0.0 {
             v[PASS_US] / 1000.0 / v[PASSES]
@@ -412,5 +511,83 @@ pub(crate) fn report(frames: f64) {
         v[STOOD_MOST] / 1000.0,
         v[SERVED] / frames,
         v[INSIDE] / frames,
+        v[AGAIN] / frames,
+        v[LATE_VIEWS] / frames,
+        v[LATE] / frames,
+        v[LATE_US] / 1000.0 / frames,
+        v[LATE_MOST] / 1000.0,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::{Object, Table};
+
+    static TABLE: Table<3> = Table([
+        std::ptr::null(),
+        crate::object::add_ref as *const (),
+        crate::object::release as *const (),
+    ]);
+    static HEAP: Object = Object::new(&TABLE);
+
+    fn idle(heap: usize) -> State {
+        State {
+            frame: 0,
+            heap,
+            asked: false,
+            running: false,
+            covered: false,
+            ready: None,
+            again: false,
+        }
+    }
+
+    #[test]
+    fn a_present_asks_for_the_next_frames_pass() {
+        let mut st = idle(1);
+        assert!(at_kick(&mut st).is_none());
+        assert!(st.asked && st.covered && !st.again);
+        // No heap yet: nothing to make, nothing covered.
+        let mut none = State {
+            covered: true,
+            ..idle(0)
+        };
+        at_kick(&mut none);
+        assert!(!none.asked && !none.covered && !none.again);
+    }
+
+    #[test]
+    fn a_pass_still_made_at_a_present_is_made_again_after_it() {
+        let mut st = State {
+            running: true,
+            ..idle(1)
+        };
+        at_kick(&mut st);
+        assert!(st.again && !st.asked && st.covered);
+        assert!(at_made(&mut st, None).is_none());
+        assert!(st.asked && !st.again && !st.running && st.covered);
+        // The pass made again ends, with no list: the lists that ask from here on make it.
+        st.asked = false;
+        st.running = true;
+        at_made(&mut st, None);
+        assert!(!st.asked && !st.covered);
+    }
+
+    #[test]
+    fn a_pass_holds_its_heap_while_it_walks_it() {
+        let refs = || {
+            crate::object::add_ref(&raw const HEAP);
+            crate::object::release(&raw const HEAP)
+        };
+        let st = idle(&raw const HEAP as usize);
+        let before = refs();
+        let heap = hold(&st);
+        assert_eq!(heap, st.heap);
+        assert_eq!(refs(), before + 1);
+        let_go(heap);
+        assert_eq!(refs(), before);
+        assert_eq!(hold(&idle(0)), 0);
+        let_go(0);
+    }
 }

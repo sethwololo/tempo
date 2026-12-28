@@ -5416,20 +5416,73 @@ impl State {
         if FRAME.swap(frame, Ordering::Relaxed) == frame {
             return Some(gpu);
         }
-        Self::heap_pass(heap, host, list);
+        Self::heap_pass(heap, host, list, frame);
         Some(gpu)
+    }
+
+    /// The buffer views the title wrote into `heap` (its host side `host`) since a pass last looked:
+    /// each is made, kept as the pass keeps it, and its memory asked of `list` (`crate::heapahead`).
+    /// How many; none before the heap's first pass, which looks at every slot.
+    ///
+    /// After LarperZ3n's `heap_catch_up` (see `crate::heapahead`).
+    pub(crate) fn heap_catch_up(
+        heap: &crate::descriptor::Heap,
+        host: &crate::descriptor::host::HostHeap,
+        list: &HostList,
+    ) -> usize {
+        let _zone = tempo_tracy::zone_fine!("draw: heap buffer views catch-up");
+        let key = std::ptr::from_ref(host) as usize;
+        let mut kept = HEAP_PICKS.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(picks) = kept.as_mut().and_then(|kept| kept.get_mut(&key)) else {
+            return 0;
+        };
+        if picks.passes == 0 {
+            return 0;
+        }
+        let slots = host.buffer_changes();
+        let mut asks = Vec::with_capacity(slots.len());
+        for &index in &slots {
+            if looks_lean() {
+                PASS_MAKING.set((key, index.wrapping_add(1)));
+            }
+            let now = heap.handle(index).and_then(|handle| {
+                let view = host.mirror(index, handle, true)?;
+                let (found, watch) = crate::descriptor::host::buffer_copy_watched(&view)?;
+                Some(Picked {
+                    copy: found.map(|((shadow, address, len), _)| {
+                        (shadow.shared(), address, address + len)
+                    }),
+                    watch,
+                    entry: crate::descriptor::entry_at(handle),
+                })
+            });
+            asks.extend(now.as_ref().and_then(|now| now.copy.clone()));
+            if !Picks::alike(picks.slots.get(&index), now.as_ref()) {
+                picks.take(index);
+                if let Some(now) = now {
+                    picks.put(index, now);
+                }
+            }
+        }
+        PASS_MAKING.set((0, 0));
+        drop(kept);
+        for (shadow, from, to) in asks {
+            shadow.refresh(list, from, to - from, Ask::sized(Who::HeapViews, to - from));
+        }
+        slots.len()
     }
 
     /// The pass of [`State::heap_buffers`] over the buffer views of `heap` (its host side `host`):
     /// what it asks to be brought up to date hangs on `list`, to be done when that is submitted.
     /// Inside the first list of a frame that asks, or ahead of the frame in a list of its own
-    /// (`crate::heapahead`).
+    /// (`crate::heapahead`). `frame` tells the pass from the others: a copy that is not write-watched
+    /// is brought up to date once for each.
     pub(crate) fn heap_pass(
         heap: &crate::descriptor::Heap,
         host: &crate::descriptor::host::HostHeap,
         list: &HostList,
+        frame: u64,
     ) {
-        let frame = crate::frame::current();
         let started = std::time::Instant::now();
         // bandaid: this thread is in the heap pass, for the count of the `made` lock (`tempo_tracy::locks`).
         let _site = tempo_tracy::locks::site(tempo_tracy::locks::SITE_PASS);
