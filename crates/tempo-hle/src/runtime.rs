@@ -178,38 +178,4 @@ pub fn use_console_timers() {
             "not told".to_owned()
         },
     );
-    // bandaid, TEMPO_CPU_CLASS=above|high (off by default): the process's priority class. Windows raises the class
-    // of the foreground window's process over the background ones' ("Priority Boosts"); a process whose window is
-    // behind can only ask for a higher class of its own.
-    let class = match std::env::var("TEMPO_CPU_CLASS").as_deref().map(str::trim) {
-        Ok("above") => Some((
-            "above normal",
-            windows_sys::Win32::System::Threading::ABOVE_NORMAL_PRIORITY_CLASS,
-        )),
-        Ok("high") => Some((
-            "high",
-            windows_sys::Win32::System::Threading::HIGH_PRIORITY_CLASS,
-        )),
-        Ok("" | "0" | "normal") | Err(_) => None,
-        Ok(other) => {
-            tracing::warn!(
-                "TEMPO_CPU_CLASS={other}: not known (above, high); the priority class is left as it is"
-            );
-            None
-        }
-    };
-    if let Some((name, class)) = class {
-        // SAFETY: this process's pseudo handle and a documented class.
-        let set = unsafe {
-            windows_sys::Win32::System::Threading::SetPriorityClass(GetCurrentProcess(), class)
-        };
-        let failed = (set == 0).then(std::io::Error::last_os_error);
-        // SAFETY: a plain query.
-        let now =
-            unsafe { windows_sys::Win32::System::Threading::GetPriorityClass(GetCurrentProcess()) };
-        tracing::info!(
-            "process priority class: asked for {name} (TEMPO_CPU_CLASS): {}; now {now:#x}",
-            failed.map_or("taken".to_owned(), |e| format!("refused ({e})")),
-        );
-    }
 }

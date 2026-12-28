@@ -1152,7 +1152,6 @@ fn send_late(late: &Arc<Late>) {
         let (send, receive) = std::sync::mpsc::channel::<Arc<Late>>();
         let work = move || {
             crate::host::frame_thread();
-            crate::front::critical();
             for late in receive {
                 read_late(&late, false);
             }
@@ -2231,8 +2230,8 @@ fn same_but_place(
 /// write, whoever wrote it: a handle names one texture, so the slot shows
 /// that texture at another residency, and it is held as the title's own
 /// slot is. The layer makes every slot showing a handle again when the
-/// handle's texture is exchanged (`Host::mips_send`), the copied entries of
-/// the title's tables among them (`crate::descriptor` `copy_simple`), from
+/// handle's texture is exchanged (`Host::mips_send`), records copied into
+/// other slots among them (`crate::descriptor` `copy_simple`), from
 /// records the title did not write then: lists sent before read those slots,
 /// and made at once they read the new texture before the copy of the levels
 /// it keeps.
@@ -3719,7 +3718,8 @@ const LOCK_COUNTS: Counts = Counts {
 /// no host copy (its making fills it), one the host wrote (unless `counts`
 /// takes those: a lock's write), one with no
 /// console layout, a texture made for placed views that does not take its
-/// contents from this memory's events. No event is skipped as a repeat.
+/// contents from this memory's events. No event is skipped as a repeat; of
+/// several before one submission the last one's bytes are copied.
 /// With `from` above 0 only the levels from `from` of each slice go, and
 /// only their runs of the memory are read ([`runs`]; a texture whose slices
 /// are not the title's goes whole). The textures uploaded.
@@ -3885,7 +3885,7 @@ fn feed_made(
                 }
                 continue;
             }
-            let copies = f
+            let copies: Vec<_> = f
                 .parts
                 .iter()
                 .zip(&f.subresources)
@@ -3898,8 +3898,14 @@ fn feed_made(
             add(counts.textures + kind, 1);
             add(counts.bytes + kind, f.total);
             // Queued before the host copy is said fed: a list that finds it
-            // fed is submitted after this upload's drain.
+            // fed is submitted after this upload's drain. An earlier event's upload of the same levels that no
+            // submission has taken goes: nothing reads what it would copy (the title writes some small textures
+            // several times between two submissions).
             with_queue(|q| {
+                q.objects.retain(|u| {
+                    !(Arc::ptr_eq(&u.host, &host)
+                        && u.copies.iter().map(|c| c.0).eq(copies.iter().map(|c| c.0)))
+                });
                 q.objects.push(ObjectUpload {
                     host: host.clone(),
                     buffer,
@@ -4209,11 +4215,6 @@ impl Upload {
             .collect();
         Some((buffer, copies))
     }
-}
-
-/// bandaid (`TEMPO_PRESEND`): whether anything waits for a submission's texture send.
-pub(crate) fn waiting() -> bool {
-    with_queue(|q| !(q.uploads.is_empty() && q.mirrors.is_empty() && q.unbind.is_empty()))
 }
 
 /// What a submission puts ahead of its lists ([`take`]).

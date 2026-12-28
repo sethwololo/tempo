@@ -147,11 +147,6 @@ pub(crate) fn entries(described: Described, out: &mut Vec<u32>) -> Option<u32> {
     } else {
         [(SRV, byte(11)), (UAV, byte(13)), (CBV, byte(15))]
     };
-    crate::noteprobe::read(
-        crate::noteprobe::LAYOUT,
-        layout as usize,
-        24 + 4 * runs.iter().map(|r| r.1 as usize).sum::<usize>(),
-    );
     let mut at = layout + 24;
     out.reserve(runs.iter().map(|r| r.1 as usize).sum());
     for (class, n) in runs {
@@ -485,6 +480,20 @@ pub(crate) fn persistent_in(dst: u64, len: u64, mut f: impl FnMut(u32)) {
             f(t.index);
         }
     }
+}
+
+/// Whether the view descriptor at `handle` lies in a persistent table. Its own host slot is then read by nothing:
+/// a table's entries are read through the stage's list, whose words name staged slots found from the title's
+/// records (`crate::draw`, `list_entry`), and no program picks a slot of a table by an index into the heap.
+pub(crate) fn persistent_slot(handle: u64) -> bool {
+    let Some(p) = PERSISTENT.get() else {
+        return false;
+    };
+    if handle < p.low || handle >= p.high {
+        return false;
+    }
+    let after = p.tables.partition_point(|t| t.start <= handle);
+    after != 0 && handle < p.tables[after - 1].end
 }
 
 /// The count of writes into persistent table `i` so far.

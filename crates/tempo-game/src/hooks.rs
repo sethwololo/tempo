@@ -276,7 +276,7 @@ pub struct Capacities {
 /// overwrite a live node (the lists take a cycle: a walker spins, or a link becomes -1); and
 /// `is_free_node` accepts -1 as an index, which the merge then scales by the node's 20 bytes
 /// into a write far outside the array. The detour is built by `tempo_loader::detour`
-/// (`apps/larp` `hooks.rs` `range_allocator`).
+/// (`apps/tempo` `hooks.rs` `range_allocator`).
 #[derive(Debug, Clone, Copy)]
 pub struct RangeAllocator {
     /// `slot_ensure(this, size, slot) -> usize` (`+0xBC0380`), wrapped whole so it is one step under the
@@ -1049,7 +1049,7 @@ pub struct Speech {
 
 // From LarpCity 1822959 (GPL-3.0-or-later).
 /// The audio mixer's lock leak, and the title's mode without an audio
-/// output (`apps/larp` `hooks.rs` `audio_mix_unlock`).
+/// output (`apps/tempo` `hooks.rs` `audio_mix_unlock`).
 ///
 /// `aud_mix_output_streams_q(manager, params)` (title+0x526_7720) takes
 /// the stream manager's lock (`manager+0`, a recursive lock of the title's)
@@ -2638,7 +2638,7 @@ pub struct FirstPerson {
     pub view_mode_at: usize,
 }
 
-/// Dynamic weather progression and seasonal schedule fixes (`apps/larp`
+/// Dynamic weather progression and seasonal schedule fixes (`apps/tempo`
 /// `weather.rs`). Addresses the build's compounding weather-lock, seasonal
 /// lookup, overtime release clock-domain, day-0 wraparound, cleanup stub,
 /// and progression-season desync bugs at runtime without modifying any
@@ -2690,7 +2690,7 @@ pub struct Weather {
     pub story_stages: [(u32, u32, u32); 5],
 }
 
-/// Title functions called by `apps/larp/src/weather.rs`, by offset in the image.
+/// Title functions called by `apps/tempo/src/weather.rs`, by offset in the image.
 #[derive(Debug, Clone, Copy)]
 pub struct WeatherCalls {
     pub lock_mutex: usize,
@@ -2712,7 +2712,7 @@ pub struct WeatherCalls {
     pub days_since_year: usize,
 }
 
-/// Title globals read or updated by `apps/larp/src/weather.rs`, by offset in the image.
+/// Title globals read or updated by `apps/tempo/src/weather.rs`, by offset in the image.
 #[derive(Debug, Clone, Copy)]
 pub struct WeatherGlobals {
     pub story_cond_slots: usize,

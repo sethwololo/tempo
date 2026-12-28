@@ -33,6 +33,27 @@ at 48.0 m and the nearest without at 48.4 m. Other bottom levels have it, or not
 
 Source: observed — 2026-12-27, the descriptions copied at the title's build calls.
 
+## Is it so on the console?
+
+By the program, yes; no picture of the console was compared yet, and a player reports none of these cards
+there (2026-12-28). One cause of ours was tried and ruled out: the order in which the card hands over the
+triangles a ray meets. The count above only goes far enough if the near leaves come first, and a ray query
+gives them in no order. A probe of its own, rays through a synthetic wood with the title's rule for the
+count, on a GeForce RTX 4090: the triangles came out of order in 97.8 % of the rays and the first was not
+the nearest in 28.8 %, none came twice, and yet as many rays ended on a card's empty part as when they are
+taken nearest first:
+
+| the most | nearest first | the card's order |
+| --- | --- | --- |
+| 1 | 36.3 % | 37.9 % |
+| 2 | 22.1 % | 23.0 % |
+| 3 | 13.4 % | 14.0 % |
+| 4 | 8.0 % | 8.7 % |
+
+Which code of the title sets the bit was not found.
+
+Source: measured — 2026-12-28, the probe; the report is a player's, not checked.
+
 ## What the layer changes
 
 By default both gates let every leaf through (`by_hash/reflected_leaves.rs`): the count's compare

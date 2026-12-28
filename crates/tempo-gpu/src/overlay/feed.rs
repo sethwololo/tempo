@@ -250,20 +250,6 @@ pub(crate) fn second(v: [f64; SECOND_FIGURES]) {
     SECONDS.fetch_add(1, Relaxed);
 }
 
-/// The fed heap's last second (`crate::heapfeed::line`): copies queued a
-/// frame, their MB a frame, and the microseconds a frame the feed's lock
-/// was held by announcements; f32 bits.
-pub(crate) static HEAP: [AtomicU32; 3] = [const { AtomicU32::new(u32::MAX) }; 3];
-
-pub(crate) fn heap_second(copies: f64, mb: f64, lock_us: f64) {
-    if !super::panels::any() {
-        return;
-    }
-    for (cell, v) in HEAP.iter().zip([copies, mb, lock_us]) {
-        cell.store((v as f32).to_bits(), Relaxed);
-    }
-}
-
 /// An f32 kept as bits, `None` for the bits of NaN.
 pub(crate) fn figure_of(cell: &AtomicU32) -> Option<f64> {
     let v = f32::from_bits(cell.load(Relaxed));

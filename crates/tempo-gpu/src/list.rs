@@ -6,7 +6,7 @@
 //! the table as a call.
 //!
 //! Each list records onto a host command list as its methods are called
-//! (decision 0007); draw state lives in `crate::draw`. Methods not
+//!; draw state lives in `crate::draw`. Methods not
 //! written yet log once with their caller, so a run lists what to do next.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
@@ -113,7 +113,7 @@ struct List {
     newer: [u32; 256],
     /// Ours, after the console layout: memory handed out by
     /// [`allocate_upload`], kept until the list is reset; the host list the
-    /// calls record into (decision 0007), and the draw state the title set.
+    /// calls record into, and the draw state the title set.
     uploads: std::sync::Mutex<Vec<Vec<u8>>>,
     host: Option<crate::host::HostList>,
     state: std::sync::Mutex<crate::draw::State>,
@@ -1821,7 +1821,6 @@ extern "system" fn list_type(this: This) -> u32 {
     unsafe { (*this.cast::<List>()).kind }
 }
 extern "system" fn close(this: This) -> HRESULT {
-    let _probe = crate::noteprobe::timed(this as usize, 8, false);
     let _zone = tempo_tracy::zone!("list: close");
     if let Some(mut n) = noting(this) {
         n.notes.push(crate::defer::Note::Close);
@@ -1838,10 +1837,6 @@ extern "system" fn close(this: This) -> HRESULT {
         host.close();
     }
     crate::parwaits::closed();
-    drop(_probe);
-    if crate::noteprobe::on() {
-        crate::noteprobe::end(this as usize);
-    }
     S_OK
 }
 extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT {
@@ -1857,12 +1852,7 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
     // bandaid (`TEMPO_CORES=smt`): a thread that records lists is frame-critical.
     crate::front::smt_self_critical();
     crate::front::here(crate::front::RECORDING);
-    crate::front::recording_once();
-    if crate::noteprobe::on() {
-        crate::noteprobe::begin(this as usize);
-    }
-    let _probe = crate::noteprobe::timed(this as usize, 16, false);
-    // Every submission of the list has run (submissions are waited for).
+    // The title resets a list only once the submissions that hold it have run, and each took its uploads with it.
     // SAFETY: the title passes one of our lists.
     let uploads = unsafe { &(*this.cast::<List>()).uploads };
     uploads.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -1995,7 +1985,6 @@ const UAV_BARRIER: Barrier = Barrier {
 /// Returns the console's barrier "actions" (none).
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
     settle(this, "barrier");
-    let _probe = crate::noteprobe::timed(this as usize, 8 + 32 * count as usize, false);
     let _zone = tempo_tracy::zone_fine!("list: barrier");
     if let Some(list) = host_list(this)
         && !barriers.is_null()
@@ -2193,7 +2182,6 @@ extern "system" fn copy_buffer_region(
     src_offset: u64,
     len: u64,
 ) {
-    let _probe = crate::noteprobe::timed(this as usize, 48, false);
     if let Some(mut n) = noting(this) {
         n.notes.push(crate::defer::Note::CopyBufferRegion {
             dst: dst as usize,
@@ -2230,7 +2218,6 @@ fn unlike(dst: This, src: This) -> bool {
 }
 
 extern "system" fn copy_resource(this: This, dst: This, src: This) {
-    let _probe = crate::noteprobe::timed(this as usize, 24, false);
     if let Some(mut n) = noting(this) {
         n.notes.push(crate::defer::Note::CopyResource {
             dst: dst as usize,
@@ -2303,7 +2290,6 @@ extern "system" fn copy_texture_region(
     source_box: *const [u32; 6],
 ) {
     settle(this, "copy_texture_region");
-    let _probe = crate::noteprobe::timed(this as usize, 112, false);
     let _zone = tempo_tracy::zone_fine!("list: copy texture region");
     use windows::Win32::Graphics::Direct3D12::{D3D12_BOX, D3D12_TEXTURE_COPY_LOCATION};
     use windows::core::Interface;
@@ -2701,7 +2687,6 @@ extern "system" fn resolve(
     format: u32,
 ) {
     settle(this, "resolve");
-    let _probe = crate::noteprobe::timed(this as usize, 40, false);
     let _zone = tempo_tracy::zone_fine!("list: resolve");
     if let Some(list) = host_list(this)
         && let (Some(to), Some(from)) = (
@@ -2775,7 +2760,6 @@ extern "system" fn clear_rtv(
     count: u32,
     rects: *const Rect,
 ) {
-    let _probe = crate::noteprobe::timed(this as usize, 72 + 16 * count as usize, false);
     let _zone = tempo_tracy::zone_fine!("list: clear");
     let record = crate::descriptor::rtv_record(handle);
     if let Some(mut n) = noting(this) {
@@ -2855,7 +2839,6 @@ extern "system" fn clear_dsv(
     count: u32,
     rects: *const Rect,
 ) {
-    let _probe = crate::noteprobe::timed(this as usize, 72 + 16 * count as usize, false);
     let _zone = tempo_tracy::zone_fine!("list: clear");
     let record = crate::descriptor::dsv_record(handle);
     if let Some(mut n) = noting(this) {
@@ -2939,7 +2922,6 @@ extern "system" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags:
         return;
     }
     settle(this, "copy_memory");
-    let _probe = crate::noteprobe::timed(this as usize, 32, false);
     let _zone = tempo_tracy::zone_fine!("list: copy memory");
     if let Some(list) = host_list(this)
         && dst != 0
@@ -3028,7 +3010,6 @@ extern "system" fn dispatch_x(this: This, x: u32, y: u32, z: u32, flags: u32) {
 /// (`crate::query`).
 extern "system" fn begin_query(this: This, heap: This, kind: u32, index: u32) {
     settle(this, "begin_query");
-    let _probe = crate::noteprobe::timed(this as usize, 24, false);
     if let Some(host) = host_list(this) {
         crate::query::begin(host, heap, kind, index);
     }
@@ -3037,7 +3018,6 @@ extern "system" fn begin_query(this: This, heap: This, kind: u32, index: u32) {
 /// `EndQuery(heap, type, index)`, likewise.
 extern "system" fn end_query(this: This, heap: This, kind: u32, index: u32) {
     settle(this, "end_query");
-    let _probe = crate::noteprobe::timed(this as usize, 24, false);
     if let Some(host) = host_list(this) {
         crate::query::end(host, heap, kind, index);
     }
@@ -3065,7 +3045,6 @@ extern "system" fn resolve_queries(
     offset: u64,
 ) {
     settle(this, "resolve_queries");
-    let _probe = crate::noteprobe::timed(this as usize, 48, false);
     let _zone = tempo_tracy::zone_fine!("list: resolve queries");
     use crate::query::{BINARY_OCCLUSION as BINARY, OCCLUSION, PIPELINE_STATISTICS, TIMESTAMP};
     let Some((data, size)) = crate::resource::buffer_bytes(buffer) else {
@@ -3118,7 +3097,6 @@ static ALLOCATOR_FUNCTIONS: Table<24> = {
 };
 
 extern "system" fn set_pipeline(this: This, pipeline: This) {
-    crate::noteprobe::call(this as usize, 24);
     let _zone = tempo_tracy::zone_fine!("list: set pipeline");
     crate::pipeline::bound(pipeline);
     if let Some(mut n) = noting(this) {
@@ -3148,7 +3126,6 @@ extern "system" fn sync_cache(this: This, flags: u32, control: u32, _address: u6
 /// global barrier ALL / COMMON to ALL / COMMON (`crate::barriers::sync_wait`).
 extern "system" fn sync_wait(this: This, flags: u32, control: u32, _address: u64, _size: u64) {
     settle(this, "sync_wait");
-    crate::noteprobe::call(this as usize, 16);
     if !this.is_null() {
         // SAFETY: the title passes one of our lists.
         unsafe { &*this.cast::<List>() }
@@ -3242,7 +3219,7 @@ pub(crate) fn root_view(this: This, compute: bool, slot: u32, address: u64, size
     state::view(this, compute, slot, address, size);
 }
 
-/// The title's draw state (decision 0007, step 3), kept for its draws or
+/// The title's draw state, kept for its draws or
 /// set on the host list at once. Without a host GPU these do nothing.
 mod state {
     use super::{This, with_state};
@@ -3260,7 +3237,6 @@ mod state {
     }
 
     pub(super) extern "system" fn topology(this: This, topology: u32) {
-        crate::noteprobe::call(this as usize, 16);
         if let Some(mut n) = super::noting(this) {
             n.notes.push(crate::defer::Note::Topology(topology));
             return;
@@ -3272,7 +3248,6 @@ mod state {
         count: u32,
         viewports: *const D3D12_VIEWPORT,
     ) {
-        crate::noteprobe::call(this as usize, 8 + 24 * count as usize);
         // (Through the draw state, which keeps them for the host list
         // that continues this one after a cut: `State::replay`.)
         if let Some(mut n) = super::noting(this) {
@@ -3290,7 +3265,6 @@ mod state {
         });
     }
     pub(super) extern "system" fn scissors(this: This, count: u32, rects: *const RECT) {
-        crate::noteprobe::call(this as usize, 8 + 16 * count as usize);
         if let Some(mut n) = super::noting(this) {
             let v = items(rects, count);
             let at = n.rects.len() as u32;
@@ -3304,7 +3278,6 @@ mod state {
         with_state(this, |list, s| s.set_scissors(list, items(rects, count)));
     }
     pub(super) extern "system" fn blend_factor(this: This, factor: *const [f32; 4]) {
-        crate::noteprobe::call(this as usize, 24);
         if let Some(mut n) = super::noting(this) {
             // SAFETY: the title passes four floats or null.
             n.notes.push(crate::defer::Note::BlendFactor(
@@ -3318,7 +3291,6 @@ mod state {
         });
     }
     pub(super) extern "system" fn stencil_ref(this: This, reference: u32) {
-        crate::noteprobe::call(this as usize, 16);
         if let Some(mut n) = super::noting(this) {
             n.notes.push(crate::defer::Note::StencilRef(reference));
             return;
@@ -3326,7 +3298,6 @@ mod state {
         with_state(this, |list, s| s.set_stencil_ref(list, reference));
     }
     pub(super) extern "system" fn depth_bounds(this: This, min: f32, max: f32) {
-        crate::noteprobe::call(this as usize, 16);
         if let Some(mut n) = super::noting(this) {
             n.notes.push(crate::defer::Note::DepthBounds(min, max));
             return;
@@ -3334,7 +3305,6 @@ mod state {
         with_state(this, |list, s| s.set_depth_bounds(list, min, max));
     }
     pub(super) extern "system" fn quad_mask(this: This, mask: u64) {
-        crate::noteprobe::call(this as usize, 16);
         if let Some(mut n) = super::noting(this) {
             n.notes.push(crate::defer::Note::QuadMask(mask));
             return;
@@ -3342,7 +3312,6 @@ mod state {
         with_state(this, |_, s| s.set_quad_mask(mask));
     }
     pub(super) extern "system" fn heaps(this: This, count: u32, heaps: *const This) {
-        crate::noteprobe::call(this as usize, 8 + 8 * count as usize);
         if let Some(mut n) = super::noting(this) {
             let v = items(heaps, count);
             let at = n.wide.len() as u32;
@@ -3356,7 +3325,6 @@ mod state {
         with_state(this, |_, s| s.set_heaps(items(heaps, count)));
     }
     pub(super) extern "system" fn compute_table(this: This, slot: u32, handle: u64) {
-        crate::noteprobe::call(this as usize, 32);
         let _zone = tempo_tracy::zone_fine!("list: table");
         if let Some(mut n) = super::noting(this) {
             let noted = crate::tablefill::noted(handle);
@@ -3374,7 +3342,6 @@ mod state {
         with_state(this, |_, s| s.set_table(true, slot, handle));
     }
     pub(super) extern "system" fn graphics_table(this: This, slot: u32, handle: u64) {
-        crate::noteprobe::call(this as usize, 32);
         let _zone = tempo_tracy::zone_fine!("list: table");
         if let Some(mut n) = super::noting(this) {
             let noted = crate::tablefill::noted(handle);
@@ -3392,7 +3359,6 @@ mod state {
         with_state(this, |_, s| s.set_table(false, slot, handle));
     }
     pub(super) extern "system" fn compute_constant(this: This, slot: u32, value: u32, offset: u32) {
-        crate::noteprobe::call(this as usize, 16);
         if let Some(mut n) = super::noting(this) {
             let at = n.words.len() as u32;
             n.words.push(value);
@@ -3413,7 +3379,6 @@ mod state {
         value: u32,
         offset: u32,
     ) {
-        crate::noteprobe::call(this as usize, 16);
         if let Some(mut n) = super::noting(this) {
             let at = n.words.len() as u32;
             n.words.push(value);
@@ -3435,7 +3400,6 @@ mod state {
         values: *const u32,
         offset: u32,
     ) {
-        crate::noteprobe::call(this as usize, 8 + (4 * count as usize).next_multiple_of(8));
         let _zone = tempo_tracy::zone_fine!("list: constants");
         if let Some(mut n) = super::noting(this) {
             let v = items(values, count);
@@ -3461,7 +3425,6 @@ mod state {
         values: *const u32,
         offset: u32,
     ) {
-        crate::noteprobe::call(this as usize, 8 + (4 * count as usize).next_multiple_of(8));
         let _zone = tempo_tracy::zone_fine!("list: constants");
         if let Some(mut n) = super::noting(this) {
             let v = items(values, count);
@@ -3484,7 +3447,6 @@ mod state {
     /// does not): it goes with the view to the draws that use it.
     #[inline]
     pub(super) fn view(this: This, compute: bool, slot: u32, address: u64, size: u64) {
-        crate::noteprobe::call(this as usize, 24);
         let _zone = tempo_tracy::zone_fine!("list: root view");
         if let Some(mut n) = super::noting(this) {
             n.notes.push(crate::defer::Note::View {
@@ -3532,7 +3494,6 @@ mod state {
         resource_view(this, false, true, slot, address);
     }
     pub(super) extern "system" fn index_buffer(this: This, view: *const IndexView) {
-        crate::noteprobe::call(this as usize, 24);
         let _zone = tempo_tracy::zone_fine!("list: index buffer");
         // SAFETY: the title passes a view or null.
         if let Some(mut n) = super::noting(this) {
@@ -3550,7 +3511,6 @@ mod state {
         count: u32,
         views: *const VertexView,
     ) {
-        crate::noteprobe::call(this as usize, 8 + 16 * count as usize);
         let _zone = tempo_tracy::zone_fine!("list: vertex buffers");
         if let Some(mut n) = super::noting(this) {
             if views.is_null() {
@@ -3590,7 +3550,6 @@ mod state {
         one_range: i32,
         depth: *const u64,
     ) {
-        let _probe = crate::noteprobe::timed(this as usize, 16 + 48 * (count as usize + 1), false);
         let _zone = tempo_tracy::zone_fine!("list: targets");
         // A copy of the handles, on the stack up to the eight targets a
         // list sets at most.
@@ -3649,7 +3608,6 @@ mod state {
         first: u32,
         first_instance: u32,
     ) {
-        let _probe = crate::noteprobe::timed(this as usize, 24, true);
         let _zone = tempo_tracy::zone_fine!("list: draw");
         super::count_draw();
         if let Some(mut n) = super::noting(this) {
@@ -3667,7 +3625,6 @@ mod state {
         });
     }
     pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) {
-        let _probe = crate::noteprobe::timed(this as usize, 24, true);
         let _zone = tempo_tracy::zone_fine!("list: dispatch");
         super::count_dispatch();
         if let Some(mut n) = super::noting(this) {
@@ -3684,7 +3641,6 @@ mod state {
     }
     /// `DispatchX`; `threads`: x, y and z count threads.
     pub(super) fn dispatch_x(this: This, x: u32, y: u32, z: u32, threads: bool) {
-        let _probe = crate::noteprobe::timed(this as usize, 24, true);
         super::count_dispatch();
         if let Some(mut n) = super::noting(this) {
             n.notes
@@ -3697,7 +3653,6 @@ mod state {
     /// `DispatchMesh(x, y, z)` (the PC method of List6); the title's mesh
     /// programs take `x` groups only.
     pub(super) extern "system" fn dispatch_mesh(this: This, x: u32, y: u32, z: u32) {
-        let _probe = crate::noteprobe::timed(this as usize, 24, true);
         let _zone = tempo_tracy::zone_fine!("list: mesh dispatch");
         super::count_draw();
         if y * z != 1 {
@@ -3728,7 +3683,6 @@ mod state {
         indirect: u64,
         _payload: u64,
     ) {
-        let _probe = crate::noteprobe::timed(this as usize, 40, true);
         let _zone = tempo_tracy::zone_fine!("list: mesh dispatch");
         super::count_draw();
         if indirect != 0 {
@@ -3753,7 +3707,6 @@ mod state {
         base: i32,
         first_instance: u32,
     ) {
-        let _probe = crate::noteprobe::timed(this as usize, 32, true);
         let _zone = tempo_tracy::zone_fine!("list: draw");
         super::count_draw();
         if let Some(mut n) = super::noting(this) {
@@ -3771,21 +3724,6 @@ mod state {
             s.draw_indexed(list, indices, instances, first, base, first_instance)
         });
     }
-}
-
-/// bandaid (`crate::noteprobe`): the bytes a note of a barrier-group call
-/// would take: 16 a group and 64 a record (the largest record's size).
-fn groups_note_bytes(count: u32, groups: *const u8) -> usize {
-    if !crate::noteprobe::on() || groups.is_null() {
-        return 8;
-    }
-    let mut bytes = 8;
-    for i in 0..count as usize {
-        // SAFETY: the title passes `count` groups of 16 bytes: kind, count, records.
-        let n = unsafe { groups.add(16 * i + 4).cast::<u32>().read_unaligned() };
-        bytes += 16 + 64 * n as usize;
-    }
-    bytes
 }
 
 fn count_draw() {
@@ -3814,7 +3752,6 @@ extern "system" fn execute_indirect(
     count: This,
     count_offset: u64,
 ) {
-    let _probe = crate::noteprobe::timed(this as usize, 56, true);
     let _zone = tempo_tracy::zone_fine!("list: ExecuteIndirect");
     count_draw();
     if let Some(mut n) = noting(this) {
@@ -4035,12 +3972,10 @@ extern "system" fn wait_value(
     _flags: u32,
 ) {
     settle(this, "wait_value");
-    crate::noteprobe::call(this as usize, 32);
     wait_for(this, address, comparison, u64::from(reference), Some(mask));
 }
 extern "system" fn wait_value64(this: This, address: u64, comparison: u32, reference: u64) {
     settle(this, "wait_value64");
-    crate::noteprobe::call(this as usize, 32);
     wait_for(this, address, comparison, reference, None);
 }
 
@@ -4050,7 +3985,6 @@ extern "system" fn wait_value64(this: This, address: u64, comparison: u32, refer
 /// syncs and accesses, the texture barriers on the textures' host copies,
 /// which are in the layouts the title states (`crate::barriers`).
 extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
-    let _probe = crate::noteprobe::timed(this as usize, groups_note_bytes(count, groups), false);
     let _zone = tempo_tracy::zone_fine!("list: barrier groups");
     // Diagnostics: counted.
     #[cfg(feature = "diagnostics")]
@@ -4088,7 +4022,6 @@ extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
 /// (the clocks a few frames later for its frame statistics, the
 /// watchdog's location markers at a crash).
 extern "system" fn write32(this: This, address: u64, value: u32, _flush: u32, _flags: u32) {
-    crate::noteprobe::call(this as usize, 24);
     crate::queues::write(crate::queues::WRITE_VALUE32);
     // bandaid: written down unless a value wait has named its memory (the write then ends
     // the host list, `end_at_write`, which is done at the call as before). Whether one has
@@ -4108,7 +4041,6 @@ extern "system" fn write32(this: This, address: u64, value: u32, _flush: u32, _f
     write_value(this, address, Written::Value(u64::from(value)), 4);
 }
 extern "system" fn write64(this: This, address: u64, value: u64, _flush: u32, flags: u32) {
-    crate::noteprobe::call(this as usize, 24);
     const GPU_TIMESTAMP: u32 = 1;
     const SYSTEM_TIMESTAMP: u32 = 2;
     let what = match flags {

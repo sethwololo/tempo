@@ -19,14 +19,7 @@
 //!   the screen (`IDXGISwapChainMedia::GetFrameStatisticsMedia`'s composition mode, if this swap chain answers
 //!   that interface at all; the certain way is the system's present events, which need a trace).
 //!
-//! The switches (all off by default; none names a processor, a core or a mask):
-//! - `TEMPO_GPU_PRIORITY=high`: the layer's three host queues are made with `D3D12_COMMAND_QUEUE_PRIORITY_HIGH`
-//!   ([`queue_priority`]; a queue the device refuses at that priority is made as today's);
-//! - `TEMPO_GPU_CLASS=above|high`: the process asks the card's scheduler for that priority class of its own
-//!   (`D3DKMTSetProcessSchedulingPriorityClass`, [`start`]); the answer and the class read back are logged, and a
-//!   refusal changes nothing.
-//!
-//! (`TEMPO_QOS=high` and `TEMPO_CPU_CLASS` are the processor's side: `tempo_hle::runtime::use_console_timers`.)
+//! (`TEMPO_QOS=high` is the processor's side: `tempo_hle::runtime::use_console_timers`.)
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -50,7 +43,6 @@ unsafe extern "system" {
 
 #[link(name = "gdi32")]
 unsafe extern "system" {
-    fn D3DKMTSetProcessSchedulingPriorityClass(process: isize, class: i32) -> i32;
     fn D3DKMTGetProcessSchedulingPriorityClass(process: isize, class: *mut i32) -> i32;
 }
 
@@ -132,17 +124,7 @@ pub(crate) fn here(kind: usize) {
     }
 }
 
-// ---------------------------------------------------------------- bandaid: TEMPO_PLACE
-//
-// `TEMPO_PLACE=fast` (off by default): tempo's own threads on the card's path (the translating threads `tempo-xlate`,
-// `tempo-feed-send`, `tempo-feed-copy`, `tempo-heap-ahead`, `tempo-relay`, `tempo-land`, `tempo-textures`) and the title's
-// submitting thread (the one that calls ExecuteCommandLists, at its first execute) prefer the processors of the
-// host's highest efficiency class: `SetThreadSelectedCpuSets` with the CPU set ids of that class within the
-// process's processors (a preference the scheduler keeps where it can, not a mask; the host's own description,
-// `GetSystemCpuSetInformation`). A host with one class, a host that does not describe its sets, or a refused call:
-// nothing is changed (today's path), said once. `TEMPO_PLACE_PRIO=above|highest` (off by default): the same threads
-// also get THREAD_PRIORITY_ABOVE_NORMAL (1) or THREAD_PRIORITY_HIGHEST (2). Each thread's result is counted and
-// the counts are said once at the start and with each `line`.
+// ---------------------------------------------------------------- the processors' classes, and the threads' places
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -160,32 +142,6 @@ unsafe extern "system" {
     fn GetThreadPriority(thread: isize) -> i32;
     fn OpenThread(access: u32, inherit: i32, id: u32) -> isize;
     fn GetCurrentThreadId() -> u32;
-}
-
-// ---------------------------------------------------------------- bandaid: TEMPO_YIELD
-//
-// `TEMPO_YIELD=1` (off by default): the work that is not on the card's path gives way to the title's threads (a
-// sampled heavy scene: at the frame's start 12-13 threads of the process wait for a processor, the title's recording
-// threads 44 % of the time they could run). tempo's threads of that kind (`background_thread`: the XMA decoder;
-// not the pipeline workers, which the menu's hold waits for) run at THREAD_PRIORITY_BELOW_NORMAL and prefer the processors of the
-// host's lowest efficiency class (CPU sets; nothing changed on a host of one class); work done inside a title call
-// that the title does not wait for in its frame (`background_section`: the audio decoder's Opus packets inside
-// XApuEnqueueCommand) runs at below-normal priority on the calling thread and its priority is put back after.
-
-/// `TEMPO_YIELD=1`, read once.
-pub fn yield_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_YIELD");
-        if on {
-            let ids = lowest_sets();
-            tracing::info!(
-                "bandaid yield (TEMPO_YIELD=1): background work at below-normal priority, preferring {} processors of the lowest efficiency class",
-                ids.len()
-            );
-        }
-        on
-    })
 }
 
 /// The CPU set ids of the host's lowest efficiency class within the process's processors; empty on a host of one
@@ -481,21 +437,12 @@ fn throughput_sets() -> &'static Vec<u32> {
 
 /// The line's part for [`smt_on`].
 fn smt_said() -> String {
-    let demand = if demand_on() {
-        let v: Vec<u64> = DEMAND_RAISED.iter().map(|c| c.swap(0, Relaxed)).collect();
-        format!(
-            "; TEMPO_PLACE=demand workers raised since the last line: translators {}, storage {}, audio {}",
-            v[0], v[1], v[2]
-        )
-    } else {
-        String::new()
-    };
     if !smt_on() {
-        return demand;
+        return String::new();
     }
     let v: Vec<u64> = SMT_PLACED.iter().map(|c| c.load(Relaxed)).collect();
     format!(
-        "; TEMPO_CORES=smt placements so far: frame-critical {}, shared {}, refused {}{demand}",
+        "; TEMPO_CORES=smt placements so far: frame-critical {}, shared {}, refused {}",
         v[0], v[1], v[2]
     )
 }
@@ -514,8 +461,7 @@ fn smt_said() -> String {
 pub(crate) fn slow_first() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        // (bandaid: `TEMPO_PLACE=demand` keeps every worker pool on the slow side by default too, [`demand_on`].)
-        let asked = tempo_switch::value_or("TEMPO_XLATE_PLACE", "slow-first").as_deref() == Some("slow-first") || demand_asked();
+        let asked = tempo_switch::value_or("TEMPO_XLATE_PLACE", "slow-first").as_deref() == Some("slow-first");
         let on = asked && !lowest_sets().is_empty() && !highest_sets().is_empty();
         if asked {
             tracing::info!(
@@ -529,38 +475,7 @@ pub(crate) fn slow_first() -> bool {
     })
 }
 
-/// `TEMPO_PLACE=demand` asked (read once).
-fn demand_asked() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("TEMPO_PLACE").is_ok_and(|v| v.trim() == "demand"))
-}
-
-/// bandaid, `TEMPO_PLACE=demand` (off by default): one placement for the layer's worker pools
-/// (translators, storage workers, the audio decoder ahead): each lives on the slow side (the slow class, and the
-/// fast cores' siblings with `TEMPO_CORES=smt`) at its own priority; the moment a critical thread waits for a
-/// work item one of them holds (an execute for a list a translator runs, a title thread at a storage status entry,
-/// an audio dequeue), that worker alone is raised to the title's level and the fast class
-/// ([`waited_thread`]) until the item is done; an item no worker has begun is done by the waiting thread itself.
-/// Nothing on a host of one class without second hardware threads.
-pub fn demand_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = demand_asked() && (!lowest_sets().is_empty() || smt_sets().is_some());
-        if demand_asked() {
-            tracing::info!(
-                on,
-                "bandaid: TEMPO_PLACE=demand: worker pools on the slow side, the one worker a critical thread waits for                  raised to the title's level and the fast class until its item is done; an item nobody began done by                  the waiter"
-            );
-        }
-        on
-    })
-}
-
-/// Workers raised by [`demand_on`] (counted at [`waited_thread`]'s raise), by pool: translators, storage, audio.
-pub static DEMAND_RAISED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
-
-/// The calling thread (throughput work nobody waits for) prefers the lowest class ([`slow_first`]), and with
-/// `TEMPO_ECOQOS=1` asks Windows for the efficiency quality of service ([`eco_qos`]).
+/// The calling thread (throughput work nobody waits for) prefers the lowest class ([`slow_first`]).
 pub(crate) fn prefer_slow() {
     if !slow_first() {
         return;
@@ -568,31 +483,15 @@ pub(crate) fn prefer_slow() {
     let ids = throughput_sets();
     // SAFETY: this thread's pseudo handle and ids the host listed.
     unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), ids.as_ptr(), ids.len() as u32) };
-    eco_qos();
 }
 
 /// A storage thread of `tempo_hle` (inflating, detiling) starts: with `TEMPO_XLATE_PLACE=slow-first` it prefers the
 /// lowest efficiency class as the layer's other throughput threads do ([`prefer_slow`]). Nothing otherwise.
 pub fn throughput_thread() {
-    // bandaid (`TEMPO_STORAGE_PLACE=fast`, off by default): the storage threads are left where the
-    // scheduler puts them (in the slowest frames the title waits for a storage request whose
-    // worker stands ready with no processor, about 6 ms a frame more than in typical frames).
-    static FAST: OnceLock<bool> = OnceLock::new();
-    if *FAST.get_or_init(|| {
-        let on = std::env::var("TEMPO_STORAGE_PLACE").is_ok_and(|v| v.trim() == "fast");
-        if on {
-            tracing::info!(
-                "bandaid: storage threads not placed on the slow side (TEMPO_STORAGE_PLACE=fast)"
-            );
-        }
-        on
-    }) {
-        return;
-    }
     prefer_slow();
 }
 
-/// bandaid (`TEMPO_STORAGE_HELP=1`, `TEMPO_APU_AHEAD=1`): a throughput thread of the layer's the title now
+/// bandaid (`TEMPO_APU_AHEAD=1`): a throughput thread of the layer's the title now
 /// waits for (`up`) runs as chain work: at the title's top worker level and preferring the fast class, as the
 /// translators do for an execute's wait ([`boost`]); then back (`up` false): normal priority and, with `slow_side`,
 /// the throughput sets ([`prefer_slow`]), else no preference. `thread`: a handle with the right to set its
@@ -621,207 +520,17 @@ pub fn waited_thread(thread: isize, up: bool, slow_side: bool) {
     }
 }
 
-/// bandaid, `TEMPO_ECOQOS=1` (off by default; with `TEMPO_XLATE_PLACE=slow-first`): the calling throughput thread asks
-/// for Windows' efficiency quality of service (`SetThreadInformation` ThreadPowerThrottling, execution speed
-/// throttled), which Intel's guidance for hybrid processors names beside CPU sets for such work. Counted in the
-/// placement line's refusals if refused.
-fn eco_qos() {
-    static ON: OnceLock<bool> = OnceLock::new();
-    if !*ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_ECOQOS");
-        if on {
-            tracing::info!("bandaid: throughput threads ask for the efficiency quality of service (TEMPO_ECOQOS=1)");
-        }
-        on
-    }) {
-        return;
-    }
-    #[repr(C)]
-    struct PowerThrottling {
-        version: u32,
-        control: u32,
-        state: u32,
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SetThreadInformation(
-            thread: isize,
-            class: i32,
-            info: *const std::ffi::c_void,
-            size: u32,
-        ) -> i32;
-    }
-    // THREAD_POWER_THROTTLING_CURRENT_VERSION 1, THREAD_POWER_THROTTLING_EXECUTION_SPEED 1; ThreadPowerThrottling 3.
-    let p = PowerThrottling {
-        version: 1,
-        control: 1,
-        state: 1,
-    };
-    // SAFETY: this thread's pseudo handle and a structure of the documented layout.
-    let ok = unsafe {
-        SetThreadInformation(
-            GetCurrentThread(),
-            3,
-            std::ptr::from_ref(&p).cast(),
-            size_of::<PowerThrottling>() as u32,
-        )
-    } != 0;
-    PLACED[2 + usize::from(!ok)].fetch_add(1, Relaxed);
-}
-
-/// Threads given way: those placed, those refused.
-static YIELDED: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
-
-/// The calling thread does work off the card's path: below-normal priority, the lowest efficiency class preferred
-/// (`TEMPO_YIELD=1`; nothing without it).
+/// The calling thread does work off the card's path (the XMA decoder): it prefers the slow class.
 pub fn background_thread() {
-    if !yield_on() {
-        // bandaid (`TEMPO_XLATE_PLACE=slow-first`): the XMA decoder prefers the slow class.
-        prefer_slow();
-        return;
-    }
-    // SAFETY: this thread's pseudo handle, a documented priority, ids the host listed.
-    let ok = unsafe { SetThreadPriority(GetCurrentThread(), -1) } != 0 && {
-        let ids = lowest_sets();
-        ids.is_empty()
-            || unsafe {
-                SetThreadSelectedCpuSets(GetCurrentThread(), ids.as_ptr(), ids.len() as u32)
-            } != 0
-    };
-    YIELDED[usize::from(!ok)].fetch_add(1, Relaxed);
+    prefer_slow();
 }
 
-/// [`background_thread`] whether or not `TEMPO_YIELD` is on (for `TEMPO_YIELD_PIPES`).
-pub(crate) fn background_thread_anyway() {
-    // SAFETY: this thread's pseudo handle, a documented priority, ids the host listed.
-    let ok = unsafe { SetThreadPriority(GetCurrentThread(), -1) } != 0 && {
-        let ids = lowest_sets();
-        ids.is_empty()
-            || unsafe {
-                SetThreadSelectedCpuSets(GetCurrentThread(), ids.as_ptr(), ids.len() as u32)
-            } != 0
-    };
-    YIELDED[usize::from(!ok)].fetch_add(1, Relaxed);
-}
+/// Priorities taken, refused.
+static PLACED: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 
-/// `f`, work inside a title call that the title's frame does not wait for, at below-normal priority on this thread
-/// (`TEMPO_YIELD=1`), the thread's priority put back after.
-pub fn background_section<R>(f: impl FnOnce() -> R) -> R {
-    if !yield_on() {
-        return f();
-    }
-    // SAFETY: this thread's pseudo handle and documented priorities.
-    let was = unsafe { GetThreadPriority(GetCurrentThread()) };
-    let lowered =
-        was > -1 && was != 0x7fff_ffff && unsafe { SetThreadPriority(GetCurrentThread(), -1) } != 0;
-    let r = f();
-    if lowered {
-        // SAFETY: as above.
-        unsafe { SetThreadPriority(GetCurrentThread(), was) };
-    }
-    r
-}
-
-/// What `TEMPO_PLACE` / `TEMPO_PLACE_PRIO` ask for, read once: (the CPU set ids of the highest class, or none; the
-/// priority, 0 none).
-fn place_plan() -> &'static (Vec<u32>, i32) {
-    static PLAN: OnceLock<(Vec<u32>, i32)> = OnceLock::new();
-    PLAN.get_or_init(|| {
-        // `fast`: tempo's few threads on the card's path and the title's submitting thread; `all`: the translating
-        // threads too (eight translators on the performance class crowded the title's threads,
-        // which are bound there, and the feed's and heap pass's threads with them).
-        let place = std::env::var("TEMPO_PLACE").map(|v| v.trim().to_owned()).unwrap_or_default();
-        let fast = place == "fast" || place == "all";
-        TRANSLATORS_TOO.store(place == "all", Relaxed);
-        let prio = match std::env::var("TEMPO_PLACE_PRIO").as_deref().map(str::trim) {
-            Ok("above") => 1,
-            Ok("highest") => 2,
-            Ok("" | "0" | "normal") | Err(_) => 0,
-            Ok(other) => {
-                tracing::warn!("TEMPO_PLACE_PRIO={other}: not known (above, highest); no priority asked");
-                0
-            }
-        };
-        let mut ids = Vec::new();
-        let mut said = String::from("not asked");
-        if fast {
-            let mut len = 0u32;
-            // SAFETY: the first call asks the length; the second fills a buffer of that length (8-byte words).
-            unsafe { GetSystemCpuSetInformation(std::ptr::null_mut(), 0, &mut len, 0, 0) };
-            let mut words = vec![0u64; (len as usize).div_ceil(8)];
-            let ok = len != 0 && unsafe { GetSystemCpuSetInformation(words.as_mut_ptr().cast(), len, &mut len, 0, 0) } != 0;
-            let (mut allowed, mut system) = (0usize, 0usize);
-            // SAFETY: this process's pseudo handle and places for the answers.
-            let masked = unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut allowed, &mut system) } != 0;
-            if !ok {
-                said = "the host does not describe its CPU sets: nothing changed".into();
-            } else {
-                let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).take(len as usize).collect();
-                // Each entry: size u32, type u32 (0: a CPU set), id u32, group u16, logical processor u8, core u8,
-                // last-level cache u8, NUMA node u8, efficiency class u8, flags u8, ...
-                let mut sets: Vec<(u32, u8, u8)> = Vec::new(); // (id, processor, class) of group 0
-                let mut at = 0usize;
-                while at + 20 <= bytes.len() {
-                    let size = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap_or_default()) as usize;
-                    if size < 20 || at + size > bytes.len() {
-                        break;
-                    }
-                    let kind = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap_or_default());
-                    let group = u16::from_le_bytes(bytes[at + 12..at + 14].try_into().unwrap_or_default());
-                    if kind == 0 && group == 0 {
-                        let id = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap_or_default());
-                        sets.push((id, bytes[at + 14], bytes[at + 18]));
-                    }
-                    at += size;
-                }
-                let inside = |p: u8| !masked || p >= 64 || (allowed >> p) & 1 == 1;
-                let sets: Vec<(u32, u8, u8)> = sets.into_iter().filter(|s| inside(s.1)).collect();
-                let top = sets.iter().map(|s| s.2).max();
-                let classes = { let mut c: Vec<u8> = sets.iter().map(|s| s.2).collect(); c.sort_unstable(); c.dedup(); c.len() };
-                match top {
-                    Some(top) if classes >= 2 => {
-                        ids = sets.iter().filter(|s| s.2 == top).map(|s| s.0).collect();
-                        let procs: Vec<String> = sets.iter().filter(|s| s.2 == top).map(|s| s.1.to_string()).collect();
-                        said = format!(
-                            "the {} processors of efficiency class {top} of {} ({}) preferred (of {} classes)",
-                            ids.len(),
-                            sets.len(),
-                            procs.join(" "),
-                            classes
-                        );
-                    }
-                    _ => said = format!("{} CPU sets of one efficiency class: nothing changed", sets.len()),
-                }
-            }
-        }
-        tracing::info!(
-            "bandaid placement (TEMPO_PLACE={}, TEMPO_PLACE_PRIO={}): {said}",
-            if !fast { "off" } else if place == "all" { "all (translating threads too)" } else { "fast (not the translating threads)" },
-            match prio { 1 => "above", 2 => "highest", _ => "off" },
-        );
-        (ids, prio)
-    })
-}
-
-/// Per kind of result: threads whose preference was taken, refused; priorities taken, refused.
-static PLACED: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
-/// `TEMPO_PLACE=all`.
-static TRANSLATORS_TOO: AtomicBool = AtomicBool::new(false);
-
-/// A translating thread: placed as [`critical`] only with `TEMPO_PLACE=all`. Its priority is [`xlate_level_now`]'s.
+/// A translating thread, at its start. Its priority is [`xlate_level_now`]'s.
 pub(crate) fn translator() {
-    let _ = place_plan();
-    if TRANSLATORS_TOO.load(Relaxed) {
-        critical();
-    }
-    if xlate_fast() {
-        // bandaid (`TEMPO_XLATE_CLASS=fast`): the fast class, normal priority, always.
-        let ids = highest_sets();
-        if !ids.is_empty() {
-            // SAFETY: this thread's pseudo handle and ids the host listed.
-            unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), ids.as_ptr(), ids.len() as u32) };
-        }
-    } else if slow_first() {
+    if slow_first() {
         // (CPU sets only: no efficiency QoS on a thread that moves to the fast class when waited for.)
         let ids = throughput_sets();
         // SAFETY: this thread's pseudo handle and ids the host listed.
@@ -840,20 +549,6 @@ pub(crate) fn translator() {
         }
         BOOSTING.store(true, Relaxed);
     }
-}
-
-/// bandaid, `TEMPO_XLATE_CLASS=fast` (off by default): the translating threads prefer the fast class at
-/// all times (the frame waits for their lists; in spike frames they are among the largest items ready with
-/// no processor), whatever `TEMPO_XLATE_PLACE` or `TEMPO_PLACE=demand` do with the other pools.
-pub(crate) fn xlate_fast() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_XLATE_CLASS").is_ok_and(|v| v.trim() == "fast") && !highest_sets().is_empty();
-        if on {
-            tracing::info!("deferred lists: translating threads on the fast class at all times (TEMPO_XLATE_CLASS=fast)");
-        }
-        on
-    })
 }
 
 /// `TEMPO_XLATE_LEVEL` (on by default): the translating threads run at the title's top worker level (the one
@@ -882,7 +577,7 @@ pub(crate) fn xlate_level_now() {
         SET.set(want);
         // SAFETY: this thread's pseudo handle and a documented relative priority.
         let ok = unsafe { SetThreadPriority(GetCurrentThread(), want) } != 0;
-        PLACED[2 + usize::from(!ok)].fetch_add(1, Relaxed);
+        PLACED[usize::from(!ok)].fetch_add(1, Relaxed);
         tracing::debug!(
             level = want,
             "deferred lists: a translating thread at the title's level (TEMPO_XLATE_LEVEL)"
@@ -901,13 +596,12 @@ static BOOSTS: AtomicU64 = AtomicU64::new(0);
 /// every such wait has ended (`up` false) the translating threads prefer the fast class ([`slow_first`]) and, where
 /// they are not at the title's level anyway ([`xlate_level_on`]), run at the chain's ([`boost_level`]).
 pub(crate) fn boost(up: bool) {
-    // (`TEMPO_PLACE=demand`: only the translator a wait needs is raised, `crate::defer`.)
-    if !BOOSTING.load(Relaxed) || demand_on() {
+    if !BOOSTING.load(Relaxed) {
         return;
     }
     let high = boost_level();
     let raising = high != 0 && !xlate_level_on();
-    let moving = slow_first() && !xlate_fast();
+    let moving = slow_first();
     if !raising && !moving {
         return;
     }
@@ -944,55 +638,11 @@ pub(crate) fn boost(up: bool) {
     }
 }
 
-/// The calling thread, one of tempo's on the card's path (or the title's submitting thread), placed as
-/// `TEMPO_PLACE` / `TEMPO_PLACE_PRIO` say. Nothing without them.
-pub(crate) fn critical() {
-    let (ids, prio) = place_plan();
-    if !ids.is_empty() {
-        // SAFETY: this thread's pseudo handle and ids the host listed.
-        let ok =
-            unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), ids.as_ptr(), ids.len() as u32) }
-                != 0;
-        PLACED[usize::from(!ok)].fetch_add(1, Relaxed);
-    }
-    if *prio != 0 {
-        // SAFETY: this thread's pseudo handle and a documented priority.
-        let ok = unsafe { SetThreadPriority(GetCurrentThread(), *prio) } != 0;
-        PLACED[2 + usize::from(!ok)].fetch_add(1, Relaxed);
-    }
-}
-
-/// bandaid (`TEMPO_REC_PRIO=above`, off by default): a thread of the title's that resets a list (a recording
-/// thread) runs at THREAD_PRIORITY_ABOVE_NORMAL, once set at its first reset: the recording span is the frame's
-/// loop, and its threads can wait for a processor a large part of their runnable time.
-#[inline]
-pub(crate) fn recording_once() {
-    thread_local!(static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-    if DONE.with(|d| d.replace(true)) {
-        return;
-    }
-    static ON: OnceLock<bool> = OnceLock::new();
-    if *ON.get_or_init(|| {
-        let on = std::env::var("TEMPO_REC_PRIO").is_ok_and(|v| v.trim() == "above");
-        if on {
-            tracing::info!(
-                "the title's recording threads at above-normal priority (TEMPO_REC_PRIO=above)"
-            );
-        }
-        on
-    }) {
-        // SAFETY: this thread's pseudo handle and a documented priority.
-        let ok = unsafe { SetThreadPriority(GetCurrentThread(), 1) } != 0;
-        PLACED[2 + usize::from(!ok)].fetch_add(1, Relaxed);
-    }
-}
-
-/// [`critical`] once for each thread that executes (the title's submitting thread).
+/// Once for each thread that executes (the title's submitting thread).
 #[inline]
 pub(crate) fn critical_once() {
     thread_local!(static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     if !DONE.with(|d| d.replace(true)) {
-        critical();
         crate::framewaits::submitter();
         no_boost_once();
     }
@@ -1267,7 +917,7 @@ pub(crate) fn chain_thread() {
         unbind(unsafe { GetCurrentThread() });
     }
     let ok = unsafe { SetThreadPriority(GetCurrentThread(), want) } != 0;
-    PLACED[2 + usize::from(!ok)].fetch_add(1, Relaxed);
+    PLACED[usize::from(!ok)].fetch_add(1, Relaxed);
     CHAIN_RAISED.fetch_add(1, Relaxed);
     tracing::debug!(
         own,
@@ -1293,7 +943,6 @@ static LASTED: AtomicU64 = AtomicU64::new(0);
 /// A frame was presented to `hwnd` (on the presenting thread).
 pub(crate) fn frame(hwnd: HWND) {
     here(PRESENTING);
-    crate::host::exec_presented();
     burn_presented();
     let mut process = 0u32;
     // SAFETY: plain queries; no foreground window gives process 0.
@@ -1355,59 +1004,13 @@ fn class_name(class: Result<i32, i32>) -> String {
     }
 }
 
-/// `TEMPO_GPU_PRIORITY=high`: the priority the layer's host queues are made with (0: normal, today's).
-pub(crate) fn queue_priority() -> i32 {
-    match std::env::var("TEMPO_GPU_PRIORITY")
-        .as_deref()
-        .map(str::trim)
-    {
-        Ok("high") => 100, // D3D12_COMMAND_QUEUE_PRIORITY_HIGH
-        Ok("" | "0" | "normal") | Err(_) => 0,
-        Ok(other) => {
-            tracing::warn!(
-                "TEMPO_GPU_PRIORITY={other}: not known (high); the queues are made as without it"
-            );
-            0
-        }
-    }
-}
-
-/// At the host device's making: the card scheduler's class of the process is logged, and asked for first with
-/// `TEMPO_GPU_CLASS=above|high` (the process's own scheduling attribute, gone with the process).
+/// At the host device's making: the card scheduler's class of the process is logged.
 pub(crate) fn start() {
     let (_, kinds) = classes();
-    let _ = place_plan();
-    let before = gpu_class();
-    let asked = match std::env::var("TEMPO_GPU_CLASS").as_deref().map(str::trim) {
-        Ok("above") => Some(("above normal", 3)),
-        Ok("high") => Some(("high", 4)),
-        Ok("" | "0" | "normal") | Err(_) => None,
-        Ok(other) => {
-            tracing::warn!("TEMPO_GPU_CLASS={other}: not known (above, high); nothing asked");
-            None
-        }
-    };
-    let said = match asked {
-        // SAFETY: this process's pseudo handle and a class of the documented list.
-        Some((name, class)) => {
-            match unsafe { D3DKMTSetProcessSchedulingPriorityClass(GetCurrentProcess(), class) } {
-                0 => format!(
-                    "; asked for {name} (TEMPO_GPU_CLASS): taken, now {}",
-                    class_name(gpu_class())
-                ),
-                status => format!(
-                    "; asked for {name} (TEMPO_GPU_CLASS): refused (status {status:#x}), still {}",
-                    class_name(gpu_class())
-                ),
-            }
-        }
-        None => String::new(),
-    };
     tracing::info!(
-        "bandaid window (front): the card scheduler's class of the process at the start: {}{said}; host queues' priority {} \
-         (TEMPO_GPU_PRIORITY); the host's processors have {kinds} efficiency class(es)",
-        class_name(before),
-        queue_priority(),
+        "bandaid window (front): the card scheduler's class of the process at the start: {}; the host's processors \
+         have {kinds} efficiency class(es)",
+        class_name(gpu_class()),
     );
 }
 
@@ -1480,15 +1083,6 @@ pub(crate) fn line() {
     };
     ASK_MODE.store(true, Relaxed);
     let placed = PLACED.iter().map(|p| p.load(Relaxed)).collect::<Vec<_>>();
-    let places = if yield_on() {
-        format!(
-            "{places}; TEMPO_YIELD threads given way {} (refused {})",
-            YIELDED[0].load(Relaxed),
-            YIELDED[1].load(Relaxed)
-        )
-    } else {
-        places
-    };
     let places = match BOOSTS.swap(0, Relaxed) {
         0 => places,
         n => format!(
@@ -1497,8 +1091,8 @@ pub(crate) fn line() {
     };
     let places = if placed.iter().any(|&p| p != 0) {
         format!(
-            "{places}; TEMPO_PLACE threads preferred {} (refused {}), priority raised {} (refused {})",
-            placed[0], placed[1], placed[2], placed[3]
+            "{places}; threads' priority raised {} (refused {})",
+            placed[0], placed[1]
         )
     } else {
         places

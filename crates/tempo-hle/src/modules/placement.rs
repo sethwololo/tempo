@@ -187,22 +187,6 @@ fn classed_cores() -> Result<Vec<(u8, u64)>, NoCores> {
     Ok(found)
 }
 
-/// bandaid (`TEMPO_SYNC=spin`, chainwaits): the processors of the host's cores below its fastest efficiency class
-/// (none where the cores are all alike, or the host does not say).
-pub(crate) fn slow_processors() -> u64 {
-    static SLOW: OnceLock<u64> = OnceLock::new();
-    *SLOW.get_or_init(|| {
-        let Ok(cores) = classed_cores() else { return 0 };
-        let Some(fastest) = cores.iter().map(|core| core.0).max() else {
-            return 0;
-        };
-        cores
-            .iter()
-            .filter(|core| core.0 < fastest)
-            .fold(0, |all, core| all | core.1)
-    })
-}
-
 /// The host's better cores, as a mask of their processors: of its cores of
 /// the fastest class, those under the largest third-level cache where the
 /// sizes of those caches differ (a processor with the stacked cache on one
@@ -314,7 +298,7 @@ fn bound_to() -> Option<usize> {
 // `TEMPO_CORES=split` / `split2` (tempo-cores; the default stays `fast`). Three kinds of thread, told apart where they
 // are bound:
 // - the title's recording threads: the title places each with `SetThreadGroupAffinity` on console processors 8 to
-//   12 only (the five of its build; the ones tempo adds, `apps/larp` `subrender.rs`, are made by the same code of
+//   12 only (the five of its build; the ones tempo adds, `apps/tempo` `subrender.rs`, are made by the same code of
 //   the title once its count is raised, and placed by it the same way);
 //   (measured: the title also places its main thread and some of its other workers on 8 to 12, so they share the
 //   recording threads' processors);
@@ -506,7 +490,7 @@ fn host_split_cores() -> Result<Vec<HostCore>, NoCores> {
         .collect())
 }
 
-/// The recording threads tempo has the title run (`apps/larp` `subrender.rs`: `TEMPO_SUBRENDER_WORKERS`, 8 by
+/// The recording threads tempo has the title run (`apps/tempo` `subrender.rs`: `TEMPO_SUBRENDER_WORKERS`, 8 by
 /// default; 5 is the title's own).
 fn recording_threads() -> usize {
     std::env::var("TEMPO_SUBRENDER_WORKERS")

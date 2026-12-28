@@ -1,5 +1,6 @@
-//! Command queues. Submitted lists run on the host GPU and are waited for,
-//! so fence signals complete at once.
+//! Command queues. A submission is handed to the line's thread ([`crate::behind`]) and sent to
+//! the card without a wait; the fences signalled behind it are set when it has landed
+//! ([`crate::host::late`]). Without a host device nothing runs and signals complete at once.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -225,253 +226,9 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 //
 // A present runs what queues still hold: a wait is not kept across frames.
 
-// ---------------------------------------------------------------- bandaid: TEMPO_EXEC_BATCH
-//
-// `TEMPO_EXEC_BATCH=<n>` (`1` by default, which means 4; `off` or `0` batches nothing): from the frame's n-th ExecuteCommandLists on, a graphics
-// or compute execute whose lists need no cut (no wait inside, `crate::list::cut_list`), asked for no heap pass
-// list (`crate::heapahead::wants`), on a queue that holds nothing, takes its lists from the title's lists as a
-// submission sent ahead does (`crate::list::detach`) and returns: the lists wait in a batch with those of the
-// executes after it on the same queue, and one host submission sends them all, in their order. In a traced frame
-// executes 5 to 8 were each called the moment the one before returned, with their lists translated, about 1.1 ms
-// inside tempo each, mostly the stages every submission runs once: they held the title's present.
-// The batch is sent (`batch_flush`, counted by cause) before: an execute that is not batched or is on another
-// queue, any queue's Signal or Wait, the title's present; when it holds `BATCH_MOST` lists; and by the thread
-// `tempo-batch` 0.5 ms after the batch's last execute (an event wait with a time limit, no spin), so a title thread
-// that polls memory a batched list writes is never left waiting for more than that.
-
-/// The batch: the queue, the lists taken (with their order), the lists' count, when the last joined.
-struct Batch {
-    queue: usize,
-    /// Signals of the batch's queue made after its lists: done once they are sent, in order.
-    signals: Vec<(usize, u64)>,
-    taken: Vec<crate::list::Detached>,
-    order: Vec<usize>,
-    lists: usize,
-    executes: u64,
-    last: Option<std::time::Instant>,
-}
-
-// SAFETY: D3D12 objects are free-threaded; the detached lists are touched by the thread that sends them, alone.
-unsafe impl Send for Batch {}
-
-static BATCH: std::sync::Mutex<Batch> = std::sync::Mutex::new(Batch {
-    queue: 0,
-    signals: Vec::new(),
-    taken: Vec::new(),
-    order: Vec::new(),
-    lists: 0,
-    executes: 0,
-    last: None,
-});
-static BATCH_PENDING: AtomicBool = AtomicBool::new(false);
-static BATCH_WAKE: std::sync::Condvar = std::sync::Condvar::new();
-/// Flushes by cause: an execute not batched or on another queue, a Signal, a Wait, the present, the size, the time;
-/// then executes batched and batches sent, lists sent in batches.
-const F_EXECUTE: usize = 0;
-const F_SIGNAL: usize = 1;
-const F_WAIT: usize = 2;
-const F_PRESENT: usize = 3;
-const F_SIZE: usize = 4;
-const F_TIME: usize = 5;
-const B_EXECUTES: usize = 6;
-const B_SENT: usize = 7;
-const B_LISTS: usize = 8;
-const B_SIGNALS: usize = 9;
-static BATCH_STATS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
-const BATCH_MOST: usize = 128;
-const BATCH_AFTER: std::time::Duration = std::time::Duration::from_micros(500);
-
-/// `TEMPO_EXEC_BATCH`'s first execute of a frame batched (0: off).
-fn batch_from() -> u64 {
-    static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        let n = match tempo_switch::value_or("TEMPO_EXEC_BATCH", "1").as_deref() {
-            None | Some("0") => 0,
-            Some("1") => 4,
-            Some(n) => n.parse::<u64>().unwrap_or(0).clamp(2, 64),
-        };
-        if n != 0 {
-            if !crate::host::late() {
-                tracing::warn!("TEMPO_EXEC_BATCH needs submissions sent ahead; off");
-                return 0;
-            }
-            match std::thread::Builder::new().name("tempo-batch".into()).spawn(batch_thread) {
-                Ok(_) => tracing::info!("TEMPO_EXEC_BATCH: from the frame's execute {n} on, executes are sent in batches"),
-                Err(e) => {
-                    tracing::warn!(error = %e, "TEMPO_EXEC_BATCH: no thread; off");
-                    return 0;
-                }
-            }
-        }
-        n
-    })
-}
-
-fn batch_on() -> bool {
-    batch_from() != 0
-}
-
-/// A batch waits to be sent (`TEMPO_PRESEND` makes no submission then).
-pub(crate) fn batch_pending() -> bool {
-    BATCH_PENDING.load(Ordering::Acquire)
-}
-
 /// The kind of the title's queue `this` (`D3D12_COMMAND_LIST_TYPE`).
 pub(crate) fn kind_of(this: This) -> u32 {
     queue(this).kind
-}
-
-/// The execute of `lists` on `this` joins the batch if it may (true); else the batch is sent first (false: the
-/// caller goes on as without batches).
-fn batch_take(this: This, lists: &[This]) -> bool {
-    // (`EXEC_SINCE_PRESENT` counts the executes returned since the present: this is the next one.)
-    let number = crate::host::EXEC_SINCE_PRESENT.load(Ordering::Acquire) + 1;
-    let may = number >= batch_from()
-        && lock(&queue(this).held).is_empty()
-        && !lists.iter().any(|&l| crate::list::cut_list(l))
-        && !crate::heapahead::wants(lists);
-    let mut batch = BATCH.lock().unwrap_or_else(|e| e.into_inner());
-    if !may || (BATCH_PENDING.load(Ordering::Acquire) && batch.queue != this as usize) {
-        send_batch(&mut batch, F_EXECUTE);
-        return false;
-    }
-    let (taken, order) = crate::list::detach(lists);
-    let base = batch.taken.len();
-    batch.order.extend(order.into_iter().map(|i| i + base));
-    batch.taken.extend(taken);
-    batch.queue = this as usize;
-    batch.lists += lists.len();
-    batch.executes += 1;
-    batch.last = Some(std::time::Instant::now());
-    BATCH_STATS[B_EXECUTES].fetch_add(1, Ordering::Relaxed);
-    crate::framegen::submitted(lists);
-    BATCH_PENDING.store(true, Ordering::Release);
-    if batch.lists >= BATCH_MOST {
-        send_batch(&mut batch, F_SIZE);
-    } else {
-        BATCH_WAKE.notify_one();
-    }
-    true
-}
-
-/// Sends what the batch holds (under its lock: one batch at a time, in order).
-fn send_batch(batch: &mut Batch, why: usize) {
-    if !BATCH_PENDING.load(Ordering::Acquire) {
-        return;
-    }
-    BATCH_PENDING.store(false, Ordering::Release);
-    BATCH_STATS[why].fetch_add(1, Ordering::Relaxed);
-    BATCH_STATS[B_SENT].fetch_add(1, Ordering::Relaxed);
-    BATCH_STATS[B_LISTS].fetch_add(batch.lists as u64, Ordering::Relaxed);
-    let taken = std::mem::take(&mut batch.taken);
-    let order = std::mem::take(&mut batch.order);
-    batch.lists = 0;
-    batch.executes = 0;
-    batch.last = None;
-    let signals = std::mem::take(&mut batch.signals);
-    let this = batch.queue as This;
-    if let Some(host) = crate::host::host() {
-        host.execute_late(
-            taken,
-            order,
-            crate::queues::for_kind(queue(this).kind),
-            [0; 2],
-        );
-    }
-    for (fence, value) in signals {
-        line_signal(this, fence as This, value);
-    }
-    release_held(false, Releaser::Queue);
-}
-
-/// A Signal of `fence` to `value` on `this`: into the batch if one waits on that queue (true); else the batch, if
-/// any, is sent first and the caller signals (false).
-fn batch_signal(this: This, fence: This, value: u64) -> bool {
-    if !BATCH_PENDING.load(Ordering::Acquire) || crate::behind::on() {
-        return false;
-    }
-    let mut batch = BATCH.lock().unwrap_or_else(|e| e.into_inner());
-    if !BATCH_PENDING.load(Ordering::Acquire) {
-        return false;
-    }
-    if batch.queue == this as usize && !this.is_null() {
-        batch.signals.push((fence as usize, value));
-        BATCH_STATS[B_SIGNALS].fetch_add(1, Ordering::Relaxed);
-        return true;
-    }
-    send_batch(&mut batch, F_SIGNAL);
-    false
-}
-
-/// Sends the batch, if one waits, for `why` (one of the `F_` causes).
-pub(crate) fn batch_flush(why: usize) {
-    if !BATCH_PENDING.load(Ordering::Acquire) {
-        return;
-    }
-    let mut batch = BATCH.lock().unwrap_or_else(|e| e.into_inner());
-    send_batch(&mut batch, why);
-}
-
-/// `tempo-batch`: sends a batch whose last execute is `BATCH_AFTER` old.
-fn batch_thread() {
-    let mut batch = BATCH.lock().unwrap_or_else(|e| e.into_inner());
-    loop {
-        match batch.last {
-            None => {
-                batch = BATCH_WAKE.wait(batch).unwrap_or_else(|e| e.into_inner());
-            }
-            Some(last) => {
-                let age = last.elapsed();
-                if age >= BATCH_AFTER {
-                    send_batch(&mut batch, F_TIME);
-                } else {
-                    batch = BATCH_WAKE
-                        .wait_timeout(batch, BATCH_AFTER - age)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0;
-                }
-            }
-        }
-    }
-}
-
-/// The batches' line (with the frame line), over `frames`.
-pub(crate) fn batch_line(frames: f64) {
-    if !batch_on() || frames <= 0.0 {
-        return;
-    }
-    let s: Vec<f64> = BATCH_STATS
-        .iter()
-        .map(|a| a.swap(0, Ordering::Relaxed) as f64 / frames)
-        .collect();
-    tracing::info!(
-        "bandaid batches (TEMPO_EXEC_BATCH), a frame: {:.2} executes batched, {:.2} batches sent with {:.1} lists; sent \
-         by cause: an execute not batched {:.2}, a Signal on another queue {:.2}, a Wait {:.2}, the present {:.2}, the \
-         size {:.2}, the time {:.2}; Signals of the batch's queue taken into it {:.2}",
-        s[B_EXECUTES],
-        s[B_SENT],
-        s[B_LISTS],
-        s[F_EXECUTE],
-        s[F_SIGNAL],
-        s[F_WAIT],
-        s[F_PRESENT],
-        s[F_SIZE],
-        s[F_TIME],
-        s[B_SIGNALS]
-    );
-}
-
-/// bandaid (`TEMPO_PRESEND`): an execute under way, ended at its drop.
-struct ExecBusy;
-impl Drop for ExecBusy {
-    fn drop(&mut self) {
-        crate::host::exec_ends();
-    }
-}
-
-/// bandaid (`TEMPO_PRESEND`): some queue holds lists at a wait.
-pub(crate) fn holding() -> bool {
-    !lock(&WAITING).is_empty()
 }
 
 /// A submission to a queue whose lists are cut at their waits.
@@ -971,7 +728,7 @@ extern "system" fn release(this: This) -> u32 {
     })
 }
 
-/// Runs the lists' host lists and waits for them (decision 0007). A queue
+/// Sends the lists' host lists to the card, behind what the line holds. A queue
 /// that waits for a fence keeps them until the fence is reached.
 extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if lists.is_null() {
@@ -981,12 +738,8 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
-        // bandaid (`TEMPO_PRESEND`): the title is inside an execute until this is dropped.
-        crate::host::exec_begins();
-        let _busy = ExecBusy;
         tempo_tracy::title_thread_name("title: submits");
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Queue);
-        crate::noteprobe::executed(lists);
         let _par = crate::parwaits::executing(lists.len());
         // bandaid (`TEMPO_CORES=smt`): the submitting thread is frame-critical.
         crate::front::smt_self_critical();
@@ -995,11 +748,12 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         // bandaid experiment (`crate::defer::late_on`): the call does not wait for the lists'
         // translation; the line's thread does, where it sends the submission.
         if !this.is_null() && crate::behind::on() && crate::list::late_fits(lists) {
+            let number = crate::heapahead::submitted();
             let late = crate::list::detach_late(lists);
             _par.translated();
             // (An upscaler dispatch is recorded at the title's call, so its inputs are there.)
             let inputs = crate::framegen::taken(lists);
-            crate::behind::submit_late(this as usize, late, inputs);
+            crate::behind::submit_late(this as usize, late, number, inputs);
             return;
         }
         // bandaid (`crate::defer`): the lists' calls are translated before anything looks at them.
@@ -1017,11 +771,6 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             lists.iter().flat_map(|&l| crate::list::host_parts(l)),
         );
         if !this.is_null() {
-            // bandaid (`TEMPO_EXEC_BATCH`): from the frame's later executes on, the lists wait in a batch
-            // that one host submission sends; anything else first sends the batch.
-            if batch_on() && !crate::behind::on() && batch_take(this, lists) {
-                return;
-            }
             // bandaid (`crate::heapahead`): the frame's pass over the heap's buffer views, made
             // ahead in a list of its own, goes first in the title's order when one of these lists
             // asked for it, and with it the views written since the pass looked.
@@ -1104,8 +853,8 @@ const _: () = assert!(std::mem::size_of::<Plane>() == 72);
 extern "system" fn execute_x(this: This, count: u32, lists: *const This, _token: u64, _flags: u32) {
     execute(this, count, lists);
 }
-/// Signal with sync settings for the top and bottom of the pipe; our
-/// submissions are complete when they return, so it signals at once.
+/// Signal with sync settings for the top and bottom of the pipe: ours come
+/// behind the whole of the submissions before them, as [`signal`]'s do.
 extern "system" fn signal2_x(
     this: This,
     fence: This,
@@ -1124,11 +873,6 @@ extern "system" fn signal(this: This, fence: This, value: u64) -> HRESULT {
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Signal);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Signal);
     crate::framewaits::signalled(fence as usize, value);
-    // bandaid (`TEMPO_EXEC_BATCH`): a Signal on the batch's queue goes into the batch, behind its lists; on another
-    // queue it sends the batch first.
-    if batch_signal(this, fence, value) {
-        return S_OK;
-    }
     // bandaid (`crate::behind`): behind what the line holds.
     if crate::behind::on() && !crate::behind::on_line() {
         crate::behind::signal(this as usize, fence as usize, value);
@@ -1165,7 +909,6 @@ extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
     }
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Wait);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Wait);
-    batch_flush(F_WAIT);
     // bandaid (`crate::behind`): behind what the line holds.
     if !this.is_null() && crate::behind::on() && !crate::behind::on_line() {
         crate::behind::wait(this as usize, fence as usize, value);
@@ -1411,7 +1154,6 @@ extern "system" fn present(
     tempo_tracy::title_thread_name("title: presents");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Present);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Present);
-    batch_flush(F_PRESENT);
     crate::parwaits::present();
     // bandaid: the pass over the heap's buffer views for the frame that begins.
     crate::heapahead::kick();

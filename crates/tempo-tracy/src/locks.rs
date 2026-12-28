@@ -11,7 +11,7 @@
 //! time stood for it. If these sum to little, the wait is the title's own and not the layer's.
 //!
 //! The count tries the lock first, so the free case costs a try and one counter; the time is read
-//! only when the lock was held. It lives here because the hooks (`apps/larp`), the HLE modules
+//! only when the lock was held. It lives here because the hooks (`apps/tempo`), the HLE modules
 //! and the GPU layer all use this crate.
 
 use std::cell::Cell;
@@ -62,7 +62,7 @@ pub const NAMES: [&str; LOCKS] = [
     "stage.rs the threads' own lists (MINES, a thread's)",
     "texevents.rs QUEUE",
     "texevents.rs EVENT (one event at a time)",
-    "heapfeed.rs a send's wait for announcements still taking their bytes (TEMPO_FEED_COPY=unlocked; a wait, not a lock)",
+    "heapfeed.rs a send's wait for announcements still taking their bytes (a wait, not a lock)",
     "descriptor/host.rs a host heap's made (held by every making of a slot from its record)",
 ];
 

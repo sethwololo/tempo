@@ -13,7 +13,6 @@ use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::Mutex;
 
-use opus_pure::OpusDecoder;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
 
@@ -203,165 +202,46 @@ enum Cmd {
     Process(Process),
 }
 
-/// bandaid, `TEMPO_OPUS` (`lib` by default; `off`: opus-pure, as before): `lib` decodes with the reference
-/// library (libopus 1.5.2, `tempo_opus`, built from its sources with its own x86 fast paths chosen at run time);
-/// `check` decodes every packet with both, gives the title opus-pure's samples, and counts the packets whose
-/// samples differ by more than a small tolerance (two float decoders need not agree bit for bit), by packet size,
-/// the first few said. Every 5 s a line says the decodes a second and the microseconds a decode of each path.
-enum Dec {
-    Pure(OpusDecoder),
-    Lib(tempo_opus::Decoder),
-    Check(OpusDecoder, tempo_opus::Decoder, Vec<f32>),
-}
+/// A stream's decoder: the reference library (libopus 1.5.2, `tempo_opus`, built from its sources with its own x86
+/// fast paths chosen at run time).
+struct Dec(tempo_opus::Decoder);
 
-/// `TEMPO_OPUS`: 0 opus-pure (`off`), 1 lib (the default), 2 check; read once.
-fn opus_mode() -> u8 {
-    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| {
-        let m = match tempo_switch::value_or("TEMPO_OPUS", "lib").as_deref() {
-            Some("lib") => 1,
-            Some("check") => 2,
-            _ => 0,
-        };
-        if m != 0 {
-            tracing::info!(
-                mode = if m == 1 { "lib" } else { "check" },
-                "audio decoder: Opus packets decoded with libopus 1.5.2 (TEMPO_OPUS)"
-            );
-        }
-        m
-    })
-}
-
-/// Decodes and their nanoseconds, by path (0 opus-pure, 1 libopus); packets compared, differing, by size class
-/// (under 64 bytes, under 256, more).
-static DECODES: [std::sync::atomic::AtomicU64; 4] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
-static COMPARED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DIFFER: [std::sync::atomic::AtomicU64; 3] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// Decodes and their nanoseconds since the last line of [`opus_report`].
+static DECODES: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 impl Dec {
     fn new(rate: u32, channels: usize) -> Result<Dec, String> {
-        let pure = || OpusDecoder::new(rate as i32, channels).map_err(|e| format!("{e:?}"));
-        let lib =
-            || tempo_opus::Decoder::new(rate, channels).map_err(|e| format!("libopus {}", e.0));
-        Ok(match opus_mode() {
-            1 => Dec::Lib(lib()?),
-            2 => Dec::Check(pure()?, lib()?, Vec::new()),
-            _ => Dec::Pure(pure()?),
-        })
+        tempo_opus::Decoder::new(rate, channels)
+            .map(Dec)
+            .map_err(|e| format!("libopus {}", e.0))
     }
 
     fn channels(&self) -> usize {
-        match self {
-            Dec::Pure(d) | Dec::Check(d, ..) => d.channels(),
-            Dec::Lib(d) => d.channels(),
-        }
+        self.0.channels()
     }
 
     fn reset_state(&mut self) {
-        match self {
-            Dec::Pure(d) => {
-                let _ = d.reset_state();
-            }
-            Dec::Lib(d) => {
-                let _ = d.reset_state();
-            }
-            Dec::Check(a, b, _) => {
-                let _ = a.reset_state();
-                let _ = b.reset_state();
-            }
-        }
+        let _ = self.0.reset_state();
     }
 
     fn decode(&mut self, packet: &[u8], max: usize, pcm: &mut [f32]) -> Result<usize, String> {
         use std::sync::atomic::Ordering::Relaxed;
-        let timed = |path: usize, began: std::time::Instant| {
-            DECODES[path * 2].fetch_add(1, Relaxed);
-            DECODES[path * 2 + 1].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
-        };
-        let r = match self {
-            Dec::Pure(d) => {
-                let began = std::time::Instant::now();
-                let r = d.decode(packet, max, pcm).map_err(|e| format!("{e:?}"));
-                timed(0, began);
-                r
-            }
-            Dec::Lib(d) => {
-                let began = std::time::Instant::now();
-                let r = d
-                    .decode(packet, max, pcm)
-                    .map_err(|e| format!("libopus {}", e.0));
-                timed(1, began);
-                r
-            }
-            Dec::Check(a, b, other) => {
-                let began = std::time::Instant::now();
-                let r = a.decode(packet, max, pcm).map_err(|e| format!("{e:?}"));
-                timed(0, began);
-                other.resize(pcm.len(), 0.0);
-                let began = std::time::Instant::now();
-                let s = b.decode(packet, max, other);
-                timed(1, began);
-                let channels = a.channels();
-                COMPARED.fetch_add(1, Relaxed);
-                let differs = match (&r, &s) {
-                    (Ok(n), Ok(m)) if n == m => {
-                        let k = n * channels;
-                        pcm[..k]
-                            .iter()
-                            .zip(&other[..k])
-                            .map(|(x, y)| (x - y).abs())
-                            .fold(0.0f32, f32::max)
-                            > 1e-3
-                    }
-                    (Err(_), Err(_)) => false,
-                    _ => true,
-                };
-                if differs {
-                    let class = if packet.len() < 64 {
-                        0
-                    } else if packet.len() < 256 {
-                        1
-                    } else {
-                        2
-                    };
-                    if DIFFER[class].fetch_add(1, Relaxed) < 4 {
-                        let worst = match (&r, &s) {
-                            (Ok(n), Ok(m)) if n == m => {
-                                let k = n * channels;
-                                pcm[..k]
-                                    .iter()
-                                    .zip(&other[..k])
-                                    .map(|(x, y)| (x - y).abs())
-                                    .fold(0.0f32, f32::max)
-                            }
-                            _ => f32::NAN,
-                        };
-                        tracing::warn!(
-                            bytes = packet.len(),
-                            pure = ?r.as_ref().ok(),
-                            lib = ?s.as_ref().ok(),
-                            worst,
-                            "audio decoder (TEMPO_OPUS=check): libopus and opus-pure differ on a packet (the first 4 of each size class said)"
-                        );
-                    }
-                }
-                r
-            }
-        };
+        let began = std::time::Instant::now();
+        let r = self
+            .0
+            .decode(packet, max, pcm)
+            .map_err(|e| format!("libopus {}", e.0));
+        DECODES[0].fetch_add(1, Relaxed);
+        DECODES[1].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
         opus_report();
         r
     }
 }
 
-/// Every 5 s, with `TEMPO_OPUS` set: the decodes a second and their microseconds, by path, and the check's count.
+/// Every 5 s: the decodes a second and their microseconds, and the commands run ahead ([`ahead`]).
 fn opus_report() {
     use std::sync::atomic::Ordering::Relaxed;
-    if opus_mode() == 0 && !par::on() {
-        return;
-    }
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     let Ok(mut last) = LAST.try_lock() else {
         return;
@@ -387,24 +267,16 @@ fn opus_report() {
             w[2] as f64 / 1e3,
         );
     }
-    let d: [f64; 4] = std::array::from_fn(|i| DECODES[i].swap(0, Relaxed) as f64);
-    let per = |n: f64, ns: f64| if n > 0.0 { ns / n / 1e3 } else { 0.0 };
+    let [n, ns]: [f64; 2] = std::array::from_fn(|i| DECODES[i].swap(0, Relaxed) as f64);
     tracing::info!(
-        "bandaid opus (TEMPO_OPUS): commands run ahead by the layer's thread {} and by a dequeue {} since the start, the \
-         thread's ms {:.1}, dequeues that waited for the thread {} (TEMPO_APU_AHEAD); opus-pure {:.0} decodes a second, {:.1} us each; libopus {:.0} a second, {:.1} us each; \
-         compared since the start {}, differing {} / {} / {} (under 64 bytes / under 256 / more)",
+        "bandaid opus: commands run ahead by the layer's thread {} and by a dequeue {} since the start, the thread's \
+         ms {:.1}, dequeues that waited for the thread {} (TEMPO_APU_AHEAD); {:.0} decodes a second, {:.1} us each",
         ahead::RUN[0].load(Relaxed),
         ahead::RUN[1].load(Relaxed),
         ahead::RUN[2].load(Relaxed) as f64 / 1e6,
         ahead::RUN[3].load(Relaxed),
-        d[0] / secs,
-        per(d[0], d[1]),
-        d[2] / secs,
-        per(d[2], d[3]),
-        COMPARED.load(Relaxed),
-        DIFFER[0].load(Relaxed),
-        DIFFER[1].load(Relaxed),
-        DIFFER[2].load(Relaxed),
+        n / secs,
+        if n > 0.0 { ns / n / 1e3 } else { 0.0 },
     );
 }
 
@@ -625,14 +497,10 @@ pub extern "system" fn XApuEnqueueCommand(
             match decoder {
                 Some(d) if par => {
                     let began = std::time::Instant::now();
-                    tempo_gpu::background_section(|| {
-                        process(d, connection.options, &command, &mut result)
-                    });
+                    process(d, connection.options, &command, &mut result);
                     par::decoded(began, result.frames);
                 }
-                Some(d) => tempo_gpu::background_section(|| {
-                    process(d, connection.options, &command, &mut result)
-                }),
+                Some(d) => process(d, connection.options, &command, &mut result),
                 None => {
                     odd(
                         "Opus stream: packet for a stream not active",
@@ -941,7 +809,6 @@ mod ahead {
         if h != 0 {
             if up {
                 RUN[3].fetch_add(1, Relaxed);
-                tempo_gpu::DEMAND_RAISED[2].fetch_add(1, Relaxed);
             }
             tempo_gpu::waited_thread(h as isize, up, true);
         }

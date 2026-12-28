@@ -182,7 +182,7 @@ static NOTED: Mutex<Option<Noted>> = Mutex::new(None);
 
 // ---------------------------------------------------------------- bandaid: TEMPO_PIPE_PRELOAD
 //
-// `TEMPO_PIPE_PRELOAD=<file>` (off by default): the key of every pipeline a draw or dispatch first asks for in a run
+// `TEMPO_PIPE_PRELOAD=<file>` (set by `tempo run` to a file of its own): the key of every pipeline a draw or dispatch first asks for in a run
 // is appended to `<file>` (a line each, with the blobs' writer's saves); at the next start the listed creations
 // whose key is in the file are made at the menu's hold and kept (as if asked: `make::listed`), not passed over as
 // "made only for its blob". Their first draw in play then finds them made: no load on a translating thread in the

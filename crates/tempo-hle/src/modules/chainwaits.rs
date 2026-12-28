@@ -95,23 +95,11 @@ fn start_report() {
     });
 }
 
-// ---- bandaid `TEMPO_SYNC=spin[:<us>]` (off by default)
-//
-// A title thread about to block in `WaitForSingleObject(Ex)` on an event or semaphore the title signals (one this
-// module has seen `SetEvent` / `ReleaseSemaphore` on) first watches, for at most `<us>` microseconds (20 by default),
-// a counter of the signals sent to that handle; then it makes the host's wait as asked, which returns at once if the
-// signal came meanwhile. The host's wait decides every outcome, so the semantics are the host's (a signal another
-// waiter takes leaves this one blocking as before); the watch only spares the sleep and the wake when the signal is
-// a few microseconds away. It is not done on the host's slower cores (`placement::slow_processors`), for a wait of
-// no time, or on a handle whose recent waits lasted much longer than the watch (a running average per handle,
-// let down a little at each skipped watch so that a handle gets watched again).
+// ---- the counts of `TEMPO_SYNC_COUNT=1`
 
 /// Signals sent per handle slot (`SetEvent`, `ReleaseSemaphore`); a slot never signalled is 0.
 const SLOTS: usize = 1 << 14;
 static SIGNALS: [std::sync::atomic::AtomicU32; SLOTS] =
-    [const { std::sync::atomic::AtomicU32::new(0) }; SLOTS];
-/// Per handle slot: the recent waits' length, microseconds (running average, 1/8 weight).
-static RECENT_US: [std::sync::atomic::AtomicU32; SLOTS] =
     [const { std::sync::atomic::AtomicU32::new(0) }; SLOTS];
 /// Per handle slot: the performance counter at its last signal (for the counts' wake latency).
 static LAST_SIGNAL: [std::sync::atomic::AtomicU64; SLOTS] =
@@ -122,106 +110,30 @@ fn slot_of(h: *mut c_void) -> usize {
     ((h as usize) >> 2) & (SLOTS - 1)
 }
 
-/// The watch's limit in microseconds (0: off).
-fn spin_limit() -> u32 {
-    static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *LIMIT.get_or_init(|| {
-        let v = std::env::var("TEMPO_SYNC").unwrap_or_default();
-        let v = v.trim();
-        let us = match v.strip_prefix("spin") {
-            Some("") => 20,
-            Some(rest) => rest.trim_start_matches(':').parse::<u32>().unwrap_or(20).clamp(1, 500),
-            None => 0,
-        };
-        if us > 0 {
-            start_report();
-            tracing::info!(
-                us,
-                slow = format_args!("{:#x}", super::placement::slow_processors()),
-                "bandaid synchronisation (TEMPO_SYNC=spin): a title wait on an event or semaphore the title signals \
-                 watches its signals for at most this long before the host's wait (not on the slower cores)"
-            );
-        }
-        us
-    })
-}
-
-/// Spin counts: watches, signals caught in them, watches that ran out, waits not watched (long lately, a slower
-/// core), ticks spent watching.
-static SPIN: [std::sync::atomic::AtomicU64; 5] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 5];
-
 /// A signal was sent to `h` (after the host's call).
 #[inline]
 fn signalled(h: *mut c_void) {
-    use std::sync::atomic::Ordering::{Relaxed, Release};
-    if spin_limit() == 0 && !counting() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !counting() {
         return;
     }
     let s = slot_of(h);
-    SIGNALS[s].fetch_add(1, Release);
-    if counting() {
-        LAST_SIGNAL[s].store(chain::now(), Relaxed);
-    }
+    SIGNALS[s].fetch_add(1, Relaxed);
+    LAST_SIGNAL[s].store(chain::now(), Relaxed);
 }
 
-/// Before the host's wait on `h` for `ms`: the watch, where it is worth it. Returns the counter at the wait's start.
-#[inline]
-fn watch(h: *mut c_void, ms: u32) -> u64 {
-    use std::sync::atomic::Ordering::{Acquire, Relaxed};
-    let t0 = chain::now();
-    let limit = spin_limit();
-    if limit == 0 || ms == 0 {
-        return t0;
-    }
-    let s = slot_of(h);
-    let before = SIGNALS[s].load(Acquire);
-    if before == 0 {
-        return t0;
-    }
-    let recent = RECENT_US[s].load(Relaxed);
-    let slow = super::placement::slow_processors();
-    // SAFETY: plain query.
-    let cpu = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessorNumber() };
-    if recent > 4 * limit || (cpu < 64 && slow & (1u64 << cpu) != 0) {
-        // (let down so that the handle is watched again some time)
-        RECENT_US[s].store(recent - recent / 16, Relaxed);
-        SPIN[3].fetch_add(1, Relaxed);
-        return t0;
-    }
-    SPIN[0].fetch_add(1, Relaxed);
-    let end = t0 + u64::from(limit) * chain::frequency() / 1_000_000;
-    loop {
-        for _ in 0..16 {
-            std::hint::spin_loop();
-        }
-        if SIGNALS[s].load(Acquire) != before {
-            SPIN[1].fetch_add(1, Relaxed);
-            break;
-        }
-        if chain::now() >= end {
-            SPIN[2].fetch_add(1, Relaxed);
-            break;
-        }
-    }
-    SPIN[4].fetch_add(chain::now().saturating_sub(t0), Relaxed);
-    t0
-}
-
-/// After the host's wait on `h` that began at `t0`: the handle's recent length, and the counts' wake latency.
+/// After the host's wait on `h` that began at `t0`: its length, and the time from the handle's last signal.
 #[inline]
 fn waited(h: *mut c_void, t0: u64) {
     use std::sync::atomic::Ordering::Relaxed;
-    if spin_limit() == 0 && !counting() {
+    if !counting() {
         return;
     }
     let now = chain::now();
     let f = chain::frequency();
     let us = (now.saturating_sub(t0) * 1_000_000 / f).min(1 << 20) as u32;
     let s = slot_of(h);
-    let recent = RECENT_US[s].load(Relaxed);
-    RECENT_US[s].store(recent - recent / 8 + us / 8, Relaxed);
-    if counting() && SIGNALS[s].load(Relaxed) != 0 {
+    if SIGNALS[s].load(Relaxed) != 0 {
         WAIT_US[bucket(u64::from(us))].fetch_add(1, Relaxed);
         let at = LAST_SIGNAL[s].load(Relaxed);
         if at > t0 && us >= 5 {
@@ -373,22 +285,6 @@ fn count_report() {
                 hist(&WAKE_US),
             );
         }
-        if spin_limit() > 0 {
-            let v: Vec<f64> = SPIN
-                .iter()
-                .map(|c| c.swap(0, Relaxed) as f64 / frames)
-                .collect();
-            tracing::info!(
-                "bandaid synchronisation (TEMPO_SYNC=spin:{}), a frame: {:.1} waits watched, {:.1} signals caught in the \
-                 watch, {:.1} watches ran out, {:.1} waits not watched (long lately, or a slower core); {:.2} ms watching",
-                spin_limit(),
-                v[0],
-                v[1],
-                v[2],
-                v[3],
-                v[4] * 1000.0 / chain::frequency() as f64,
-            );
-        }
     }
 }
 
@@ -404,7 +300,7 @@ fn real<T: Copy>(f: F) -> T {
 /// `address` answers it: a wrapper here while the chain is installed, else
 /// `address`.
 pub(crate) fn bound(dll: &str, name: &str, address: usize) -> usize {
-    if !chain::installed() && !counting() && spin_limit() == 0 {
+    if !chain::installed() && !counting() {
         return address;
     }
     let (f, wrapper) = match name {
@@ -477,7 +373,7 @@ fn ended_on(result: u32, count: u32, handles: *const *mut c_void) -> u64 {
 extern "system" fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32 {
     let f: extern "system" fn(*mut c_void, u32) -> u32 = real(F::WaitOne);
     if !chain::on() {
-        let t0 = watch(h, ms);
+        let t0 = chain::now();
         let r = counted(F::WaitOne, h as u64, || f(h, ms));
         waited(h, t0);
         return r;
@@ -500,7 +396,7 @@ extern "system" fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32 {
 extern "system" fn WaitForSingleObjectEx(h: *mut c_void, ms: u32, alertable: i32) -> u32 {
     let f: extern "system" fn(*mut c_void, u32, i32) -> u32 = real(F::WaitOneEx);
     if !chain::on() {
-        let t0 = watch(h, ms);
+        let t0 = chain::now();
         let r = counted(F::WaitOneEx, h as u64, || f(h, ms, alertable));
         waited(h, t0);
         return r;

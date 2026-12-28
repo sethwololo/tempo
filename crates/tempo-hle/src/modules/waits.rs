@@ -22,11 +22,8 @@ extern "system" fn sleep_from(ms: u32, caller: usize) {
         .unwrap_or(0);
     // SAFETY: plain wait.
     tempo_gpu::framewaits::title_sleep(place, ms, || {
-        // bandaid (`TEMPO_STORAGE_WAKE=1`): a poll of a pending storage status entry ends at its write.
-        if !super::dstorage::sleep_for_status(ms) {
-            // SAFETY: plain wait.
-            unsafe { windows_sys::Win32::System::Threading::Sleep(ms) }
-        }
+        // SAFETY: plain wait.
+        unsafe { windows_sys::Win32::System::Threading::Sleep(ms) }
     });
 }
 

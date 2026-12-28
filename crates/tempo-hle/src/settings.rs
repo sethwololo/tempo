@@ -155,7 +155,7 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
 
 /// The environment's value for `s`, if a variable fixes it.
 /// Whether an output of `w` x `h` is wider than 16:9 (21:9, 32:9): one made
-/// the title's own display mode (`apps/larp` `ultrawide_output`).
+/// the title's own display mode (`apps/tempo` `ultrawide_output`).
 /// The main display's size in pixels (or `TEMPO_MONITOR`'s), as its current mode has it.
 fn desktop_size() -> Option<(u32, u32)> {
     use windows_sys::Win32::Graphics::Gdi::{
@@ -855,7 +855,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
     }
 }
 
-/// The back-buffer block has room for a 4K UI plane (`apps/larp` hooks'
+/// The back-buffer block has room for a 4K UI plane (`apps/tempo` hooks'
 /// `patch_backbuffer_budget`).
 static UI_PLANE_ROOM: AtomicBool = AtomicBool::new(false);
 

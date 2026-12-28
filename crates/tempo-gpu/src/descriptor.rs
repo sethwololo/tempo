@@ -191,8 +191,8 @@ pub(crate) struct Heap {
     pub(crate) start: u64,
     memory: Option<Memory>,
     /// Shader-visible view and sampler heaps get a host heap with the same
-    /// descriptor order when a draw first uses them (decision 0007, step
-    /// 3); slots written before wait in `pending`.
+    /// descriptor order when a draw first uses them; slots written before
+    /// wait in `pending`.
     host: HostCell<host::HostHeap>,
     pending: std::sync::Mutex<Vec<u32>>,
 }
@@ -1559,13 +1559,12 @@ pub(crate) fn writing(handle: u64) -> Writing {
 /// generation; 8: a view's whole record), never parts of two writes
 /// ([`Stripe`]).
 pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
-    read_whole(handle, 4 * N, || read_words::<N>(handle))
+    read_whole(handle, || read_words::<N>(handle))
 }
 
-/// What `read` reads of the `bytes` first bytes of the record at `handle`, never parts of two writes ([`Stripe`]).
+/// What `read` reads of the record at `handle`, never parts of two writes ([`Stripe`]).
 #[inline]
-fn read_whole<R>(handle: u64, bytes: usize, read: impl Fn() -> R) -> R {
-    crate::noteprobe::read_record(false, handle as usize, bytes);
+fn read_whole<R>(handle: u64, read: impl Fn() -> R) -> R {
     use std::sync::atomic::{Ordering, fence};
     let stripe = stripe(handle);
     #[cfg(feature = "diagnostics")]
@@ -1876,7 +1875,7 @@ pub(crate) fn may_carry_bytes(r: &[u64; 4]) -> bool {
 pub(crate) fn staged_record(handle: u64) -> Option<Record> {
     // (The handle is a view's descriptor slot the title passes back, 32
     // bytes.)
-    Record::of(read_whole(handle, 32, || read_slot(handle)))
+    Record::of(read_whole(handle, || read_slot(handle)))
         .filter(|r| r.generation >> KIND_SHIFT != CONSTANT)
 }
 
@@ -1899,7 +1898,7 @@ pub(crate) fn filled_record(handle: u64) -> Filled {
 
 /// The record at `handle`, which another thread may write now ([`Stripe`]).
 pub(crate) fn shared_record(handle: u64) -> Filled {
-    filled(Record::of(read_whole(handle, 32, || read_slot(handle))))
+    filled(Record::of(read_whole(handle, || read_slot(handle))))
 }
 
 /// What the first 16 bytes of a record say.
@@ -2176,7 +2175,18 @@ pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u6
             };
         }
         for i in 0..u64::from(count) {
-            mirror(dst + i * step, host::By::Write);
+            let handle = dst + i * step;
+            // Most copies are of a frame's views into the title's persistent tables, whose own host slots
+            // nothing reads: none is made there.
+            if kind == VIEWS_KIND && crate::tablefill::persistent_slot(handle) {
+                if let Some((heap, index)) = shader_slot(handle)
+                    && let Some(Some(host)) = heap.host.get()
+                {
+                    host.let_go(index, handle);
+                }
+            } else {
+                mirror(handle, host::By::Write);
+            }
         }
         // The only writes into the title's persistent tables.
         if kind == VIEWS_KIND {
@@ -2251,11 +2261,6 @@ fn tagged_record(handle: u64, tag: u32) -> Option<RtvRecord> {
     if handle == 0 {
         return None;
     }
-    crate::noteprobe::read(
-        crate::noteprobe::TARGET_VIEW,
-        handle as usize,
-        size_of::<RtvRecord>(),
-    );
     // SAFETY: the handle is a descriptor slot the title passes back.
     let record = unsafe { (handle as *const RtvRecord).read_unaligned() };
     (record.tag == tag).then_some(record)

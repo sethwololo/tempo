@@ -219,15 +219,11 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_DEFER_TABLES=off` | The table writes that would wait (`wait`, the default) are only counted. |
 | `TEMPO_EXEC_AGE=<ms>` | A translating thread first takes the list that has waited in the line longest, once it has waited more than this since its close. |
 | `TEMPO_EXEC_ORDER=1` | At the title's execute, its lists still waiting for translation go to the front of the line, in the execute's order. |
-| `TEMPO_PLACE=demand` | The layer's worker pools (translators, storage, the audio decoder) live on the slow cores; a worker a critical thread waits for is raised to the title's level and the fast cores until its item is done. |
-| `TEMPO_XLATE_CLASS=fast` | Translating threads on the fast cores at normal priority, always. |
 | `TEMPO_XLATE_LEVEL=0` | On by default: the translating threads run at the title's top worker level from the first list on. `0`: at normal priority, raised while an execute waits, for an A/B (`docs/notes/thread-placement.md`). |
 | `TEMPO_BEHIND=1` | On by default (`off` turns it off). Submissions sent ahead go through a line of their own thread: the title runs at most `TEMPO_BEHIND_FRAMES` (1) presents ahead of what is sent, and a submission returns once at most `TEMPO_BEHIND_DEPTH` (64) are in the line; `TEMPO_BEHIND_PRIORITY=1` raises the line's thread. |
 | `TEMPO_BEHIND_LATE=0` | On by default; needs `TEMPO_BEHIND` and `TEMPO_DEFER_PIECE` above 0 (and not in a diagnostics build). `0` turns it off. The title's ExecuteCommandLists does not wait for its lists' translation: a list's close makes the rest of its notes its last piece, the pieces not yet run go to the line with the submission, and the line's thread runs or waits for them. The title's next frame begins once they have all run. |
 | `TEMPO_LATE_MOST` | The most host lists in the air before the submitting thread waits for fewer. |
 | `TEMPO_LIST_KEEP_KB` | The largest a host list's containers may stay, in KiB, when the list is kept for reuse. |
-| `TEMPO_PRESEND=<ms>` | A thread makes a submission of no title list once the title's submitting thread has been out of every execute that long (`1`: 2 ms). |
-| `TEMPO_MIRROR_AHEAD=1` | The slots a submission's texture drain makes are made on a helper thread, in order, while the submission goes on. |
 | `TEMPO_HEAP_PASS_THREADS=<n>` | The heap pass's looks at the slots made by n threads (1 to 8; 1). |
 | `TEMPO_MADE_STRIPES=<n>` | A host heap's record of made slots in n parts (2 to 64), each with its own lock (1). |
 | `TEMPO_OWNERLESS_VIEWS=<n>` | Views out of use kept: n (0: all); a million with `TEMPO_VIEW_LEAKS=1`. |
@@ -254,9 +250,6 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_COPY_SLABS_MEM=card` | The slabs in the card's memory (a GPU upload heap), not the PC's (`pc`, the default). |
 | `TEMPO_FEED_DIRECT=0` | The title's graphics heap is fed through the copy queue, as on a card with no memory the CPU maps, instead of written where the card reads it. |
 | `TEMPO_FEED_HEAP=system` | Measuring: the fed heap's buffer in the PC's memory, not the card's. |
-| `TEMPO_FEED_HOLD=lean` | Announcements to the fed heap do less inside its lock. |
-| `TEMPO_FEED_PATH=tickets` | Announcements take a ticket and queue in their thread's lane, with no feed lock. |
-| `TEMPO_FEED_PROBE=1` | Measuring: whether title memory still holds at the send the bytes taken at the announcement (a second read of every byte). |
 | `TEMPO_HOST_RAM_FLOOR_MB` | The least free physical memory for making new host copies (768; `0` turns the gate off). |
 | `TEMPO_LOW4G_CUSHION=1` | Address space reserved below 4 GiB before the host device is made, so a driver that fills it first leaves room for the title's 32-bit heap. |
 | `TEMPO_CVV=1` | NVIDIA's CPU-visible video memory heaps (NVAPI) on cards without GPU upload heaps; also the menu's `nvapi_cvv`. |
@@ -273,23 +266,9 @@ Every one of these is part of the shader cache's key.
 
 | Switch | What it changes |
 |---|---|
-| `TEMPO_CPU_CLASS=above` or `high` | The process's priority class. |
-| `TEMPO_ECOQOS=1` | Throughput threads nobody waits for also ask Windows for the efficiency quality of service. |
-| `TEMPO_GPU_PRIORITY=high` | The layer's three host queues made at high priority. |
-| `TEMPO_GPU_CLASS=above` or `high` | The process asks the card's scheduler for that priority class. |
-| `TEMPO_PLACE_PRIO=above` or `highest` | The placed threads also get that priority. |
-| `TEMPO_REC_PRIO=above` | A title thread that resets lists runs above normal priority. |
-| `TEMPO_PIPE_PRIO=normal` | Pipeline workers at normal priority once the menu's hold is over. |
 | `TEMPO_PRELOAD_THREADS` (or `TEMPO_PRELOAD_CPU`) | Pipeline workers: a count, or `low`, `medium`, `high` or `max` of the processors. |
 | `TEMPO_THREADS_AUTO=1` | The layer's thread pools sized from the processors. |
 | `TEMPO_TITLE_PRIORITY_CAP=1` or `0` | The title's thread priorities above "above normal" (time critical kept) are held at it, or passed on as asked; unset, held on 12 logical processors or fewer. |
-| `TEMPO_YIELD=1` | Work off the card's path gives way to the title's threads. |
-| `TEMPO_YIELD_PIPES=1` | Pipeline workers prefer the slowest cores once the menu's hold is over. |
-| `TEMPO_STORAGE_HELP=1` | A throughput thread the title waits for runs as the frame's chain work while it waits. |
-| `TEMPO_STORAGE_PLACE=fast` | The storage threads are left where the scheduler puts them. |
-| `TEMPO_STORAGE_SPLIT=1` | Storage workers stay on the slow cores for reads nobody waits on. |
-| `TEMPO_STORAGE_WAKE=1` | The title's sleep while it polls a pending storage request is taken by the layer and ends when the request does. |
-| `TEMPO_SYNC=spin[:<us>]` | A title thread about to block on an event or semaphore the title signals spins first. |
 | `TEMPO_FILL_WORDS=0` | The words of a table's list are found by the translating thread from the table's records, not by the title's thread where it fills the table (`crates/tempo-gpu/src/fillwords.rs`). |
 | `TEMPO_FILL_WORDS_CHECK=1` | Each word given at a fill, and each a list is built from, is compared with the one the translating thread finds from the record; the counts are in the report of `TEMPO_CARD_TIMES`, the first differences in the log. |
 | `TEMPO_NATIVE=0`, `1` | The `native_renderer` row: unset (its `auto`), on where the card is NVIDIA's. The renderer's own functions stand in the engine's place, as far as there are any ([notes/native-renderer.md](notes/native-renderer.md)): so far the tables of views of a draw and of a dispatch are found where the engine would bind them, and never written (`apps/tempo/src/native.rs`, `crates/tempo-gpu/src/native.rs`). For one build of the title; `TEMPO_AB` can alternate it. |
@@ -374,7 +353,6 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_FRAME_CHAIN=1` | The frame chain's wrappers of the title's waits installed without the panel. |
 | `TEMPO_PANEL_SCHEDULE=<panel>:<from>-<to>,...` | A panel (`chain` or `gpu`) shown in each stretch of seconds since the start. |
 | `TEMPO_HLE_CENSUS=1` | The title's calls into the system layer counted by import. |
-| `TEMPO_NOTE_PROBE=1` | A probe for taking list translation off the title's recording threads. |
 | `TEMPO_SYNC_COUNT=1` | The title's synchronisation calls counted by function and thread role. |
 | `TEMPO_PAR_WAITS=1` | Where the card works and stands in the title's frame, and where the title's threads wait for it in the layer. |
 | `TEMPO_PAR_PARTS=1`, `TEMPO_PAR_TAIL=1`, `TEMPO_PAR_SPAN=1` | With `TEMPO_PAR_WAITS=1`: where translation's time goes, the tail forecast, and the threads' states. |

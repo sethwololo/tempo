@@ -234,7 +234,7 @@ impl Host {
                 "readback objects' bytes could not be sent up ({e})"
             ));
         }
-        self.card_sent(crate::queues::GRAPHICS);
+        self.card_ahead();
         let mut held: Vec<std::sync::Arc<crate::shadow::Shadow>> = Vec::new();
         for send in owned {
             // Until this submission has finished (it is counted started);
@@ -298,11 +298,10 @@ impl Host {
         }
         // bandaid: the parts are timed (`crate::parwaits::part`, TEMPO_PAR_WAITS=1).
         let part = crate::parwaits::part_begin();
-        let places: Vec<(usize, u64, u64)> = copies
-            .iter()
-            .map(|c| (c.to.as_raw() as usize, c.at, c.len))
-            .collect();
-        let runs = copy_runs(&places);
+        let runs = copy_runs(copies.len(), |i| {
+            let c = &copies[i];
+            (c.to.as_raw() as usize, c.at, c.len)
+        });
         crate::parwaits::part(crate::parwaits::P_COPY_RUNS, part, copies.len() as u64);
         for run in runs {
             let part = crate::parwaits::part_begin();
@@ -315,31 +314,19 @@ impl Host {
             let sent = unsafe {
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     let part = crate::parwaits::part_begin();
-                    if copy_fast() {
-                        let place = |i: usize| {
-                            let c = &copies[i];
-                            (
-                                c.to.as_raw() as usize,
-                                c.at,
-                                c.from.as_raw() as usize,
-                                c.offset,
-                                c.len,
-                            )
-                        };
-                        for (i, len) in coalesced(&run, place) {
-                            let copy = &copies[i];
-                            list.CopyBufferRegion(&copy.to, copy.at, &copy.from, copy.offset, len);
-                        }
-                    } else {
-                        for copy in run.iter().map(|&i| &copies[i]) {
-                            list.CopyBufferRegion(
-                                &copy.to,
-                                copy.at,
-                                &copy.from,
-                                copy.offset,
-                                copy.len,
-                            );
-                        }
+                    let place = |i: usize| {
+                        let c = &copies[i];
+                        (
+                            c.to.as_raw() as usize,
+                            c.at,
+                            c.from.as_raw() as usize,
+                            c.offset,
+                            c.len,
+                        )
+                    };
+                    for (i, len) in coalesced(&run, place) {
+                        let copy = &copies[i];
+                        list.CopyBufferRegion(&copy.to, copy.at, &copy.from, copy.offset, len);
                     }
                     crate::parwaits::part(crate::parwaits::P_COPY_RECORD, part, run.len() as u64);
                     crate::parwaits::part_bytes(
@@ -368,103 +355,10 @@ impl Host {
         }
     }
 
-    /// bandaid, `TEMPO_FEED_SEND=lean` (`crate::heapfeed::send`): [`Host::copy_send`] for the fed
-    /// heap's copies alone, all into the card buffer `to`, under the submission lock as that is.
-    /// The same runs in the same order ([`copy_runs_one`]), each a list of its own; but the lists
-    /// of the send go to the copy queue in one `ExecuteCommandLists` call, which runs them in the
-    /// order given, as successive calls do. The lists are kept as [`Host::copy_send`] keeps them;
-    /// the upload buffers and the card buffer are the caller's to keep until submission `number`
-    /// has finished.
-    ///
-    /// `number` `None` (`TEMPO_FEED_SEND=ahead`, the feed's own thread, with no submission lock): the
-    /// lists go out between submissions, and the number they are kept under, returned, is that of the
-    /// first submission that begins after they are on the copy queue: the count of those begun, read
-    /// after the lists were executed and marked unsignalled, plus those the title made that the host
-    /// has not begun (`crate::behind`), plus one. Every submission from that one on puts its queue
-    /// behind them ([`Host::behind_copies`], which every `Host::submit` calls), so when it has
-    /// finished they have run. (Both the mark and the count are sequentially consistent: a submission
-    /// that this count misses began before the mark could be missed by it.)
-    pub(crate) fn feed_copy_send(
-        &self,
-        number: Option<u64>,
-        to: &ID3D12Resource,
-        copies: &[FeedCopy<'_>],
-    ) -> u64 {
-        let _zone = tempo_tracy::zone!("copy_send");
-        if copies.is_empty() {
-            return number
-                .unwrap_or_else(|| STARTED.load(Ordering::SeqCst) + crate::behind::queued() + 1);
-        }
-        let part = crate::parwaits::part_begin();
-        let mut compacted = None;
-        let (copies, runs) = feed_runs(copies, &mut compacted);
-        crate::parwaits::part(crate::parwaits::P_COPY_RUNS, part, copies.len() as u64);
-        let mut lists: Vec<Option<ID3D12CommandList>> = Vec::with_capacity(runs.len());
-        let mut kept: Vec<Small> = Vec::with_capacity(runs.len());
-        let (mut sent, mut bytes) = (0u64, 0u64);
-        for run in &runs {
-            let part = crate::parwaits::part_begin();
-            let Some((lease, list)) = self.copy_list() else {
-                fail(format_args!("no list for the copy queue"));
-            };
-            crate::parwaits::part(crate::parwaits::P_COPY_OPEN, part, 1);
-            let part = crate::parwaits::part_begin();
-            // SAFETY: the list's last submission finished; live buffers (the
-            // caller keeps them until this one has).
-            let closed = unsafe {
-                crate::submitzones::host(|| -> windows::core::Result<ID3D12CommandList> {
-                    if copy_fast() {
-                        let place = |i: usize| {
-                            let c = &copies[i];
-                            (0, c.at, c.from.as_raw() as usize, c.offset, c.len)
-                        };
-                        for (i, len) in coalesced(run, place) {
-                            let copy = &copies[i];
-                            list.CopyBufferRegion(to, copy.at, copy.from, copy.offset, len);
-                        }
-                    } else {
-                        for copy in run.iter().map(|&i| &copies[i]) {
-                            list.CopyBufferRegion(to, copy.at, copy.from, copy.offset, copy.len);
-                        }
-                    }
-                    list.Close()?;
-                    list.cast()
-                })
-            };
-            match closed {
-                Ok(closed) => lists.push(Some(closed)),
-                Err(e) => fail(format_args!(
-                    "copies could not be sent on the copy queue ({e})"
-                )),
-            }
-            let run_bytes: u64 = run.iter().map(|&i| copies[i].len).sum();
-            crate::parwaits::part(crate::parwaits::P_COPY_RECORD, part, run.len() as u64);
-            crate::parwaits::part_bytes(crate::parwaits::P_COPY_RECORD, run_bytes);
-            sent += run.len() as u64;
-            bytes += run_bytes;
-            kept.push((lease, list));
-        }
-        let part = crate::parwaits::part_begin();
-        // SAFETY: closed lists of the copy queue's, in the runs' order.
-        crate::submitzones::host(|| unsafe { self.copy_queue.ExecuteCommandLists(&lists) });
-        crate::parwaits::part(crate::parwaits::P_COPY_EXEC, part, lists.len() as u64);
-        COPIES_UNSIGNALLED.store(true, Ordering::SeqCst);
-        let number =
-            number.unwrap_or_else(|| STARTED.load(Ordering::SeqCst) + crate::behind::queued() + 1);
-        let n = kept.len() as u64;
-        for small in kept {
-            keep_copy(number, small);
-        }
-        COPY_COUNTS[2 * CopyClass::Heap as usize].fetch_add(sent, Ordering::Relaxed);
-        COPY_COUNTS[2 * CopyClass::Heap as usize + 1].fetch_add(bytes, Ordering::Relaxed);
-        COPY_COUNTS[COPY_LIST_COUNT].fetch_add(n, Ordering::Relaxed);
-        number
-    }
-
-    /// bandaid, `TEMPO_FEED_SEND=prepared` (`crate::heapfeed::prepare`, the feed's own thread, no
-    /// submission lock): the first half of [`Host::feed_copy_send`]. The runs of `copies` are worked
-    /// out and each is recorded into a list of its own, which is closed; nothing goes to the copy
-    /// queue. The lists come back in the runs' order for [`Host::feed_copy_execute`]; the upload
+    /// The first half of a send of the fed heap's copies (`crate::heapfeed::prepare`, `send`; no
+    /// submission lock needed), all into the card buffer `to`: the runs of `copies` are worked out as
+    /// [`Host::copy_send`]'s are and each is recorded into a list of its own, which is closed; nothing
+    /// goes to the copy queue. The lists come back in the runs' order for [`Host::feed_copy_execute`]; the upload
     /// buffers and the card buffer are the caller's to keep until the submission that executes them
     /// has finished.
     pub(crate) fn feed_copy_prepare(
@@ -493,19 +387,13 @@ impl Host {
             // caller keeps them until the one that executes this has).
             let closed = unsafe {
                 crate::submitzones::host(|| -> windows::core::Result<()> {
-                    if copy_fast() {
-                        let place = |i: usize| {
-                            let c = &copies[i];
-                            (0, c.at, c.from.as_raw() as usize, c.offset, c.len)
-                        };
-                        for (i, len) in coalesced(run, place) {
-                            let copy = &copies[i];
-                            list.CopyBufferRegion(to, copy.at, copy.from, copy.offset, len);
-                        }
-                    } else {
-                        for copy in run.iter().map(|&i| &copies[i]) {
-                            list.CopyBufferRegion(to, copy.at, copy.from, copy.offset, copy.len);
-                        }
+                    let place = |i: usize| {
+                        let c = &copies[i];
+                        (0, c.at, c.from.as_raw() as usize, c.offset, c.len)
+                    };
+                    for (i, len) in coalesced(run, place) {
+                        let copy = &copies[i];
+                        list.CopyBufferRegion(to, copy.at, copy.from, copy.offset, len);
                     }
                     list.Close()
                 })
@@ -525,9 +413,8 @@ impl Host {
         lists
     }
 
-    /// bandaid, `TEMPO_FEED_SEND=prepared` (`crate::heapfeed::prepared_send`, under the submission
-    /// lock, ahead of submission `number`'s lists): the second half of [`Host::feed_copy_send`]. The
-    /// lists of `batches` ([`Host::feed_copy_prepare`]), in the order given, go to the copy queue in
+    /// The second half (`crate::heapfeed::send`, under the submission lock, ahead of submission
+    /// `number`'s lists): the lists of `batches` ([`Host::feed_copy_prepare`]), in the order given, go to the copy queue in
     /// one `ExecuteCommandLists` call, which runs them in that order, and are kept under `number` as
     /// [`Host::copy_send`] keeps its lists.
     pub(crate) fn feed_copy_execute(&self, number: u64, batches: Vec<FeedLists>) {
@@ -683,7 +570,7 @@ impl Host {
         match sent {
             Ok(()) => {
                 self.sends_made.store(true, Ordering::Relaxed);
-                self.card_sent(crate::queues::GRAPHICS);
+                self.card_ahead();
                 pass.sent(number);
             }
             Err(e) => {
@@ -722,15 +609,7 @@ impl Host {
         let part = crate::parwaits::part_begin();
         let due = crate::texevents::due();
         let dues = due.len() as u64;
-        if !due.is_empty() && mirror_ahead::on() {
-            // bandaid (`TEMPO_MIRROR_AHEAD=1`): made by the helper, in order after the drain's.
-            for handle in due {
-                mirror_ahead::push(move || {
-                    crate::descriptor::mirror_now(handle);
-                    crate::texevents::tried(handle);
-                });
-            }
-        } else if !due.is_empty() {
+        if !due.is_empty() {
             let began = std::time::Instant::now();
             for handle in due {
                 crate::descriptor::mirror_now(handle);
@@ -745,30 +624,20 @@ impl Host {
         // first: the slots whose released texture no list reads any more.
         for (handle, hosted) in crate::texevents::lingered(finished()) {
             lingered += 1;
-            let unmake = move || {
-                // (A slot shows only a texture that was made.)
-                if let Some(texture) = hosted.made()
-                    && crate::descriptor::unmake_shown(handle, texture)
-                {
-                    crate::slotfree::nulled(
-                        handle,
-                        false,
-                        || "a released texture of the registry".to_string(),
-                        || "by the end of a linger".to_string(),
-                    );
-                    crate::texevents::nulled();
-                }
-            };
-            if mirror_ahead::on() {
-                mirror_ahead::push(unmake);
-            } else {
-                unmake();
+            // (A slot shows only a texture that was made.)
+            if let Some(texture) = hosted.made()
+                && crate::descriptor::unmake_shown(handle, texture)
+            {
+                crate::slotfree::nulled(
+                    handle,
+                    false,
+                    || "a released texture of the registry".to_string(),
+                    || "by the end of a linger".to_string(),
+                );
+                crate::texevents::nulled();
             }
         }
         crate::parwaits::part(crate::parwaits::P_TEX_LINGER, part, lingered);
-        // bandaid (`TEMPO_MIRROR_AHEAD=1`): the slots made on the helper while this thread goes on with the
-        // submission's other sends; joined before anything of the submission reaches a queue (`mirror_ahead::join`).
-        mirror_ahead::start();
     }
 
     /// [`Host::texture_send`]'s drain of what the events queued.
@@ -865,7 +734,7 @@ impl Host {
                 h.set_sent(number);
             }
             keep_small(number, (lease, list), Vec::new());
-            self.card_sent(crate::queues::GRAPHICS);
+            self.card_ahead();
         }
         // Until this submission has finished (it is counted started).
         for upload in drained.uploads {
@@ -874,11 +743,7 @@ impl Host {
             }
         }
         for handle in drained.mirrors {
-            if mirror_ahead::on() {
-                mirror_ahead::push(move || crate::descriptor::mirror_now(handle));
-            } else {
-                crate::descriptor::mirror_now(handle);
-            }
+            crate::descriptor::mirror_now(handle);
         }
     }
 
@@ -1064,7 +929,7 @@ impl Host {
             crate::mips::sent(*handle);
         }
         keep_small(number, (lease, list), Vec::new());
-        self.card_sent(crate::queues::GRAPHICS);
+        self.card_ahead();
         // Until this submission has finished (it is counted started).
         for buffer in buffers {
             retire(buffer);
@@ -1159,7 +1024,7 @@ impl Host {
             ));
         }
         keep_small(number, (lease, list), Vec::new());
-        self.card_sent(crate::queues::GRAPHICS);
+        self.card_ahead();
         // Until this submission has finished (it is counted started).
         for u in uploads {
             retire(u.buffer);

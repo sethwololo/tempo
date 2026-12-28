@@ -1,7 +1,6 @@
-//! `TEMPO_HEAP_COPY_COMPACT` (on by default, `off` turns it off): a batch of the fed heap's copies, all into one card
-//! buffer, cut to the last writer of each byte ([`plan`]). The chunks that are left are disjoint, so
+//! A batch of the fed heap's copies, all into one card buffer, cut to the last writer of each byte ([`plan`]). The chunks that are left are disjoint, so
 //! they go in one list, and bytes a later copy of the batch writes again are not copied. Every byte ends
-//! as the batch's last writer left it, as with the runs (`host::copy_runs_one`); the test
+//! as the batch's last writer left it, as with the runs (`host::copy_runs`); the test
 //! `every_byte_comes_from_the_last_writer` checks that exhaustively over small batches.
 
 use std::collections::BinaryHeap;

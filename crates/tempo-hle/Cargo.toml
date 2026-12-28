@@ -18,7 +18,6 @@ tempo-loader.workspace = true
 tempo-pe.workspace = true
 tempo-formats.workspace = true
 tempo-game.workspace = true
-opus-pure.workspace = true
 tempo-opus.workspace = true
 tempo-deflate.workspace = true
 zlib-rs.workspace = true

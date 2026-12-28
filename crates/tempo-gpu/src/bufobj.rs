@@ -172,6 +172,7 @@ impl Drop for Object {
         let left = u64::from(*self.open.get_mut());
         if left > 0 {
             OPEN_NOW.fetch_sub(left, std::sync::atomic::Ordering::Release);
+            open_set().remove(&(std::ptr::from_ref(self) as usize));
         }
     }
 }
@@ -539,9 +540,28 @@ pub(crate) fn any_open() -> bool {
     OPEN_NOW.load(std::sync::atomic::Ordering::Acquire) != 0
 }
 
+/// The objects [`any_open`] counts the locks of, by address, with the locks open on each.
+static OPEN: std::sync::Mutex<std::collections::BTreeMap<usize, u32>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn open_set() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<usize, u32>> {
+    OPEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The addresses of the objects a write lock is open on now.
+pub(crate) fn open_now() -> Vec<usize> {
+    if !any_open() {
+        return Vec::new();
+    }
+    open_set().keys().copied().collect()
+}
+
 /// A write lock (any mode but read) was opened on `object` (`tex_lock`
 /// returned true).
 pub(crate) fn lock_opened(object: &Object) {
+    *open_set()
+        .entry(std::ptr::from_ref(object) as usize)
+        .or_default() += 1;
     OPEN_NOW.fetch_add(1, std::sync::atomic::Ordering::Release);
     object.open.fetch_add(1, Relaxed);
     OPENED.fetch_add(1, std::sync::atomic::Ordering::Release);
@@ -570,6 +590,14 @@ pub(crate) fn lock_closing(object: &Object) -> bool {
     object.events.fetch_add(1, Relaxed);
     if seen {
         OPEN_NOW.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        let mut open = open_set();
+        let at = std::ptr::from_ref(object) as usize;
+        if let Some(n) = open.get_mut(&at) {
+            *n -= 1;
+            if *n == 0 {
+                open.remove(&at);
+            }
+        }
     } else {
         add(CLOSES_UNSEEN, 1);
     }

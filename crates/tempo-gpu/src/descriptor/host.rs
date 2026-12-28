@@ -1333,6 +1333,20 @@ impl HostHeap {
         true
     }
 
+    /// Lets go of title slot `index` (the title's descriptor at `handle`), whose record nothing reads through the
+    /// host slot from here on (`crate::tablefill::persistent_slot`): null, showing no texture of the registry and
+    /// no buffer view. Nothing to do for a slot never made since the last.
+    pub(crate) fn let_go(&self, index: u32, handle: u64) {
+        if index >= self.count || (!self.keeps(index) && !self.buffers.contains(index)) {
+            return;
+        }
+        let (made, _hold) = tempo_tracy::locks::made_lock(self.made.stripe(index));
+        let mut made = self.made.guard(made);
+        self.unmake(&mut made, index);
+        self.note_buffer(index, None);
+        crate::texevents::not_shown(handle);
+    }
+
     /// Whether title slot `index` holds a host resource for what it shows.
     pub(crate) fn keeps(&self, index: u32) -> bool {
         self.kept
