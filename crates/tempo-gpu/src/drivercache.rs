@@ -24,8 +24,8 @@
 //! Pieces of [`PIECE`] bytes with a pause between keep page faults of other
 //! threads from waiting on the working set's lock for long.
 //!
-//! `TEMPO_DRIVER_CACHE_TRIM`: seconds between looks; `1` for larp-dilih's
-//! [`DEFAULT_EVERY`]; unset or 0 for none (bandaid: off by default).
+//! `TEMPO_DRIVER_CACHE_TRIM`: seconds between looks; `1`, the default, for
+//! larp-dilih's [`DEFAULT_EVERY`]; 0 for none.
 //! bandaid: from larp-dilih 1.1 (`crates/larp-gpu/src/drivercache.rs`, its own work, GPL-3.0-or-later).
 //!
 //! The driver maps the large view at the first pipeline it compiles, not at

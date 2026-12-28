@@ -1782,15 +1782,6 @@ fn slot_register(slots: &Mutex<Vec<WorkerSlot>>, i: usize, own: i32) {
     };
 }
 
-/// Worker `i`'s own priority is `own` from now on (between pipelines).
-fn slot_own(slots: &Mutex<Vec<WorkerSlot>>, i: usize, own: i32) {
-    let mut slots = slots.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(slot) = slots.get_mut(i) {
-        slot.own = own;
-        slot.now = own;
-    }
-}
-
 /// Worker `i` begins to make `p` at `level` (its own priority or more).
 fn slot_begin(slots: &Mutex<Vec<WorkerSlot>>, i: usize, p: &Pending, level: i32) {
     let mut slots = slots.lock().unwrap_or_else(|e| e.into_inner());
@@ -2082,21 +2073,9 @@ fn workers() -> bool {
                     unsafe {
                         use windows::Win32::System::Threading::*;
                         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-                        // (bandaid: not `TEMPO_YIELD`'s: at the menu's hold these threads are what the title waits
-                        // for; yielded, the world came 35-50 s later.)
+                        // (And no lower, nor on the slow processors: at the menu's hold these threads are what the
+                        // title waits for; so placed, the world came 35-50 s later.)
                     }
-                    // bandaid (`TEMPO_YIELD_PIPES=1`, off by default): once the menu's hold is over, the worker also
-                    // prefers the host's lowest efficiency class (`crate::front::background_thread`): in play its
-                    // makings (warming, late pipelines) leave the title's processors alone; at the hold, where the
-                    // title waits for it, it is as before.
-                    let yield_pipes = tempo_switch::flag!("TEMPO_YIELD_PIPES");
-                    // bandaid (`TEMPO_PIPE_PRIO=normal`, off by default): once the menu's hold is over a
-                    // worker runs at normal priority: in play a pipeline it makes is one a draw waits for (one
-                    // new pipeline held a frame 2.9 s).
-                    let normal_in_play =
-                        std::env::var("TEMPO_PIPE_PRIO").is_ok_and(|v| v.trim() == "normal");
-                    let mut yielded = false;
-                    let mut raised = false;
                     WORKER_THREAD.set(true);
                     let inherits = inherits();
                     if inherits {
@@ -2108,31 +2087,10 @@ fn workers() -> bool {
                         }
                         let asked = Instant::now();
                         let (p, asked_for) = next();
-                        if yield_pipes && !yielded && !HOLD.load(Ordering::Relaxed) {
-                            yielded = true;
-                            crate::front::background_thread_anyway();
-                        }
-                        if normal_in_play
-                            && !raised
-                            && !HOLD.load(Ordering::Relaxed)
-                            && LISTED_QUEUED.load(Ordering::Relaxed)
-                        {
-                            raised = true;
-                            // SAFETY: a plain call on our own thread.
-                            unsafe {
-                                use windows::Win32::System::Threading::*;
-                                let _ =
-                                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
-                            }
-                            if inherits {
-                                slot_own(&SLOTS, i, NORMAL);
-                            }
-                        }
                         let began = Instant::now();
                         BUSY.fetch_add(1, Ordering::Relaxed);
                         if inherits {
-                            let own = if raised { NORMAL } else { BELOW_NORMAL };
-                            let level = making_level(own, asked_for, bulk_building());
+                            let level = making_level(BELOW_NORMAL, asked_for, bulk_building());
                             slot_begin(&SLOTS, i, &p, level);
                         }
                         p.make();
@@ -2278,7 +2236,10 @@ mod priority_tests {
             assert_eq!(priority(), BELOW_NORMAL);
 
             // A worker whose own priority is normal stays there.
-            slot_own(&slots, 1, NORMAL);
+            {
+                let slot = &mut slots.lock().unwrap()[1];
+                (slot.own, slot.now) = (NORMAL, NORMAL);
+            }
             slot_begin(&slots, 1, &mine, making_level(NORMAL, false, false));
             hand(&mine, ABOVE_NORMAL);
             slot_end(&slots, 1);

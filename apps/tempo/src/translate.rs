@@ -1,5 +1,5 @@
 //! The offline batch: every shader found goes through the translator, and
-//! what it cannot handle yet is tallied (decision 0003).
+//! what it cannot handle yet is tallied.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};

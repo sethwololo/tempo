@@ -657,7 +657,7 @@ pub const SETTINGS: &[Setting] = &[
             height_at: 0x658,
         },
         // Sizes wider than 16:9 (these and any other `WxH` of the file or the
-        // environment) are made the title's own mode by `apps/larp`
+        // environment) are made the title's own mode by `apps/tempo`
         // `ultrawide_output` (larp-dilih 1.2.3); the 16:9 ones are the title's own.
         choices: &[
             c("3840x2160", size(3840, 2160)),

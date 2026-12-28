@@ -685,70 +685,6 @@ impl Host {
         number
     }
 
-    /// bandaid (`TEMPO_PRESEND`): a submission of no list, sent as a flight: the stages every
-    /// submission runs ahead of its lists and a signal (as [`Host::execute_own`] with no list).
-    pub(crate) fn presend(&self) {
-        late_threads();
-        let Some((submitted, sent)) = self.submit(&[], true, true, crate::queues::GRAPHICS, [0; 2])
-        else {
-            return;
-        };
-        {
-            let mut line = line();
-            let Line {
-                line: items,
-                written,
-                by_copy,
-                lists: flying,
-                ..
-            } = &mut *line;
-            join_ranges(
-                written,
-                sent.back
-                    .iter()
-                    .flat_map(|(_, ranges)| ranges.iter().copied())
-                    .chain(sent.backs.iter().copied())
-                    .chain(closed_in_line(&sent.closed).map(|(_, a, b)| (a, b))),
-            );
-            join_copy_ranges(
-                by_copy,
-                sent.back
-                    .iter()
-                    .flat_map(|(shadow, ranges)| {
-                        let owner = std::sync::Arc::as_ptr(shadow) as usize;
-                        ranges.iter().map(move |&(a, b)| (owner, a, b))
-                    })
-                    .chain(sent.backs.iter().map(|&(a, b)| (0, a, b)))
-                    .chain(closed_in_line(&sent.closed)),
-            );
-            in_air_changed(written, by_copy);
-            *flying += 1;
-            items.push(Late::Run(Flight {
-                number: sent.number,
-                queue: sent.queue,
-                fence: sent.fence,
-                lists: Vec::new(),
-                order: Vec::new(),
-                card: sent.card,
-                back: sent.back,
-                closed: sent.closed,
-                backs: sent.backs,
-                touch: sent.touch,
-                layers: sent.layers,
-                sent_at: sent.sent_at,
-            }));
-            items.extend(
-                sent.writes
-                    .into_iter()
-                    .map(|(at, what, bytes, mark)| Late::Write(at, what, bytes, mark)),
-            );
-        }
-        LATE_STATS[0].fetch_add(1, Ordering::Relaxed);
-        LINE_MOVED.notify_one();
-        RELAY_MOVED.notify_one();
-        drop(submitted);
-    }
-
     /// Waits until the thread that lands flights ([`relay_worker`]) has
     /// landed everything in the air ([`late`]) and nothing is being landed.
     /// Every point that settled the flights comes here, so each still sees
@@ -1176,9 +1112,8 @@ impl Host {
         // The fed heap's copies (`crate::heapfeed`), whichever threads
         // queued them: to the copy queue, and this submission's lists behind
         // them where they are sent ([`Host::behind_copies`]).
-        // (bandaid, `TEMPO_FEED_SEND=ahead`: asked even with none queued, since the feed's own thread
-        // may be sending some this submission must be behind.)
-        if (crate::heapfeed::queued() || crate::heapfeed::ahead()) && !PRESENDING.get() {
+        // (Asked even with none queued: the feed's own thread may have some in hand.)
+        if crate::heapfeed::queued() || crate::heapfeed::ahead() {
             crate::heapfeed::send(self, this_submission);
         }
         // Tile mappings of reserved buffers (`crate::sparse`): the memory of

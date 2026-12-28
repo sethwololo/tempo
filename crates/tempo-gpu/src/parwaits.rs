@@ -435,13 +435,10 @@ thread_local! {
     static SAID: Cell<u8> = const { Cell::new(0) };
 }
 
-/// bandaid (`TEMPO_PAR_WAITS`): title threads' waits by the waiting thread: kind 0 the title's waits at a
-/// storage status entry (`tempo-hle` dstorage), 1 the title's executes standing for translations (`crate::defer`). Per
-/// (kind, thread id): count and ns. Reported with the frame line, by the thread's roles (records lists / executes or
-/// presents / neither: job pools, main and others) and the heaviest threads.
-pub const WAIT_STORAGE: usize = 0;
-pub const WAIT_EXEC_XLATE: usize = 1;
-static WAITS_BY_THREAD: Mutex<Option<HashMap<(usize, u32), (u64, u64, u8)>>> = Mutex::new(None);
+/// bandaid (`TEMPO_PAR_WAITS`): the title's executes standing for translations (`crate::defer`), by the waiting
+/// thread: count and ns, by thread id. Reported with the frame line, by the thread's roles (records lists / executes
+/// or presents / neither: job pools, main and others) and the heaviest threads.
+static WAITS_BY_THREAD: Mutex<Option<HashMap<u32, (u64, u64, u8)>>> = Mutex::new(None);
 
 /// bandaid: the extra counters (waits by thread, the executes stood, the translators'
 /// line by the millisecond) run only with `TEMPO_PAR_EXTRA=1` beside `TEMPO_PAR_WAITS=1`; `TEMPO_PAR_WAITS`
@@ -452,8 +449,8 @@ pub fn extra() -> bool {
     *ON.get_or_init(|| on() && tempo_switch::flag!("TEMPO_PAR_EXTRA"))
 }
 
-/// A title thread's wait of kind `kind` (see [`WAIT_STORAGE`]) ended after `ns`.
-pub fn wait_by_thread(kind: usize, ns: u64) {
+/// A title thread's execute stood `ns` for translations.
+pub(crate) fn wait_by_thread(ns: u64) {
     if !extra() {
         return;
     }
@@ -461,7 +458,7 @@ pub fn wait_by_thread(kind: usize, ns: u64) {
     let mut m = WAITS_BY_THREAD.lock().unwrap_or_else(|e| e.into_inner());
     let e = m
         .get_or_insert_with(HashMap::new)
-        .entry((kind, tid))
+        .entry(tid)
         .or_insert((0, 0, 0));
     e.0 += 1;
     e.1 += ns;
@@ -471,65 +468,57 @@ pub fn wait_by_thread(kind: usize, ns: u64) {
 fn waits_by_thread_report(frames: f64) {
     let taken = std::mem::take(&mut *WAITS_BY_THREAD.lock().unwrap_or_else(|e| e.into_inner()));
     let Some(m) = taken else { return };
-    for (kind, name) in [
-        (WAIT_STORAGE, "title waits at storage status entries"),
-        (WAIT_EXEC_XLATE, "title executes stood for translations"),
-    ] {
-        let mut by_role = [(0u64, 0u64); 4];
-        let mut threads: Vec<(u64, u64, u32, u8)> = Vec::new();
-        for (&(k, tid), &(n, ns, role)) in &m {
-            if k != kind {
-                continue;
-            }
-            let r = usize::from(role & 3);
-            by_role[r].0 += n;
-            by_role[r].1 += ns;
-            threads.push((ns, n, tid, role));
-        }
-        threads.sort_unstable_by(|a, b| b.cmp(a));
-        let role_name = |r: u8| match r & 3 {
-            0 => "neither (job pools, main, others)",
-            1 => "records lists",
-            2 => "executes or presents",
-            _ => "records and executes",
-        };
-        let roles: Vec<String> = (0..4u8)
-            .filter(|&r| by_role[usize::from(r)].0 > 0)
-            .map(|r| {
-                format!(
-                    "{} {:.2} waits {:.2} ms",
-                    role_name(r),
-                    by_role[usize::from(r)].0 as f64 / frames,
-                    by_role[usize::from(r)].1 as f64 / 1e6 / frames
-                )
-            })
-            .collect();
-        let top: Vec<String> = threads
-            .iter()
-            .take(5)
-            .map(|&(ns, n, tid, role)| {
-                format!(
-                    "thread {tid} ({}) {:.2} waits {:.2} ms",
-                    role_name(role),
-                    n as f64 / frames,
-                    ns as f64 / 1e6 / frames
-                )
-            })
-            .collect();
-        tracing::info!(
-            "bandaid waits by thread (TEMPO_PAR_WAITS), {name}, a frame: by the thread's roles: {}; the heaviest threads: {}",
-            if roles.is_empty() {
-                "none".to_string()
-            } else {
-                roles.join("; ")
-            },
-            if top.is_empty() {
-                "none".to_string()
-            } else {
-                top.join("; ")
-            },
-        );
+    let mut by_role = [(0u64, 0u64); 4];
+    let mut threads: Vec<(u64, u64, u32, u8)> = Vec::new();
+    for (&tid, &(n, ns, role)) in &m {
+        let r = usize::from(role & 3);
+        by_role[r].0 += n;
+        by_role[r].1 += ns;
+        threads.push((ns, n, tid, role));
     }
+    threads.sort_unstable_by(|a, b| b.cmp(a));
+    let role_name = |r: u8| match r & 3 {
+        0 => "neither (job pools, main, others)",
+        1 => "records lists",
+        2 => "executes or presents",
+        _ => "records and executes",
+    };
+    let roles: Vec<String> = (0..4u8)
+        .filter(|&r| by_role[usize::from(r)].0 > 0)
+        .map(|r| {
+            format!(
+                "{} {:.2} waits {:.2} ms",
+                role_name(r),
+                by_role[usize::from(r)].0 as f64 / frames,
+                by_role[usize::from(r)].1 as f64 / 1e6 / frames
+            )
+        })
+        .collect();
+    let top: Vec<String> = threads
+        .iter()
+        .take(5)
+        .map(|&(ns, n, tid, role)| {
+            format!(
+                "thread {tid} ({}) {:.2} waits {:.2} ms",
+                role_name(role),
+                n as f64 / frames,
+                ns as f64 / 1e6 / frames
+            )
+        })
+        .collect();
+    tracing::info!(
+        "bandaid waits by thread (TEMPO_PAR_WAITS), title executes stood for translations, a frame: by the thread's roles: {}; the heaviest threads: {}",
+        if roles.is_empty() {
+            "none".to_string()
+        } else {
+            roles.join("; ")
+        },
+        if top.is_empty() {
+            "none".to_string()
+        } else {
+            top.join("; ")
+        },
+    );
 }
 
 /// bandaid (the title's synchronisation counts, `tempo-hle` chainwaits): this thread's roles so far (bits: 1 reset
@@ -711,8 +700,7 @@ pub(crate) const P_TEX_MIPS: usize = 10;
 pub(crate) const P_TEX_DRAIN: usize = 11;
 pub(crate) const P_TEX_DUE: usize = 12;
 pub(crate) const P_TEX_LINGER: usize = 13;
-pub(crate) const P_FEED_DRAIN: usize = 14;
-const PARTS: usize = 15;
+const PARTS: usize = 14;
 const PART_NAMES: [&str; PARTS] = [
     "small_send: the waiting uploads taken (their lock)",
     "small_send: uploads and copies retired",
@@ -728,7 +716,6 @@ const PART_NAMES: [&str; PARTS] = [
     "texture_send: the events' drain, uploads",
     "texture_send: slots due made again",
     "texture_send: lingering slots made null",
-    "the fed heap's send: stood for the drain's lock (TEMPO_FEED_SEND=ahead; takes)",
 ];
 /// Per group of executes and part: nanoseconds, the things handled, and their bytes where the part says them.
 static PART: [[[AtomicU64; 3]; PARTS]; GROUPS] =
@@ -1662,10 +1649,7 @@ pub(crate) fn report(frames: f64) {
             );
         }
         crate::heapfeed::takes_line(frames);
-        crate::heapfeed::tickets_line(frames);
-        crate::host::presend_line(frames);
         crate::tparts::line(frames);
-        crate::queue::batch_line(frames);
         span_line();
         tracing::info!(
             "bandaid lists (TEMPO_PAR_WAITS), a frame: {:.1} lists from their reset to their close on the same thread {:.2} ms \

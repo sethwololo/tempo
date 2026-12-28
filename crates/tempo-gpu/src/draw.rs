@@ -1,4 +1,4 @@
-//! Draws on the host GPU (decision 0007, step 3). A list keeps the state
+//! Draws on the host GPU. A list keeps the state
 //! the title sets for its draws (pipeline, descriptor heaps, root
 //! arguments, vertex and index buffers, targets); each draw then brings the
 //! host list up to date: the host pipeline and our root signature, the
@@ -5619,7 +5619,6 @@ impl State {
                     .chunks(chunk)
                     .map(|part| {
                         scope.spawn(move || {
-                            crate::front::critical();
                             let heap = shared;
                             let heap = heap.0;
                             crate::parwaits::heap_looking(true);
@@ -8177,7 +8176,6 @@ impl State {
                 table_hash.add(e & SHAPE, record);
                 if record.is_some() {
                     crate::defer::table_read(handle(k));
-                    crate::noteprobe::read_record(true, handle(k) as usize, 32);
                 }
                 // The entry of the list before, if its word was found from
                 // this very record; and whether its word names bytes by

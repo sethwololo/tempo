@@ -29,8 +29,7 @@ pub const XMEM_TITLE: usize = 7;
 pub const XMEM_PAGE: usize = 8;
 pub const INSN_REGION: usize = 9;
 pub const CRASH: usize = 10;
-pub const NOTEPROBE: usize = 11;
-pub const SITES: usize = 12;
+pub const SITES: usize = 11;
 pub const NAMES: [&str; SITES] = [
     "watch.rs committed (the query at 644)",
     "watch.rs block (838)",
@@ -43,7 +42,6 @@ pub const NAMES: [&str; SITES] = [
     "xmem.rs page (416)",
     "console_insn.rs query (a region not remembered)",
     "crash.rs",
-    "noteprobe.rs",
 ];
 
 /// Whether the calls are timed (`TEMPO_PAR_VQ=1`).

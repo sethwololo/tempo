@@ -1234,11 +1234,6 @@ fn release_room(len: u64) {
     g.1 = g.1.saturating_sub(len);
 }
 
-/// bandaid (`TEMPO_PRESEND`): copies wait for a submission.
-pub(crate) fn waiting() -> bool {
-    !copies().0.is_empty()
-}
-
 /// The copies waiting for the submission about to start (`Host::pieces_send`,
 /// ahead of its lists).
 pub(crate) fn take() -> Vec<crate::host::CopyUp> {

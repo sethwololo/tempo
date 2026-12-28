@@ -64,8 +64,6 @@ Off unless their switch is set; most are also rows of the settings menu and the 
 | `TEMPO_UPSCALER=dlss` / `fsr` / `dlss-rr` | NVIDIA DLSS, AMD FSR or DLSS Ray Reconstruction (NVIDIA RTX) in place of the title's own upscaler. Also in the F10 menu. |
 | `TEMPO_FRAME_GENERATION=1` / `2` / `3` | Frame generation, 2x / 3x / 4x (needs an upscaler above). `TEMPO_FRAME_GENERATOR` picks what makes the frames: `dlss` (RTX 40 and 50, shown and paced by NVIDIA Streamline), `fsr` (any card) or `mvfg` (the layer's own from the title's motion vectors, any card). Also in the F10 menu. |
 | `TEMPO_EXPOSURE=<-2..2>` | Exposure of the final picture in EV steps. Also in the F10 menu. |
-| `TEMPO_PANEL_FONT=pixel` / `ui` | The performance panel's text in the overlay's own pixel font (drawn at a whole-pixel scale of the display's DPI) or in the menu's font, in place of the default Cascadia Mono (Consolas where it is missing). |
-| `TEMPO_PANEL_COLOURS=blue` / `series` | The performance panel with blue values too, or in the menu's white, blue and pink, in place of the default: white text, grey labels, the frame bars and the card's and processor's bars in tempo's blue. |
 
 ## Performance changes
 
@@ -91,15 +89,10 @@ under "Default switches".
 **Fed heap and copy queue**
 
 - The title's bytes are copied into upload memory with the feed's lock let
-  go (`TEMPO_FEED_COPY=unlocked`).
-- A thread of the feed's own records its copies ahead of the submissions
-  (`TEMPO_FEED_SEND=prepared`).
+  go.
+- A thread of the feed's own records its copies ahead of the submissions.
 - The copy queue's runs are sorted and clustered, and copies that follow on
-  from one another are recorded as one (`TEMPO_COPY_FAST`).
-- Executes that follow one another on a queue are sent as one host
-  submission (`TEMPO_EXEC_BATCH`).
-- Costs that feed nothing the card or the title needs are left out
-  (`TEMPO_TRIM`).
+  from one another are recorded as one.
 - The fed heap's copies of cache write-backs and transient releases read the
   title's memory where it lies, with no processor copy and no upload memory
   (`TEMPO_INPLACE`).
@@ -124,14 +117,14 @@ under "Default switches".
 
 **Audio**
 
-- Opus packets are decoded with libopus (`TEMPO_OPUS=lib`).
+- Opus packets are decoded with libopus.
 - The audio commands and the convolution reverb run off the title's thread
   (`TEMPO_APU_AHEAD`, `TEMPO_DSP_AHEAD`), and the mix gives the stream lock back
-  when it has no output stream (`TEMPO_AUDIO_MIX_UNLOCK`).
+  when it has no output stream.
 
 **Storage**
 
-- zlib streams are inflated whole with libdeflate (`TEMPO_INFLATE=libdeflate`).
+- zlib streams are inflated whole with libdeflate.
 - Up to a set number of MB of the arena's given-back pages stay committed
   (`TEMPO_ARENA_KEEP`).
 
@@ -157,8 +150,7 @@ under "Default switches".
 - The card's time is measured by the lists' own stamps alone
   (`TEMPO_CARD_MARKS=lists`).
 - The performance overlay is shown from the start (now a row of the settings,
-  `perf_overlay`, at its compact level) and drawn on a thread of its own
-  (`TEMPO_OVERLAY_THREAD`).
+  `perf_overlay`, at its compact level) and drawn on a thread of its own.
 
 ## What bounds the frame
 
@@ -239,12 +231,10 @@ Every change is behind its switch; "on" means a plain `tempo run` turns it on (b
 | View heap | A slot the pass itself made is not looked at again | `TEMPO_HEAP_LOOKS=lean` | on |
 | View heap | The heap pass and a submission stand aside for a thread asleep on a host heap's lock | `TEMPO_MADE_YIELD` | on |
 | View heap | The view table's growth in long play is held back; the title's finish job is spared objects its map does not hold | `TEMPO_VIEW_LEAKS`, `TEMPO_VIEW_FINISH_GUARD` | on |
-| Copies | The title's bytes are copied into upload memory with the feed's lock let go | `TEMPO_FEED_COPY=unlocked` | on |
-| Copies | The feed's own thread records its copies ahead of the submissions | `TEMPO_FEED_SEND=prepared` | on |
-| Copies | Copy runs are sorted and clustered; copies that follow on are recorded as one | `TEMPO_COPY_FAST` | on |
+| Copies | The title's bytes are copied into upload memory with the feed's lock let go | | always |
+| Copies | The feed's own thread records its copies ahead of the submissions | | always |
+| Copies | Copy runs are sorted and clustered; copies that follow on are recorded as one | | always |
 | Copies | Write-backs and transient releases are copied from the title's memory where it lies: no processor copy, no upload memory | `TEMPO_INPLACE` | on |
-| Submission | Executes that follow one another on a queue go as one host submission | `TEMPO_EXEC_BATCH` | on |
-| Submission | Bookkeeping that feeds nothing the card or the title needs is left out | `TEMPO_TRIM` | on |
 | Submission | The card's time is measured by the lists' own stamps alone, no extra queries | `TEMPO_CARD_MARKS=lists` | on |
 | Pieces | Pieces are made and released at a cost that does not grow with the number live | `TEMPO_PIECES=fast` | on |
 | Pieces | A submission takes pieces' copies without waiting for a making | `TEMPO_PIECES_TAKE=apart` | on |
@@ -255,11 +245,11 @@ Every change is behind its switch; "on" means a plain `tempo run` turns it on (b
 | Pipelines | Pipelines asked for in play are written down and made at the next start's menu | `TEMPO_PIPE_PRELOAD` | on |
 | Pipelines | A pipeline the title creates in play is made at once, ahead of the queue, and kept, so its first draw does not wait for it | `TEMPO_FIRST_DRAW=1` | off |
 | Pipelines | The runtime's background shader work is off | `TEMPO_D3D12_BACKGROUND=0` | on |
-| Audio | Opus is decoded with libopus, and decoders are kept and reused, not made per stream | `TEMPO_OPUS=lib` | on |
+| Audio | Opus is decoded with libopus, and decoders are kept and reused, not made per stream | | always |
 | Audio | XMA decoding uses tables made once per frame length: bit-identical output, about 14 % less decoder time | | always |
 | Audio | Audio commands and the convolution reverb run off the title's thread | `TEMPO_APU_AHEAD`, `TEMPO_DSP_AHEAD` | on |
-| Audio | The mix gives the stream lock back when it has no output stream | `TEMPO_AUDIO_MIX_UNLOCK` | on |
-| Storage | zlib streams are inflated whole with libdeflate | `TEMPO_INFLATE=libdeflate` | on |
+| Audio | The mix gives the stream lock back when it has no output stream | | always |
+| Storage | zlib streams are inflated whole with libdeflate | | always |
 | Memory | Up to a set number of MB of the arena's given-back pages stay committed, not given back and asked for again | `TEMPO_ARENA_KEEP` | on |
 | Title code | On a host without `clzero`, the title's zeroing loops are replaced in its code at their first fault, not trapped each time | `TEMPO_PATCH_CLZERO`, `TEMPO_INSN_RECORD` | on |
 | Threads | Thread counts and placement come from the host's topology (CPU sets, cores, efficiency classes) | | always |
@@ -269,14 +259,24 @@ Every change is behind its switch; "on" means a plain `tempo run` turns it on (b
 | Threads | Locks shared with title threads lend their priority | `TEMPO_LOCK_BOOST` | on |
 | Threads | The system's dynamic priority boosts are off for the process | `TEMPO_NO_BOOST` | on |
 | Threads | The process tags itself High quality of service, so it is not parked on slow cores | `TEMPO_QOS=high` | on |
-| Overlay | The performance panel is drawn on a thread of its own | `TEMPO_OVERLAY_THREAD` | on |
+| Overlay | The performance panel is drawn on a thread of its own | | always |
 | Input | The mouse is read on a thread of its own | `TEMPO_MOUSE_THREAD` | on |
-| Copies | The fed heap's queue is split by 64 KiB stripes into shards with a lock each, so announcing threads stop waiting on one lock | `TEMPO_HEAPFEED_SHARDS=<2..16>` | off: measured, the waiting moves to other locks and processor time rises; no faster frames |
 | Recording | A host list remembers the last 32 copies it holds, not 8, so more repeat holds take no lock | none since 2026-12-24 | folded in: the hold takes no lock at all (`crates/tempo-gpu/src/own.rs`) |
 | Recording | Owned-memory and heap-range checks answer the common cases with no lock | none since 2026-12-24 | folded in: the only way |
 | Recording | Counters bumped at every view are kept per thread and summed at the report | none since 2026-12-24 | folded in: every hot counter of the draws is one (`hotcount.rs`) |
-| Storage | Requests read beside their destination reuse each storage thread's buffers instead of fresh zeroed ones | `TEMPO_DSTORAGE_SCRATCH=1` | off: measured only together with the shards, no gain shown |
-| Storage | BCPack is decoded with AVX2 lanes where the processor has them (byte-identical output, scalar elsewhere) | `TEMPO_BCPACK_AVX2=1` | off: measured only together with the shards, no gain shown |
+
+### Tried and removed
+
+Switches that never became the default, taken out on 2026-12-28 with their code (it is in the history, before
+that day). What each was, and why it went, so that none is written again without a new reason:
+
+| What | Why it went |
+| --- | --- |
+| Threads and priorities: worker pools kept on the slow cores and raised on demand, a priority for the placed, recording, translating and pipeline threads, the process's and the card scheduler's priority classes, high-priority host queues, efficiency quality of service, work that gives way to the title's threads, storage threads apart or raised while waited for, a spin before the title's own waits | Moving work and priorities did not shorten frames ("Critical threads", above). What helped is on by default: `TEMPO_CORES`, `TEMPO_XLATE_PLACE`, `TEMPO_XLATE_LEVEL`, `TEMPO_CHAIN_PRIO`, `TEMPO_LOCK_BOOST`, `TEMPO_NO_BOOST`, `TEMPO_QOS` |
+| The fed heap's queue in shards of 64 KiB stripes, or in a lane for each thread with tickets; less done inside its lock | Shards: the waiting moves to other locks and processor time rises. On a card whose memory the processor maps (the default), nothing goes through that queue any more |
+| Executes that follow one another sent as one host submission; a submission made between the title's | Neither ran beside the line of submissions (`TEMPO_BEHIND`), the default |
+| Storage buffers kept by each thread instead of fresh zeroed ones | No gain shown |
+| The plain way of copy runs, of Opus (opus-pure) and of zlib (zlib-rs) | The other way has been the default, with no difference found by their checks |
 
 ## Default switches
 
@@ -286,7 +286,7 @@ code's own defaults were paths no run took). The environment may name another va
 an empty value turns one off, which is its earlier way; `TEMPO_D3D12_BACKGROUND=1` leaves the
 runtime's background work on.
 
-`TEMPO_DEFER=1`, `TEMPO_DEFER_WORKERS=8`, `TEMPO_INSN_RECORD=1`, `TEMPO_D3D12_BACKGROUND=0`, `TEMPO_PATCH_CLZERO=1`, `TEMPO_FEED_COPY=unlocked`, `TEMPO_HEAP_LOOKS=lean`, `TEMPO_HEAP_AHEAD=1`, `TEMPO_FEED_SEND=prepared`, `TEMPO_TRIM=1`, `TEMPO_QOS=high`, `TEMPO_REPLAY=lean`, `TEMPO_EXEC_BATCH=1`, `TEMPO_OPUS=lib`, `TEMPO_INFLATE=libdeflate`, `TEMPO_PIECES=fast`, `TEMPO_PIECES_TAKE=apart`, `TEMPO_TEX_AHEAD=1`, `TEMPO_CHAIN_PRIO=title`, `TEMPO_LOCK_BOOST=1`, `TEMPO_CORES=smt`, `TEMPO_XLATE_PLACE=slow-first`, `TEMPO_NO_BOOST=1`, `TEMPO_ARENA_KEEP=256`, `TEMPO_HOST_DEDUPE=1`, `TEMPO_EXEC_HELP=1`, `TEMPO_BEHIND=1`, `TEMPO_COPY_FAST=1`, `TEMPO_VIEW_LEAKS=1`, `TEMPO_VIEW_FINISH_GUARD=1`, `TEMPO_APU_AHEAD=1`, `TEMPO_DSP_AHEAD=1`, `TEMPO_MADE_YIELD=1`, `TEMPO_CARD_MARKS=lists`, `TEMPO_MESH_WARM=1`, `TEMPO_PIPE_SKIP=wide`, `TEMPO_COMPILE_ASYNC=1`, `TEMPO_INPLACE=1`, `TEMPO_CONTROLS=mnk`, `TEMPO_MOUSE_THREAD=1`, `TEMPO_AUDIO_HELPER=fast`, `TEMPO_WARM=used`, `TEMPO_BACKBUFFER_BUDGET=fit`, `TEMPO_DRIVER_CACHE_TRIM=1`, `TEMPO_COPY_SLABS=1`, `TEMPO_ONE_MAKER=1`, `TEMPO_BUFFER_AHEAD=1`, `TEMPO_PLANE_COMPOSITE=1`, `TEMPO_HEAP_COPY_COMPACT=1`, and `TEMPO_PIPE_PRELOAD`, the list of pipelines made in play, kept with the other
+`TEMPO_DEFER=1`, `TEMPO_DEFER_WORKERS=8`, `TEMPO_INSN_RECORD=1`, `TEMPO_D3D12_BACKGROUND=0`, `TEMPO_PATCH_CLZERO=1`, `TEMPO_HEAP_LOOKS=lean`, `TEMPO_HEAP_AHEAD=1`, `TEMPO_QOS=high`, `TEMPO_REPLAY=lean`, `TEMPO_PIECES=fast`, `TEMPO_PIECES_TAKE=apart`, `TEMPO_TEX_AHEAD=1`, `TEMPO_CHAIN_PRIO=title`, `TEMPO_LOCK_BOOST=1`, `TEMPO_CORES=smt`, `TEMPO_XLATE_PLACE=slow-first`, `TEMPO_NO_BOOST=1`, `TEMPO_ARENA_KEEP=256`, `TEMPO_HOST_DEDUPE=1`, `TEMPO_EXEC_HELP=1`, `TEMPO_BEHIND=1`, `TEMPO_VIEW_LEAKS=1`, `TEMPO_VIEW_FINISH_GUARD=1`, `TEMPO_APU_AHEAD=1`, `TEMPO_DSP_AHEAD=1`, `TEMPO_MADE_YIELD=1`, `TEMPO_CARD_MARKS=lists`, `TEMPO_MESH_WARM=1`, `TEMPO_PIPE_SKIP=wide`, `TEMPO_COMPILE_ASYNC=1`, `TEMPO_INPLACE=1`, `TEMPO_CONTROLS=mnk`, `TEMPO_MOUSE_THREAD=1`, `TEMPO_AUDIO_HELPER=fast`, `TEMPO_WARM=used`, `TEMPO_BACKBUFFER_BUDGET=fit`, `TEMPO_DRIVER_CACHE_TRIM=1`, `TEMPO_COPY_SLABS=1`, `TEMPO_ONE_MAKER=1`, `TEMPO_BUFFER_AHEAD=1`, `TEMPO_PLANE_COMPOSITE=1`, and `TEMPO_PIPE_PRELOAD`, the list of pipelines made in play, kept with the other
 caches (`%LOCALAPPDATA%\tempo\cache`, or `TEMPO_CACHE_DIR`) and made at the next start (`tempo` names
 the file where the environment does not; `off` leaves it out).
 

@@ -1152,7 +1152,6 @@ fn send_late(late: &Arc<Late>) {
         let (send, receive) = std::sync::mpsc::channel::<Arc<Late>>();
         let work = move || {
             crate::host::frame_thread();
-            crate::front::critical();
             for late in receive {
                 read_late(&late, false);
             }
@@ -4209,11 +4208,6 @@ impl Upload {
             .collect();
         Some((buffer, copies))
     }
-}
-
-/// bandaid (`TEMPO_PRESEND`): whether anything waits for a submission's texture send.
-pub(crate) fn waiting() -> bool {
-    with_queue(|q| !(q.uploads.is_empty() && q.mirrors.is_empty() && q.unbind.is_empty()))
 }
 
 /// What a submission puts ahead of its lists ([`take`]).

@@ -24,14 +24,10 @@ mod behind;
 mod defer;
 pub mod framewaits;
 mod front;
-mod noteprobe;
 mod parwaits;
 mod submitzones;
 mod tparts;
-pub use front::{
-    DEMAND_RAISED, background_section, background_thread, demand_on, smt_title_place,
-    throughput_thread, waited_thread,
-};
+pub use front::{background_thread, smt_title_place, throughput_thread, waited_thread};
 mod askwhy;
 mod barriers;
 mod bufahead;
@@ -195,9 +191,7 @@ pub use host::{
 };
 pub use hostmem::title_wc_heap;
 pub use output_mode::{moved_from, set_present_size};
-pub use parwaits::{
-    WAIT_EXEC_XLATE, WAIT_STORAGE, extra as par_extra, thread_role, wait_by_thread,
-};
+pub use parwaits::{extra as par_extra, thread_role};
 pub use titleviews::title_memory_view;
 /// For the runtime's changes of mapping (`tempo-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,

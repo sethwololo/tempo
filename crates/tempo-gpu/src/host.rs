@@ -281,11 +281,12 @@ impl Spans {
             .is_some_and(|(_, &end)| end > from)
     }
 
+    #[cfg(test)]
     fn add(&mut self, from: u64, to: u64) {
         self.add_with(from, to, &mut Vec::new());
     }
 
-    /// [`Spans::add`] with the caller's scratch vector (bandaid, `TEMPO_COPY_FAST`; talfour's, larp-homie 7d96eac).
+    /// [`Spans::add`] with the caller's scratch vector (talfour's, larp-homie 7d96eac).
     fn add_with(&mut self, mut from: u64, mut to: u64, scratch: &mut Vec<u64>) {
         if let Some((&a, &b)) = self.0.range(..=from).next_back()
             && b >= from
@@ -304,28 +305,10 @@ impl Spans {
     }
 }
 
-/// bandaid (`TEMPO_COPY_FAST`, on by default, `off` turns it off): the copy queue's runs worked out by sorting and
-/// clustering ([`copy_runs_core`], talfour's, larp-homie 7d96eac: the same runs, fuzz-tested against the plain way),
-/// and the copies of a run whose source and destination bytes both follow on from the one before recorded as one
-/// copy ([`coalesced`], Kirk Sweeney's, larp-homie e9daac5).
-pub(crate) fn copy_fast() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_COPY_FAST", on);
-        if on {
-            tracing::info!(
-                "copy queue: runs worked out by sorting and clustering (talfour, larp-homie 7d96eac), contiguous copies of \
-                 a run joined (Kirk Sweeney, larp-homie e9daac5) (TEMPO_COPY_FAST=1)"
-            );
-        }
-        on
-    })
-}
-
 /// Copies recorded as part of another ([`coalesced`]), since the last report.
 static COPIES_JOINED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// bandaid (`TEMPO_COPY_FAST=1`; the coalescing of Kirk Sweeney's larp-homie e9daac5): the copies of a run, whose
+/// The coalescing of Kirk Sweeney's larp-homie e9daac5: the copies of a run, whose
 /// destinations share no byte (so their order inside the run is free), as copies to record: (index of the first,
 /// bytes), sorted by destination and source and joined where a copy's source and destination bytes both follow on
 /// from the one before's. `place(i)`: destination, its offset, source, its offset, bytes.
@@ -371,11 +354,16 @@ struct GenSpans {
     spans: Spans,
 }
 
-/// bandaid (`TEMPO_COPY_FAST=1`): [`copy_runs`] by sorting and clustering, ported from talfour's larp-homie 7d96eac
-/// (`copy_runs_core`): copies sorted by (buffer, offset) fall into groups whose bytes overlap; a copy alone in its
-/// group can neither be covered nor begin a run, and only grouped copies go through the spans. `get(i)`: the
-/// buffer the copy writes, the offset there, bytes. The same runs as the plain way (`copy_runs_tests`).
-fn copy_runs_core(n: usize, get: impl Fn(usize) -> (usize, u64, u64)) -> Vec<Vec<usize>> {
+/// `n` copies, in the order they were taken, as the copy queue's runs: their indices, in order. `get(i)`: the
+/// buffer copy `i` writes (its interface pointer), the offset there, bytes. The same bytes are the same offsets of
+/// the same buffer (the destinations are buffers of their own: no two alias). A copy all of whose bytes later
+/// copies write is left out (those hold later bytes); a copy that writes a byte an earlier copy of the run writes
+/// begins the next run, which the queue runs after it.
+///
+/// Worked out by sorting and clustering (ported from talfour's larp-homie 7d96eac, `copy_runs_core`): copies sorted
+/// by (buffer, offset) fall into groups whose bytes overlap; a copy alone in its group can neither be covered nor
+/// begin a run, and only grouped copies go through the spans. The same runs as the plain way (`copy_runs_tests`).
+fn copy_runs(n: usize, get: impl Fn(usize) -> (usize, u64, u64)) -> Vec<Vec<usize>> {
     if n == 0 {
         return Vec::new();
     }
@@ -550,8 +538,30 @@ mod copy_runs_tests {
     // talfour's fuzz test (larp-homie 7d96eac): the sorted way against the plain one.
     use super::*;
 
+    /// The plain way, which the sorted one is held against.
     fn plain(copies: &[(usize, u64, u64)]) -> Vec<Vec<usize>> {
-        copy_runs_plain(copies)
+        let mut later: FastMap<usize, Spans> = FastMap::default();
+        let mut kept = vec![false; copies.len()];
+        for (i, &(to, at, len)) in copies.iter().enumerate().rev() {
+            let later = later.entry(to).or_default();
+            if !later.covers(at, at + len) {
+                kept[i] = true;
+                later.add(at, at + len);
+            }
+        }
+        let mut runs: Vec<Vec<usize>> = Vec::new();
+        let mut run: FastMap<usize, Spans> = FastMap::default();
+        for (i, &(to, at, len)) in copies.iter().enumerate().filter(|(i, _)| kept[*i]) {
+            if runs.is_empty() || run.get(&to).is_some_and(|s| s.meets(at, at + len)) {
+                runs.push(Vec::new());
+                run.clear();
+            }
+            run.entry(to).or_default().add(at, at + len);
+            if let Some(last) = runs.last_mut() {
+                last.push(i);
+            }
+        }
+        runs
     }
 
     #[test]
@@ -575,7 +585,7 @@ mod copy_runs_tests {
         ];
         for case in &fixed {
             let expected = plain(case);
-            let actual = copy_runs_core(case.len(), |i| case[i]);
+            let actual = copy_runs(case.len(), |i| case[i]);
             assert_eq!(actual, expected, "fixed case failed: {case:?}");
         }
         for _ in 0..2000 {
@@ -594,117 +604,22 @@ mod copy_runs_tests {
                 case.push((to, at, len));
             }
             let expected = plain(&case);
-            let actual = copy_runs_core(case.len(), |i| case[i]);
+            let actual = copy_runs(case.len(), |i| case[i]);
             assert_eq!(actual, expected, "fuzz case failed: {case:?}");
-            // one destination: the plain single-buffer way too
-            let one: Vec<(u64, u64)> = case.iter().map(|c| (c.1, c.2)).collect();
-            let single: Vec<(usize, u64, u64)> = case.iter().map(|c| (1, c.1, c.2)).collect();
+            // one destination
+            let single: Vec<(usize, u64, u64)> = case.iter().map(|c| (0, c.1, c.2)).collect();
             assert_eq!(
-                copy_runs_one_plain(&one),
+                copy_runs(single.len(), |i| single[i]),
                 plain(&single),
                 "one-buffer case failed: {case:?}"
             );
-            assert_eq!(
-                copy_runs_core(one.len(), |i| (0, one[i].0, one[i].1)),
-                plain(&single),
-                "one-buffer core failed: {case:?}"
-            );
         }
     }
 }
 
-/// The copies `copies` (the buffer each writes, as its interface pointer;
-/// the offset there; bytes), in the order they were taken, as the copy
-/// queue's runs: indices into `copies`, in order. The same bytes are the
-/// same offsets of the same buffer (the destinations are buffers of their
-/// own: no two alias). A copy all of whose bytes later copies write is left
-/// out (those hold later bytes); a copy that writes a byte an earlier copy
-/// of the run writes begins the next run, which the queue runs after it.
-fn copy_runs(copies: &[(usize, u64, u64)]) -> Vec<Vec<usize>> {
-    if copy_fast() {
-        return copy_runs_core(copies.len(), |i| copies[i]);
-    }
-    copy_runs_plain(copies)
-}
-
-/// [`copy_runs`] the plain way.
-fn copy_runs_plain(copies: &[(usize, u64, u64)]) -> Vec<Vec<usize>> {
-    let mut later: FastMap<usize, Spans> = FastMap::default();
-    let mut kept = vec![false; copies.len()];
-    for (i, &(to, at, len)) in copies.iter().enumerate().rev() {
-        let later = later.entry(to).or_default();
-        if !later.covers(at, at + len) {
-            kept[i] = true;
-            later.add(at, at + len);
-        }
-    }
-    let mut runs: Vec<Vec<usize>> = Vec::new();
-    let mut run: FastMap<usize, Spans> = FastMap::default();
-    for (i, &(to, at, len)) in copies.iter().enumerate().filter(|(i, _)| kept[*i]) {
-        if runs.is_empty() || run.get(&to).is_some_and(|s| s.meets(at, at + len)) {
-            runs.push(Vec::new());
-            run.clear();
-        }
-        run.entry(to).or_default().add(at, at + len);
-        if let Some(last) = runs.last_mut() {
-            last.push(i);
-        }
-    }
-    runs
-}
-
-/// [`copy_runs`] for copies of one destination (`TEMPO_FEED_SEND=lean`, [`Host::feed_copy_send`]): the
-/// offset each writes there and its bytes, in the order taken; the same runs, without the map by
-/// destination.
-fn copy_runs_one(copies: &[(u64, u64)]) -> Vec<Vec<usize>> {
-    if copy_fast() {
-        return copy_runs_core(copies.len(), |i| (0, copies[i].0, copies[i].1));
-    }
-    copy_runs_one_plain(copies)
-}
-
-/// [`copy_runs_one`] the plain way.
-fn copy_runs_one_plain(copies: &[(u64, u64)]) -> Vec<Vec<usize>> {
-    let mut later = Spans::default();
-    let mut kept = vec![false; copies.len()];
-    for (i, &(at, len)) in copies.iter().enumerate().rev() {
-        if !later.covers(at, at + len) {
-            kept[i] = true;
-            later.add(at, at + len);
-        }
-    }
-    let mut runs: Vec<Vec<usize>> = Vec::new();
-    let mut run = Spans::default();
-    for (i, &(at, len)) in copies.iter().enumerate().filter(|(i, _)| kept[*i]) {
-        if runs.is_empty() || run.meets(at, at + len) {
-            runs.push(Vec::new());
-            run.0.clear();
-        }
-        run.add(at, at + len);
-        if let Some(last) = runs.last_mut() {
-            last.push(i);
-        }
-    }
-    runs
-}
-
-/// `TEMPO_HEAP_COPY_COMPACT` (on by default, `off` turns it off): a send's fed-heap copies cut to the last writer of each
-/// byte ([`crate::heapcopies::plan`]) and recorded as one list, in place of the runs of [`copy_runs_one`],
-/// each a list of its own. The card buffer ends with the same bytes.
-pub(crate) fn heap_copy_compact() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = tempo_switch::flag!("TEMPO_HEAP_COPY_COMPACT", on);
-        if on {
-            tracing::info!("fed heap: a send's copies cut to the last writer of each byte, one list (TEMPO_HEAP_COPY_COMPACT=1)");
-        }
-        on
-    })
-}
-
-/// The fed heap's copies of one send for [`heap_copy_compact`]: disjoint chunks of `copies`, each byte
+/// The fed heap's copies of one send cut to the last writer of each byte: disjoint chunks of `copies`, each byte
 /// from its last writer, in order of their place in the card buffer, all one run. `None` (a copy of no
-/// bytes, or one whose end overflows) leaves the runs of [`copy_runs_one`].
+/// bytes, or one whose end overflows) leaves the runs of [`copy_runs`].
 fn compact_feed<'a>(copies: &[FeedCopy<'a>]) -> Option<Vec<FeedCopy<'a>>> {
     let chunks = crate::heapcopies::plan(copies.len(), |i| (copies[i].at, copies[i].len))?;
     if copies.iter().any(|c| c.offset.checked_add(c.len).is_none()) {
@@ -726,24 +641,24 @@ fn compact_feed<'a>(copies: &[FeedCopy<'a>]) -> Option<Vec<FeedCopy<'a>>> {
     )
 }
 
-/// The runs of a send's fed-heap copies: compacted into one ([`heap_copy_compact`]) or those of
-/// [`copy_runs_one`]. The copies to record come back with them.
+/// The runs of a send's fed-heap copies: cut to the last writer of each byte and recorded as one list
+/// ([`compact_feed`]), or those of [`copy_runs`]. The copies to record come back with them.
 fn feed_runs<'c, 'a>(
     copies: &'c [FeedCopy<'a>],
     compacted: &'c mut Option<Vec<FeedCopy<'a>>>,
 ) -> (&'c [FeedCopy<'a>], Vec<Vec<usize>>) {
-    if copies.len() > 1 && heap_copy_compact() {
+    if copies.len() > 1 {
         *compacted = compact_feed(copies);
         if let Some(chunks) = compacted.as_deref() {
             let run = (0..chunks.len()).collect();
             return (chunks, vec![run]);
         }
     }
-    let places: Vec<(u64, u64)> = copies.iter().map(|c| (c.at, c.len)).collect();
-    (copies, copy_runs_one(&places))
+    let runs = copy_runs(copies.len(), |i| (0, copies[i].at, copies[i].len));
+    (copies, runs)
 }
 
-/// One copy of the fed heap's for [`Host::feed_copy_send`], borrowed from the feed's queue: `len`
+/// One copy of the fed heap's for [`Host::feed_copy_prepare`], borrowed from the feed's queue: `len`
 /// bytes from `offset` of upload buffer `from` to offset `at` of the card buffer.
 pub(crate) struct FeedCopy<'a> {
     pub(crate) from: &'a ID3D12Resource,
@@ -752,7 +667,7 @@ pub(crate) struct FeedCopy<'a> {
     pub(crate) len: u64,
 }
 
-/// bandaid (`TEMPO_FEED_SEND=prepared`): copy lists recorded and closed by [`Host::feed_copy_prepare`]
+/// Copy lists recorded and closed by [`Host::feed_copy_prepare`]
 /// and not yet on the copy queue, in the order to execute them ([`Host::feed_copy_execute`]), with
 /// how many copies they hold and of how many bytes.
 pub(crate) struct FeedLists {
@@ -794,7 +709,7 @@ pub(crate) fn copy_line(frames: f64) {
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
          ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
          signals; host submissions put behind it {:.1}, of them {:.1} it had not reached; copies recorded as part of \
-         the one before (TEMPO_COPY_FAST) {:.1}",
+         the one before {:.1}",
         h.0,
         h.1,
         o.0,
@@ -2378,37 +2293,14 @@ fn create() -> windows::core::Result<Host> {
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
-        // bandaid (`crate::front`): the card scheduler's class of the process is logged (and asked for with
-        // TEMPO_GPU_CLASS); with TEMPO_GPU_PRIORITY=high the three queues are made at high priority, and one the
-        // device refuses so is made as without the switch.
         crate::front::start();
-        let priority = crate::front::queue_priority();
         let make_queue = |device: &ID3D12Device,
                           kind: D3D12_COMMAND_LIST_TYPE|
          -> windows::core::Result<ID3D12CommandQueue> {
-            let plain = D3D12_COMMAND_QUEUE_DESC {
+            device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
                 Type: kind,
                 ..Default::default()
-            };
-            if priority == 0 {
-                return device.CreateCommandQueue(&plain);
-            }
-            match device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-                Priority: priority,
-                ..plain
-            }) {
-                Ok(queue) => {
-                    tracing::info!(
-                        "host device: a queue of type {} made at priority {priority} (TEMPO_GPU_PRIORITY)",
-                        kind.0
-                    );
-                    Ok(queue)
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "host device: no queue of type {} at priority {priority} (TEMPO_GPU_PRIORITY): made at normal priority", kind.0);
-                    device.CreateCommandQueue(&plain)
-                }
-            }
+            })
         };
         // Through Streamline's proxy of the device where it is there: the
         // swap chain is made on the queue's proxy, and everything of ours
@@ -6757,7 +6649,6 @@ static LAND_STATS: [std::sync::atomic::AtomicU64; 2] =
 /// process ends it.
 fn lander() {
     frame_thread();
-    crate::front::critical();
     loop {
         let landed = {
             let mut line = line();
@@ -6811,166 +6702,7 @@ fn late_threads() {
         if let Err(e) = std::thread::Builder::new().name("tempo-relay".into()).spawn(relay_worker) {
             fail(format_args!("no thread to land submissions sent ahead: {e}"));
         }
-        presend_start();
     });
-}
-
-// ---------------------------------------------------------------- bandaid: TEMPO_PRESEND
-//
-// `TEMPO_PRESEND=<ms>` (off by default; `1` means 2 ms): a thread `tempo-presend` makes a submission of no title list
-// (`Host::presend`) when the title's submitting thread has been out of every ExecuteCommandLists for at least that
-// long and the last such submission is that old too. Such a submission runs the stages every submission runs ahead
-// of its lists (sweep, the slots that waited for textures, freed slots, the video planes, the pieces' uploads, the
-// texture events' uploads and slots, the buffer objects' and taken buffers' bytes, the fed heap's copies, the tile
-// mappings, the card's copies) and a signal: the work the title's next execute would find waiting is done in the
-// title's idle stretch (in the heavy scene between execute 1, returned at ms 3.5, and execute 2, called at ms 12),
-// not inside execute 2 while the card runs dry. Work moves; nothing is added but the stages' fixed part and one
-// signal per presend. Not while a queue holds lists at a wait (`crate::queue::holding`: those would run after
-// uploads made after their submission) or with `TEMPO_BEHIND`. Counted in "bandaid presend" with the frame line.
-
-thread_local! {
-    /// This thread is making a presend: the fed heap's send is left to the next submission of the title's.
-    static PRESENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Microseconds since [`EPOCH`] when the title's last execute returned; executes under way.
-pub(crate) static EXEC_LAST_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(crate) static EXEC_BUSY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// Presends made, their microseconds, skipped for a held queue, skipped for the submission lock held.
-static PRESEND_STATS: [std::sync::atomic::AtomicU64; 4] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
-
-pub(crate) fn epoch_us() -> u64 {
-    static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
-    EPOCH
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_micros() as u64
-}
-
-/// `TEMPO_PRESEND`'s gap in microseconds, 0: off.
-fn presend_gap_us() -> u64 {
-    static GAP: OnceLock<u64> = OnceLock::new();
-    *GAP.get_or_init(|| {
-        match std::env::var("TEMPO_PRESEND")
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .as_deref()
-        {
-            None | Some("" | "0") => 0,
-            Some("1") => 2000,
-            Some(ms) => ms
-                .parse::<f64>()
-                .map_or(0, |ms| (ms.clamp(0.5, 20.0) * 1000.0) as u64),
-        }
-    })
-}
-
-/// The title's execute begins (`crate::queue::execute`).
-pub(crate) fn exec_begins() {
-    EXEC_BUSY.fetch_add(1, Ordering::AcqRel);
-}
-
-/// The title's execute returns.
-pub(crate) fn exec_ends() {
-    EXEC_LAST_US.store(epoch_us(), Ordering::Release);
-    EXEC_SINCE_PRESENT.fetch_add(1, Ordering::AcqRel);
-    EXEC_BUSY.fetch_sub(1, Ordering::AcqRel);
-}
-
-/// The title's executes returned since its last present (`crate::front::frame`): a presend waits for the
-/// frame's first execute (presends right after the present held execute 1 at the submission lock).
-pub(crate) static EXEC_SINCE_PRESENT: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-
-/// The title presented.
-pub(crate) fn exec_presented() {
-    EXEC_SINCE_PRESENT.store(0, Ordering::Release);
-}
-
-fn presend_start() {
-    let gap = presend_gap_us();
-    if gap == 0 {
-        return;
-    }
-    if crate::behind::on() {
-        tracing::info!("TEMPO_PRESEND: not with TEMPO_BEHIND; off");
-        return;
-    }
-    let spawned = std::thread::Builder::new()
-        .name("tempo-presend".into())
-        .spawn(move || {
-            frame_thread();
-            crate::front::critical();
-            let Some(host) = host() else { return };
-            let mut last = 0u64;
-            loop {
-                std::thread::sleep(std::time::Duration::from_micros(500));
-                let now = epoch_us();
-                if EXEC_BUSY.load(Ordering::Acquire) != 0
-                    || EXEC_SINCE_PRESENT.load(Ordering::Acquire) == 0
-                {
-                    continue;
-                }
-                let ended = EXEC_LAST_US.load(Ordering::Acquire);
-                if ended == 0 || now < ended + gap || now < last + gap {
-                    continue;
-                }
-                // (Not for the fed heap's copies: its own thread prepares them, and a presend that took them recorded
-                // thousands on this thread and held execute 2 at the submission lock.)
-                if !(crate::shadow::owned_sends_waiting()
-                    || crate::texevents::waiting()
-                    || crate::pieces::waiting())
-                {
-                    continue;
-                }
-                if crate::queue::holding() || crate::queue::batch_pending() {
-                    PRESEND_STATS[2].fetch_add(1, Ordering::Relaxed);
-                    continue;
-                }
-                // Not into a submission under way (the title's present, a compute submission): the next look.
-                match host.submitted.try_lock() {
-                    Ok(guard) => drop(guard),
-                    Err(_) => {
-                        PRESEND_STATS[3].fetch_add(1, Ordering::Relaxed);
-                        continue;
-                    }
-                }
-                let began = std::time::Instant::now();
-                PRESENDING.set(true);
-                host.presend();
-                PRESENDING.set(false);
-                last = epoch_us();
-                PRESEND_STATS[0].fetch_add(1, Ordering::Relaxed);
-                PRESEND_STATS[1].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
-            }
-        });
-    match spawned {
-        Ok(_) => tracing::info!(
-            "TEMPO_PRESEND: a thread makes the submissions' sends after {} ms out of the title's executes",
-            gap as f64 / 1000.0
-        ),
-        Err(e) => tracing::warn!(error = %e, "TEMPO_PRESEND: no thread; off"),
-    }
-}
-
-/// The presend line (with the frame line), over `frames`.
-pub(crate) fn presend_line(frames: f64) {
-    if presend_gap_us() == 0 || frames <= 0.0 {
-        return;
-    }
-    let s: Vec<u64> = PRESEND_STATS
-        .iter()
-        .map(|a| a.swap(0, Ordering::Relaxed))
-        .collect();
-    tracing::info!(
-        "bandaid presend (TEMPO_PRESEND), a frame: {:.2} submissions of no title list, {:.3} ms in all on tempo-presend; \
-         skipped for a queue holding lists {:.2}, for the submission lock held {:.2}",
-        s[0] as f64 / frames,
-        s[1] as f64 / 1000.0 / frames,
-        s[2] as f64 / frames,
-        s[3] as f64 / frames
-    );
 }
 
 /// With [`late`]: waits until `done` says so of the line, looked at each
@@ -7033,7 +6765,6 @@ struct RelayFetch {
 /// [`late_helper`].
 fn relay_worker() {
     frame_thread();
-    crate::front::critical();
     let Some(host) = host() else {
         return;
     };
@@ -10235,7 +9966,6 @@ impl Meter {
             {
                 // bandaid: its lines with the frame line (every five seconds), over the frames since the last.
                 let frames = crate::PAR_FRAMES.swap(0, Ordering::Relaxed) as f64;
-                crate::noteprobe::report(frames);
                 crate::defer::report(frames);
                 crate::native::check::report(frames);
                 crate::draw::hostcalls::report(frames);

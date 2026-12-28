@@ -147,11 +147,6 @@ pub(crate) fn entries(described: Described, out: &mut Vec<u32>) -> Option<u32> {
     } else {
         [(SRV, byte(11)), (UAV, byte(13)), (CBV, byte(15))]
     };
-    crate::noteprobe::read(
-        crate::noteprobe::LAYOUT,
-        layout as usize,
-        24 + 4 * runs.iter().map(|r| r.1 as usize).sum::<usize>(),
-    );
     let mut at = layout + 24;
     out.reserve(runs.iter().map(|r| r.1 as usize).sum());
     for (class, n) in runs {

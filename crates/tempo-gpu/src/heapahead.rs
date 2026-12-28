@@ -3,7 +3,7 @@
 //! needs submissions sent ahead, `crate::host::late`).
 //!
 //! Why: the pass (`crate::draw::State::heap_pass`: 750 slots looked at, 6,700 spans of memory
-//! asked to be brought up to date, 8 to 11 ms) ran inside the first list of a frame that drew
+//! asked to be brought up to date, 8 to 11 ms then and about 1 ms today) ran inside the first list of a frame that drew
 //! with a shader picking buffers by index: on a recording thread of the title's (in one trace:
 //! begun 7.1 ms after the present, 10.7 ms long) or, with `crate::defer`, on a translating
 //! thread (begun at 7.9 ms, 8.4 ms long), and the title's second
@@ -207,7 +207,6 @@ fn started() -> bool {
     }
     let worker = || {
         crate::host::frame_thread();
-        crate::front::critical();
         let ended = std::panic::catch_unwind(serve);
         if ended.is_err() {
             // A submitting thread would stand for the pass for good.
@@ -416,16 +415,6 @@ fn anything_waits() -> bool {
     let st = state();
     // (Under the lock: `st` holds the heap's reference.)
     pass_waits(&st) || views_wait(st.heap)
-}
-
-/// bandaid (`TEMPO_EXEC_BATCH`): whether [`before`] would put lists of ours ahead of `lists` (nothing waited for or
-/// taken).
-pub(crate) fn wants(lists: &[This]) -> bool {
-    anything_waits()
-        && lists
-            .iter()
-            .flat_map(|&l| crate::list::host_lists_of(l))
-            .any(|h| h.used(ASKED))
 }
 
 /// On the thread that submits the title's `lists` (translated, closed), before they are taken: if

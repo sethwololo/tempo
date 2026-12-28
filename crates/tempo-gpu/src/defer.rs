@@ -1,6 +1,6 @@
 //! bandaid, stage 1: a title list's calls are only written down on the
-//! title's thread and translated by threads of ours (`TEMPO_DEFER=1`, off
-//! by default).
+//! title's thread and translated by threads of ours (`TEMPO_DEFER`, on by
+//! default; `0` turns it off).
 //! The same idea runs in the sibling forks (`jaxe-gpu` and `darner-gpu`,
 //! `list\thin.rs`, read for this: a stream of the calls' arguments run
 //! through the list methods there were before, target and depth views
@@ -302,9 +302,6 @@ static LISTS: Mutex<Vec<(usize, Arc<Slot>)>> = Mutex::new(Vec::new());
 pub(crate) struct Slot {
     /// In [`LISTS`].
     listed: std::sync::atomic::AtomicBool,
-    /// bandaid (`TEMPO_PLACE=demand`): the translating thread running the notes now (its number + 1; 0: none, or a
-    /// thread of the title's).
-    pub(crate) runner: AtomicU32,
     pub(crate) phase: AtomicU8,
     /// Written by the list's own thread at each of its calls; another thread takes them where it is about to write a
     /// table their draws read ([`before_table_write`]).
@@ -570,7 +567,6 @@ impl Slot {
         Arc::new(Slot {
             listed: std::sync::atomic::AtomicBool::new(false),
             phase: AtomicU8::new(DIRECT),
-            runner: AtomicU32::new(0),
             // SAFETY: the notes' owner is the one thread that has the list: the title's that records it, then, by its
             // phase, the one that runs them.
             notes: unsafe { Biased::new(Notes::default()) },
@@ -993,30 +989,6 @@ static LOCK_HELD: [[AtomicU64; 4]; 4] = [const { [const { AtomicU64::new(0) }; 4
 thread_local! {
     /// This is a translating thread.
     static XLATE: Cell<bool> = const { Cell::new(false) };
-    /// bandaid (`TEMPO_PLACE=demand`): this translating thread's number + 1 (0: not one).
-    static XLATE_NO: Cell<u32> = const { Cell::new(0) };
-}
-
-/// bandaid (`TEMPO_PLACE=demand`): the translating threads' handles, by number, to raise the one a wait needs.
-static XLATE_HANDLES: Mutex<Vec<isize>> = Mutex::new(Vec::new());
-
-/// bandaid (`TEMPO_PLACE=demand`): an execute waits for `slot`'s list, which a translating thread runs: that thread
-/// alone runs as chain work until the wait ends (`up` false); its handle, to put it back.
-fn demand_raise(slot: &Slot) -> Option<isize> {
-    if !crate::front::demand_on() || crate::front::xlate_fast() {
-        return None;
-    }
-    let n = slot.runner.load(Ordering::Acquire);
-    let h = *XLATE_HANDLES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(n.checked_sub(1)? as usize)?;
-    if h == 0 {
-        return None;
-    }
-    crate::front::waited_thread(h, true, true);
-    crate::front::DEMAND_RAISED[0].fetch_add(1, Ordering::Relaxed);
-    Some(h)
 }
 
 /// `lock`, taken; counted and timed when it was not free at once (a kernel trace had
@@ -1103,21 +1075,6 @@ fn start() {
                 place(&cores);
                 crate::front::translator();
                 XLATE.set(true);
-                XLATE_NO.set(i as u32 + 1);
-                {
-                    #[link(name = "kernel32")]
-                    unsafe extern "system" {
-                        fn OpenThread(access: u32, inherit: i32, id: u32) -> isize;
-                        fn GetCurrentThreadId() -> u32;
-                    }
-                    // THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION. SAFETY: plain calls.
-                    let h = unsafe { OpenThread(0x0060, 0, GetCurrentThreadId()) };
-                    let mut hs = XLATE_HANDLES.lock().unwrap_or_else(|e| e.into_inner());
-                    if hs.len() <= i {
-                        hs.resize(i + 1, 0);
-                    }
-                    hs[i] = h;
-                }
                 crate::parwaits::worker();
                 loop {
                     let (line, work) = pool
@@ -1699,7 +1656,6 @@ pub(crate) fn late_gone(slot: &Slot) {
 
 /// Runs the notes of `list`, whose phase the caller set to [`RUNNING`].
 fn run(list: usize, slot: &Slot) {
-    slot.runner.store(XLATE_NO.get(), Ordering::Release);
     let mut notes = std::mem::take(&mut *slot.notes.own());
     let before = REPLAYING.replace(list);
     let since = std::time::Instant::now();
@@ -1736,7 +1692,6 @@ fn run(list: usize, slot: &Slot) {
             *kept = notes;
         }
     }
-    slot.runner.store(0, Ordering::Release);
     if crate::parwaits::extra() {
         slot.t_end.store(now_us(), Ordering::Relaxed);
     }
@@ -1767,7 +1722,6 @@ pub(crate) fn settle(list: usize, slot: &Slot, why: &'static str, execute: bool)
                 if execute {
                     crate::front::boost(true);
                 }
-                let raised = if execute { demand_raise(slot) } else { None };
                 let mut done = locked(&DONE.0, L_DONE);
                 while slot.phase.load(Ordering::Acquire) == RUNNING {
                     done = DONE
@@ -1777,9 +1731,6 @@ pub(crate) fn settle(list: usize, slot: &Slot, why: &'static str, execute: bool)
                         .0;
                 }
                 drop(done);
-                if let Some(h) = raised {
-                    crate::front::waited_thread(h, false, true);
-                }
                 if execute {
                     crate::front::boost(false);
                 }
@@ -1788,7 +1739,7 @@ pub(crate) fn settle(list: usize, slot: &Slot, why: &'static str, execute: bool)
                 add(C_WAIT_NS, ns);
                 if execute {
                     add(C_EXEC_WAIT_NS, ns);
-                    crate::parwaits::wait_by_thread(crate::parwaits::WAIT_EXEC_XLATE, ns);
+                    crate::parwaits::wait_by_thread(ns);
                     stood_for(slot, ns, true);
                 }
             }
@@ -1817,7 +1768,7 @@ pub(crate) fn settle(list: usize, slot: &Slot, why: &'static str, execute: bool)
                     if execute {
                         let ns = since.elapsed().as_nanos() as u64;
                         add(C_EXEC_WAIT_NS, ns);
-                        crate::parwaits::wait_by_thread(crate::parwaits::WAIT_EXEC_XLATE, ns);
+                        crate::parwaits::wait_by_thread(ns);
                         stood_for(slot, ns, false);
                     }
                     return;
@@ -1906,7 +1857,6 @@ pub(crate) fn settle_helped(lists: &[(usize, &Slot)], i: usize) {
             RUNNING => {
                 let since = std::time::Instant::now();
                 crate::front::boost(true);
-                let raised = demand_raise(slot);
                 let mut waited = false;
                 while slot.phase.load(Ordering::Acquire) == RUNNING {
                     // A later list of the submission that nothing has begun: run here.
@@ -1941,15 +1891,12 @@ pub(crate) fn settle_helped(lists: &[(usize, &Slot)], i: usize) {
                         );
                     }
                 }
-                if let Some(h) = raised {
-                    crate::front::waited_thread(h, false, true);
-                }
                 crate::front::boost(false);
                 let ns = since.elapsed().as_nanos() as u64;
                 add(C_WAITS, 1);
                 add(C_WAIT_NS, ns);
                 add(C_EXEC_WAIT_NS, ns);
-                crate::parwaits::wait_by_thread(crate::parwaits::WAIT_EXEC_XLATE, ns);
+                crate::parwaits::wait_by_thread(ns);
                 stood_for(slot, ns, true);
                 if !waited {
                     add(C_HELP_NO_WAIT, 1);
