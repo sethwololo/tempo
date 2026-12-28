@@ -478,7 +478,7 @@ pub fn cannot_precompile(app: &App) -> Option<&'static str> {
     if let Some(why) = busy(app) {
         return Some(why);
     }
-    if app.textures.running() {
+    if app.textures.running() || app.components.installing() {
         return Some(tr("common.not_while_the_game_the_precompile"));
     }
     let listed = app.cache.as_ref().is_some_and(|c| {

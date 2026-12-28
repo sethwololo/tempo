@@ -44,9 +44,10 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
    `Program Files`: the launcher saves its optional downloads next to itself.
 3. **Open `tempo-launcher.exe`.** If Windows says *"Windows protected your PC"*, click *More info*,
    then *Run anyway* (the program is not signed).
-4. **Install the extras** under *System > Components*: the DirectX 12 Agility SDK, and what your card
-   uses. With an NVIDIA card that is NVIDIA Streamline, which brings DLSS, frame generation and
-   Reflex. With a PlayStation controller, install SDL3 too.
+4. **Install the extras** under *System > Components*, where the launcher marks what your card and
+   your choices use: the DirectX 12 Agility SDK for every card, and with an NVIDIA card NVIDIA
+   Streamline, which brings DLSS, frame generation and Reflex. With a PlayStation controller,
+   install SDL3 too.
 5. **Choose the game**: on the *Play* page, click *Browse…* and pick the game's program in the
    folder of your copy. The launcher tells you if anything is missing.
 6. **Click Play.** The first start prepares the game's shaders, which takes a few minutes, once: the
@@ -90,8 +91,8 @@ touched.
 The launcher says when a new version is out, and *System > Updates* installs it. Your saves,
 profiles and settings are kept.
 
-If the *Play* page then says that DLSS, FSR or XeSS lacks files, install its component again under
-*System > Components*: a new version of tempo may need more of them.
+A new version may need newer components. The *Play* page then says which one and what would run
+without it, and its button installs them all right there.
 
 ### If something goes wrong
 
@@ -213,7 +214,9 @@ HDR, and the numbers measured, are in [docs/notes/hdr.md](docs/notes/hdr.md).
 ### Components
 
 Each is downloaded from its maker when asked, checked against the SHA-256 the launcher pins and its
-Authenticode signature (where its maker signs it), and put in a folder beside `tempo.exe`:
+Authenticode signature (where its maker signs it), and put in a folder beside `tempo.exe`. The files
+already there stay until the new ones are whole and checked, and are then swapped all at once; a
+download cut short goes on from where it stopped:
 
 | Folder | What | Without it |
 | --- | --- | --- |

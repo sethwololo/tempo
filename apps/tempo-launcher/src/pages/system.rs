@@ -108,7 +108,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     }
     let labels: Vec<&str> = shown.iter().map(|t| t.label()).collect();
     let mut at = shown.iter().position(|t| *t == app.system_tab).unwrap_or(0);
-    tabs(ui, &mut at, &labels);
+    let marked = shown.iter().position(|t| *t == Tab::Components);
+    let marked = marked.filter(|_| !app.components.asking().is_empty());
+    tabs(ui, &mut at, &labels, marked);
     app.system_tab = shown[at.min(shown.len() - 1)];
     ui.add_space(12.0);
     // Each under an id of its own, as the launcher's pages are.
