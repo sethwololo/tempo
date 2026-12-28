@@ -609,15 +609,7 @@ impl Host {
         let part = crate::parwaits::part_begin();
         let due = crate::texevents::due();
         let dues = due.len() as u64;
-        if !due.is_empty() && mirror_ahead::on() {
-            // bandaid (`TEMPO_MIRROR_AHEAD=1`): made by the helper, in order after the drain's.
-            for handle in due {
-                mirror_ahead::push(move || {
-                    crate::descriptor::mirror_now(handle);
-                    crate::texevents::tried(handle);
-                });
-            }
-        } else if !due.is_empty() {
+        if !due.is_empty() {
             let began = std::time::Instant::now();
             for handle in due {
                 crate::descriptor::mirror_now(handle);
@@ -632,30 +624,20 @@ impl Host {
         // first: the slots whose released texture no list reads any more.
         for (handle, hosted) in crate::texevents::lingered(finished()) {
             lingered += 1;
-            let unmake = move || {
-                // (A slot shows only a texture that was made.)
-                if let Some(texture) = hosted.made()
-                    && crate::descriptor::unmake_shown(handle, texture)
-                {
-                    crate::slotfree::nulled(
-                        handle,
-                        false,
-                        || "a released texture of the registry".to_string(),
-                        || "by the end of a linger".to_string(),
-                    );
-                    crate::texevents::nulled();
-                }
-            };
-            if mirror_ahead::on() {
-                mirror_ahead::push(unmake);
-            } else {
-                unmake();
+            // (A slot shows only a texture that was made.)
+            if let Some(texture) = hosted.made()
+                && crate::descriptor::unmake_shown(handle, texture)
+            {
+                crate::slotfree::nulled(
+                    handle,
+                    false,
+                    || "a released texture of the registry".to_string(),
+                    || "by the end of a linger".to_string(),
+                );
+                crate::texevents::nulled();
             }
         }
         crate::parwaits::part(crate::parwaits::P_TEX_LINGER, part, lingered);
-        // bandaid (`TEMPO_MIRROR_AHEAD=1`): the slots made on the helper while this thread goes on with the
-        // submission's other sends; joined before anything of the submission reaches a queue (`mirror_ahead::join`).
-        mirror_ahead::start();
     }
 
     /// [`Host::texture_send`]'s drain of what the events queued.
@@ -761,11 +743,7 @@ impl Host {
             }
         }
         for handle in drained.mirrors {
-            if mirror_ahead::on() {
-                mirror_ahead::push(move || crate::descriptor::mirror_now(handle));
-            } else {
-                crate::descriptor::mirror_now(handle);
-            }
+            crate::descriptor::mirror_now(handle);
         }
     }
 

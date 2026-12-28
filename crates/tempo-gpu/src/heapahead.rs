@@ -400,11 +400,7 @@ fn catch_up(heap: usize, asks: &mut Vec<crate::draw::HeapAsk>) -> usize {
 /// What the views the thread here made read (`asks`), asked in a host list of its own, and first, where
 /// `look`, the buffer views the title wrote into `heap` since something last looked, made and asked with
 /// them: the list, closed; none where there is nothing to ask.
-fn late_views(
-    heap: usize,
-    look: bool,
-    mut asks: Vec<crate::draw::HeapAsk>,
-) -> Option<Detached> {
+fn late_views(heap: usize, look: bool, mut asks: Vec<crate::draw::HeapAsk>) -> Option<Detached> {
     let began = Instant::now();
     let views = if look { catch_up(heap, &mut asks) } else { 0 };
     if views == 0 && asks.is_empty() {
@@ -533,9 +529,8 @@ pub(crate) fn before_hosts<'a>(
     let mut st = state();
     // (Views asked for and not begun are made here, sooner than the thread wakes.)
     let looked = |st: &State| number.is_some_and(|number| st.looked >= number);
-    let making = |st: &State| {
-        pass_waits(st) && (st.running || st.asked) || st.early_running && !looked(st)
-    };
+    let making =
+        |st: &State| pass_waits(st) && (st.running || st.asked) || st.early_running && !looked(st);
     if making(&st) {
         let began = Instant::now();
         while making(&st) {

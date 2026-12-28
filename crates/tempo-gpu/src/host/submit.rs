@@ -1120,9 +1120,6 @@ impl Host {
         // what the lists of this submission and later ones use, on the
         // graphics queue ahead of them.
         crate::sparse::send(self);
-        // bandaid (`TEMPO_MIRROR_AHEAD=1`): the texture events' slots are made before any list of this submission
-        // is put on a queue.
-        mirror_ahead::join();
         crate::submitzones::to(crate::submitzones::Place::CardBefore);
         let card = self.card_before(runs, flown);
         if let Some(check) = card.as_ref().and_then(|c| c.check.clone()) {

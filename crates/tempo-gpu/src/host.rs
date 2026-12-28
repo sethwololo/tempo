@@ -1990,117 +1990,6 @@ pub fn on_frame_thread(start: fn()) {
 /// workers, the texture thread, the frame pacer. The layer's other
 /// threads (pipeline compiles, writers, watchers, the window) do not call
 /// it.
-/// bandaid, `TEMPO_MIRROR_AHEAD=1` (off by default): the slots a submission's texture drain makes (in a heavy
-/// scene: 2.4 ms of the submitting thread a frame in burst frames, 0.4 in others) are made on a helper thread
-/// of their own, in the same order, while the submitting thread goes on with the submission's other sends (taken
-/// buffers, the fed heap, tile mappings); the submitting thread waits for them before the submission's card work and
-/// lists go to a queue. Counted: jobs made ahead, the submitting thread's ms waiting for them.
-pub(crate) mod mirror_ahead {
-    use std::sync::{Arc, Condvar, Mutex, OnceLock};
-
-    pub(crate) fn on() -> bool {
-        static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| {
-            let on = tempo_switch::flag!("TEMPO_MIRROR_AHEAD");
-            if on {
-                tracing::info!("submission: the texture drain's slots made on a helper while the submission's other sends go on (TEMPO_MIRROR_AHEAD=1)");
-            }
-            on
-        })
-    }
-
-    struct Job(Box<dyn FnOnce()>);
-    // SAFETY: the work is the drain's slot making, which other threads already do (`crate::slotfree`, `crate::rt`);
-    // its objects (host textures, records) are shared by reference counts and locks.
-    unsafe impl Send for Job {}
-
-    type Done = Arc<(Mutex<bool>, Condvar)>;
-
-    thread_local! {
-        static JOBS: std::cell::RefCell<Vec<Job>> = const { std::cell::RefCell::new(Vec::new()) };
-        static WAIT: std::cell::RefCell<Option<Done>> = const { std::cell::RefCell::new(None) };
-    }
-
-    static LINE: OnceLock<std::sync::mpsc::Sender<(Vec<Job>, Done)>> = OnceLock::new();
-    /// Jobs made ahead, joins that waited, their ns.
-    pub(crate) static N: [std::sync::atomic::AtomicU64; 3] =
-        [const { std::sync::atomic::AtomicU64::new(0) }; 3];
-
-    pub(crate) fn push(f: impl FnOnce() + 'static) {
-        JOBS.with_borrow_mut(|j| j.push(Job(Box::new(f))));
-    }
-
-    /// The jobs pushed so far go to the helper.
-    pub(crate) fn start() {
-        let jobs = JOBS.with_borrow_mut(std::mem::take);
-        if jobs.is_empty() {
-            return;
-        }
-        N[0].fetch_add(jobs.len() as u64, std::sync::atomic::Ordering::Relaxed);
-        let line = LINE.get_or_init(|| {
-            let (tx, rx) = std::sync::mpsc::channel::<(Vec<Job>, Done)>();
-            let _ = std::thread::Builder::new()
-                .name("tempo-mirror-ahead".into())
-                .spawn(move || {
-                    while let Ok((jobs, done)) = rx.recv() {
-                        for job in jobs {
-                            (job.0)();
-                        }
-                        *done.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
-                        done.1.notify_all();
-                    }
-                });
-            tx
-        });
-        let done: Done = Arc::new((Mutex::new(false), Condvar::new()));
-        if let Err(std::sync::mpsc::SendError((jobs, _))) = line.send((jobs, done.clone())) {
-            for job in jobs {
-                (job.0)();
-            }
-            return;
-        }
-        WAIT.with_borrow_mut(|w| *w = Some(done));
-    }
-
-    /// Waits for the jobs started on this thread (none: nothing).
-    pub(crate) fn join() {
-        let Some(done) = WAIT.with_borrow_mut(Option::take) else {
-            return;
-        };
-        let began = std::time::Instant::now();
-        let mut d = done.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut waited = false;
-        while !*d {
-            waited = true;
-            d = done.1.wait(d).unwrap_or_else(|e| e.into_inner());
-        }
-        if waited {
-            N[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            N[2].fetch_add(
-                began.elapsed().as_nanos() as u64,
-                std::sync::atomic::Ordering::Relaxed,
-            );
-        }
-    }
-
-    /// The line, with the frame line.
-    pub(crate) fn report(frames: f64) {
-        if !on() || frames <= 0.0 {
-            return;
-        }
-        let v: Vec<f64> = N
-            .iter()
-            .map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed) as f64)
-            .collect();
-        tracing::info!(
-            "bandaid mirror ahead (TEMPO_MIRROR_AHEAD=1), a frame: {:.1} slot makings on the helper, {:.2} joins that waited, {:.3} ms waited",
-            v[0] / frames,
-            v[1] / frames,
-            v[2] / 1e6 / frames
-        );
-    }
-}
-
 pub(crate) fn frame_thread() {
     // bandaid (`TEMPO_CORES=spill`): of the layer's frame threads only the chain's are bound.
     if (crate::front::spill_on() || crate::front::slow_first()) && !crate::front::chain_named() {
@@ -9990,7 +9879,6 @@ impl Meter {
                 crate::defer::report(frames);
                 crate::native::check::report(frames);
                 crate::draw::hostcalls::report(frames);
-                mirror_ahead::report(frames);
                 crate::parwaits::report(frames);
                 crate::shadow::taken_written_report(frames);
                 // bandaid: the card's memory as the system counts it, with the counters' lines (a played Series X
