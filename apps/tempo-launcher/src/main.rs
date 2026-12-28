@@ -18,6 +18,7 @@ mod pages;
 mod precompiled;
 #[cfg(test)]
 mod samples;
+mod saves;
 mod shortcut;
 mod system;
 mod update;
@@ -228,6 +229,8 @@ pub struct App {
     closing: bool,
     /// The last thing that went wrong outside a page, shown under every page until put away.
     note: Option<String>,
+    /// The first start's steps, in the pages' place until they are done with.
+    welcome: Option<pages::welcome::Welcome>,
 }
 
 impl App {
@@ -244,6 +247,13 @@ impl App {
         }
         app.move_launch_options();
         app.read_language();
+        if let Ok(data) = &app.data {
+            saves::mend_all(data);
+            let said = tempo_core::folders::find(tempo_core::folders::Folder::Data);
+            let moved = said.is_ok_and(|(_, said)| said == tempo_core::folders::Said::Player);
+            let first = pages::welcome::first_start(data, moved, &app.choices);
+            app.welcome = first.then(Default::default);
+        }
         app
     }
 
@@ -285,14 +295,16 @@ impl App {
             system: None,
             closing: false,
             note: None,
+            welcome: None,
         };
         app.reload_profiles();
         app
     }
 
     /// Takes the language of the texts from the `language` option of the chosen title's
-    /// settings file; the launcher's environment wins over it, as for a run, and Windows' own
-    /// language stands where neither names one. True when the language changed.
+    /// settings file, or as it was chosen before any game was; the launcher's environment wins
+    /// over it, as for a run, and Windows' own language stands where none names one. True when
+    /// the language changed.
     fn read_language(&mut self) -> bool {
         let named = |code: String| text::Language::from_code(&code);
         let file = || {
@@ -306,6 +318,7 @@ impl App {
             .ok()
             .and_then(named)
             .or_else(file)
+            .or_else(|| named(self.choices.at_launch.get("language")?.clone()))
             .unwrap_or_else(text::Language::system);
         let changed = language != text::language();
         text::set(language);
@@ -474,10 +487,16 @@ impl App {
                     .font(tempo_theme::bold(21.0))
                     .color(colour::IVORY),
             );
+            if self.welcome.is_some() {
+                pages::welcome::skip(self, ui);
+                return;
+            }
             ui.add_space(40.0);
             ui.spacing_mut().item_spacing.x = 26.0;
+            let waits = !self.components.asking().is_empty();
             for page in Page::BAR {
-                if pages::tab(ui, page.label(), self.page == page, whole.height()) {
+                let marked = waits && page == Page::System;
+                if pages::tab(ui, page.label(), self.page == page, whole.height(), marked) {
                     self.page = page;
                 }
             }
@@ -504,6 +523,12 @@ impl App {
             && pages::link(ui, &said, 14.0).clicked()
         {
             self.open_system(pages::system::Tab::Updates);
+        }
+        if let Some(percent) = self.components.percent() {
+            let said = trf("launcher.main.installing_components_percent", &[&percent]);
+            if fits(ui, &said) && pages::link(ui, &said, 14.0).clicked() {
+                self.open_system(pages::system::Tab::Components);
+            }
         }
         if self.precompile.running() {
             let said = match pages::shaders::progress_now(self) {
@@ -644,6 +669,10 @@ impl App {
     /// What runs beside the window, looked at while it is minimized too: the game may ask to be
     /// started again then.
     fn watch(&mut self, ctx: &egui::Context) {
+        // (what a run finds is asked again)
+        if self.around.files_changed(&self.tempo) {
+            self.system = None;
+        }
         if self.system.is_none() && self.tempo.is_file() {
             self.system = Some(system::check(&self.tempo, ctx));
         }
@@ -663,6 +692,7 @@ impl App {
         self.precompile_ended();
         self.textures.poll();
         pages::updates::poll(self, ctx);
+        pages::components::poll(self, ctx);
         if self.game.running() || self.making() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
@@ -684,13 +714,15 @@ impl App {
             .show_inside(ui, |ui| self.bar(ui));
         if self.page != self.shown {
             self.shown = self.page;
+            self.components.seen();
             if matches!(self.page, Page::Play | Page::Profiles) {
                 self.reload_profiles();
             }
         }
         self.noted(ui);
-        // Play, Settings and Profiles lay the whole body out themselves.
+        // Play, Settings and Profiles lay the whole body out themselves, as the first start does.
         let around = match self.page {
+            _ if self.welcome.is_some() => egui::Margin::ZERO,
             Page::Play | Page::Settings | Page::Profiles if self.data.is_ok() => egui::Margin::ZERO,
             _ => egui::Margin::symmetric(pages::SIDE as i8, 24),
         };
@@ -709,6 +741,10 @@ impl App {
                     egui::ScrollArea::vertical()
                         .auto_shrink(false)
                         .show(ui, |ui| pages::folders::ui(self, ui));
+                    return;
+                }
+                if self.welcome.is_some() {
+                    pages::welcome::ui(self, ui);
                     return;
                 }
                 // Each under an id of its own: how far one was scrolled is not where another opens.
@@ -730,6 +766,7 @@ impl App {
             }
             // Another game's settings file may name another language, and its saves are others.
             if self.choices.game != before.game {
+                self.move_launch_options();
                 self.follow_language(&ctx);
                 self.reload_profiles();
             }

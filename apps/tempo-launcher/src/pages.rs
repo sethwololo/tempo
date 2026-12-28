@@ -4,6 +4,7 @@
 pub mod benchmark;
 pub mod components;
 pub mod folders;
+pub mod import;
 pub mod logs;
 pub mod mods;
 pub mod options;
@@ -15,6 +16,7 @@ pub mod shaders;
 pub mod system;
 pub mod textures;
 pub mod updates;
+pub mod welcome;
 
 use eframe::egui;
 use egui::{RichText, Stroke};
@@ -56,8 +58,9 @@ pub fn title(ui: &mut egui::Ui, text: &str, about: &str) {
 }
 
 /// A page's name in a row of them, `height` high: the one shown in ivory on an amber line, the
-/// others dim until the pointer is on them. True when it was pressed.
-pub fn tab(ui: &mut egui::Ui, label: &str, shown: bool, height: f32) -> bool {
+/// others dim until the pointer is on them. With `marked`, a dot after it: something there waits
+/// for the player. True when it was pressed.
+pub fn tab(ui: &mut egui::Ui, label: &str, shown: bool, height: f32, marked: bool) -> bool {
     // (as wide at either weight, so that choosing one moves none)
     let size = 15.0;
     let plain = egui::FontId::proportional(size);
@@ -85,6 +88,11 @@ pub fn tab(ui: &mut egui::Ui, label: &str, shown: bool, height: f32) -> bool {
         font,
         ink,
     );
+    if marked {
+        // (in the room between two names, so that it moves none)
+        let dot = place.right_center() + egui::vec2(8.0, -6.0);
+        painter.circle_filled(dot, 3.5, colour::AMBER);
+    }
     if shown {
         let line = place.with_min_y(place.bottom() - 2.0);
         painter.rect_filled(line, 0.0, colour::AMBER);
@@ -100,13 +108,13 @@ pub fn tab(ui: &mut egui::Ui, label: &str, shown: bool, height: f32) -> bool {
     tab.clicked()
 }
 
-/// Tabs over a line. `shown` is the index of the one shown. Those the width has no room for
-/// start another row.
-pub fn tabs(ui: &mut egui::Ui, shown: &mut usize, labels: &[&str]) {
+/// Tabs over a line. `shown` is the index of the one shown, `marked` that of one where something
+/// waits for the player. Those the width has no room for start another row.
+pub fn tabs(ui: &mut egui::Ui, shown: &mut usize, labels: &[&str], marked: Option<usize>) {
     let row = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(24.0, 0.0);
         for (i, label) in labels.iter().enumerate() {
-            if tab(ui, label, *shown == i, 38.0) {
+            if tab(ui, label, *shown == i, 38.0, marked == Some(i)) {
                 *shown = i;
             }
         }

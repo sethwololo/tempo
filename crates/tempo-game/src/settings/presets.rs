@@ -12,7 +12,7 @@
 //!
 //! What each console renders with is in docs/notes/presets.md.
 
-use super::{Console, Now, Page, Placed, Setting, placed};
+use super::{Console, Here, Now, Page, Placed, Setting, placed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Preset {
@@ -227,9 +227,14 @@ pub fn governed() -> impl Iterator<Item = &'static Placed> {
     })
 }
 
-/// The preset the options stand at; `None` where they are the player's own.
+/// The preset the options stand at; `None` where they are the player's own. By what is chosen,
+/// whether or not it can run here: a file that is missing makes no choice the player's own.
 pub fn in_use(now: &Now) -> Option<Preset> {
-    Preset::ALL.into_iter().find(|preset| preset.is(now))
+    let chosen = Now {
+        here: Here::default(),
+        ..*now
+    };
+    Preset::ALL.into_iter().find(|preset| preset.is(&chosen))
 }
 
 #[cfg(test)]
@@ -250,6 +255,7 @@ mod tests {
             console: Console::of_choice(text(console.unwrap().setting)),
             ultrawide: false,
             playstation_pad: false,
+            here: Here::default(),
         })
     }
 
@@ -327,6 +333,7 @@ mod tests {
             console: Console::SeriesX,
             ultrawide: false,
             playstation_pad: false,
+            here: Here::default(),
         };
         now.listed(p)
     }

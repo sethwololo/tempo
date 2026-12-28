@@ -404,6 +404,20 @@ pub fn swap(
     Ok(())
 }
 
+/// Puts away what a [`swap`] of `files` that was stopped midway left in `install`: an old file
+/// with none in its place goes back there, and the others beside their names go.
+pub fn settle(files: &[PathBuf], install: &Path) {
+    for file in files {
+        let here = install.join(file);
+        if !here.exists() {
+            let _ = std::fs::rename(beside(&here, OLD), &here);
+        }
+        for left in [NEW, OLD] {
+            let _ = std::fs::remove_file(beside(&here, left));
+        }
+    }
+}
+
 /// Starts the launcher now in `install`, told the version it takes over from.
 pub fn restart(install: &Path, from: Version) -> std::io::Result<()> {
     std::process::Command::new(install.join(LAUNCHER))

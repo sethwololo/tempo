@@ -44,12 +44,14 @@ affiliated with or endorsed by the game's developer or publisher, or by the cons
    `Program Files`: the launcher saves its optional downloads next to itself.
 3. **Open `tempo-launcher.exe`.** If Windows says *"Windows protected your PC"*, click *More info*,
    then *Run anyway* (the program is not signed).
-4. **Install the extras** under *System > Components*: the DirectX 12 Agility SDK, and what your card
-   uses. With an NVIDIA card that is NVIDIA Streamline, which brings DLSS, frame generation and
-   Reflex. With a PlayStation controller, install SDL3 too.
-5. **Choose the game**: on the *Play* page, click *Browse…* and pick the game's program in the
-   folder of your copy. The launcher tells you if anything is missing.
-6. **Click Play.** The first start prepares the game's shaders, which takes a few minutes, once: the
+4. **Follow the first steps** the launcher shows: your language; the game's program, in the folder
+   of your copy (a copy beside tempo's folder is found by itself); your name; your saves, if you
+   played on larp, Darner, VODKA or another project like them; and the components that suit your
+   PC. Those are the DirectX 12 Agility SDK and your card's own: with an NVIDIA RTX card, NVIDIA
+   Streamline, which brings DLSS, frame generation and Reflex. With a PlayStation controller
+   connected, SDL3 too. Every step can be skipped: *Play*, *Profiles* and *System > Components*,
+   where the launcher marks what your card and your choices use, have the same later.
+5. **Click Play.** The first start prepares the game's shaders, which takes a few minutes, once: the
    start screen shows how far it is. Later starts are quick.
 
 <p align="center">
@@ -90,8 +92,8 @@ touched.
 The launcher says when a new version is out, and *System > Updates* installs it. Your saves,
 profiles and settings are kept.
 
-If the *Play* page then says that DLSS, FSR or XeSS lacks files, install its component again under
-*System > Components*: a new version of tempo may need more of them.
+A new version may need newer components. The *Play* page then says which one and what would run
+without it, and its button installs them all right there.
 
 ### If something goes wrong
 
@@ -124,7 +126,10 @@ The rest of this page is for those who want to know more: [the launcher](#the-la
   this computer asks for, and why; *Changed* lists every option away from its default.
 - **Profiles**: the players, each with its own gamertag and saves: the one the game opens with,
   made, renamed (the first, `Player`, too) and removed, its saves kept so it can come back or
-  deleted with it. With more than one, a switch has the launcher ask who plays at each Play.
+  deleted with it. With more than one, a switch has the launcher ask who plays at each Play. A
+  profile can be given the saves of another project (larp, Darner, VODKA and others made from
+  them): they are copied, the project's own stay as they are, and the ones the profile had are
+  kept in `save-backups`, beside the title's `saves`, in a folder named by the date.
 - **Mods**: the mods folder and the native mods in it, each with its switch (below).
 - **Benchmark**: about five minutes in which a camera flies through a few scenes of the game with
   your settings, no key pressed and no save touched, its figures over the picture as it goes, and
@@ -213,7 +218,9 @@ HDR, and the numbers measured, are in [docs/notes/hdr.md](docs/notes/hdr.md).
 ### Components
 
 Each is downloaded from its maker when asked, checked against the SHA-256 the launcher pins and its
-Authenticode signature (where its maker signs it), and put in a folder beside `tempo.exe`:
+Authenticode signature (where its maker signs it), and put in a folder beside `tempo.exe`. The files
+already there stay until the new ones are whole and checked, and are then swapped all at once; a
+download cut short goes on from where it stopped:
 
 | Folder | What | Without it |
 | --- | --- | --- |

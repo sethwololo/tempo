@@ -1,6 +1,8 @@
 //! Play: whether the game can start, said large, with the button that starts it; beside it the
-//! presets and the few options changed most often, the same rows Settings has; and along the
-//! foot the game, its shaders and the mods, each with the way to it. The game's build is checked
+//! presets and the few options changed most often, the same rows Settings has; along the foot the
+//! game, its shaders and the mods, each with the way to it; and over it all, where a component
+//! needs an update or a choice waits for one, the card that says so and installs it
+//! ([`super::components::notice`]). The game's build is checked
 //! against the builds the layer knows (`tempo_game::KNOWN_BUILDS`) as soon as it is chosen.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +10,6 @@ use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
 use egui::{FontId, Rect, RichText, Stroke, pos2, vec2};
-use tempo_core::vendor;
 use tempo_theme::text::{tr, trf};
 use tempo_theme::{bold, colour, semibold};
 
@@ -16,7 +17,6 @@ use super::options::{self, Look, Options, Pick, choice, option};
 use super::settings::row_link;
 use super::{SIDE, link, presets, prose};
 use crate::App;
-use crate::components;
 use crate::jobs::{self, Launch, State};
 
 /// The options beside the button, those of them that are listed as the others stand.
@@ -93,6 +93,16 @@ fn check(game: &Path, ctx: &egui::Context) -> Check {
     }
 }
 
+/// The build of the game chosen: its label, or what keeps it from being known; nothing until its
+/// check, started here where it was not, has ended.
+pub fn build(app: &mut App, ctx: &egui::Context) -> Option<Result<String, String>> {
+    let game = app.choices.game.clone().filter(|game| game.is_file())?;
+    if app.play.check.as_ref().is_none_or(|c| c.game != game) {
+        app.play.check = Some(check(&game, ctx));
+    }
+    app.play.check.as_ref()?.build.get().cloned()
+}
+
 fn known() -> String {
     let labels: Vec<&str> = tempo_game::KNOWN_BUILDS.iter().map(|b| b.label).collect();
     labels.join(", ")
@@ -106,13 +116,9 @@ const OVER: f32 = 16.0;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let all = ui.max_rect();
-    if let Some(game) = app.choices.game.clone()
-        && game.is_file()
-        && app.play.check.as_ref().is_none_or(|c| c.game != game)
-    {
-        app.play.check = Some(check(&game, ui.ctx()));
-    }
+    build(app, ui.ctx());
     let above = all.with_max_y(all.bottom() - FACTS);
+    let above = above.with_min_y(notice(app, ui, above));
     let options = Options::read(app);
     let right = pos2(all.right() - SIDE, above.top());
     let quick = Rect::from_min_max(
@@ -133,6 +139,21 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     facts(app, ui, all.with_min_y(above.bottom()));
     if app.play.asking {
         asking(app, ui.ctx());
+    }
+}
+
+/// What the components ask of the player, across the head of `place`; where what is under it
+/// starts. The game has the page to itself while it runs.
+fn notice(app: &mut App, ui: &mut egui::Ui, place: Rect) -> f32 {
+    if app.game.running() {
+        return place.top();
+    }
+    let place = place.shrink2(vec2(SIDE, OVER));
+    let builder = egui::UiBuilder::new().max_rect(place).id_salt("components");
+    let said = ui.scope_builder(builder, |ui| super::components::notice(app, ui, true));
+    match said.inner {
+        true => said.response.rect.bottom(),
+        false => place.top() - OVER,
     }
 }
 
@@ -168,6 +189,7 @@ fn run(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>) {
     let running = app.game.running();
     let compiling = app.precompile.running() && !running;
     let packing = app.textures.running() && !running;
+    let installing = app.components.installing();
     let headline = if running {
         tr("launcher.main.the_game_is_running")
     } else if !app.tempo.is_file() {
@@ -178,6 +200,8 @@ fn run(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>) {
         tr("launcher.textures.packing")
     } else if app.updates.running() {
         tr("launcher.play.updating_tempo")
+    } else if installing {
+        tr("launcher.play.installing_components")
     } else if game.is_none() {
         tr("launcher.play.choose_the_game_to_play")
     } else if !there {
@@ -205,7 +229,7 @@ fn run(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>) {
         });
     } else if !app.tempo.is_file() {
         prose(ui, &app.tempo.display().to_string(), 15.0, colour::DIM);
-    } else if compiling || packing || app.updates.running() {
+    } else if compiling || packing || app.updates.running() || installing {
         prose(
             ui,
             tr("launcher.play.play_comes_back_when_it_ends"),
@@ -362,7 +386,10 @@ fn progress(app: &mut App, ui: &mut egui::Ui, packing: bool) {
 
 /// The button: it starts the game, stops it, or chooses it where none is.
 fn button(app: &mut App, ui: &mut egui::Ui, there: bool, running: bool) {
-    let busy = app.making() || app.updates.running() || !app.tempo.is_file();
+    let busy = app.making()
+        || app.updates.running()
+        || app.components.installing()
+        || !app.tempo.is_file();
     let (text, fill, ink, line) = if running {
         let stop = tr("common.stop");
         (stop, colour::RAISED, colour::IVORY, colour::LINE_STRONG)
@@ -456,7 +483,7 @@ pub fn start(app: &mut App, ctx: &egui::Context) {
 }
 
 /// Asks for the game's executable.
-fn browse(app: &mut App) {
+pub fn browse(app: &mut App) {
     let mut dialog = rfd::FileDialog::new()
         .set_title(tr("launcher.play.the_games_executable"))
         .add_filter(tr("launcher.play.program"), &["exe"]);
@@ -509,11 +536,12 @@ fn notes(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>, next: bool) {
             }
         }
     }
-    let tempo_dir = app.tempo.parent();
-    if let Some(name) = o.zip(tempo_dir).and_then(|(o, dir)| without_files(o, dir)) {
-        let said = trf("launcher.play.files_of_the_choice_are_missing", &[&name]);
-        let to = tr("launcher.system.components");
-        if note(ui, &said, colour::AMBER, Some(to)) {
+    let suits = app.components.recommended_and_missing();
+    if !suits.is_empty() && !app.components.installing() {
+        let names = super::components::labels(&suits);
+        let said = trf("launcher.play.recommended_and_missing", &[&names]);
+        let see = Some(tr("launcher.components.see_them"));
+        if note(ui, &said, colour::DIM, see) {
             app.open_system(super::system::Tab::Components);
         }
     }
@@ -532,26 +560,6 @@ fn notes(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>, next: bool) {
         let said = tr("launcher.play.no_microsoftgame_config_beside_it_the");
         note(ui, said, colour::TEXT, None);
     }
-}
-
-/// The upscaler or the frame generator chosen whose files are not all there: the game would run
-/// without it and say so in its log alone. So it is after an update that needs a file more.
-fn without_files(o: &Options, tempo_dir: &Path) -> Option<&'static str> {
-    let at = |key: &str| o.with_now(|now| now.choice(option(key)));
-    let generator = match at("frame_generation") {
-        "off" => "",
-        _ => at("frame_generator"),
-    };
-    let kept = [
-        ("dlss", "DLSS", vendor::STREAMLINE),
-        ("fsr", "FSR", vendor::FSR),
-        ("xess", "XeSS", vendor::XESS),
-    ];
-    let chosen = |id: &str| !o.safe_mode() && (at("upscaler") == id || generator == id);
-    let mut lacking = kept
-        .into_iter()
-        .filter(|(id, _, folder)| chosen(id) && !components::whole(*folder, tempo_dir));
-    lacking.next().map(|(_, name, _)| name)
 }
 
 /// The presets, the options changed most often, and the way to the others: in `room` points at

@@ -12,11 +12,13 @@
 
 pub mod advice;
 pub mod file;
+mod here;
 mod layout;
 mod own;
 pub mod presets;
 mod shown;
 
+pub use here::{Here, Said};
 pub use layout::{Need, Now, Page, Placed, SECTIONS, Section, laid_out, placed};
 pub use own::{Console, from_the_display, title_own};
 pub use shown::{Control, capital, choice_id, number, shown, shown_in};
@@ -687,7 +689,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "upscaler",
         label: "Upscaler",
-        about: "Renders smaller and rebuilds the picture at the output's size. Any but the game's brings up quality and frame generation; DLSS also its model and Ray Reconstruction. XeSS is installed on the System page. DLSS on an AMD or Intel card becomes FSR.",
+        about: "Renders smaller and rebuilds the picture at the output's size. Any but the game's brings up quality and frame generation; DLSS also its model and Ray Reconstruction.",
         target: Target::Upscaler,
         choices: &[
             c("the game's", 0.0),
@@ -1023,7 +1025,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "frame_generator",
         label: "Generator",
-        about: "Auto is DLSS on an RTX 40 or 50 and FSR on the others. MVFG is tempo's own, for any card. XeSS is installed on the System page and taken at the next start.",
+        about: "Auto is DLSS on an RTX 40 or 50 and FSR on the others. MVFG is tempo's own, for any card. XeSS is taken at the next start.",
         target: Target::FrameGenerator,
         choices: &[
             c("auto", 0.0),

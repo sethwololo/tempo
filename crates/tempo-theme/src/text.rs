@@ -168,7 +168,7 @@ impl Language {
     }
 
     /// The text of `id` in the language, where its file has one.
-    fn text(self, id: &str) -> Option<&'static str> {
+    pub fn text(self, id: &str) -> Option<&'static str> {
         self.table().get(id).map(String::as_str)
     }
 }

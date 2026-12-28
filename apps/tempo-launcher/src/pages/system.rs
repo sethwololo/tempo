@@ -108,7 +108,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     }
     let labels: Vec<&str> = shown.iter().map(|t| t.label()).collect();
     let mut at = shown.iter().position(|t| *t == app.system_tab).unwrap_or(0);
-    tabs(ui, &mut at, &labels);
+    let marked = shown.iter().position(|t| *t == Tab::Components);
+    let marked = marked.filter(|_| !app.components.asking().is_empty());
+    tabs(ui, &mut at, &labels, marked);
     app.system_tab = shown[at.min(shown.len() - 1)];
     ui.add_space(12.0);
     // Each under an id of its own, as the launcher's pages are.
@@ -276,6 +278,16 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         caption(ui, tr("launcher.system.desktop_shortcut"));
         ui.add_space(8.0);
         shortcut(app, ui);
+    });
+    ui.add_space(16.0);
+    card(ui, |ui| {
+        caption(ui, tr("launcher.system.first_steps"));
+        ui.add_space(4.0);
+        dim(ui, tr("launcher.system.first_steps_about"));
+        ui.add_space(8.0);
+        if ui.button(tr("launcher.system.first_steps_again")).clicked() {
+            super::welcome::again(app);
+        }
     });
 }
 

@@ -403,30 +403,34 @@ fn set_capture(hwnd: *mut c_void, capture: bool) {
 /// A click or the wheel over the window while the settings menu or the
 /// profile picker is open: given to the one it lands on (the click's
 /// place as fractions of the client area, which the output fills). True
-/// if it was the menu's or the picker's.
+/// if it was the menu's or the picker's. The menu is told where the mouse goes too, and the
+/// message goes on.
 pub(super) fn dialog_mouse(hwnd: *mut c_void, message: u32, wparam: usize, lparam: isize) -> bool {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{self as wm, GetClientRect};
 
+    let place = || {
+        let mut client = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // SAFETY: a window handle the message came with and a rectangle to fill.
+        let known = unsafe { GetClientRect(hwnd, &mut client) } != 0;
+        let x = f32::from(lparam as u16 as i16);
+        let y = f32::from((lparam >> 16) as u16 as i16);
+        (known && client.right > 0 && client.bottom > 0)
+            .then(|| (x / client.right as f32, y / client.bottom as f32))
+    };
     match message {
-        wm::WM_LBUTTONDOWN => {
-            let mut client = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            // SAFETY: a window handle the message came with and a rectangle to fill.
-            if unsafe { GetClientRect(hwnd, &mut client) } == 0
-                || client.right <= 0
-                || client.bottom <= 0
-            {
-                return false;
+        wm::WM_LBUTTONDOWN => place()
+            .is_some_and(|(fx, fy)| crate::picker::click(fx, fy) || crate::settings::click(fx, fy)),
+        wm::WM_MOUSEMOVE => {
+            if let Some((fx, fy)) = place() {
+                crate::settings::hover(fx, fy);
             }
-            let x = f32::from(lparam as u16 as i16);
-            let y = f32::from((lparam >> 16) as u16 as i16);
-            let (fx, fy) = (x / client.right as f32, y / client.bottom as f32);
-            crate::picker::click(fx, fy) || crate::settings::click(fx, fy)
+            false
         }
         wm::WM_LBUTTONUP | wm::WM_LBUTTONDBLCLK => true,
         wm::WM_MOUSEWHEEL => {
