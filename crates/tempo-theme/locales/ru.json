@@ -275,6 +275,7 @@
   "launcher.play.compile_now": "Компилировать",
   "launcher.play.compiling_shaders": "Компиляция шейдеров",
   "launcher.play.ends_the_game_at_once_as": "Немедленно завершает игру, как при сбое.",
+  "launcher.play.files_of_the_choice_are_missing": "Выбран {0}, но нужные ему файлы не установлены: игра будет работать без него.",
   "launcher.play.game": "Игра",
   "launcher.play.it_is_the_program_in_the": "Это программа (.exe) в папке игры.",
   "launcher.play.no_game_chosen": "Игра не выбрана",

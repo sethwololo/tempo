@@ -275,6 +275,7 @@
   "launcher.play.compile_now": "立即编译",
   "launcher.play.compiling_shaders": "正在编译着色器",
   "launcher.play.ends_the_game_at_once_as": "立即结束游戏，效果如同崩溃。",
+  "launcher.play.files_of_the_choice_are_missing": "已选择 {0}，但缺少它所需的文件：游戏将在没有它的情况下运行。",
   "launcher.play.game": "游戏",
   "launcher.play.it_is_the_program_in_the": "即游戏文件夹中的程序（.exe）。",
   "launcher.play.no_game_chosen": "未选择游戏",

@@ -273,6 +273,18 @@ pub fn found(c: &Component, dir: &Path) -> Found {
     }
 }
 
+/// Whether every file of the component kept in `folder` is there for the `tempo.exe` in `tempo_dir`,
+/// whatever its version: without one of them the runtime does without the whole.
+pub fn whole(folder: vendor::Folder, tempo_dir: &Path) -> bool {
+    let named = folder.variable.and_then(std::env::var_os);
+    let dir = match named.filter(|v| !v.is_empty()) {
+        Some(named) => named.into(),
+        None => folder.beside(tempo_dir),
+    };
+    let mut kept = ALL.iter().filter(|c| c.folder == folder);
+    kept.all(|c| c.files.iter().all(|f| dir.join(f.name).is_file()))
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -589,5 +601,22 @@ mod tests {
         );
         remove(&c, &dir).unwrap();
         assert!(!dir.exists());
+    }
+
+    /// The folder an older version's files are in, which has none of what a new one needs beside.
+    #[test]
+    fn a_component_is_whole_with_every_file_there_alone() {
+        let dir = std::env::temp_dir().join(format!("tempo-launcher-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let streamline = vendor::STREAMLINE.beside(&dir);
+        std::fs::create_dir_all(&streamline).unwrap();
+        let c = ALL.iter().find(|c| c.folder == vendor::STREAMLINE).unwrap();
+        for f in c.files {
+            assert!(!whole(vendor::STREAMLINE, &dir), "without {}", f.name);
+            std::fs::write(streamline.join(f.name), b"").unwrap();
+        }
+        assert!(whole(vendor::STREAMLINE, &dir));
+        assert!(!whole(vendor::XESS, &dir));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

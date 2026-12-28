@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
 use egui::{FontId, Rect, RichText, Stroke, pos2, vec2};
+use tempo_core::vendor;
 use tempo_theme::text::{tr, trf};
 use tempo_theme::{bold, colour, semibold};
 
@@ -15,6 +16,7 @@ use super::options::{self, Look, Options, Pick, choice, option};
 use super::settings::row_link;
 use super::{SIDE, link, presets, prose};
 use crate::App;
+use crate::components;
 use crate::jobs::{self, Launch, State};
 
 /// The options beside the button, those of them that are listed as the others stand.
@@ -496,6 +498,14 @@ fn notes(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>, next: bool) {
             }
         }
     }
+    let tempo_dir = app.tempo.parent();
+    if let Some(name) = o.zip(tempo_dir).and_then(|(o, dir)| without_files(o, dir)) {
+        let said = trf("launcher.play.files_of_the_choice_are_missing", &[&name]);
+        let to = tr("launcher.system.components");
+        if note(ui, &said, colour::AMBER, Some(to)) {
+            app.open_system(super::system::Tab::Components);
+        }
+    }
     if super::system::has_problems(app) {
         let said = tr("launcher.play.this_computer_lacks_something_tempo_asks");
         if note(ui, said, colour::ERROR, Some(tr("launcher.play.see_what"))) {
@@ -511,6 +521,26 @@ fn notes(app: &mut App, ui: &mut egui::Ui, o: Option<&Options>, next: bool) {
         let said = tr("launcher.play.no_microsoftgame_config_beside_it_the");
         note(ui, said, colour::TEXT, None);
     }
+}
+
+/// The upscaler or the frame generator chosen whose files are not all there: the game would run
+/// without it and say so in its log alone. So it is after an update that needs a file more.
+fn without_files(o: &Options, tempo_dir: &Path) -> Option<&'static str> {
+    let at = |key: &str| o.with_now(|now| now.choice(option(key)));
+    let generator = match at("frame_generation") {
+        "off" => "",
+        _ => at("frame_generator"),
+    };
+    let kept = [
+        ("dlss", "DLSS", vendor::STREAMLINE),
+        ("fsr", "FSR", vendor::FSR),
+        ("xess", "XeSS", vendor::XESS),
+    ];
+    let chosen = |id: &str| !o.safe_mode() && (at("upscaler") == id || generator == id);
+    let mut lacking = kept
+        .into_iter()
+        .filter(|(id, _, folder)| chosen(id) && !components::whole(*folder, tempo_dir));
+    lacking.next().map(|(_, name, _)| name)
 }
 
 /// The presets, the options changed most often, and the way to the others: in `room` points at

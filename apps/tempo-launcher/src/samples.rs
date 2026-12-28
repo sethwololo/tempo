@@ -51,6 +51,14 @@ impl Window {
         std::fs::write(game.with_file_name("MicrosoftGame.config"), manifest).unwrap();
         let tempo = data.join("tempo.exe");
         std::fs::write(&tempo, "tempo").unwrap();
+        // Every vendor's files by their names, so Play does not say an upscaler lacks them.
+        for c in &crate::components::ALL {
+            let folder = c.folder.beside(&data);
+            std::fs::create_dir_all(&folder).unwrap();
+            for f in c.files {
+                std::fs::write(folder.join(f.name), "").unwrap();
+            }
+        }
         let mut app = App::at(Ok(data.clone()), Some(data.join("cache")), tempo);
         app.choices.game = Some(game.clone());
         app.choices.check_updates = false;
@@ -538,6 +546,16 @@ fn benchmark_samples() {
     w.picture("least-benchmark");
 }
 
+/// An upscaler chosen whose folder an older version filled: Play says so, and shows the way.
+#[test]
+#[ignore = "writes pictures to look at"]
+fn play_says_what_the_choice_lacks() {
+    let mut w = Window::new("lacks", CHANGED);
+    let streamline = tempo_core::vendor::STREAMLINE.beside(&w.data);
+    std::fs::remove_file(streamline.join("sl.dlss.dll")).unwrap();
+    w.picture("play-files-missing");
+}
+
 /// The benchmark's page alone, as [`launcher_samples`] writes it.
 #[test]
 #[ignore = "writes pictures to look at"]
@@ -826,11 +844,15 @@ fn readme_pictures() {
     precompiled::save(&w.data, &made).unwrap();
     w.app.cache = Some(cache);
 
+    // Play as tempo starts, at its own preset; the pages after it with a few options changed.
+    let file = w.app.title_folder().unwrap().join("settings.ini");
+    std::fs::write(&file, "[display]\nframe_rate = 60\n[launch]\nmods = on\n").unwrap();
     w.picture("readme-play");
+    std::fs::write(&file, &settings).unwrap();
     w.app.page = Page::Settings;
     w.rest();
-    w.press(settings_page(1));
-    w.point(pos2(320.0, 104.0));
+    w.press(settings_page(0));
+    w.point(pos2(320.0, 272.0));
     w.picture("readme-settings");
     w.app.page = Page::Profiles;
     w.picture("readme-profiles");

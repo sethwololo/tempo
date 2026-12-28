@@ -275,6 +275,7 @@
   "launcher.play.compile_now": "今すぐコンパイル",
   "launcher.play.compiling_shaders": "シェーダーをコンパイル中",
   "launcher.play.ends_the_game_at_once_as": "クラッシュと同じように、ゲームをただちに終了します。",
+  "launcher.play.files_of_the_choice_are_missing": "{0} が選ばれていますが、必要なファイルの一部がインストールされていません。このままではゲームは {0} なしで動きます。",
   "launcher.play.game": "ゲーム",
   "launcher.play.it_is_the_program_in_the": "ゲームのフォルダーにあるプログラム（.exe）です。",
   "launcher.play.no_game_chosen": "ゲームが選択されていません",

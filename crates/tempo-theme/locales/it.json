@@ -275,6 +275,7 @@
   "launcher.play.compile_now": "Compila ora",
   "launcher.play.compiling_shaders": "Compilazione degli shader",
   "launcher.play.ends_the_game_at_once_as": "Termina subito il gioco, come farebbe un crash.",
+  "launcher.play.files_of_the_choice_are_missing": "{0} è selezionato, ma mancano dei file di cui ha bisogno: il gioco funzionerebbe senza.",
   "launcher.play.game": "Gioco",
   "launcher.play.it_is_the_program_in_the": "È il programma (.exe) nella cartella del gioco.",
   "launcher.play.no_game_chosen": "Nessun gioco scelto",
