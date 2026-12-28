@@ -627,7 +627,7 @@ impl Hosted {
     /// For a loaded handle's texture of `shape` (`crate::mips`): as
     /// [`Hosted::for_handle`], resting in the shader-read and copy-source
     /// states together, which a view and a copy out of it both read with
-    /// no move (`crate::mips::level_image`).
+    /// no move (`crate::mips::memory_start`).
     pub(crate) fn for_loaded(shape: &Shape) -> Option<Arc<Hosted>> {
         let mut hosted = Hosted::make(shape, MIP_HANDLE)?;
         hosted.rest = D3D12_RESOURCE_STATES(SHADER_READ.0 | D3D12_RESOURCE_STATE_COPY_SOURCE.0);

@@ -300,7 +300,7 @@ Every one of these is part of the shader cache's key.
 | `TEMPO_JOB_LOOK=0` / `=1` | One of the title's job workers that finds no job sleeps at once, or looks on for `TEMPO_JOB_LOOK_US` (30) microseconds first, `TEMPO_JOB_LOOK_MOST` (all) of them at the same time (`apps/tempo/src/jobs.rs`). Unset, it looks on where the process has 12 logical processors or more: the mean frame is shorter with 12 and 16 of them (0.33 and 0.49 ms) and longer with 8 (0.82 ms). |
 | `TEMPO_PATCH_WAITS=1` | A console wait another thread replaced while this one ran it goes on into the replacement. |
 | `TEMPO_AUDIO_SLOTS=0` | On by default: a frame whose audio commands the mixer has not taken yet does not wait for it, they are kept and run in their turn (`apps/tempo/src/audio_slots.rs`, `docs/notes/audio-slots.md`). |
-| `TEMPO_MIP_FRAME_US=N` | The most microseconds of a frame the title's pending mip jobs take before the next is put off to the next frame, 3000 by default; `0` runs them all at once, as the title does (`residency_update` in `apps/tempo/src/mips.rs`, `docs/notes/mip-jobs.md`). |
+| `TEMPO_MIP_FRAME_US=N` | The most microseconds of a frame the title's pending mip jobs take before the next is put off to the next frame, 3000 by default; `0` runs them all at once, as the title does (`run_job` in `apps/tempo/src/mips/streaming.rs`, `docs/notes/mip-jobs.md`). |
 
 ### Sound
 

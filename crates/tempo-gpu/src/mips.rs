@@ -1,13 +1,13 @@
 //! Streamed mip levels held on the card only, under handles.
 //!
-//! The title's mip streaming kept the address of a range of its memory in a
-//! texture's memory field (+0x18) and in a job entry, read the levels' bytes
-//! into that range and made its views at the address. Its functions that did
-//! so are replaced whole (`apps/tempo` `mips.rs`) and ask this module for a
-//! handle where they asked the pager for a range: the levels' bytes pass
-//! through a buffer of this module's for the time of their read, are detiled
-//! into upload memory and copied into a host texture, and the title's views
-//! of the texture are host views of the handle's texture.
+//! The title's mip streaming keeps the address of a range of its memory in a
+//! texture's memory field (+0x18) and in a job entry, reads the levels' bytes
+//! into that range and makes its views at the address. Its allocators' place
+//! is taken (`apps/tempo` `mips.rs`), and what they answer is a handle of
+//! this module's: the levels' bytes pass through a buffer of this module's
+//! for the time of their read, are detiled into upload memory and copied into
+//! a host texture, and the title's views of the texture are host views of the
+//! handle's texture.
 //!
 //! A mip handle is one range of the title's: a level set the title loads whole
 //! into a range of its own ([`Kind::Whole`]: one handle per load), or a
@@ -18,9 +18,10 @@
 //! to a handle.
 //!
 //! Every function here may be called on any thread and takes no lock of the
-//! title's; none calls into the title. The title's mip functions call them
-//! on the stream tick's thread under `g_tex_mip_lock`, the view writers on
-//! whatever thread makes or views a texture.
+//! title's; none calls into the title. The hooks of `apps/tempo` `mips.rs` call
+//! them, those of mip streaming under the title's lock over it, the device's
+//! method for a placed view ([`view_of`]) on whatever thread makes or views a
+//! texture.
 //!
 //! **Handles.** Bit 62 ([`HANDLE`]), a generation of 16 bits and an index of
 //! 24 bits (bits 24-39 and 0-23); the bits between are 0, as a view's
@@ -129,8 +130,8 @@
 //! the kept one goes back to the shown side), the change takes that
 //! texture as a user: no buffer, no read, no detiling, no upload, no card
 //! copy, and it is complete when it is [`issued`] (in its turn among the
-//! handle's changes, as a drop in place is). The front end asks
-//! ([`wants_reads`]) and makes no storage read for such a change; the
+//! handle's changes, as a drop in place is). The hook at the title's reads
+//! asks ([`wants_reads`]) and makes none for such a change; the
 //! job's stamp, lists and the pool's count stay the title's. Not found, the
 //! change is as before.
 //!
@@ -174,8 +175,8 @@
 //! counts as before.
 //!
 //! **Loaded handles.** A third kind beside the two above: a loaded
-//! texture's (one whose place constructor is `tex_init_loaded_q`, replaced
-//! whole in the front end), from its place to its release. Its bytes come
+//! texture's (one that comes inside a resource), from its place to its
+//! release. Its bytes come
 //! with its resource's physical chunk, read into the arena before the place,
 //! so the handle is handed out with them ([`hand_out_loaded`]): they are
 //! detiled there, on the placing thread, by the full layout of the
@@ -187,21 +188,22 @@
 //! both read it there with no move.
 //!
 //! The handle lives while the texture's memory field or a resource object
-//! of the layer's names it: the field by the front end's word
-//! ([`field_names`]: once `tex_create_d3d_resource` returned, and at the
-//! replaced `tex_release`), an object from its making at the handle
+//! of the layer's names it: the field by the word of the hooks
+//! ([`field_names`]: once the title has made the texture's resource, and at
+//! its release), an object from its making at the handle
 //! ([`object_asked`], `crate::resource` `at_handle`: its texture is the
 //! handle's, which a list moves for a use its resting state does not hold
 //! and back before it closes, `HostList::own_use`) to its last Release
 //! ([`object_gone`]). One that nothing names when the field is first said
 //! is released there, counted.
 //!
-//! A CPU reader's image of a level ([`level_image`]) is made when it
-//! asks, since which textures are read is known only then: from the
-//! upload memory while the upload has not gone to the queue, else by a copy
-//! on the card into a read-back buffer that the asking thread waits for. A
-//! texture with an object is refused there (said): its state between lists
-//! is the title's lists' to change.
+//! The title's CPU readers of a loaded texture get its bytes as they were
+//! placed ([`memory_start`]), made from plain images of its levels
+//! ([`level_images`]) when one asks, since which textures are read is known
+//! only then: from the upload memory while the upload has not gone to the
+//! queue, else by a copy on the card into a read-back buffer that the asking
+//! thread waits for. A texture with an object is refused there (said): its
+//! state between lists is the title's lists' to change.
 //!
 //! The arena pages that hold nothing but loaded textures' bytes are given
 //! up at the end of the place ([`placed_pages`], `crate::streamed::placed`):
@@ -301,9 +303,9 @@ pub struct Range {
     pub texinfo: usize,
     /// The class's key (the class table entry's first qword).
     pub class: u64,
-    /// The console description of the class's full texture, as the title's
-    /// `tex_desc_to_d3d_desc_thunk(class + 8, bind 8, allow_swizzle 1)`
-    /// writes it and as the title's views of the texture carry it.
+    /// The console description of a texture with all the class's levels, as
+    /// the title's own function writes it and its views of the texture carry
+    /// it.
     pub desc: [u32; 14],
     /// The first title level (of `desc`'s levels) the range will hold when
     /// its reads have landed.
@@ -316,11 +318,11 @@ pub struct Range {
     /// A whole range whose bytes are the image of the description shifted
     /// to start at `first` (width and height halved `first` times, `first`
     /// levels fewer), not a prefix of the full description's image: the
-    /// title's cube view of a whole range (`desc_rewrite_texture_srv_mip_range`
-    /// 0x144ECC6C6), whose faces lie one such image apart.
+    /// title's cube view of a whole range ([`shifted_by`]), whose faces lie
+    /// one such image apart.
     pub shifted: bool,
     /// What names its content but the first level ([`Name`]); none where
-    /// the front end found no file record for the texinfo.
+    /// the title has no file record for the texinfo.
     pub content: Option<Content>,
 }
 
@@ -911,10 +913,10 @@ pub fn set_levels(handle: u64, first: u32) {
     });
 }
 
-/// Whether the front end makes the storage reads of the handle's open
-/// change: not for one whose texture was found in the store (but with
-/// [`kept_check`], which reads it to compare). A handle not known reads, as
-/// before ([`read_into`] counts it).
+/// Whether the storage reads of the handle's open change are made: not for
+/// one whose texture was found in the store (but with [`kept_check`], which
+/// reads it to compare). A handle not known reads, as before ([`read_into`]
+/// counts it).
 pub fn wants_reads(handle: u64) -> bool {
     with_mips(|m| match mip_record(m, handle) {
         Ok(r) => kept_check() || !r.changes.back().is_some_and(|c| !c.issued && c.found),
@@ -922,7 +924,7 @@ pub fn wants_reads(handle: u64) -> bool {
     })
 }
 
-/// The front end made no read of `len` bytes for a change answered from
+/// No read was made of `len` bytes for a change answered from
 /// the store (counted).
 pub fn not_read(len: u64) {
     add(READS_SAVED, 1);
@@ -1047,8 +1049,7 @@ pub fn issued(handle: u64) {
 }
 
 /// Whether a read into the handle is still to land (the title's question
-/// before it releases or drops: `tex_mip_release_ready_q`,
-/// `tex_mip_drop_ready_q` are true when this is false).
+/// before it gives a range back or lets levels go).
 pub fn reads_pending(handle: u64) -> bool {
     with_mips(|m| match mip_record(m, handle) {
         Ok(r) => r.changes.iter().any(|c| c.open > 0),
@@ -1095,37 +1096,24 @@ fn let_go(store: &mut Store, r: &Record) {
     }
 }
 
-/// The title's view write for a texture whose memory field is a handle: the
-/// arguments of the console's device method 0x230 as the title's view writer
-/// built them (`resource` the texture's description, `desc` the view's, with
-/// the handle where the address was: words 10 and 11), and the slot. The
-/// slot is made at the next submission after the texture's copies; a handle
-/// with no texture yet, or not known, gets a null slot.
-///
-/// # Safety
-/// `resource` and `desc` are readable for the call; `slot` is a descriptor
-/// slot the title owns, or 0.
-pub unsafe extern "system" fn view(resource: *const [u32; 14], desc: *const [u32; 16], slot: u64) {
-    if resource.is_null() || desc.is_null() {
-        premise(UNKNOWN, || "a view of a handle with no description".into());
-        return;
-    }
-    // SAFETY: the caller's descriptions.
-    let (resource, desc) = unsafe { (resource.read_unaligned(), desc.read_unaligned()) };
-    view_of(&resource, &desc, slot, false);
-}
-
-/// [`view`], also for device method 0x230 called with a handle
-/// (`via_device`: a view writer the front end does not replace; counted).
-pub(crate) fn view_of(resource: &[u32; 14], desc: &[u32; 16], slot: u64, via_device: bool) {
+/// The title's view of a texture whose memory field is a handle: the arguments of the console's
+/// device method 0x230 (`resource` the texture's description, `desc` the view's, with the handle where
+/// the address was: words 10 and 11), and the slot. The slot is made at the next submission after the
+/// texture's copies; a handle with no texture yet, or not known, gets a null slot.
+pub(crate) fn view_of(resource: &[u32; 14], desc: &[u32; 16], slot: u64) {
     let _zone = tempo_tracy::zone_fine!("mips: a view of a handle");
     let handle = u64::from(desc[10]) | u64::from(desc[11]) << 32;
-    add(if via_device { VIEWS_DEVICE } else { VIEWS }, 1);
-    let first = crate::resource::first_mip(desc);
+    add(VIEWS, 1);
+    let (mut resource, mut desc) = (*resource, *desc);
     with_mips(|m| match record(m, handle) {
         Err(kind) => premise(kind, || format!("a view of {handle:#x} at slot {slot:#x}")),
         Ok(r) => {
-            if crate::resource::placed_desc_key(resource) != r.key {
+            if let Some(first) = shifted_by(&r.key, &resource, &desc) {
+                resource = r.key;
+                desc[4] = first;
+            }
+            let first = crate::resource::first_mip(&desc);
+            if crate::resource::placed_desc_key(&resource) != r.key {
                 let (texinfo, class) = (r.range.texinfo, r.range.class);
                 premise(OTHER_DESC, || {
                     format!(
@@ -1150,8 +1138,30 @@ pub(crate) fn view_of(resource: &[u32; 14], desc: &[u32; 16], slot: u64, via_dev
         }
     });
     if slot != 0 {
-        crate::descriptor::write_mip_view(slot, View::Placed(false, *resource, *desc));
+        crate::descriptor::write_mip_view(slot, View::Placed(false, resource, desc));
     }
+}
+
+/// Words of a resource's description and of a view's (Direct3D 12's structures, field for field): the
+/// width, the height, and the levels above 16 bits; the view's dimension, and a cube's.
+const WIDTH: usize = 4;
+const HEIGHT: usize = 6;
+const LEVELS: usize = 7;
+const VIEW_DIMENSION: usize = 1;
+const VIEW_CUBE: u32 = 9;
+
+/// The first level a view of a cube shows, where the title says it by describing a smaller texture:
+/// it shifts the size to that level's, takes the finer levels off and shows it from its first. (Its
+/// ranges hold the coarser levels first, and end where the finest it holds does.) `whole` is the
+/// description the handle was given out for.
+fn shifted_by(whole: &[u32; 14], resource: &[u32; 14], desc: &[u32; 16]) -> Option<u32> {
+    let first = (whole[LEVELS] >> 16).checked_sub(resource[LEVELS] >> 16)?;
+    let same = first != 0
+        && desc[VIEW_DIMENSION] == VIEW_CUBE
+        && desc[4] == 0
+        && resource[WIDTH] == whole[WIDTH] >> first
+        && resource[HEIGHT] == whole[HEIGHT] >> first;
+    same.then_some(first)
 }
 
 /// Where a storage request's destination `[at, at + len)` lies.
@@ -1519,9 +1529,8 @@ unsafe fn piece_hash(
 }
 
 /// The console layout of the description `key` shifted to start at level
-/// `first`, as the title shifts it (`desc_rewrite_texture_srv_mip_range`
-/// 0x144ECC6C6: the width and the height shifted right by `first`, `first`
-/// levels fewer).
+/// `first`, as the title shifts it ([`shifted_by`]: the width and the height
+/// shifted right by `first`, `first` levels fewer).
 fn shifted_layout(key: &[u32; 14], first: u32) -> Option<tempo_formats::texture::Layout> {
     let mut k = *key;
     let width = ((u64::from(k[5]) << 32) | u64::from(k[4])) >> (first & 0x3F);
@@ -1965,7 +1974,7 @@ fn exchange(
 }
 
 /// A plain image of a texture's level ([`cpu_image`]: level 0;
-/// [`level_image`]: the level asked for): tight rows (of blocks for a
+/// [`level_images`]: the levels asked for): tight rows (of blocks for a
 /// block-compressed format), slices in order.
 #[derive(Clone, Debug)]
 pub struct CpuImage {
@@ -2271,8 +2280,7 @@ fn compare(check: &Check, handle: u64, hashes: &[((u32, u32), u64)]) {
 // ---------------------------------------------------------------------------
 // Loaded handles.
 
-/// A loaded texture at its place (`tex_init_loaded_q`, replaced whole in
-/// the front end): what [`hand_out_loaded`] takes.
+/// A loaded texture at its place: what [`hand_out_loaded`] takes.
 #[derive(Clone, Copy, Debug)]
 pub struct Loaded {
     /// The title's texture object (its address: a name for the
@@ -2290,7 +2298,7 @@ pub struct Loaded {
 /// A loaded handle's own part of its record.
 struct Loading {
     /// The texture's memory field names the handle ([`field_names`]), and
-    /// whether the front end has said so once (before that the handle lives
+    /// whether that was said once (before that the handle lives
     /// whatever names it: the title is creating its resource).
     field: bool,
     told: bool,
@@ -2298,7 +2306,7 @@ struct Loading {
     /// (`crate::resource` `at_handle`).
     objects: u32,
     /// Its upload while the drain has not sent it ([`sent`]): where
-    /// [`level_image`] reads its levels; and whether the drain has sent its
+    /// [`level_images`] reads its levels; and whether the drain has sent its
     /// upload and exchange (its texture is in its resting state from then).
     unsent: Option<Unsent>,
     sent: bool,
@@ -2308,7 +2316,7 @@ struct Loading {
 }
 
 /// The bytes of the table of rows the title reads itself at the start of a
-/// loaded texture's memory (`apps/tempo` `mips.rs` `rows_from_memory`), in a
+/// loaded texture's memory (`apps/tempo` `mips/loaded.rs` `drawable`), in a
 /// texture `width` wide: `width >> (8 - (width & 7))` rows of `0x100 >>
 /// (width & 7)` dwords.
 pub fn rows_bytes(width: u32) -> usize {
@@ -2487,11 +2495,11 @@ pub fn is_loaded(handle: u64) -> bool {
 }
 
 /// Whether the texture's memory field names loaded handle `handle`: true
-/// when `tex_create_d3d_resource` has returned and kept it there, false
+/// when the title has made the texture's resource and kept it there, false
 /// when it has not (it kept 0, or took a committed way) and from the
-/// replaced `tex_release`. The handle is released when neither the field
+/// texture's release. The handle is released when neither the field
 /// nor an object of the layer's names it any more; one that nothing names
-/// when the front end first says is counted. Idempotent; a handle of the
+/// when this is first said is counted. Idempotent; a handle of the
 /// other kind, or one not known, is left alone.
 pub fn field_names(handle: u64, names: bool) {
     with_mips(|m| {
@@ -2546,10 +2554,9 @@ pub(crate) fn object_asked(handle: u64, words: &[u32; 14], layout: u32) -> AtHan
         let texinfo = r.range.texinfo;
         // The description's layout word (11) names how the memory at the
         // address is tiled. The title leaves it 0 where the place named
-        // one, in the place's own tracked path (`tex_create_d3d_resource`,
-        // its description made with no swizzle allowed, 0x14193E066) and in
-        // the promotion of a placed texture
-        // (`tex_ensure_d3d_resource_at_address` 0x1456F7FC0): the object is
+        // one, in the place's own path for a texture with an object (its
+        // description made with no swizzle allowed) and where it gives a
+        // placed texture an object later: the object is
         // of the same texels, which the handle's texture holds detiled, so
         // a 0 there is the handle's own.
         let mut asked = crate::resource::placed_desc_key(words);
@@ -2714,7 +2721,7 @@ thread_local! {
 
 /// The drain sent the uploads queued ahead of `handle`'s exchange
 /// (`Host::mips_send`, after its list is on the graphics queue): a loaded
-/// handle's levels are read on the card from here on ([`level_image`]),
+/// handle's levels are read on the card from here on ([`level_images`]),
 /// and its upload memory goes.
 pub(crate) fn sent(handle: u64) {
     with_mips(|m| {
@@ -2727,116 +2734,131 @@ pub(crate) fn sent(handle: u64) {
     });
 }
 
-/// A reader's plain image of title level `level` of loaded handle
-/// `handle`'s texture: tight rows (of blocks), slices in order. From its
-/// upload memory while the drain has not sent its upload; else copied on
-/// the card into a read-back buffer by a list of the layer's own on the
-/// graphics queue, behind the upload, with a fence of its own, which this
-/// thread waits for (`Host::read_now`). The texture is in its resting
-/// state, which a copy reads, as no list moves a texture with no object.
-/// None, with the premise said: not a live loaded handle, a texture with a
-/// resource object (its state is the title's lists'), a level not held.
-pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
-    let _zone = tempo_tracy::zone!("mips: a loaded level's image");
+/// Plain images of the title levels `levels` of loaded handle `handle`'s texture: tight rows (of
+/// blocks), slices in order. From its upload memory while the drain has not sent its upload; else
+/// copied on the card into a read-back buffer by a list of the layer's own on the graphics queue,
+/// behind the upload, with a fence of its own, which this thread waits for (`Host::read_now`). The
+/// texture is in its resting state, which a copy reads, as no list moves a texture with no object.
+/// None, with the premise said: not a live loaded handle, a texture with a resource object (its
+/// state is the title's lists'), a level not held.
+fn level_images(handle: u64, levels: std::ops::Range<u32>) -> Option<Vec<CpuImage>> {
+    let _zone = tempo_tracy::zone!("mips: a loaded texture's levels read");
     enum Got {
-        Image(CpuImage),
-        Card(Arc<Hosted>, Plan),
+        Images(Vec<CpuImage>),
+        Card(Arc<Hosted>, Vec<Plan>, u64),
     }
     let got = with_mips(|m| {
         let r = match record(m, handle) {
             Ok(r) => r,
             Err(kind) => {
-                premise(kind, || format!("level_image({handle:#x}, {level})"));
+                premise(kind, || format!("the bytes of {handle:#x} asked for"));
                 return None;
             }
         };
         let texinfo = r.range.texinfo;
         let Some(l) = r.loaded.as_ref() else {
             premise(OTHER_KIND, || {
-                format!("level_image({handle:#x}, {level}) of a mip handle")
+                format!("the bytes of mip handle {handle:#x} asked for")
             });
             return None;
         };
         if l.objects > 0 {
             premise(READ_OBJECT, || {
                 format!(
-                    "level {level} of loaded texture {texinfo:#x} (handle {handle:#x}) asked for: it has a resource object"
+                    "the bytes of loaded texture {texinfo:#x} (handle {handle:#x}) asked for: it has a resource object"
                 )
             });
             return None;
         }
         let Some((_, shape, hosted)) = r.shown.clone() else {
             premise(NOT_READ, || {
-                format!("level {level} of loaded handle {handle:#x} asked for: it has no texture")
+                format!("the bytes of loaded handle {handle:#x} asked for: it has no texture")
             });
             return None;
         };
-        let Some(plan) = plan(&shape, &hosted, level) else {
-            premise(NOT_READ, || {
-                format!("level {level} of loaded handle {handle:#x} asked for: it does not hold it")
-            });
-            return None;
-        };
+        // The levels one after the other in the buffer they are read to.
+        let mut total = 0u64;
+        let mut plans = Vec::with_capacity(levels.len());
+        for level in levels {
+            let Some(mut plan) = plan(&shape, &hosted, level) else {
+                premise(NOT_READ, || {
+                    format!(
+                        "level {level} of loaded handle {handle:#x} asked for: it does not hold it"
+                    )
+                });
+                return None;
+            };
+            for (_, f) in &mut plan.parts {
+                f.Offset += total;
+            }
+            total = (total + plan.total).next_multiple_of(PLACEMENT);
+            plans.push(plan);
+        }
         match &l.unsent {
             Some(u) => {
-                // Each piece where the detiling put it.
-                let mut at = Vec::with_capacity(plan.parts.len());
-                for &(sub, _) in &plan.parts {
-                    let Some(&(_, f)) = u.copies.iter().find(|c| c.0 == sub) else {
-                        premise(NOT_READ, || {
-                            format!(
-                                "level {level} of loaded handle {handle:#x} asked for: subresource {sub} was not detiled"
-                            )
-                        });
-                        return None;
-                    };
-                    at.push((sub, f));
+                let mut images = Vec::with_capacity(plans.len());
+                for plan in plans {
+                    // Each piece where the detiling put it.
+                    let mut at = Vec::with_capacity(plan.parts.len());
+                    for &(sub, _) in &plan.parts {
+                        let Some(&(_, f)) = u.copies.iter().find(|c| c.0 == sub) else {
+                            premise(NOT_READ, || {
+                                format!(
+                                    "the bytes of loaded handle {handle:#x} asked for: subresource {sub} was not detiled"
+                                )
+                            });
+                            return None;
+                        };
+                        at.push((sub, f));
+                    }
+                    // SAFETY: the upload memory's mapping holds each footprint
+                    // (the buffer is kept under the lock held here).
+                    let bytes = unsafe { tight(u.base, &at, plan.rows, plan.row_bytes) };
+                    images.push(plan.image(bytes));
                 }
-                // SAFETY: the upload memory's mapping holds each footprint
-                // (the buffer is kept under the lock held here).
-                let bytes = unsafe { tight(u.base, &at, plan.rows, plan.row_bytes) };
                 add(IMAGES_UPLOAD, 1);
-                Some(Got::Image(plan.image(bytes)))
+                Some(Got::Images(images))
             }
-            None if l.sent => Some(Got::Card(hosted, plan)),
+            None if l.sent => Some(Got::Card(hosted, plans, total)),
             None => {
                 premise(NOT_READ, || {
                     format!(
-                        "level {level} of loaded handle {handle:#x} asked for: it had no upload memory"
+                        "the bytes of loaded handle {handle:#x} asked for: it had no upload memory"
                     )
                 });
                 None
             }
         }
     })?;
-    let (hosted, plan) = match got {
-        Got::Image(image) => return Some(image),
-        Got::Card(hosted, plan) => (hosted, plan),
+    let (hosted, plans, total) = match got {
+        Got::Images(images) => return Some(images),
+        Got::Card(hosted, plans, total) => (hosted, plans, total),
     };
     let began = std::time::Instant::now();
+    let parts: Vec<_> = plans.iter().flat_map(|p| p.parts.iter().copied()).collect();
     let read = crate::host::host()
         .zip(hosted.made())
-        .and_then(|(host, texture)| host.read_now(texture, &plan.parts, plan.total));
+        .and_then(|(host, texture)| host.read_now(texture, &parts, total));
     add(WAIT_US, began.elapsed().as_micros() as u64);
     let Some(bytes) = read else {
         premise(NOT_READ, || {
-            format!(
-                "level {level} of loaded handle {handle:#x} could not be read back from the card"
-            )
+            format!("the bytes of loaded handle {handle:#x} could not be read back from the card")
         });
         return None;
     };
     add(IMAGES_CARD, 1);
-    // SAFETY: the read-back buffer's bytes hold each footprint.
-    let bytes = unsafe { tight(bytes.as_ptr(), &plan.parts, plan.rows, plan.row_bytes) };
-    Some(plan.image(bytes))
+    let images = plans.iter().map(|plan| {
+        // SAFETY: the read-back buffer's bytes hold each footprint.
+        plan.image(unsafe { tight(bytes.as_ptr(), &plan.parts, plan.rows, plan.row_bytes) })
+    });
+    Some(images.collect())
 }
 
 /// The first `len` bytes of loaded handle `handle`'s memory as the title
 /// placed them (fewer where the texture is smaller), for title code that
-/// reads a texture's memory itself, with no layout object (`apps/tempo`
-/// `mips.rs` `rows_from_memory`): the bytes kept at the place
-/// ([`rows_start`]), else the plain images ([`level_image`]) of the levels
+/// reads a texture's memory (`apps/tempo` `mips/loaded.rs`): the bytes kept
+/// at the place
+/// ([`rows_start`]), else the plain images ([`level_images`]) of the levels
 /// that begin there, each put back by the layout the bytes came in
 /// (`tempo_formats::texture::Layout::tile`). What the layout leaves
 /// between levels is zero. None, with the premise said: not a live loaded
@@ -2845,7 +2867,7 @@ pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
 pub fn memory_start(handle: u64, len: usize) -> Option<Vec<u8>> {
     let _zone = tempo_tracy::zone!("mips: a loaded texture's memory rebuilt");
     // (Not with a resource object: the title's lists may have changed the
-    // texture, and `level_image` says so.)
+    // texture, and `level_images` says so.)
     let kept = with_mips(|m| {
         let l = record(m, handle).ok()?.loaded.as_ref()?;
         let start = l.start.as_ref().filter(|_| l.objects == 0)?;
@@ -2868,16 +2890,17 @@ pub fn memory_start(handle: u64, len: usize) -> Option<Vec<u8>> {
     let three_d = layout.desc.dimension == tempo_formats::texture::Dimension::Tex3d;
     let slices = if three_d { 1 } else { layout.slices };
     let mut tiled = vec![0u8; layout.size as usize];
-    for level in 0..layout.desc.mips.min(layout.mips.len() as u32) {
-        let mut image = None;
+    // The levels with a piece among those bytes: the first of them, or the last, as the coarser
+    // levels lie before the finer.
+    let mips = layout.desc.mips.min(layout.mips.len() as u32);
+    let begins = |level: u32| (0..slices).any(|slice| place(&layout, level, slice).0 < len as u64);
+    let from = (0..mips).find(|&l| begins(l)).unwrap_or(mips);
+    let to = (from..mips)
+        .rev()
+        .find(|&l| begins(l))
+        .map_or(from, |l| l + 1);
+    for (level, i) in (from..to).zip(level_images(handle, from..to)?) {
         for slice in 0..slices {
-            if place(&layout, level, slice).0 >= len as u64 {
-                continue;
-            }
-            if image.is_none() {
-                image = Some(level_image(handle, level)?);
-            }
-            let i = image.as_ref()?;
             let slice_bytes = i.row_bytes as usize * i.rows as usize;
             let rows = if three_d {
                 i.bytes.get(..)
@@ -3177,7 +3200,6 @@ const DETILED_BYTES: usize = 7;
 const CARD_COPIES: usize = 8;
 const CARD_BYTES: usize = 9;
 const VIEWS: usize = 10;
-const VIEWS_DEVICE: usize = 11;
 const EXCHANGED: usize = 12;
 const SLOTS_REMADE: usize = 13;
 const OBJECTS_ASKED: usize = 14;
@@ -3247,7 +3269,7 @@ pub(crate) fn line(frames: f64) {
                 "mip handles per frame: handed out {:.2} whole, {:.2} in place; level sets grown {:.2}, shrunk {:.2}; \
                  released {:.2}; reads into transient buffers {:.2}, {:.2} MB; detiled {:.2} MB (reads with no upload \
                  memory {:.2}, slices not detiled {:.2}); card copies {:.1} subresources, {:.2} MB; views of handles \
-                 {:.1}, through device 0x230 {:.2}; textures exchanged {:.2}, slots made again {:.1}; resource \
+                 {:.1}; textures exchanged {:.2}, slots made again {:.1}; resource \
                  objects asked for at a handle {:.2}; now {live} handles, {buffers} buffers waiting for bytes",
                 c[HANDED_WHOLE],
                 c[HANDED_IN_PLACE],
@@ -3262,7 +3284,6 @@ pub(crate) fn line(frames: f64) {
                 c[CARD_COPIES],
                 mb(CARD_BYTES),
                 c[VIEWS],
-                c[VIEWS_DEVICE],
                 c[EXCHANGED],
                 c[SLOTS_REMADE],
                 c[OBJECTS_ASKED],
@@ -3369,6 +3390,24 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cube_described_from_a_later_level_is_a_view_from_that_level() {
+        let described = |width, height, levels: u32| {
+            let mut r = [0u32; 14];
+            (r[WIDTH], r[HEIGHT], r[LEVELS]) = (width, height, levels << 16 | 6);
+            r
+        };
+        let whole = described(256, 256, 9);
+        let mut view = [0u32; 16];
+        view[VIEW_DIMENSION] = VIEW_CUBE;
+        assert_eq!(shifted_by(&whole, &described(64, 64, 7), &view), Some(2));
+        // The whole description, another size than the levels say, and a view that is no cube's.
+        assert_eq!(shifted_by(&whole, &whole, &view), None);
+        assert_eq!(shifted_by(&whole, &described(128, 128, 7), &view), None);
+        view[VIEW_DIMENSION] = 4;
+        assert_eq!(shifted_by(&whole, &described(64, 64, 7), &view), None);
+    }
 
     #[test]
     fn a_texture_one_row_high_keeps_its_rows() {

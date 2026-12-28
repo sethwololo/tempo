@@ -30,7 +30,7 @@ Neither is in the code. The sleep keeps the pace even here, though the processor
 ## A read back from the card
 
 The title reads the start of some textures itself, as a table of rows of dwords (`apps/tempo`
-`mips.rs`, `rows_from_memory`). Its memory of a loaded texture is gone by then and the texture is the
+`mips/loaded.rs`, `drawable`). Its memory of a loaded texture is gone by then and the texture is the
 card's, so the layer read it back: the title's thread stood 6 to 10 ms behind the graphics queue,
 about five times in a flight.
 

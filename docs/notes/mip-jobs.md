@@ -3,11 +3,12 @@
 The title changes its textures' levels by jobs, each a list of changes. Once a frame, a loop at
 +0x4fd22d0 runs the pending ones in order. It stops at the first whose word at +0x88 is past the render
 thread's count of frames (+0xa9437ac), and has no other limit; called to empty the list, it does not
-look at that word. The word is read again once the job's levels are in, and there 0 has a meaning of
-its own: such a job has nothing to wait for.
+look at that word. The word has a second use, once the job's levels are in: the frame its old memory
+may go. The title writes it anew for that before it reads it again, so what it held while the job was
+pending is gone by then and another value put there does no harm.
 
 Source: observed — the title disassembled at +0x4fd22d0..+0x4fd2560.
-Used by: `residency_update` in `apps/tempo/src/mips.rs`.
+Used by: `run_job` in `apps/tempo/src/mips/streaming.rs`.
 
 ## A new place asks for tens of jobs at once
 
@@ -16,8 +17,8 @@ large textures 5 ms or more. In play most frames have one or none. In the second
 somewhere else they come together: 12 jobs in one frame took 17 ms, 16 took 21 ms.
 
 With `TEMPO_MIP_FRAME_US` (3000 by default), once a frame's jobs have taken that long the next has its
-word set to the next frame, which stops the loop, and gets its own word back when it runs. At least one
-job runs a frame, so the list always moves. What is left over the limit is one large job.
+word set to the next frame, which stops the loop. At least one job runs a frame, so the list always
+moves. What is left over the limit is one large job.
 
 | Time of a frame's jobs, the slowest of 300 frames | No limit | 3 ms |
 |---|---|---|
@@ -30,4 +31,4 @@ nothing stays behind.
 
 Source: measured 2026-12-28 — RTX 4090, Ryzen 7 9800X3D, 1920x1080 with the title's own upscaler, two of
 the benchmark's scenes, one run a side.
-Used by: `residency_update` in `apps/tempo/src/mips.rs`.
+Used by: `run_job` in `apps/tempo/src/mips/streaming.rs`.

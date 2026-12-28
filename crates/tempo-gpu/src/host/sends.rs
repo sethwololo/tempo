@@ -1060,7 +1060,7 @@ impl Host {
             // handle's slots are made again below.
             crate::texevents::handle_sent(*handle, hosted);
             // A loaded handle's upload is on the queue ahead of anything
-            // sent from here on (`crate::mips::level_image`).
+            // sent from here on (`crate::mips::memory_start`).
             crate::mips::sent(*handle);
         }
         keep_small(number, (lease, list), Vec::new());

@@ -698,7 +698,7 @@ impl Host {
     /// event of the layer's own (one such read at a time), and waits for it:
     /// the buffer's bytes. The layer's fences and submission numbers are
     /// not touched; the card's clock hears of the list as of any of ours.
-    /// For `crate::mips::level_image`, on the thread that asks.
+    /// For `crate::mips::memory_start`, on the thread that asks.
     pub(crate) fn read_now(
         &self,
         texture: &ID3D12Resource,

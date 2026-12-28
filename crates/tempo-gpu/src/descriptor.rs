@@ -2008,10 +2008,9 @@ pub(crate) extern "system" fn create_placed_srv(
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
         let resource = crate::resource::placed_desc_key(&resource);
         let desc = normalize_placed_desc(false, &desc);
-        // A mip handle where the address was: the view of the handle's
-        // texture (`crate::mips`; the title's view writers call it directly).
+        // A handle where the address was: the view of its texture (`crate::mips`).
         if crate::mips::is_handle(u64::from(desc[10]) | u64::from(desc[11]) << 32) {
-            crate::mips::view_of(&resource, &desc, handle, true);
+            crate::mips::view_of(&resource, &desc, handle);
             return;
         }
         let view = View::Placed(false, resource, desc);
