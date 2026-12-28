@@ -117,3 +117,19 @@ for a player at 1080p without DLSS.
 Source: measured, 2026-12-27, GeForce RTX 4090, one run each of four bursts of 64 frames in a row,
 the median burst of each pixel, a night view of a street with neon signs.
 Used by: nothing; kept so that it is not looked for again.
+
+## FSR 3.1 leaves ragged edges on cars that cross the view, and its constants do not mend it
+
+On a card with no FSR 4, FSR 3.1.6 runs. At 2560x1440 in Quality, a still camera beside a road at night, cars
+that cross the view have ragged outlines, shadows in steps, and loose dark dots over what they have just
+uncovered; what stands still is clean. DLSS in Quality with Ray Reconstruction, the same place and hour, has
+none of it. So a picture that looks pixelated in motion with DLSS chosen is a sign that DLSS did not start and
+FSR ran in its place.
+
+FSR 3.1 takes two constants meant for bright dots in motion: the velocity factor (0 for "temporal stability of
+bright pixels") and the accumulation a pixel just uncovered starts from (more for less flicker of white pixels
+about swaying thin objects). Set to 0 and 0.333, from 1 and -0.333, the edges, shadows and dots were as before,
+so they stay at AMD's values.
+
+Source: observed — 2026-12-28, ten photos a setting; public:
+https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK (`ffx_upscale.h`).
