@@ -9,8 +9,12 @@ Source: observed — docs/notes/title-settings.md: the settings block as the tit
 first apply, run as each of the two.
 Used by: `tempo_game::settings::presets::Preset::{SeriesS, SeriesX}`, which change the console
 simulated and take the layer's corrections of the light, the reflections and the shadows off (the
-`clean_reflections`, `rt_light_history`, `rt_hit_light` and `rt_cache_cells` options at the game's
-own): the picture is the title's. What tempo starts with (`Preset::Tempo`) is the Series X's values with the corrections.
+`clean_reflections`, `rt_light_history`, `rt_hit_light`, `rt_cache_cells` and `rt_reflection_rays`
+options at the game's own): the picture is the title's.
+
+The Series X+ (`Preset::SeriesXPlus`) is no console: it is what tempo starts with, the Series X's
+values with those corrections and one ray to every four pixels of a reflection
+(docs/notes/rt-quality-tiers.md).
 
 ## On a PS5 Pro the title renders at 1440p, rebuilds the picture with PSSR and traces its shadows
 

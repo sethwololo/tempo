@@ -1390,10 +1390,10 @@ pub const SETTINGS: &[Setting] = &[
         "Reflection rays",
         "One in 4 pixels takes the grain out of glass at no cost we could measure. One a pixel costs about 1.8 ms on an RTX 4090. For game version 1.0.2.1.",
         "TEMPO_RT_REFLECTION_RAYS",
-        "the game's",
+        "1 in 4 pixels",
         &[
-            v("the game's", 0.0, ""),
-            v("1 in 4 pixels", 1.0, "quarter"),
+            v("the game's", 0.0, "title"),
+            v("1 in 4 pixels", 1.0, ""),
             v("1 a pixel", 2.0, "full"),
         ],
     ),

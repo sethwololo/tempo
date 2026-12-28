@@ -94,7 +94,8 @@ The rest of this page is for those who want the details.
 - **Play**: the game's program (its build is checked against the ones the layer knows), the
   player, a preset for the whole picture and the settings changed most often, anything this
   computer lacks of what the layer needs, how the shaders stand, then Play. The presets are
-  *Series S*, *Series X* (where tempo starts), *PS5 Pro*, *Performance* and *Beyond consoles*;
+  *Series S* and *Series X* (the game's own picture), *Series X+* (where tempo
+  starts: steadier light, reflections and shadows), *PS5 Pro*, *Performance* and *Beyond consoles*;
   taking one keeps your own choices under *Custom*, a press away.
 - **Settings**: nine pages by subject (display with the upscaler and the sharpener, picture,
   textures, shadows, light and reflections, world, controls, the game, tempo itself), with a search; each option says what it
@@ -160,10 +161,10 @@ Four options in *Settings > Light and reflections* go further, or back to the ga
 
 | Row | What it does |
 | --- | --- |
-| Reflection rays | *1 in 4 pixels* takes the grain out of glass at no cost we could measure; *1 a pixel* costs about 1.8 ms a frame on an RTX 4090 ([Performance](#performance)). |
+| Reflection rays | *1 in 4 pixels*, the default, takes the grain out of glass at no cost we could measure; *1 a pixel* costs about 1.8 ms a frame on an RTX 4090 ([Performance](#performance)). |
 | Steady indirect light | *Long* averages the light over twice the frames: walls pulse less with DLSS and DLAA, and a light turned on or off takes longer to settle. |
 | Light in reflections | *Exact*, the default, or the game's own. |
-| Light cache | *Long* keeps the sun on far things seen in a reflection from a wide view. |
+| Light cache | *Long*, the default, keeps the sun on far things seen in a reflection from a wide view. |
 
 What was measured, and how, is in [docs/notes/screen-probe-history.md](docs/notes/screen-probe-history.md),
 [docs/notes/glass-reflections.md](docs/notes/glass-reflections.md) and
@@ -320,10 +321,9 @@ And in the code:
 We measure with [VIrage](https://github.com/VIrage-bench/VIrage), an open benchmark that starts a
 new game and flies the camera along the same route, by day and by night, in the same weather, in
 every run. These are the results of its reference track at 3840x2160 with the graphics settings
-at their defaults, the ones the game has on the console: the game's own upscaler, from a
-2560x1440 picture.
+the game has on the console: the game's own upscaler, from a 2560x1440 picture.
 
-| Part of the track | Average fps | 99 % of the frames take at most | *Reflection rays* at quarter | at full |
+| Part of the track | Average fps, the game's own rays | 99 % of the frames take at most | *Reflection rays* at quarter | at full |
 | --- | --- | --- | --- | --- |
 | **Whole track** | **60.0** | **29.1 ms** | **60.2** | **54.3** |
 | From the shore out over the water | 75.2 | 16.6 ms | 75.3 | 57.3 |
@@ -334,16 +334,16 @@ at their defaults, the ones the game has on the console: the game's own upscaler
 | A fast drive, 180 km/h | 54.4 | 33.4 ms | 54.5 | 51.3 |
 
 *Reflection rays* (*Settings > Light and reflections*) is how many rays trace the reflections.
-The game's own is one to four pixels at most, and one to sixteen on glass. **Quarter** is one to
-four everywhere: reflections in glass are steadier and thin things in them come out whole, at no
-cost we could measure. **Full** is one a pixel and takes 1.8 ms more a frame; on glass the
-picture is not better than quarter's.
+The game's own is one to four pixels at most, and one to sixteen on glass. **Quarter**, now the
+default, is one to four everywhere: reflections in glass are steadier and thin things in them come
+out whole, at no cost we could measure. **Full** is one a pixel and takes 1.8 ms more a frame; on
+glass the picture is not better than quarter's.
 
 Measured on 2026-12-21 on a Ryzen 7 9800X3D, a GeForce RTX 4090 (driver 621.47), 32 GB of memory
 and Windows 11, with the code of `develop` after 0.5.0, VIrage 0.7.3 and no mods. The frame-rate
 cap was lifted to see past it: in play it is 30, 40 or 60. Each number is the median of the runs
 in which VIrage saw no other program load the computer in that part: four to six runs at the
-defaults, two or three at the other two. Runs of the same settings differ by up to 5 %.
+game's own rays, two or three at the other two. Runs of the same settings differ by up to 5 %.
 
 To repeat it, in a Command Prompt opened in the folder VIrage is unpacked in:
 
@@ -355,7 +355,7 @@ set TEMPO_MODS=0
 virage.exe --track virage-reference --env-prefix TEMPO_ --executable <tempo.exe> --game <the game's program>
 ```
 
-`TEMPO_RT_REFLECTION_RAYS=quarter` or `full` gives the other two columns.
+`TEMPO_RT_REFLECTION_RAYS=title`, `quarter` or `full` gives each of the columns.
 
 ## Building and contributing
 

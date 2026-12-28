@@ -23,7 +23,7 @@
 //! and by the angle a surface is seen at (`docs/notes/rt-quality-tiers.md`). The global
 //! illumination is left as the tier the settings choose has it:
 //!
-//! - `rt_reflection_rays = quarter` lifts the ceiling and the angle's range: every texel of the
+//! - `rt_reflection_rays = quarter`, the default, lifts the ceiling and the angle's range: every texel of the
 //!   half-size trace has its ray, one to four pixels of the render size.
 //! - `rt_reflection_rays = full` does that and makes the three fields 0 in every row: one ray a
 //!   pixel, where the render size is one the title's programs can count ([`counted`]), and as
@@ -90,10 +90,10 @@ enum Rate {
 }
 
 fn asked() -> Rate {
-    match tempo_switch::word!("TEMPO_RT_REFLECTION_RAYS", ["quarter", "full"]) {
-        Some("quarter") => Rate::Quarter,
+    match tempo_switch::word!("TEMPO_RT_REFLECTION_RAYS", ["title", "quarter", "full"]) {
+        Some("title") => Rate::Title,
         Some("full") => Rate::Full,
-        _ => Rate::Title,
+        _ => Rate::Quarter,
     }
 }
 

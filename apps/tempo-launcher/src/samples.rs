@@ -179,7 +179,7 @@ fn samples_folder() -> PathBuf {
 /// A few options away from their defaults.
 const CHANGED: &str = "[display]\nframe_rate = 60\nupscaler = dlss\n\
     upscaler_mode = balanced\nray_reconstruction = on\n[picture]\nmotion_blur = off\n\
-    [light]\nrt_reflection_rays = 1 in 4 pixels\n";
+    [light]\nrt_reflection_rays = 1 a pixel\n";
 
 #[test]
 fn a_press_on_a_control_is_written_to_the_settings_file() {
@@ -362,7 +362,7 @@ fn a_preset_is_taken_and_the_player_s_own_choices_brought_back() {
     w.app.system = Some(Arc::new(OnceLock::new()));
     w.rest();
     // The computer has not answered yet: nothing is written.
-    take(&mut w, 2);
+    take(&mut w, 3);
     assert_eq!(w.app.preset, Some(Preset::Ps5Pro));
     assert_eq!(w.settings(), CHANGED);
     let _ = w.app.system.as_ref().unwrap().set(Ok(this_pc()));

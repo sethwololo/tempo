@@ -1,5 +1,5 @@
-//! Whole pictures to choose at once: those of the three consoles, the one tempo starts with, and two for a
-//! PC's card.
+//! Whole pictures to choose at once: those of the three consoles, the Series X's as tempo corrects it (what it
+//! starts with), and two for a PC's card.
 //!
 //! A preset is what makes the picture: the console the title runs as, the upscaler with what hangs
 //! on it and the sharpener, the textures, the shadows, the light and the world. What goes by taste or by the
@@ -20,10 +20,11 @@ pub enum Preset {
     /// shadows, with none of the layer's corrections of them.
     SeriesS,
     SeriesX,
-    /// The Series X's with what the PS5 Pro adds, as far as the options go.
+    /// What nothing chosen is: the Series X's own values, with the layer's corrections and a ray to every four
+    /// pixels of a reflection.
+    SeriesXPlus,
+    /// The Series X+'s with what the PS5 Pro adds, as far as the options go.
     Ps5Pro,
-    /// What nothing chosen is: the Series X's own values, with the layer's corrections.
-    Tempo,
     /// For a card of little memory: fewer pixels, and the Series S's weight where it shows least.
     Performance,
     /// Over any console's, for a card with time to spare.
@@ -42,12 +43,13 @@ const PS5_PRO: &[Set] = &[
     ("rt_local_shadows", "medium"),
 ];
 
-/// The picture as the title makes it: the layer's corrections of it off.
+/// The picture as the title makes it: the layer's corrections of it off, and the title's own rays.
 const UNCORRECTED: &[Set] = &[
     ("clean_reflections", THE_GAMES),
     ("rt_light_history", THE_GAMES),
     ("rt_hit_light", THE_GAMES),
     ("rt_cache_cells", THE_GAMES),
+    ("rt_reflection_rays", THE_GAMES),
 ];
 
 const BEYOND_CONSOLES: &[Set] = &[
@@ -55,7 +57,6 @@ const BEYOND_CONSOLES: &[Set] = &[
     ("global_illumination_quality", "ultra"),
     ("rt_directional_shadows", "ultra"),
     ("rt_local_shadows", "high"),
-    ("rt_reflection_rays", "1 in 4 pixels"),
 ];
 
 /// The Series S's own values of these.
@@ -73,13 +74,18 @@ const UPSCALERS: [&str; 4] = ["dlss", "fsr", "xess", THE_GAMES];
 const THE_GAMES: &str = "the game's";
 
 impl Preset {
-    pub const CONSOLES: [Preset; 3] = [Preset::SeriesS, Preset::SeriesX, Preset::Ps5Pro];
-    pub const PC: [Preset; 3] = [Preset::Tempo, Preset::Performance, Preset::BeyondConsoles];
+    pub const CONSOLES: [Preset; 4] = [
+        Preset::SeriesS,
+        Preset::SeriesX,
+        Preset::SeriesXPlus,
+        Preset::Ps5Pro,
+    ];
+    pub const PC: [Preset; 2] = [Preset::Performance, Preset::BeyondConsoles];
     const ALL: [Preset; 6] = [
         Preset::SeriesS,
         Preset::SeriesX,
+        Preset::SeriesXPlus,
         Preset::Ps5Pro,
-        Preset::Tempo,
         Preset::Performance,
         Preset::BeyondConsoles,
     ];
@@ -89,8 +95,8 @@ impl Preset {
         match self {
             Preset::SeriesS => "presets.series_s.name",
             Preset::SeriesX => "presets.series_x.name",
+            Preset::SeriesXPlus => "presets.series_x_plus.name",
             Preset::Ps5Pro => "presets.ps5_pro.name",
-            Preset::Tempo => "presets.tempo.name",
             Preset::Performance => "presets.performance.name",
             Preset::BeyondConsoles => "presets.beyond_consoles.name",
         }
@@ -100,8 +106,8 @@ impl Preset {
         match self {
             Preset::SeriesS => "presets.series_s.about",
             Preset::SeriesX => "presets.series_x.about",
+            Preset::SeriesXPlus => "presets.series_x_plus.about",
             Preset::Ps5Pro => "presets.ps5_pro.about",
-            Preset::Tempo => "presets.tempo.about",
             Preset::Performance => "presets.performance.about",
             Preset::BeyondConsoles => "presets.beyond_consoles.about",
         }
@@ -117,7 +123,10 @@ impl Preset {
 
     /// Whether it asks for the card's own upscaler: what the card is has to be known to take it.
     pub const fn by_the_card(self) -> bool {
-        !matches!(self, Preset::SeriesS | Preset::SeriesX | Preset::Tempo)
+        !matches!(
+            self,
+            Preset::SeriesS | Preset::SeriesX | Preset::SeriesXPlus
+        )
     }
 
     /// The options away from the console's own values, with `upscaler` for the card's.
@@ -132,7 +141,7 @@ impl Preset {
         }
         match self {
             Preset::SeriesS | Preset::SeriesX => sets.extend(UNCORRECTED),
-            Preset::Tempo => {}
+            Preset::SeriesXPlus => {}
             Preset::Ps5Pro | Preset::BeyondConsoles => {
                 sets.extend(match self {
                     Preset::Ps5Pro => PS5_PRO,
@@ -282,7 +291,7 @@ mod tests {
                 assert_eq!(stands(&preset.choices(card)), Some(preset), "{card:?}");
             }
         }
-        assert_eq!(stands(&[]), Some(Preset::Tempo), "nothing chosen");
+        assert_eq!(stands(&[]), Some(Preset::SeriesXPlus), "nothing chosen");
     }
 
     #[test]
