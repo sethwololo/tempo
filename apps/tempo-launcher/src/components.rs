@@ -459,17 +459,6 @@ impl Setup {
         }
     }
 
-    /// What upscales in the place of an upscaler chosen whose files are not all there, as a run
-    /// picks it (`tempo_gpu::upscale`): DLSS on a card that has it, else FSR, where the files of
-    /// each are `whole`; else the title's own, for which there is no name here.
-    pub fn in_its_place(&self, whole: impl Fn(Folder) -> bool) -> Option<&'static str> {
-        if self.card == Some(vendor::STREAMLINE) && whole(vendor::STREAMLINE) {
-            Some("DLSS")
-        } else {
-            whole(vendor::FSR).then_some("FSR")
-        }
-    }
-
     /// What `c` is to the player.
     pub fn need(&self, c: &Component) -> Need {
         let packs = (
@@ -1591,25 +1580,6 @@ mod tests {
         assert!(asks(&Found::Missing, chosen));
         assert!(!asks(&Found::Missing, Need::Recommended));
         assert!(!asks(&Found::Missing, Need::Optional));
-    }
-
-    #[test]
-    fn what_runs_in_the_place_of_a_choice_is_what_the_run_would_pick() {
-        let rtx = Setup {
-            card: Some(vendor::STREAMLINE),
-            ..Default::default()
-        };
-        let amd = Setup {
-            card: Some(vendor::FSR),
-            ..Default::default()
-        };
-        let of = |setup: Setup, there: &[Folder]| setup.in_its_place(|f| there.contains(&f));
-        let both = [vendor::STREAMLINE, vendor::FSR];
-        assert_eq!(of(rtx, &both), Some("DLSS"));
-        assert_eq!(of(rtx, &[vendor::FSR]), Some("FSR"));
-        assert_eq!(of(amd, &both), Some("FSR"));
-        assert_eq!(of(amd, &[vendor::STREAMLINE]), None);
-        assert_eq!(of(rtx, &[]), None);
     }
 
     /// The smallest archive of the table, from its own host: what a download is begun with is

@@ -47,18 +47,6 @@ impl Said {
     }
 }
 
-/// What a choice is, as the player reads it.
-fn name(key: &str, choice: &str) -> &'static str {
-    match (key, choice) {
-        ("ray_reconstruction", _) => "Ray Reconstruction",
-        (_, "dlss") => "DLSS",
-        (_, "fsr") => "FSR",
-        (_, "xess") => "XeSS",
-        // (what `auto` takes one of)
-        _ => "DLSS / FSR",
-    }
-}
-
 /// Why each cannot run here, or nothing for one that can. The default is of a computer that has
 /// them all.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -76,6 +64,18 @@ pub struct Here {
 }
 
 impl Here {
+    /// What a choice of the option of `key` is, as the player reads it.
+    pub fn name(key: &str, choice: &str) -> &'static str {
+        match (key, choice) {
+            ("ray_reconstruction", _) => "Ray Reconstruction",
+            (_, "dlss") => "DLSS",
+            (_, "fsr") => "FSR",
+            (_, "xess") => "XeSS",
+            // (what `auto` takes one of)
+            _ => "DLSS / FSR",
+        }
+    }
+
     /// Why the option of `key` cannot be at `choice`, by its text in the file; nothing where it
     /// can.
     pub fn lack(&self, key: &str, choice: &str) -> Option<Lack> {
@@ -120,7 +120,7 @@ impl Here {
     /// nothing where it can.
     pub fn why(&self, key: &str, choice: &str) -> Option<Said> {
         let lack = self.lack(key, choice)?;
-        Some(Said::why(key, lack, &[name(key, choice)]))
+        Some(Said::why(key, lack, &[Here::name(key, choice)]))
     }
 
     /// For the player: why each choice of `s` that cannot be chosen cannot, those of one reason
@@ -137,7 +137,7 @@ impl Here {
             let choices = choices.filter(|c| *c != "auto" && !told(c));
             let names: Vec<&str> = choices
                 .filter(|c| self.lack(s.key, c) == Some(lack))
-                .map(|c| name(s.key, c))
+                .map(|c| Here::name(s.key, c))
                 .collect();
             (!names.is_empty()).then(|| Said::why(s.key, lack, &names))
         };
@@ -155,11 +155,11 @@ impl Here {
             ("ray_reconstruction", _) => ("lack.runs_without", ""),
             ("frame_generator", None) => ("lack.runs_without_frames", ""),
             ("upscaler", Some("the game's")) => ("lack.runs_with_its_own", ""),
-            (_, other) => ("lack.runs_with", name(key, other.unwrap_or_default())),
+            (_, other) => ("lack.runs_with", Here::name(key, other.unwrap_or_default())),
         };
         Some(Said {
             id,
-            names: [name(key, chosen).to_owned(), other.to_owned()],
+            names: [Here::name(key, chosen).to_owned(), other.to_owned()],
         })
     }
 }

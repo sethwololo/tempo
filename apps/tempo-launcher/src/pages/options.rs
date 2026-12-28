@@ -95,7 +95,7 @@ impl Around {
 }
 
 /// What can run here of the upscalers and what goes with them.
-fn here(app: &App) -> Here {
+pub fn here(app: &App) -> Here {
     let answer = app.system.as_ref().and_then(|asked| asked.get());
     let system = answer.and_then(|answer| answer.as_ref().ok());
     system::here(system, app.around.whole.unwrap_or([true; 3]))

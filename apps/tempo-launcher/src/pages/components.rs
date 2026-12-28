@@ -15,10 +15,11 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui::{RichText, Stroke, vec2};
+use tempo_game::settings::Here;
 use tempo_theme::text::{tr, trf};
 use tempo_theme::{bold, colour, semibold};
 
-use super::options::{Options, option};
+use super::options::{self, Options, option};
 use super::{card, dim, link, prose, text_width};
 use crate::App;
 use crate::components::{self, ALL, Component, Found, Install, Need, Setup};
@@ -384,22 +385,33 @@ pub fn wording(page: &ComponentsPage, which: &[usize]) -> String {
 
 /// Why `which` ask for the player's hand, in a sentence: a choice of theirs that would not run,
 /// and what would in its place, else that the files are another version's.
-fn why(setup: &Setup, which: &[usize], whole: &dyn Fn(components::Folder) -> bool) -> String {
+fn why(
+    setup: &Setup,
+    here: &Here,
+    which: &[usize],
+    whole: &dyn Fn(components::Folder) -> bool,
+) -> String {
     let waits = |choice| {
         let (folder, name) = setup.runs_on(choice)?;
         (which.iter().any(|&i| ALL[i].folder == folder) && !whole(folder)).then_some(name)
     };
     let without = |name: &str| trf("launcher.play.files_of_the_choice_are_missing", &[&name]);
-    let instead = |name: &str, other: &str| trf("launcher.play.runs_instead", &[&name, &other]);
-    if let Some(name) = waits(setup.upscaler) {
-        let own = tr("launcher.play.the_games_own_upscaler");
-        return instead(name, setup.in_its_place(whole).unwrap_or(own));
-    }
-    if let Some(name) = waits(setup.generator) {
-        // Only what is not named itself gives way to another (`tempo_gpu::framegen`).
-        let gives_way = matches!(setup.generator, "auto" | "xess");
-        return match setup.in_its_place(whole).filter(|_| gives_way) {
-            Some(other) => instead(name, other),
+    for (key, choice) in [
+        ("upscaler", setup.upscaler),
+        ("frame_generator", setup.generator),
+    ] {
+        let Some(name) = waits(choice) else { continue };
+        // (a run may do with fewer files than an install brings)
+        let other = here.runs(key, choice).filter(|&other| other != choice);
+        return match other {
+            Some("the game's") => {
+                let own = tr("launcher.play.the_games_own_upscaler");
+                trf("launcher.play.runs_instead", &[&name, &own])
+            }
+            Some(other) => {
+                let other = Here::name(key, other);
+                trf("launcher.play.runs_instead", &[&name, &other])
+            }
             None => without(name),
         };
     }
@@ -446,7 +458,7 @@ pub fn notice(app: &mut App, ui: &mut egui::Ui, leads: bool) -> bool {
         };
         let dir = app.tempo.parent().unwrap_or(Path::new("."));
         let whole = |folder| components::whole(folder, dir);
-        let mut said = why(&page.setup, &asking, &whole);
+        let mut said = why(&page.setup, &options::here(app), &asking, &whole);
         if let Some(version) = app.updates.updated() {
             let first = trf("launcher.components.after_the_update", &[&version]);
             said = format!("{first} {said}");
