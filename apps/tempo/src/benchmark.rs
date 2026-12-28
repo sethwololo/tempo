@@ -260,7 +260,8 @@ pub fn install(
         data,
         current: 0,
         stage: Stage::Start {
-            since: Instant::now(),
+            waited: Duration::ZERO,
+            last: Instant::now(),
             story: 0,
         },
         player: None,
@@ -365,7 +366,8 @@ fn tick() {
 enum Stage {
     /// The title loads its world; the frames in a row it was in its story.
     Start {
-        since: Instant,
+        waited: Duration,
+        last: Instant,
         story: u32,
     },
     /// The world is there: a camera is made for a script that lasts to own.
@@ -542,11 +544,14 @@ impl Director {
         let stage = std::mem::replace(&mut self.stage, Stage::Done);
         self.stage = match stage {
             Stage::Done => Stage::Done,
-            Stage::Start { since, story } => {
+            Stage::Start {
+                waited,
+                last,
+                story,
+            } => {
                 self.say(shaders);
-                // (the shaders of the start are made first, however long that takes)
-                let since = if shaders > 0 { now } else { since };
-                if now - since > START {
+                let waited = start_waited(waited, now - last, shaders);
+                if waited > START {
                     return self.fail("the game's world was not there in time");
                 }
                 let story = if self.in_story() { story + 1 } else { 0 };
@@ -560,7 +565,11 @@ impl Director {
                         oldest: Oldest::default(),
                     }
                 } else {
-                    Stage::Start { since, story }
+                    Stage::Start {
+                        waited,
+                        last: now,
+                        story,
+                    }
                 }
             }
             Stage::Camera { since, mut oldest } => {
@@ -809,6 +818,17 @@ impl Director {
     }
 }
 
+/// How long the title has been without its world by now, `took` after the frame before with
+/// `shaders` still to be made. None of it while they are: they are made first, however long that takes,
+/// and the title stands on its loading screen for most of it, one frame that ends with none left. So no
+/// frame counts for more than a second.
+fn start_waited(waited: Duration, took: Duration, shaders: u64) -> Duration {
+    if shaders > 0 {
+        return Duration::ZERO;
+    }
+    waited + took.min(Duration::from_secs(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -856,5 +876,16 @@ mod tests {
         let asked = Asked::read(None).unwrap();
         assert_eq!(asked.set.len(), 16);
         assert!(Asked::read(Some(Path::new("no such file"))).is_err());
+    }
+
+    #[test]
+    fn the_time_shaders_are_made_is_no_wait_for_the_world() {
+        let second = Duration::from_secs(1);
+        // Frames with shaders to be made, then the one the title stood in until the last was.
+        let waited = start_waited(second * 9, second / 60, 1577);
+        assert_eq!(waited, Duration::ZERO);
+        let waited = start_waited(waited, second * 200, 0);
+        assert_eq!(waited, second);
+        assert_eq!(start_waited(waited, second / 2, 0), second * 3 / 2);
     }
 }
