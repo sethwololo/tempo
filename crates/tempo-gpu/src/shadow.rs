@@ -1968,7 +1968,7 @@ impl Shadow {
     }
 
     /// Whether a list that reads the copy has nothing to do but hold it, and note a lock that is
-    /// open on an object the title writes under one ([`Shadow::uploaded_open`]): the layer's own
+    /// open on an object the title writes under one ([`Shadow::object_open`]): the layer's own
     /// buffer ([`Shadow::only_held`]), of nothing the title reads back.
     pub(crate) fn stands(&self) -> bool {
         self.only_held() && self.readback.is_none()
@@ -2386,9 +2386,9 @@ impl Shadow {
         self.uploaded.is_some()
     }
 
-    /// Whether it is, and a write lock on the object is open now.
-    pub(crate) fn uploaded_open(&self) -> bool {
-        self.uploaded.as_ref().is_some_and(|o| o.lock_open())
+    /// The object's address, if it is ([`crate::bufobj::open_now`]).
+    pub(crate) fn object_at(&self) -> Option<usize> {
+        self.uploaded.as_ref().map(|o| Arc::as_ptr(o) as usize)
     }
 
     /// The object, if so.

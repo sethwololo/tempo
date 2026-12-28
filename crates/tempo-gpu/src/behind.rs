@@ -91,6 +91,8 @@ pub(crate) enum Job {
         /// bandaid experiment (`crate::defer::late_on`): in place of `head`, the lists as the
         /// title's call left them, some not yet translated (`crate::list::detach_late`).
         late: Option<Box<crate::list::Late>>,
+        /// The submission's number to the view heap's thread (`crate::heapahead::submitted`).
+        number: Option<u64>,
         called: Instant,
     },
     /// A queue's Signal of a fence (its address).
@@ -359,6 +361,7 @@ fn serve() {
                 parts,
                 inputs,
                 late,
+                number,
                 called,
             } => {
                 lag(SUBMIT_LAG, called);
@@ -371,6 +374,7 @@ fn serve() {
                         let ahead = crate::heapahead::before_hosts(
                             taken.iter().map(|list| list.host()),
                             crate::queue::kind_of(queue as This),
+                            number,
                         );
                         if ahead.is_some() {
                             crate::queue::line_submit(queue as This, ahead, Vec::new());
@@ -514,6 +518,7 @@ pub(crate) fn submit(
         parts,
         inputs,
         late: None,
+        number: None,
         called: Instant::now(),
     });
 }
@@ -523,6 +528,7 @@ pub(crate) fn submit(
 pub(crate) fn submit_late(
     queue: usize,
     late: crate::list::Late,
+    number: Option<u64>,
     inputs: Option<crate::framegen::Inputs>,
 ) {
     submit_job(Job::Submit {
@@ -531,6 +537,7 @@ pub(crate) fn submit_late(
         parts: Vec::new(),
         inputs,
         late: Some(Box::new(late)),
+        number,
         called: Instant::now(),
     });
 }
