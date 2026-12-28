@@ -21,7 +21,7 @@ pub struct ComponentsPage {
     /// What each folder holds, being read or read, in [`ALL`]'s order.
     found: Option<Arc<OnceLock<Vec<Found>>>>,
     /// Each component's install, under way or done.
-    installs: [Option<Arc<Install>>; ALL.len()],
+    pub installs: [Option<Arc<Install>>; ALL.len()],
     /// An install ran at the last frame.
     was_installing: bool,
     /// The component the player asked to remove, until it is confirmed.

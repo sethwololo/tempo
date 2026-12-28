@@ -78,11 +78,11 @@ pub fn refused(to: &Path, from: &Path, other: &Path) -> Option<String> {
         .map(|e| e.to_string())
 }
 
-/// How a move goes, for the page.
-struct Goes<'a> {
-    copied: &'a AtomicU64,
-    of: &'a AtomicU64,
-    stop: &'a AtomicBool,
+/// How a copy goes, for the page.
+pub struct Goes<'a> {
+    pub copied: &'a AtomicU64,
+    pub of: &'a AtomicU64,
+    pub stop: &'a AtomicBool,
 }
 
 /// Windows' error of a rename from one drive to another.
@@ -155,7 +155,7 @@ fn by_copy(
 
 /// `act`, again for up to a second where it is refused: an antivirus or the indexer has a folder
 /// open for a moment.
-fn unused(act: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+pub fn unused(act: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
     for _ in 0..10 {
         match act() {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -167,17 +167,17 @@ fn unused(act: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
     act()
 }
 
-fn in_use(folder: &Path, e: &std::io::Error) -> String {
+pub fn in_use(folder: &Path, e: &std::io::Error) -> String {
     let folder = folder.display();
     trf("launcher.folders.something_in_it_is_open", &[&folder, e])
 }
 
-fn at(e: std::io::Error, path: &Path) -> String {
+pub fn at(e: std::io::Error, path: &Path) -> String {
     format!("{}: {e}", path.display())
 }
 
 /// `path` with `suffix` after its whole name.
-fn beside(path: &Path, suffix: &str) -> PathBuf {
+pub fn beside(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(".");
     name.push(suffix);
@@ -185,16 +185,16 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// What is under a folder: its folders, each after the one it is in, and its files with their
-/// sizes, by their paths under it.
-#[derive(Default)]
-struct Held {
-    folders: Vec<PathBuf>,
-    files: Vec<(PathBuf, u64)>,
+/// sizes, by their paths under it, in their order.
+#[derive(Default, PartialEq)]
+pub struct Held {
+    pub folders: Vec<PathBuf>,
+    pub files: Vec<(PathBuf, u64)>,
 }
 
 /// Everything under `dir`. A link in it is an error: copied, it would be another thing, and what
 /// it leads to may be anywhere.
-fn held(dir: &Path) -> Result<Held, String> {
+pub fn held(dir: &Path) -> Result<Held, String> {
     fn walk(top: &Path, under: &Path, out: &mut Held) -> Result<(), String> {
         let dir = top.join(under);
         for entry in std::fs::read_dir(&dir).map_err(|e| at(e, &dir))? {
@@ -217,6 +217,8 @@ fn held(dir: &Path) -> Result<Held, String> {
     }
     let mut out = Held::default();
     walk(dir, Path::new(""), &mut out)?;
+    out.folders.sort();
+    out.files.sort();
     Ok(out)
 }
 
@@ -225,7 +227,7 @@ fn is_a_link(path: &Path) -> String {
 }
 
 /// Copies all of `from` into the new folder `to`, after seeing that its drive has the room.
-fn copy_all(from: &Path, to: &Path, goes: &Goes) -> Result<(), String> {
+pub fn copy_all(from: &Path, to: &Path, goes: &Goes) -> Result<(), String> {
     let held = held(from)?;
     let bytes: u64 = held.files.iter().map(|(_, size)| size).sum();
     std::fs::create_dir_all(to).map_err(|e| at(e, to))?;

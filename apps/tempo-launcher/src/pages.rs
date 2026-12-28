@@ -4,6 +4,7 @@
 pub mod benchmark;
 pub mod components;
 pub mod folders;
+pub mod import;
 pub mod logs;
 pub mod mods;
 pub mod options;
@@ -15,6 +16,7 @@ pub mod shaders;
 pub mod system;
 pub mod textures;
 pub mod updates;
+pub mod welcome;
 
 use eframe::egui;
 use egui::{RichText, Stroke};

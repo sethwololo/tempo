@@ -93,6 +93,16 @@ fn check(game: &Path, ctx: &egui::Context) -> Check {
     }
 }
 
+/// The build of the game chosen: its label, or what keeps it from being known; nothing until its
+/// check, started here where it was not, has ended.
+pub fn build(app: &mut App, ctx: &egui::Context) -> Option<Result<String, String>> {
+    let game = app.choices.game.clone().filter(|game| game.is_file())?;
+    if app.play.check.as_ref().is_none_or(|c| c.game != game) {
+        app.play.check = Some(check(&game, ctx));
+    }
+    app.play.check.as_ref()?.build.get().cloned()
+}
+
 fn known() -> String {
     let labels: Vec<&str> = tempo_game::KNOWN_BUILDS.iter().map(|b| b.label).collect();
     labels.join(", ")
@@ -106,12 +116,7 @@ const OVER: f32 = 16.0;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let all = ui.max_rect();
-    if let Some(game) = app.choices.game.clone()
-        && game.is_file()
-        && app.play.check.as_ref().is_none_or(|c| c.game != game)
-    {
-        app.play.check = Some(check(&game, ui.ctx()));
-    }
+    build(app, ui.ctx());
     let above = all.with_max_y(all.bottom() - FACTS);
     let options = Options::read(app);
     let right = pos2(all.right() - SIDE, above.top());
@@ -456,7 +461,7 @@ pub fn start(app: &mut App, ctx: &egui::Context) {
 }
 
 /// Asks for the game's executable.
-fn browse(app: &mut App) {
+pub fn browse(app: &mut App) {
     let mut dialog = rfd::FileDialog::new()
         .set_title(tr("launcher.play.the_games_executable"))
         .add_filter(tr("launcher.play.program"), &["exe"]);

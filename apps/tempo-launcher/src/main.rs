@@ -18,6 +18,7 @@ mod pages;
 mod precompiled;
 #[cfg(test)]
 mod samples;
+mod saves;
 mod shortcut;
 mod system;
 mod update;
@@ -228,6 +229,10 @@ pub struct App {
     closing: bool,
     /// The last thing that went wrong outside a page, shown under every page until put away.
     note: Option<String>,
+    /// The first start's steps, in the pages' place until they are done with.
+    welcome: Option<pages::welcome::Welcome>,
+    /// A component was being installed at the last frame.
+    installing: bool,
 }
 
 impl App {
@@ -244,6 +249,10 @@ impl App {
         }
         app.move_launch_options();
         app.read_language();
+        if let Ok(data) = &app.data {
+            saves::mend_all(data);
+            app.welcome = pages::welcome::first_start(data, &app.choices).then(Default::default);
+        }
         app
     }
 
@@ -285,14 +294,17 @@ impl App {
             system: None,
             closing: false,
             note: None,
+            welcome: None,
+            installing: false,
         };
         app.reload_profiles();
         app
     }
 
     /// Takes the language of the texts from the `language` option of the chosen title's
-    /// settings file; the launcher's environment wins over it, as for a run, and Windows' own
-    /// language stands where neither names one. True when the language changed.
+    /// settings file, or as it was chosen before any game was; the launcher's environment wins
+    /// over it, as for a run, and Windows' own language stands where none names one. True when
+    /// the language changed.
     fn read_language(&mut self) -> bool {
         let named = |code: String| text::Language::from_code(&code);
         let file = || {
@@ -306,6 +318,7 @@ impl App {
             .ok()
             .and_then(named)
             .or_else(file)
+            .or_else(|| named(self.choices.at_launch.get("language")?.clone()))
             .unwrap_or_else(text::Language::system);
         let changed = language != text::language();
         text::set(language);
@@ -474,6 +487,10 @@ impl App {
                     .font(tempo_theme::bold(21.0))
                     .color(colour::IVORY),
             );
+            if self.welcome.is_some() {
+                pages::welcome::skip(self, ui);
+                return;
+            }
             ui.add_space(40.0);
             ui.spacing_mut().item_spacing.x = 26.0;
             for page in Page::BAR {
@@ -663,6 +680,11 @@ impl App {
         self.precompile_ended();
         self.textures.poll();
         pages::updates::poll(self, ctx);
+        // What a run finds changes with the components: `tempo check` is asked again.
+        let installing = self.components.installing();
+        if std::mem::replace(&mut self.installing, installing) && !installing {
+            self.system = None;
+        }
         if self.game.running() || self.making() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
@@ -689,8 +711,9 @@ impl App {
             }
         }
         self.noted(ui);
-        // Play, Settings and Profiles lay the whole body out themselves.
+        // Play, Settings and Profiles lay the whole body out themselves, as the first start does.
         let around = match self.page {
+            _ if self.welcome.is_some() => egui::Margin::ZERO,
             Page::Play | Page::Settings | Page::Profiles if self.data.is_ok() => egui::Margin::ZERO,
             _ => egui::Margin::symmetric(pages::SIDE as i8, 24),
         };
@@ -709,6 +732,10 @@ impl App {
                     egui::ScrollArea::vertical()
                         .auto_shrink(false)
                         .show(ui, |ui| pages::folders::ui(self, ui));
+                    return;
+                }
+                if self.welcome.is_some() {
+                    pages::welcome::ui(self, ui);
                     return;
                 }
                 // Each under an id of its own: how far one was scrolled is not where another opens.
@@ -730,6 +757,7 @@ impl App {
             }
             // Another game's settings file may name another language, and its saves are others.
             if self.choices.game != before.game {
+                self.move_launch_options();
                 self.follow_language(&ctx);
                 self.reload_profiles();
             }

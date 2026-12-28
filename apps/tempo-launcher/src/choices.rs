@@ -16,6 +16,9 @@ pub struct Choices {
     /// The launcher asks, when it starts, whether a newer tempo is out (`crate::update`); on
     /// unless turned off.
     pub check_updates: bool,
+    /// The first start's steps (`crate::pages::welcome`) are done with, or were left half way;
+    /// not said where the launcher never showed them.
+    pub welcomed: Option<bool>,
     /// The options of the title's settings file as an earlier launcher kept them here, by their
     /// keys there: the `launch.<key>` lines, and the console, safe mode and the two memory limits
     /// ([`earlier`]). Moved into the title's settings file, where they are now kept
@@ -29,6 +32,7 @@ impl Default for Choices {
             game: None,
             profile: None,
             check_updates: true,
+            welcomed: None,
             at_launch: Default::default(),
         }
     }
@@ -100,6 +104,7 @@ impl Choices {
                 "game" => c.game = Some(PathBuf::from(value)),
                 "profile" => c.profile = Some(value.to_owned()),
                 "check_updates" => c.check_updates = value != "off",
+                "welcomed" => c.welcomed = Some(value != "no"),
                 key => {
                     if let Some(key) = key.strip_prefix(LAUNCH) {
                         c.at_launch.insert(key.to_owned(), value.to_owned());
@@ -123,6 +128,9 @@ impl Choices {
             "check_updates",
             Some(if self.check_updates { "on" } else { "off" }.to_owned()),
         );
+        if let Some(done) = self.welcomed {
+            put("welcomed", Some(if done { "yes" } else { "no" }.to_owned()));
+        }
         // Not moved yet (no game chosen): kept for the move.
         for (key, value) in &self.at_launch {
             put(&format!("{LAUNCH}{key}"), Some(value.clone()));
@@ -167,6 +175,7 @@ mod tests {
             game: Some(PathBuf::from(r"C:\Games\title\game.exe")),
             profile: Some("Ana Bia".to_owned()),
             check_updates: false,
+            welcomed: Some(false),
             at_launch: [("resolution".to_owned(), "2560x1440".to_owned())].into(),
         };
         assert_eq!(Choices::parse(&c.text()), c);

@@ -1,7 +1,8 @@
 //! Profiles: the players the game can see (`tempo_core::profiles`), each with its own saves,
 //! kept under its XUID. The list at the left; at the right the profile chosen there, its picture
 //! (its initials), its saves, and what can be done with it: made the one the game opens with,
-//! renamed, removed (its saves kept, so that it can be brought back, or deleted with it). Under
+//! renamed, removed (its saves kept, so that it can be brought back, or deleted with it), given the
+//! saves of another project ([`super::import`]). Under
 //! the list, where there is more than one profile, the switch that has the launcher ask who plays
 //! each time Play is pressed.
 
@@ -14,6 +15,7 @@ use tempo_theme::text::{Moment, tr, trf, when};
 use tempo_theme::{bold, colour, controls, semibold};
 
 use crate::App;
+use crate::pages::import::{self, Asking};
 use crate::pages::{link, text_width};
 
 /// What the right side does.
@@ -38,6 +40,16 @@ pub struct ProfilesPage {
     refused: Option<String>,
     /// The profile asked to be removed, and whether its saves go with it.
     removing: Option<(Profile, bool)>,
+    /// The question of which saves are brought into a profile, while it is open.
+    pub importing: Option<Asking>,
+}
+
+impl ProfilesPage {
+    /// Shows the profile `xuid`.
+    pub fn show(&mut self, xuid: u64) {
+        self.shown = Some(xuid);
+        self.doing = Doing::Seeing;
+    }
 }
 
 #[cfg(test)]
@@ -125,6 +137,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     if let Some((p, delete)) = app.profiles_page.removing.clone() {
         remove(app, ui.ctx(), &data, &p, delete, &mut changed);
     }
+    import::over(app, ui.ctx());
     if changed {
         app.reload_profiles();
     }
@@ -151,7 +164,7 @@ pub fn saved(app: &App, xuid: u64, now: Option<Moment>) -> String {
 }
 
 /// Why a name was refused, in the player's words.
-fn refusal(e: &anyhow::Error) -> String {
+pub fn refusal(e: &anyhow::Error) -> String {
     match e.downcast_ref::<Refused>() {
         Some(Refused::Taken(name)) => trf("common.profile_name_taken", &[name]),
         Some(Refused::StartsWithDigit) => tr("common.profile_name_starts_with_a_letter").to_owned(),
@@ -439,17 +452,7 @@ fn profile(app: &mut App, ui: &mut egui::Ui, data: &Path, p: &Profile, changed: 
         Some(s) if s.bytes == 0 && s.last.is_none() => {
             (tr("common.no_saves_yet").to_owned(), colour::IVORY, false)
         }
-        Some(s) => {
-            let size = megabytes(s.bytes);
-            let said = match (s.last.and_then(Moment::local), Moment::now()) {
-                (Some(last), Some(now)) => trf(
-                    "launcher.profiles.size_and_last",
-                    &[&size, &when(last, now)],
-                ),
-                _ => size,
-            };
-            (said, colour::IVORY, true)
-        }
+        Some(s) => (size_and_last(s), colour::IVORY, true),
     };
     fact(
         y,
@@ -469,6 +472,31 @@ fn profile(app: &mut App, ui: &mut egui::Ui, data: &Path, p: &Profile, changed: 
         if open.on_hover_text(folder.display().to_string()).clicked() {
             crate::open_folder(&folder);
         }
+    }
+    y += 46.0;
+    let at = Rect::from_min_max(
+        pos2(all.left() + FACT + 14.0, y),
+        pos2(all.right(), y + 24.0),
+    );
+    let builder = egui::UiBuilder::new().max_rect(at).id_salt("import saves");
+    let import = tr("launcher.profiles.import_from_another");
+    if ui
+        .scope_builder(builder, |ui| link(ui, import, 15.0).clicked())
+        .inner
+    {
+        app.profiles_page.importing = Some(Asking::new(app, p.clone()));
+    }
+}
+
+/// How large saves are and when they were last written, in the player's words.
+pub fn size_and_last(s: profiles::Saves) -> String {
+    let size = megabytes(s.bytes);
+    match (s.last.and_then(Moment::local), Moment::now()) {
+        (Some(last), Some(now)) => trf(
+            "launcher.profiles.size_and_last",
+            &[&size, &when(last, now)],
+        ),
+        _ => size,
     }
 }
 
@@ -703,10 +731,10 @@ fn making(app: &mut App, ui: &mut egui::Ui, data: &Path, changed: &mut bool) {
 }
 
 /// What happened in a name's box at a frame.
-struct Typed {
-    changed: bool,
+pub struct Typed {
+    pub changed: bool,
     /// Enter was pressed in it.
-    entered: bool,
+    pub entered: bool,
     /// Escape was pressed.
     escaped: bool,
 }
@@ -714,7 +742,7 @@ struct Typed {
 /// The box a name is typed in, across `place`: the name in large letters (`placeholder` while
 /// none is typed), how many of the most it has, and the line under it (in the error's colour
 /// where it was `refused`). It takes the keys where `focus` asks it to.
-fn name_field(
+pub fn name_field(
     ui: &mut egui::Ui,
     place: Rect,
     name: &mut String,
@@ -800,7 +828,7 @@ fn primary(ui: &mut egui::Ui, place: Rect, text: &str) -> Response {
 }
 
 /// The plain button, where the cursor is: in the error's colour for what loses something.
-fn plain(ui: &mut egui::Ui, text: &str, loses: bool) -> Response {
+pub fn plain(ui: &mut egui::Ui, text: &str, loses: bool) -> Response {
     let font = FontId::proportional(15.0);
     let wide = text_width(ui, text, font.clone()) + 32.0;
     let (place, button) = ui.allocate_exact_size(vec2(wide, 36.0), Sense::click());
@@ -831,7 +859,7 @@ fn plain(ui: &mut egui::Ui, text: &str, loses: bool) -> Response {
 
 /// A choice of a pair, as a radio button with its title and what it does (in the error's colour,
 /// chosen, where it `loses` something).
-fn choice(ui: &mut egui::Ui, on: bool, title: &str, about: &str, loses: bool) -> Response {
+pub fn choice(ui: &mut egui::Ui, on: bool, title: &str, about: &str, loses: bool) -> Response {
     let width = ui.available_width();
     let text_wide = width - 24.0 - 16.0 - 12.0;
     let painter = ui.painter().clone();
@@ -986,8 +1014,12 @@ fn remove(
 }
 
 /// `12.3 MB`, `0.4 MB`.
+/// Kilobytes where megabytes would read "0.0".
 fn megabytes(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+    match bytes as f64 / 1_048_576.0 {
+        few if few < 0.1 => format!("{} KB", bytes.div_ceil(1024)),
+        many => format!("{many:.1} MB"),
+    }
 }
 
 #[cfg(test)]
@@ -1000,5 +1032,6 @@ mod tests {
         let taken = anyhow::Error::from(Refused::Taken("Ana".to_owned()));
         assert_eq!(refusal(&taken), trf("common.profile_name_taken", &[&"Ana"]));
         assert_eq!(megabytes(13_002_342), "12.4 MB");
+        assert_eq!(megabytes(41_300), "41 KB");
     }
 }

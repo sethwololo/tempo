@@ -12,6 +12,8 @@ use tempo_game::settings::presets::Preset;
 use tempo_theme::text;
 
 use crate::jobs::State;
+use crate::pages::import::{Asking, Import};
+use crate::pages::welcome::{Step, Welcome};
 use crate::{App, Page};
 
 /// The launcher in a data directory of its own, and the painter of its window.
@@ -314,6 +316,192 @@ fn people(w: &Window) -> Vec<tempo_core::profiles::Profile> {
         file.set_modified(then).unwrap();
     }
     list
+}
+
+/// A folder of the project `project` as a player of another tells it, its first player's saves for
+/// the window's game `bytes` large and last written `hours` ago.
+fn theirs(w: &Window, project: &str, bytes: usize, hours: u64) -> PathBuf {
+    let folder = w.data.join("others").join(project);
+    let title = w.app.title_folder().unwrap();
+    let player = folder.join("data").join(title.file_name().unwrap());
+    let player = tempo_core::profiles::saves_folder(&player.join("saves"), 0x0009_0000_0000_0001);
+    let save = player.join("00000000-0000-0000-0000-00000000abcd/slot~0123456789abcdef/v3");
+    std::fs::create_dir_all(&save).unwrap();
+    std::fs::write(save.join("0"), vec![7u8; bytes]).unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(save.join("0"))
+        .unwrap();
+    let then = std::time::SystemTime::now() - Duration::from_secs(hours * 3600);
+    file.set_modified(then).unwrap();
+    folder
+}
+
+/// What was found of `projects`, each with its size and the hours since its last save.
+fn found(w: &Window, projects: &[(&str, usize, u64)]) -> Import {
+    let mut import = Import::default();
+    for (project, bytes, hours) in projects {
+        import.look_in(&w.app, &theirs(w, project, *bytes, *hours));
+    }
+    import.chosen.clear();
+    import
+}
+
+/// Presses down the column at `x` from `top` until `done`.
+fn press_down(w: &mut Window, x: f32, top: f32, done: impl Fn(&Window) -> bool) {
+    let mut y = top;
+    while !done(w) {
+        assert!(y < w.size.1 as f32, "nothing there does it");
+        w.press(pos2(x, y));
+        w.rest();
+        y += 12.0;
+    }
+}
+
+/// Waits for what goes on beside the window.
+fn wait(w: &mut Window, done: impl Fn(&Window) -> bool) {
+    for _ in 0..500 {
+        w.rest();
+        if done(w) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("it did not end");
+}
+
+/// The first start, pressed through from the welcome to Play: the player is named, another
+/// project's saves are theirs, and the steps are not shown again.
+#[test]
+fn the_first_start_leads_to_play_with_a_name_and_the_saves_of_another_project() {
+    use tempo_core::profiles;
+    let step = |w: &Window| w.app.welcome.as_ref().map(Welcome::step);
+    let mut w = Window::new("first", "");
+    w.size = (980, 600);
+    w.app.welcome = Some(Welcome::at(Step::Language));
+    w.rest();
+    let ini = |w: &Window| std::fs::read_to_string(w.data.join("launcher.ini")).unwrap();
+    assert!(ini(&w).contains("welcomed = no"));
+    // The game is known, so its step is passed by; the button is the first thing under the words.
+    press_down(&mut w, 60.0, 70.0, |w| step(w) != Some(Step::Language));
+    assert_eq!(step(&w), Some(Step::Name));
+    w.frame(vec![Event::Text("Ana".to_owned())]);
+    w.frame(vec![Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    w.rest();
+    assert_eq!(step(&w), Some(Step::Saves));
+    let ana = profiles::in_use(&w.data).unwrap();
+    assert_eq!(
+        (ana.xuid, ana.gamertag.as_str()),
+        (0x0009_0000_0000_0001, "Ana")
+    );
+
+    // Two projects have saves: the first chosen is Ana's, the other gets a profile of its own.
+    let import = found(&w, &[("Darner", 3_000, 30), ("larp", 2_000, 400)]);
+    w.app.welcome = Some(Welcome::with_saves(import));
+    w.rest();
+    // The switches, at the right of the two rows that stand in the middle of the panel.
+    let brought = |w: &Window, xuid: u64| {
+        let title = w.app.title_folder().unwrap();
+        profiles::saves(&profiles::saves_folder(&title.join("saves"), xuid)).bytes
+    };
+    let middle = (58.0 + 600.0 - 88.0) / 2.0 - 16.0;
+    for row in [middle - 40.0, middle + 40.0] {
+        w.press(pos2(980.0 - 28.0 - 10.0 - 14.0 - 20.0, row));
+        w.rest();
+    }
+    let import = |w: &Window| w.app.welcome.as_ref().and_then(Welcome::import).cloned();
+    press_down(&mut w, 60.0, 70.0, |w| {
+        import(w).is_some_and(|i| i.going() || !i.came.is_empty())
+    });
+    wait(&mut w, |w| import(w).is_some_and(|i| !i.going()));
+    assert_eq!(brought(&w, ana.xuid), 3_000);
+    assert_eq!(brought(&w, ana.xuid + 1), 2_000);
+    assert_eq!(profiles::list(&w.data).unwrap()[1].gamertag, "larp");
+    assert_eq!(profiles::in_use(&w.data).unwrap(), ana);
+
+    press_down(&mut w, 60.0, 70.0, |w| step(w) != Some(Step::Saves));
+    assert_eq!(step(&w), Some(Step::Components));
+    // (this computer has not answered, so there is nothing the button could download)
+    press_down(&mut w, 60.0, 70.0, |w| step(w).is_none());
+    assert!(w.app.page == Page::Play);
+    assert!(ini(&w).contains("welcomed = yes"));
+}
+
+/// The way back, by the link and by the strip along the foot, and the way past all the steps.
+#[test]
+fn the_first_start_s_steps_can_be_gone_back_to_and_passed_by() {
+    let step = |w: &Window| w.app.welcome.as_ref().map(Welcome::step);
+    let mut w = Window::new("first-back", "");
+    w.app.welcome = Some(Welcome::at(Step::Saves));
+    w.rest();
+    // The third of the five cells, then the first; the last was not come to yet.
+    let cell = |n: f32| pos2(1120.0 / 5.0 * (n + 0.5), 720.0 - 44.0);
+    w.press(cell(4.0));
+    assert_eq!(step(&w), Some(Step::Saves));
+    w.press(cell(2.0));
+    assert_eq!(step(&w), Some(Step::Name));
+    w.press(cell(0.0));
+    assert_eq!(step(&w), Some(Step::Language));
+    // At the bar's right.
+    w.press(pos2(1120.0 - 28.0 - 10.0, 29.0));
+    assert_eq!(step(&w), None);
+    assert!(w.app.page == Page::Play && w.app.choices.welcomed == Some(true));
+}
+
+/// A profile that has saves gets another project's in its place on the Profiles page only when the
+/// player says so, and is told where its own are kept.
+#[test]
+fn saves_are_brought_over_a_profile_s_own_only_as_the_player_says() {
+    use tempo_core::profiles;
+    let mut w = Window::new("import", "");
+    let list = people(&w);
+    w.app.reload_profiles();
+    w.app.page = Page::Profiles;
+    w.rest();
+    let title = w.app.title_folder().unwrap();
+    let bytes =
+        |xuid: u64| profiles::saves(&profiles::saves_folder(&title.join("saves"), xuid)).bytes;
+    let ask = |w: &mut Window| {
+        let mut import = found(w, &[("larp", 2_000, 400)]);
+        import.chosen = vec![0];
+        w.app.profiles_page.importing = Some(Asking::with(&w.app, list[1].clone(), import));
+        w.rest();
+        w.rest();
+    };
+    // Its button is at its foot.
+    let go = |w: &mut Window| {
+        let id = egui::Id::new("import saves");
+        let question = w.ctx.memory(|m| m.area_rect(id)).unwrap();
+        w.press(question.left_bottom() + vec2(24.0 + 20.0, -24.0 - 18.0));
+        wait(w, |w| {
+            let asking = w.app.profiles_page.importing.as_ref();
+            asking.is_some_and(Asking::answered)
+        });
+        assert_eq!(w.app.profiles.len(), 5);
+    };
+    // As it opens, they go into a profile of their own.
+    ask(&mut w);
+    go(&mut w);
+    assert_eq!(
+        (bytes(list[1].xuid), bytes(list[3].xuid + 1)),
+        (13_000_000, 2_000)
+    );
+    assert!(!title.join("save-backups").exists());
+    // And over the profile's own where that is chosen.
+    ask(&mut w);
+    if let Some(asking) = &mut w.app.profiles_page.importing {
+        asking.over_its_own();
+    }
+    go(&mut w);
+    assert_eq!(bytes(list[1].xuid), 2_000);
+    let kept = crate::saves::folders_in(&title.join("save-backups"));
+    assert_eq!(profiles::saves(&kept[0]).bytes, 13_000_000);
 }
 
 /// A computer that speaks for HDR, fewer people and fewer cars beside [`CHANGED`].
@@ -733,6 +921,116 @@ fn preset_samples() {
         w.picture(&format!("preset-in-{}-settings", language.code()));
     }
     text::set(was);
+}
+
+/// The first start and the import on Profiles, in the language of `TEMPO_LANGUAGE` at three
+/// sizes and in every language at the least: `cargo test -p tempo-launcher welcome_samples --
+/// --ignored`. The saves shown are made up.
+#[test]
+#[ignore = "writes pictures to look at"]
+fn welcome_samples() {
+    let was = text::language();
+    for (size, name) in [((1120, 720), "window"), ((1360, 900), "large")] {
+        welcome_pictures(size, name);
+    }
+    for language in text::Language::ALL {
+        text::set(language);
+        welcome_pictures((980, 600), &format!("least-{}", language.code()));
+    }
+    text::set(was);
+}
+
+fn welcome_pictures(size: (u32, u32), name: &str) {
+    use crate::components::{Found, Install};
+    let mut w = Window::new("welcome", "");
+    w.size = size;
+    w.app.system = Some(Arc::new(OnceLock::from(Ok(this_pc()))));
+    let show = |w: &mut Window, welcome: Welcome, step: &str| {
+        w.app.welcome = Some(welcome);
+        for _ in 0..3 {
+            w.rest();
+        }
+        w.picture(&format!("welcome-{name}-{step}"));
+    };
+    show(&mut w, Welcome::at(Step::Language), "1-language");
+    show(&mut w, Welcome::at(Step::Game), "2-game-found");
+    let game = w.app.choices.game.take();
+    show(&mut w, Welcome::at(Step::Game), "2-game");
+    w.app.choices.game = game;
+    show(&mut w, Welcome::at(Step::Name), "3-name");
+    tempo_core::profiles::rename(&w.data, w.app.in_use, "Rafa").unwrap();
+    w.app.reload_profiles();
+    let none = Import::default();
+    show(&mut w, Welcome::with_saves(none), "4-saves-none");
+    let projects = [
+        ("Darner", 12_400_000, 14),
+        ("larp", 8_100_000, 400),
+        ("VODKA", 41_000, 390),
+    ];
+    let mut import = found(&w, &projects);
+    show(&mut w, Welcome::with_saves(import), "4-saves");
+    import = found(&w, &projects);
+    import.chosen = vec![0, 1];
+    show(&mut w, Welcome::with_saves(import), "4-saves-chosen");
+    import = found(&w, &projects);
+    let brought = crate::saves::Brought {
+        to: w.app.player(),
+        backup: None,
+    };
+    import.came = vec![
+        (import.found[0].clone(), Ok(brought)),
+        (
+            import.found[1].clone(),
+            Err(r"D:\larp\data: The device is not ready. (os error 21)".to_owned()),
+        ),
+    ];
+    show(&mut w, Welcome::with_saves(import), "4-saves-came");
+    let held = |second: Found| vec![(0, Found::Installed), (1, second), (5, Found::Missing)];
+    show(
+        &mut w,
+        Welcome::with_components(held(Found::Missing)),
+        "5-components",
+    );
+    let install = Install::new(276_000_000);
+    install.progress.lock().unwrap().done = 120_000_000;
+    w.app.components.installs[1] = Some(Arc::new(install));
+    show(
+        &mut w,
+        Welcome::with_components(held(Found::Missing)),
+        "5-components-coming",
+    );
+    w.app.components.installs[1] = None;
+    let all = vec![(0, Found::Installed), (1, Found::Installed)];
+    show(&mut w, Welcome::with_components(all), "5-components-ready");
+
+    // The same import from a profile's page.
+    w.app.welcome = None;
+    let list = people(&w);
+    w.app.reload_profiles();
+    w.app.page = Page::Profiles;
+    w.picture(&format!("import-{name}-link"));
+    let mut import = found(&w, &projects);
+    import.chosen = vec![0];
+    let into = list[1].clone();
+    w.app.profiles_page.importing = Some(Asking::with(&w.app, into.clone(), import));
+    w.rest();
+    w.picture(&format!("import-{name}-asks"));
+    let mut import = found(&w, &projects);
+    import.came = vec![(
+        import.found[0].clone(),
+        Ok(crate::saves::Brought {
+            to: into.clone(),
+            backup: Some(PathBuf::from(
+                r"C:\Users\Player\AppData\Local\tempo\data\0000ABCD\save-backups\2026-12-28 21-30-05\0009000000000002",
+            )),
+        }),
+    )];
+    w.app.profiles_page.importing = Some(Asking::with(&w.app, into.clone(), import));
+    w.rest();
+    w.picture(&format!("import-{name}-done"));
+    w.app.profiles_page.importing = Some(Asking::with(&w.app, into, Import::default()));
+    w.rest();
+    w.picture(&format!("import-{name}-none"));
 }
 
 /// The Profiles page and the profile on Play, with four profiles and with one.
